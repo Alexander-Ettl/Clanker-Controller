@@ -176,23 +176,15 @@ try {
     await deltaChip.waitFor();
     assert.match(await deltaChip.textContent() || '', /3\/3 checked/);
 
-    const sentBeforePrefill = await page.evaluate(() => (window as any).sent.filter((m: any) => m.type === 'send').length);
+    const sentBeforeAction = await page.evaluate(() => (window as any).sent.filter((m: any) => m.type === 'send').length);
     await diffCard.locator('.cui-action-btn.is-primary').click();
-    assert.equal(
-      await page.locator('#promptInput').inputValue(),
-      'Draft a concise counter-proposal for the flagged MSA clauses.',
-    );
-    const sentAfterPrefill = await page.evaluate(() => (window as any).sent.filter((m: any) => m.type === 'send').length);
-    assert.equal(sentAfterPrefill, sentBeforePrefill, 'action button must prefill only');
-
-    await page.locator('#promptInput').fill('Please proceed with the updated gate state.');
-    await page.locator('#sendBtn').click();
-    await page.waitForFunction((prev) => (window as any).sent.filter((m: any) => m.type === 'send').length > prev, sentAfterPrefill);
+    await page.waitForFunction((prev) => (window as any).sent.filter((m: any) => m.type === 'send').length > prev, sentBeforeAction);
     const lastSent = await page.evaluate(() => (window as any).sent.findLast((m: any) => m.type === 'send'));
     assert.ok(lastSent, 'expected outgoing send message');
-    assert.match(lastSent.text, /Please proceed with the updated gate state\./);
+    assert.match(lastSent.text, /Draft a concise counter-proposal for the flagged MSA clauses\./);
     assert.match(lastSent.text, /\[UI state delta — Injection-Molding DFM Pre-Flight: 3\/3 checked/);
-    assert.equal(await deltaChip.count(), 0, 'UI delta chip clears automatically after send');
+    assert.equal(await deltaChip.count(), 0, 'UI delta chip clears automatically after action send');
+    await send({ type: 'turn_complete' });
 
     const overflows = await page.evaluate(() =>
       [...document.querySelectorAll('.cui-card')].some((c) => c.scrollWidth > c.clientWidth + 2),

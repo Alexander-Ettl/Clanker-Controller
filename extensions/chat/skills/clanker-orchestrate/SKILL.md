@@ -1,6 +1,6 @@
 ---
 name: clanker-orchestrate
-description: Orchestrate parallel git worktrees, Markdown routines, and live in-chat progress in Clanker Controller with minimal tokens via clanker-ctl or Claude MCP tools.
+description: Orchestrate parallel git worktrees, Markdown routines, and live in-chat progress in Clanker Controller with minimal tokens via the clanker MCP tools or clanker-ctl.
 ---
 
 # Clanker Orchestrate
@@ -21,14 +21,21 @@ Use Clanker Controller's host engine instead of manually juggling parallel branc
   - `clanker-ctl routine wait [runId] --timeout 600` — blocks until settled (done / paused / conflict).
   - `clanker-ctl routine pause|resume|cancel|retry|skip [runId]`
 
-## Claude MCP (`clanker` server)
+## MCP tools (`clanker` server: Claude, Codex, Copilot and ACP agents)
 
-Prefer `clanker_inspect` (`target: routine|queue|wt|tree|vscode.commands`) and `clanker_apply` (`op: routine.start|routine.wait|routine.control|queue.split|wt.create|vscode.command`) when available — identical responses, zero shell overhead.
+Prefer these over the shell when your tool list has them. They reach the same host operations and check their arguments first.
+
+- `clanker_inspect` — `target: routine|lanes|queue|tree|changes|wt|stage|media|people|vscode.commands|secrets`. `target: "routine"` with `waitSec` (up to 50) waits for a run; call it again while the run is still going.
+- `clanker_routine_start` — a routine `file`, or `lanes` for parallel work.
+- `clanker_routine_control` — pause, resume, cancel, retry or skip a run, or continue after a resolved conflict.
+- `clanker_worktree_create`, `clanker_open` (show something on the Stage), `clanker_message` (People and Dots), `clanker_vscode_command`.
+
+Use `clanker-ctl` for steering lanes, supervisors, delegation (`agent delegate`), waits longer than 50 seconds, and in agents without these tools (Gemini, Grok). Lane workers only get `clanker_inspect` and `clanker_open`.
 
 ## Allowlisted VS Code Commands (`vscode.command`)
 
 - Discover allowed IDs: `clanker_inspect` with `target: "vscode.commands"` (optional `prefix`, e.g. `"arduino."`) or `clanker-ctl vscode commands --prefix arduino.`.
-- Run a command: `clanker_apply` with `op: "vscode.command"`, `params: { id: "arduino.closeSerialMonitor", args?: [], timeoutMs?: 15000, settleMs?: 0 }` or `clanker-ctl vscode run arduino.closeSerialMonitor`.
+- Run a command: `clanker_vscode_command` with `id: "arduino.closeSerialMonitor"` (optional `args`) or `clanker-ctl vscode run arduino.closeSerialMonitor`.
 - Security model: default-deny glob allowlist in user-only setting `aiChatPanel.allowedVscodeCommands` (agents cannot edit it in `clanker-settings.json`), immutable hard-deny list for terminal input/shell/delete/extension/settings commands, respects `permissionMode` (prompts in asking modes), and logs every call to the chat audit trail.
 
 ## Rules

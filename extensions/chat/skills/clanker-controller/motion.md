@@ -25,7 +25,7 @@ $P animate case.step --motion explode --out start.json    # write a preset as a 
 - Joints: `hinge`, `turn` (both need a `pivot`) and `slide`. Use one track per joint, with as many joints as needed; other track types appear once. `min`/`max` are end stops.
 - `load` keys: `v` 1 is the solved load, and `scale` is how much the shape is exaggerated. `explode` and `assemble` run from 0 to 1. `ease` may be `linear` or `hold`.
 - Take pivots from the CAD source. Do not guess them from the picture.
-- `--check clearance` moves the parts through the whole film and lists the times where bodies collide. It samples positions, so a very thin part moving fast can slip between two samples.
+- `--check clearance` moves the parts through the whole film and lists the times where bodies collide. It samples positions, so a very thin part moving fast can slip between two samples. An exact check of the solids of a STEP file is a job for an [optional module](SKILL.md#optional-modules).
 - A load film scales one linear static result. Never describe it as vibration, impact or fatigue.
 - GLB carries bodies, joints, rigs, the load as a morph target, and the camera. It cannot carry a moving cut, force arrows, the ghost or changing stress colours; use a video for those.
 

@@ -48,7 +48,7 @@ function bubbleSetup() {
 }
 
 const historyItem = (agent, state, time, running) =>
-  `<div class="history-item" ${agent ? `data-agent="${agent}"` : ''}><div class="history-row ${state}"><span class="history-lead">${agent ? `<span class="agent-mark" data-agent="${agent}"></span>` : '<span class="slot-mark"></span>'}</span></div><span class="history-time">${time}</span>${running ? '<span class="pending-orb history-spinner"></span>' : ''}</div>`;
+  `<div class="history-item" ${agent ? `data-agent="${agent}"` : ''}><div class="history-row ${state}"><span class="history-lead">${agent ? `<span class="agent-mark" data-agent="${agent}"></span>` : '<span class="slot-mark"></span>'}</span></div><span class="history-time">${time}</span>${running ? '<dot-matrix class="history-spinner"></dot-matrix>' : ''}</div>`;
 
 const ringCircles = (r, pct) => `<circle class="ring-track" cx="18" cy="18" r="${r}"/><circle class="ring-fill" style="--pct:${pct}" cx="18" cy="18" r="${r}" pathLength="100"/>`;
 const ringRow = (name, pct, eta) => `<span class="ring-row" style="--pct:${pct}"><span class="ring-row-name">${name}</span><i class="ring-bar"><b></b></i><span class="ring-row-pct">${pct}%</span><span class="ring-row-eta">${eta}</span></span>`;

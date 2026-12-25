@@ -813,27 +813,6 @@ body.vscode-light .ia-single-btn {
   flex: none;
 }
 .ia-dot[hidden] { display: none; }
-.ia-dot.is-run { animation: ia-dot-pulse 1.5s ease-in-out infinite; }
-
-.ia-spinner {
-  flex: none;
-  width: 11px;
-  height: 11px;
-  border-width: 1.75px;
-  background: color-mix(in srgb, var(--chat-bg) 90%, var(--lane-color, var(--agent, var(--accent))) 10%);
-  box-shadow: none;
-}
-.ia-spinner[hidden] { display: none; }
-.ia-spinner::before,
-.ia-spinner::after { inset: -1.75px; }
-.ia-spinner::before {
-  background: conic-gradient(from 0deg, color-mix(in srgb, var(--lane-color, var(--agent, var(--accent))) 60%, var(--text-tertiary)), color-mix(in srgb, var(--lane-color, var(--agent, var(--accent))) 8%, transparent) 58%, color-mix(in srgb, var(--lane-color, var(--agent, var(--accent))) 60%, var(--text-tertiary)));
-  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.25px), #000 calc(100% - 1.75px));
-  mask: radial-gradient(farthest-side, transparent calc(100% - 2.25px), #000 calc(100% - 1.75px));
-}
-.ia-spinner::after {
-  box-shadow: 0 0 2.5px color-mix(in srgb, var(--lane-color, var(--agent, var(--accent))) 11%, transparent);
-}
 
 .ia-open-icon {
   flex: none;
@@ -1453,10 +1432,6 @@ body.vscode-light .ia-group.is-swarm .ia-col-btn.is-err {
   0%, 100% { transform: rotate(45deg) scale(0.9); opacity: 0.78; }
   50% { transform: rotate(45deg) scale(1.08); opacity: 1; }
 }
-@keyframes ia-dot-pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.42; transform: scale(0.8); }
-}
 @keyframes ia-spine-dot-breathe {
   0%, 100% { opacity: 0.72; transform: translateX(-50%) scale(0.88); }
   50% { opacity: 1; transform: translateX(-50%) scale(1.08); }
@@ -1728,23 +1703,7 @@ body.vscode-light #agentsModal .agents-tab[aria-selected='true'] {
   background: var(--eo-surface-solid);
   box-shadow: 0 0 0 1px var(--eo-surface-solid);
 }
-.agents-rail-state.is-running::after,
-.agents-rail-state.is-reconnecting::after {
-  content: '';
-  position: absolute;
-  inset: 1px;
-  border-radius: 50%;
-  border: 2px solid color-mix(in srgb, var(--fg-orange) 22%, transparent);
-  border-top-color: var(--fg-orange);
-  border-right-color: var(--fg-orange);
-  animation: agents-rail-spin 0.85s linear infinite;
-}
-.agents-rail-state.is-reconnecting::after {
-  border-color: color-mix(in srgb, var(--fg-cyan) 22%, transparent);
-  border-top-color: var(--fg-cyan);
-  border-right-color: var(--fg-cyan);
-}
-@keyframes agents-rail-spin { to { transform: rotate(360deg); } }
+.agents-rail-state dot-matrix { display: block; width: 100%; height: 100%; }
 .agents-tab-name {
   display: none;
   grid-column: 2;
@@ -1985,9 +1944,6 @@ body.vscode-light .agents-wt-branch {
   #agentsModal .fs-modal-head, .agents-tab, .agents-tabs::before, .agents-mark { transition: none; }
   .agents-tab:hover .agents-mark { transform: none; }
   .agents-pane.is-tab-entering, .agents-tab-tip { animation: none; }
-  .agents-rail-state.is-running::after,
-  .agents-rail-state.is-reconnecting::after { animation: none; border-color: var(--fg-orange); }
-  .agents-rail-state.is-reconnecting::after { border-color: var(--fg-cyan); }
 }
 
 .model-picker-icon,
@@ -3098,14 +3054,6 @@ body:not(.vscode-light) .history-search::-webkit-search-cancel-button { filter: 
   outline-offset: 6px;
 }
 .history-card.is-dragging { opacity: 0.55; }
-.history-folder-card .history-spinner {
-  position: absolute;
-  top: -5px;
-  right: -5px;
-  width: 16px;
-  height: 16px;
-  pointer-events: none;
-}
 
 .history-folder-head {
   display: flex;
@@ -3445,7 +3393,7 @@ body.vscode-light .history-search-hit {
 
 /* Manage Chats looks like the rail's Recent list, only larger: each chat is a bubble (the message bubbles' shape, drawn by
    bubble-shape.js behind the card, with the tail in the bottom padding), its rim white for the chat in this window, blue
-   for one that ran lately, orange for one waiting on you, and a running chat wears the orb at its top right. */
+   for one that ran lately, orange for one waiting on you, and a running chat wears the dot matrix at its top right. */
 .history-section .queue-list { gap: 16px; }
 .history-card {
   --card-fill: var(--charcoal);
@@ -3476,12 +3424,18 @@ body.vscode-light .history-search-hit {
 .history-card[data-agent='claude'] { --agent: var(--claude-color); }
 .history-card[data-agent='codex'] { --agent: var(--codex-color); }
 .history-card[data-agent='gemini'] { --agent: var(--gemini-color); }
-.history-card .history-spinner {
+/* A running chat wears the dot matrix on its corner, on a small disc that lifts it off the card or rail tile. */
+.history-spinner {
   position: absolute;
   top: -5px;
   right: -5px;
-  width: 16px;
-  height: 16px;
+  z-index: 3;
+  box-sizing: border-box;
+  width: 17px;
+  height: 17px;
+  padding: 1px;
+  border-radius: 50%;
+  background: var(--rail-bg, var(--chat-bg));
   pointer-events: none;
 }
 
@@ -3497,6 +3451,8 @@ body.vscode-light .history-search-hit {
 @property --fade { syntax: '<length>'; inherits: false; initial-value: 0px; }
 
 .transcript {
+  --turn-rail-pad: 22px;
+  --turn-gutter: 6px;
   --fade: 0px;
   --mask-fade: linear-gradient(to bottom,
     rgba(0, 0, 0, 0) 0,
@@ -4965,10 +4921,10 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, .is-touch-dock
 }
 
 /* Pending reply: one bare line at the end of the turn: the activity sign, what is happening, on what, and the clock.
-   main.ts moves the parts that change (updatePendingText, morphPendingGlyph). */
+   main.ts moves the parts that change (updatePendingText); the dots move themselves (dot-matrix.ts). */
 .msg-pending {
   --agent: var(--auto-color);
-  --pending-loop: 2.4s; /* orb turn, glow breath and text sweep share one period so they loop as one beat; main.js pins them to one clock */
+  --pending-loop: 2.4s; /* emoji breath and text sweep share one period; main.ts pins them to one clock */
   position: relative;
   align-self: flex-start;
   display: inline-flex;
@@ -4991,49 +4947,6 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, .is-touch-dock
 .msg-pending[data-agent='gemini'] { --agent: var(--gemini-color); }
 .msg-pending[data-agent='copilot'] { --agent: var(--copilot-color); }
 .msg-pending[data-agent='grok'] { --agent: var(--grok-color); }
-
-.pending-orb {
-  --pending-loop: 2.4s; /* also set on .msg-pending; the rail and Manage Chats orbs live outside it and would otherwise never spin */
-  position: relative;
-  isolation: isolate;
-  box-sizing: border-box;
-  width: 14px;
-  height: 14px;
-  margin-inline: 1px;
-  flex: none;
-  border: 3px solid transparent;
-  border-radius: 50%;
-  /* Surface-blended glass core: quiet, low-glare center that harmonizes with both light and dark UI surfaces. */
-  background: radial-gradient(circle at 35% 30%, rgb(var(--sheen) / 0.18), rgb(var(--sheen) / 0) 62%), color-mix(in srgb, var(--chat-bg) 86%, var(--agent) 14%);
-  background-clip: padding-box;
-  box-shadow: 0 0 4px color-mix(in srgb, var(--agent) 18%, transparent);
-}
-
-/* The turning ring: one conic layer rotated by the compositor, masked to the 3px annulus the core leaves free. */
-.pending-orb::before {
-  content: '';
-  position: absolute;
-  inset: -3px;
-  z-index: -1;
-  border-radius: 50%;
-  background: conic-gradient(from 0deg, color-mix(in srgb, var(--agent) 72%, var(--text-tertiary)), color-mix(in srgb, var(--agent) 10%, transparent) 58%, color-mix(in srgb, var(--agent) 72%, var(--text-tertiary)));
-  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3.5px), #000 calc(100% - 3px));
-  mask: radial-gradient(farthest-side, transparent calc(100% - 3.5px), #000 calc(100% - 3px));
-  will-change: transform;
-  animation: pending-spin var(--pending-loop) linear infinite;
-}
-
-/* The glow breathes on opacity (composited), not box-shadow, so it never repaints mid-turn. */
-.pending-orb::after {
-  content: '';
-  position: absolute;
-  inset: -3px;
-  z-index: -2;
-  border-radius: 50%;
-  box-shadow: 0 0 9px color-mix(in srgb, var(--agent) 26%, transparent);
-  will-change: opacity;
-  animation: pending-breathe var(--pending-loop) ease-in-out infinite;
-}
 
 .pending-label {
   flex: 0 1 auto;
@@ -5070,10 +4983,6 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, .is-touch-dock
   white-space: nowrap;
   border: 0;
 }
-.pending-orb:not(.msg-pending .pending-orb, .ia-spinner, .rtn-spinner, .history-spinner)::before,
-.pending-orb:not(.msg-pending .pending-orb, .ia-spinner, .rtn-spinner, .history-spinner)::after,
-.lg-lightweight .pending-orb::after,
-.lg-lightweight .pending-tool-icon::before { animation: none; will-change: auto; }
 .lg-lightweight .pending-label { animation: none; background: none; color: var(--text-secondary); }
 
 /* What the step works on. It gives way first when the panel is narrow. */
@@ -5087,41 +4996,11 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, .is-touch-dock
   color: var(--text-tertiary);
 }
 .pending-detail:empty { display: none; }
-.msg-pending.is-reconnecting .pending-tool-icon { color: var(--fg-cyan); }
 .pending-head { display: contents; }
 .msg-pending:is(.is-waiting, .is-tool) .pending-tokens { display: none; }
 .msg-pending.is-tool:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-}
-.msg-pending.is-tool .pending-orb { display: none; }
-.pending-tool-icon {
-  position: relative;
-  isolation: isolate;
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  color: var(--agent);
-}
-.pending-tool-icon::before {
-  content: '';
-  position: absolute;
-  inset: -3px;
-  z-index: -1;
-  border-radius: 50%;
-  background: radial-gradient(circle, color-mix(in srgb, var(--agent) 36%, transparent), transparent 72%);
-  will-change: opacity, transform;
-  animation: pending-tool-glow var(--pending-loop) ease-in-out infinite;
-}
-.pending-tool-icon[hidden] { display: none; }
-.pending-tool-icon svg {
-  width: 14px;
-  height: 14px;
-  will-change: opacity, transform;
-  animation: pending-tool-pulse var(--pending-loop) ease-in-out infinite;
 }
 .pending-total-time {
   order: 3;
@@ -5142,37 +5021,6 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, .is-touch-dock
   .msg-pending.is-tool:has(.pending-detail:not(:empty)) .pending-total-time { display: none; }
 }
 
-/* Dot-matrix activity glyphs: ClankerStatusWords.dotGlyph() draws the dots, these classes move them. Keyframes keep the
-   pending- prefix so main.ts pins them to the line's shared clock. */
-.dot-glyph {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  width: 16px;
-  height: 16px;
-  color: color-mix(in srgb, var(--text-primary) 92%, transparent);
-}
-.dot-glyph[hidden] { display: none; }
-.dot-glyph svg { display: block; width: 100%; height: 100%; }
-.dg-on { animation: pending-dot-on 1.6s ease-in-out infinite; }
-.dg-scan { animation: pending-dot-scan 1.8s ease-in-out infinite; }
-.dg-blink { animation: pending-dot-blink 1.1s steps(2, end) infinite; }
-.dg-orbit { animation: pending-dot-orbit 1.8s ease-in-out infinite; }
-.dg-in { transform-origin: 8px 8px; animation: pending-dot-in 1.7s ease-in-out infinite; }
-@keyframes pending-dot-on { 0%, 100% { opacity: 0.22; } 35%, 55% { opacity: 1; } }
-@keyframes pending-dot-scan { 0%, 100% { opacity: 0.2; } 40% { opacity: 1; } 75% { opacity: 0.25; } }
-@keyframes pending-dot-blink { 0%, 48%, 100% { opacity: 1; } 52%, 96% { opacity: 0.16; } }
-@keyframes pending-dot-orbit { 0%, 100% { transform: translate(0, 0); } 25% { transform: translate(1.4px, 0); } 50% { transform: translate(1.4px, 1.4px); } 75% { transform: translate(0, 1.4px); } }
-@keyframes pending-dot-in { 0%, 100% { transform: scale(1.1); opacity: 0.45; } 50% { transform: scale(0.82); opacity: 1; } }
-@media (prefers-reduced-motion: reduce) {
-  .dot-glyph [class^='dg-'] { animation: none; }
-}
-@media (prefers-reduced-motion: no-preference) {
-  /* The dots rest here, so the whole glyph breathes: one composited layer. */
-  :root[data-reduced-effects] .msg-pending .dot-glyph svg { animation: pending-breathe var(--pending-loop) ease-in-out infinite; }
-}
-.msg-pending.is-glyph :is(.pending-orb, .pending-tool-icon) { display: none; }
-
 /* Emoji as the activity sign */
 .pending-emote {
   position: relative;
@@ -5188,7 +5036,7 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, .is-touch-dock
   animation: pending-emote-breathe var(--pending-loop) ease-in-out infinite;
 }
 .pending-emote[hidden] { display: none; }
-.msg-pending.is-emote :is(.pending-orb, .pending-tool-icon) { display: none; }
+.msg-pending.is-emote .pending-glyph { display: none; }
 .msg-pending.is-emote .pending-emote { width: 16px; height: 16px; }
 /* Detail level 1 shows the emoji alone. Its breath is the only sign of work, so it is deeper and also runs in the
    lightweight renderer; a waiting, hidden or reduced-motion line rests. */
@@ -5262,10 +5110,6 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, .is-touch-dock
   to { opacity: 1; transform: none; }
 }
 
-@keyframes pending-spin {
-  to { transform: rotate(360deg); }
-}
-
 @keyframes pending-breathe {
   0%, 100% { opacity: 0.45; }
   50% { opacity: 1; }
@@ -5276,25 +5120,14 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, .is-touch-dock
   to { background-position: -100% 0; }
 }
 
-@keyframes pending-tool-pulse {
-  0%, 100% { opacity: 0.62; transform: scale(0.93); }
-  50% { opacity: 1; transform: scale(1.06); }
-}
-
-@keyframes pending-tool-glow {
-  0%, 100% { opacity: 0.25; transform: scale(0.85); }
-  50% { opacity: 0.85; transform: scale(1.15); }
-}
-
 @keyframes pending-emote-breathe {
   0%, 100% { transform: scale(1); opacity: 0.94; }
   50% { transform: scale(1.07); opacity: 1; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .msg-pending.is-entering, .pending-orb::before, .pending-orb::after, .pending-label, .pending-tool-icon::before, .pending-tool-icon svg, .pending-emote { animation: none; }
+  .msg-pending.is-entering, .pending-label, .pending-emote { animation: none; }
   .pending-label { color: var(--text-secondary); background: none; }
-  .pending-tool-icon svg { opacity: 1; transform: none; }
 }
 [data-reduced-effects] .pending-emote,
 .lg-lightweight .pending-emote { animation: none; }
@@ -6188,7 +6021,8 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .kind-tile { backgro
 /* Unified floating pill scrollbar across every scrollable surface in Clanker Controller (main chat, Settings,
    menus, modals, queue, tool cards, code blocks). Explicitly resets inherited `scrollbar-color: auto` so VS Code's
    built-in `_defaultStyles` (which sets `scrollbar-color` on `html`) never forces Chromium to ignore `::-webkit-scrollbar`
-   and fall back to the native square track + up/down arrows. High-contrast themes stay native. */
+   and fall back to the native square track + arrows. `scrollbar-width: thin` has the same effect, so no list may set it
+   (checked by test/scrollbar-ui.mts). High-contrast themes stay native. */
 html:has(> body:not(.vscode-high-contrast, .vscode-high-contrast-light)),
 body:not(.vscode-high-contrast, .vscode-high-contrast-light),
 body:not(.vscode-high-contrast, .vscode-high-contrast-light) * {
@@ -6405,6 +6239,7 @@ body:not(.vscode-high-contrast, .vscode-high-contrast-light) :is(.transcript, .t
 .turn-queue-attach-part { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
 .turn-queue-attach-part.is-quote .turn-queue-files-icon { color: var(--accent); }
 .turn-queue-attach-part.is-skill .turn-queue-files-icon { color: color-mix(in srgb, var(--codex-color) 76%, var(--text-secondary)); }
+.turn-queue-attach-part.is-pick .turn-queue-files-icon { color: var(--accent); }
 .turn-queue-files-icon { display: inline-grid; }
 .turn-queue-files-icon svg { width: 12px; height: 12px; }
 
@@ -6659,6 +6494,58 @@ body.vscode-light .image-lightbox-pill-group {
 .image-lightbox-step:first-child svg { transform: rotate(180deg); }
 .image-lightbox-step[aria-disabled="true"] { opacity: 0.4; cursor: default; }
 .image-lightbox-count { min-width: 36px; text-align: center; color: var(--text-secondary); font: 500 11.5px/1 var(--font-text); font-variant-numeric: tabular-nums; margin-left: 4px; }
+.image-lightbox-edge {
+  position: fixed;
+  top: 50%;
+  z-index: 3;
+  transform: translateY(-50%);
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid rgb(255 255 255 / 0.22);
+  border-radius: 50%;
+  background: rgba(20, 20, 24, 0.74);
+  -webkit-backdrop-filter: blur(16px) saturate(180%);
+  backdrop-filter: blur(16px) saturate(180%);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.42), inset 0 1px 0 rgb(255 255 255 / 0.14);
+  color: #f4f4f5;
+  cursor: pointer;
+  transition: background 0.16s var(--eo-ease), border-color 0.16s var(--eo-ease), opacity 0.16s var(--eo-ease), transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.image-lightbox-edge.is-prev { left: 16px; }
+.image-lightbox-edge.is-next { right: 16px; }
+.image-lightbox-edge svg { width: 17px; height: 17px; }
+.image-lightbox-edge.is-prev svg { transform: rotate(180deg); }
+.image-lightbox-edge:not([aria-disabled="true"]):hover {
+  background: rgba(38, 40, 48, 0.9);
+  border-color: rgb(255 255 255 / 0.38);
+  transform: translateY(-50%) scale(1.07);
+}
+.image-lightbox-edge:not([aria-disabled="true"]):active { transform: translateY(-50%) scale(0.95); }
+.image-lightbox-edge:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.image-lightbox-edge[aria-disabled="true"] { opacity: 0.24; cursor: default; }
+body.vscode-light .image-lightbox-edge {
+  border-color: rgb(15 23 42 / 0.18);
+  background: rgb(var(--sheen) / 0.88);
+  box-shadow: 0 6px 18px rgb(15 23 42 / 0.16), inset 0 1px 0 #ffffff;
+  color: #111827;
+}
+body.vscode-light .image-lightbox-edge:not([aria-disabled="true"]):hover {
+  background: #ffffff;
+  border-color: rgb(15 23 42 / 0.34);
+}
+.image-lightbox.is-gallery .image-lightbox-frame {
+  padding-inline: 52px;
+  box-sizing: border-box;
+}
+@media (max-width: 560px) {
+  .image-lightbox-edge { width: 34px; height: 34px; }
+  .image-lightbox-edge.is-prev { left: 8px; }
+  .image-lightbox-edge.is-next { right: 8px; }
+  .image-lightbox.is-gallery .image-lightbox-frame { padding-inline: 36px; }
+}
 .image-lightbox-status { width: 100%; padding: 32px 16px; text-align: center; border: 1px solid var(--eo-border); border-radius: var(--radius-md); corner-shape: squircle; background: var(--charcoal); color: var(--text-secondary); cursor: default; }
 .attachment-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 7px; border: 1px solid var(--eo-border); border-radius: var(--radius-sm); corner-shape: squircle; background: var(--eo-surface); color: var(--text-secondary); font: 12px var(--vscode-font-family, var(--font-text)); }
 .attachment-chip img { width: 32px; height: 32px; border-radius: 6px; corner-shape: squircle; object-fit: cover; }
@@ -8471,7 +8358,7 @@ body[data-detail-level='2'] .transcript:not([data-detail-level]) .turn > :is(.ms
 }
 .tool-shell > summary > .tool-shell-failed { color: var(--fg-red); }
 body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3']) #transcript
-  :is(.msg-pending.is-tool:has(> .pending-tool-icon[data-kind='shell']) > .pending-detail,
+  :is(.msg-pending.is-tool:has(> .pending-glyph:is([activity='shell'], [activity='test'])) > .pending-detail,
       .tool-shell.is-running > summary > :is(.tool-name, .tool-label),
       .tool-shell.is-running > .tool-body .tv-cmd),
 body:is([data-detail-level='1'], [data-detail-level='2']) #transcript
@@ -9136,7 +9023,6 @@ body.vscode-light:not(.vscode-high-contrast-light) .todo-step.is-pending .todo-s
   overflow-x: auto;
   overflow-y: hidden;
   padding: 1px 2px 3px 0;
-  scrollbar-width: thin;
 }
 .viewed-images-tile {
   position: relative;
@@ -11396,12 +11282,10 @@ body.vscode-high-contrast-light .side-exchange {
 .tool-time { flex-shrink: 0; font: 11px var(--font-mono); font-variant-numeric: tabular-nums; color: var(--text-tertiary); white-space: nowrap; }
 .tool-time:empty { display: none; }
 .tool-card.is-running .tool-time { color: var(--text-secondary); }
-.tool-state { flex-shrink: 0; width: 8px; height: 8px; border-radius: 50%; }
+.tool-state { width: 14px; height: 14px; }
 .tool-card:not(.is-running) .tool-state { display: none; }
-.tool-card.is-running .tool-state { background: transparent; border: 1.5px solid rgb(var(--ink) / 0.25); border-top-color: var(--accent); animation: tool-spin 0.8s linear infinite; }
 .tool-card.is-error .tool-icon, .tool-card.is-error .tool-name { color: var(--fg-red); }
 .tool-body:empty { display: none; }
-@keyframes tool-spin { to { transform: rotate(360deg); } }
 
 /* ---------- Tool output views (main.js "Tool output views", media/tool-format.js) ----------
    Code and terminal text sit in a bar-over-scroller frame: long lines scroll sideways, the line-number gutter stays put,
@@ -11631,6 +11515,26 @@ details[open] > .decision-head > .decision-chevron { rotate: 180deg; }
 :is(.approval-card, .question-card) .approval-approve:not(:disabled) { border-color: transparent; background: var(--text-primary); color: var(--chat-bg); font-weight: 700; }
 :is(.approval-card, .question-card) .approval-approve:hover:not(:disabled) { background: color-mix(in srgb, var(--text-primary) 86%, var(--chat-bg)); }
 
+/* An agent asks for an optional module, or adds it: the same card, with what it does and a bar while it installs. */
+.module-reason { margin-top: 10px; font: 500 14px/1.45 var(--font-text); overflow-wrap: anywhere; }
+.module-does { margin: 8px 0 0; padding-left: 18px; color: var(--dc-sub); font-size: 12px; }
+.module-does li + li { margin-top: 3px; }
+.module-needs { font-size: 12px; }
+.module-error, .module-note.is-error { color: var(--vscode-errorForeground, #ff8177); }
+body.vscode-light :is(.module-error, .module-note.is-error) { color: var(--vscode-errorForeground, #b3261e); }
+.module-bar { height: 6px; margin-top: 14px; border-radius: var(--pill); background: rgb(var(--ink) / 0.12); overflow: hidden; }
+.module-bar i { display: block; height: 100%; border-radius: inherit; background: var(--dc-accent, var(--accent)); transform-origin: left; transition: transform 0.2s var(--eo-ease); }
+.module-card:not(.resolved):not([data-state="asking"]):not([data-state="failed"]) .decision-chevron { display: none; }
+.module-card.resolved > :not(summary) { margin: 4px 0 4px 28px; }
+.module-card.resolved .module-does { padding-left: 16px; }
+.module-card.resolved.is-denied { --dc-accent: var(--dc-sub); }
+body.vscode-light .module-card.resolved.is-denied { --dc-accent: var(--dc-sub); }
+.module-row .module-bar { max-width: 320px; margin-top: 6px; }
+.cs-row.module-row { flex-wrap: wrap; }
+.module-row > .cs-info { flex: 1 1 200px; min-width: min(200px, 100%); }
+body:is(.vscode-high-contrast, .vscode-high-contrast-light) .module-bar { outline: 1px solid var(--vscode-contrastBorder, currentColor); }
+@media (prefers-reduced-motion: reduce) { .module-bar i { transition: none; } }
+
 .question-body { display: flex; flex-direction: column; gap: 16px; margin-top: 11px; }
 .question-block { display: flex; flex-direction: column; gap: 5px; }
 .question-block + .question-block { padding-top: 14px; border-top: 1px solid rgb(var(--ink) / 0.13); }
@@ -11717,6 +11621,130 @@ details[open] > .decision-head > .decision-chevron { rotate: 180deg; }
 .chat-notice:not(.is-daemon-stalled) .chat-notice-text { max-width: calc(100% - 24px); overflow-wrap: anywhere; }
 .chat-notice.is-memory .chat-notice-text, .recovery-copy .chat-notice-text { color: var(--text-secondary); font: 400 13px/1.45 var(--font-text); }
 .chat-notice-text strong { display: block; margin-bottom: 3px; color: var(--text-primary); font: 600 13px/1.45 var(--font-text); }
+/* Memory notices show plain, non-technical copy at detail levels 1-3 and reveal exact process/RAM details on hover or at levels 4-5. */
+.chat-notice.is-memory .chat-notice-full { display: none; }
+:is(body:is([data-detail-level='4'], [data-detail-level='5']) .transcript:not([data-detail-level]), .transcript:is([data-detail-level='4'], [data-detail-level='5'])) .chat-notice.is-memory .chat-notice-plain { display: none; }
+:is(body:is([data-detail-level='4'], [data-detail-level='5']) .transcript:not([data-detail-level]), .transcript:is([data-detail-level='4'], [data-detail-level='5'])) .chat-notice.is-memory .chat-notice-full { display: inline; }
+.chat-notice.is-memory.has-detail {
+  position: relative;
+  cursor: help;
+  border-radius: 8px;
+  corner-shape: squircle;
+  outline: none;
+}
+.chat-notice.is-memory.has-detail .chat-notice-subject {
+  text-decoration: underline dotted rgb(var(--ink) / 0.34);
+  text-underline-offset: 3px;
+  transition: color 0.14s var(--eo-ease), text-decoration-color 0.14s var(--eo-ease);
+}
+.chat-notice.is-memory.has-detail:is(:hover, :focus-within) .chat-notice-subject {
+  color: var(--text-primary);
+  text-decoration-color: rgb(var(--ink) / 0.6);
+}
+.chat-notice.is-memory.has-detail:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.chat-notice-popover {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+  z-index: 42;
+  box-sizing: border-box;
+  width: min(360px, 100%);
+  padding: 10px 12px;
+  border-radius: 13px;
+  corner-shape: squircle;
+  border: 1px solid var(--eo-border);
+  background: rgb(var(--popup-rgb) / 0.94);
+  backdrop-filter: blur(18px) saturate(170%);
+  -webkit-backdrop-filter: blur(18px) saturate(170%);
+  box-shadow: var(--shadow-popover), inset 0 1px 0 rgb(var(--sheen) / 0.12);
+  color: var(--text-primary);
+  font: 400 12px/1.45 var(--font-text);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(4px) scale(0.98);
+  transform-origin: bottom left;
+  pointer-events: none;
+  transition: opacity 0.15s var(--eo-ease), transform 0.18s var(--eo-ease), visibility 0s linear 0.15s;
+}
+.chat-notice.is-memory.is-popover-below .chat-notice-popover {
+  bottom: auto;
+  top: calc(100% + 6px);
+  transform: translateY(-4px) scale(0.98);
+  transform-origin: top left;
+}
+.chat-notice.is-memory.has-detail:is(:hover, :focus-within) .chat-notice-popover {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+  transition: opacity 0.15s var(--eo-ease), transform 0.18s var(--eo-ease), visibility 0s;
+}
+/* Invisible hover bridge across the 6px gap so moving the pointer onto the popover to scroll/select never dismisses it. */
+.chat-notice-popover::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 8px;
+}
+.chat-notice.is-memory.is-popover-below .chat-notice-popover::after {
+  top: auto;
+  bottom: 100%;
+}
+body.vscode-light:not(.vscode-high-contrast-light) .chat-notice-popover {
+  background: rgb(255 255 255 / 0.96);
+  box-shadow: 0 10px 28px -8px rgb(0 0 0 / 0.16), 0 2px 6px rgb(0 0 0 / 0.06), inset 0 1px 0 rgb(255 255 255 / 0.98);
+}
+body:is(.vscode-high-contrast, .vscode-high-contrast-light) .chat-notice-popover {
+  background: var(--eo-surface-solid);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.chat-notice-popover-head {
+  font: 600 10.5px/1.2 var(--font-text);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--notice-icon, var(--text-tertiary));
+}
+.chat-notice-popover-body {
+  color: var(--text-primary);
+  font: 500 12px/1.4 var(--font-text);
+  overflow-wrap: anywhere;
+}
+.chat-notice-popover-meta {
+  color: var(--text-secondary);
+  font: 400 11.5px/1.4 var(--font-text);
+  overflow-wrap: anywhere;
+}
+.chat-notice-popover-cmd {
+  display: block;
+  box-sizing: border-box;
+  max-height: 74px;
+  overflow: auto;
+  padding: 6px 8px;
+  border-radius: 7px;
+  corner-shape: squircle;
+  border: 1px solid rgb(var(--ink) / 0.08);
+  background: rgb(var(--panel-deep) / 0.55);
+  color: var(--text-secondary);
+  font: 400 10.5px/1.45 var(--font-mono);
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+body.vscode-light:not(.vscode-high-contrast-light) .chat-notice-popover-cmd {
+  background: rgb(var(--ink) / 0.045);
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-notice-popover,
+  .chat-notice.is-memory.is-popover-below .chat-notice-popover { transform: none; transition: opacity 0.1s ease; }
+}
 /* An old memory notice exists only as one quiet line inside an opened steps fold. */
 .turn > .chat-notice.is-memory.is-settled, .transcript > .chat-notice.is-memory.is-settled { display: none; }
 .work-steps > .chat-notice.is-memory { align-items: center; gap: 8px; padding: 3px 0 3px 6px; }
@@ -11747,10 +11775,6 @@ details[open] > .decision-head > .decision-chevron { rotate: 180deg; }
 }
 .provider-notice-link:focus-visible { outline: 2px solid var(--accent); }
 .msg-continued { margin-top: -4px; }
-
-@media (prefers-reduced-motion: reduce) {
-  .tool-card.is-running .tool-state { animation: none; }
-}
 
 /* Inline chat rename field */
 .title-edit {
@@ -12193,9 +12217,8 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.msg:not(.msg-us
 .thought-fold[open] > .thought-body { cursor: pointer; }
 .thought-fold[open] > .thought-body :is(a, .code-block, pre, code) { cursor: auto; }
 
-/* The brain breathes subtly while streaming. */
-.thought-fold.is-live .thought-icon { animation: thought-breathe 1.8s ease-in-out infinite; }
-@keyframes thought-breathe { 0%, 100% { transform: scale(0.9); opacity: 0.55; } 50% { transform: scale(1.08); opacity: 1; } }
+/* The dot matrix stands in for the brain while the thought streams. */
+.thought-fold.is-live .thought-icon svg, .thought-fold:not(.is-live) .thought-icon dot-matrix { display: none; }
 
 .thought-body {
   margin: 0;
@@ -12258,7 +12281,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.msg:not(.msg-us
 .thought-fold.is-closing .thought-body { padding-top: 0; padding-bottom: 0; opacity: 0; overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
   .thought-fold, .thought-body, .thought-fold[open]::before { animation: none; transition: none; }
-  .thought-fold.is-live .thought-icon { animation: none; }
 }
 
 .work-summary {
@@ -12365,7 +12387,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.msg:not(.msg-us
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding-left: 22px;
+  padding-left: var(--turn-rail-pad, 22px);
 }
 
 .turn[data-agent]:not([data-agent='']) { --rail: var(--agent, var(--accent)); }
@@ -12589,6 +12611,18 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.msg:not(.msg-us
 .turn-continue-actions .msg-action {
   width: 22px;
   height: 22px;
+}
+
+/* Keep between-turn and in-turn dividers, notices, and tool-only footers aligned to the exact same icon/text column
+   (22px BookSpline rail lane + 6px --turn-gutter) so icons never jump horizontally or collide with the turn spine. */
+.transcript > :is(.model-handoff-divider, .billing-switch-divider, .chat-notice:not(.is-daemon-stalled), .compact-divider[data-kind]) {
+  padding-left: calc(var(--turn-rail-pad, 22px) + var(--turn-gutter, 6px));
+}
+.turn > :is(.model-handoff-divider, .billing-switch-divider, .chat-notice:not(.is-daemon-stalled), .compact-divider[data-kind]) {
+  padding-left: var(--turn-gutter, 6px);
+}
+.turn > .msg-actions {
+  padding-inline: var(--turn-gutter, 6px);
 }
 
 .turn > .model-handoff-divider,
@@ -13094,8 +13128,8 @@ body.lg-on.lg-lightweight:not(.vscode-high-contrast, .vscode-high-contrast-light
 body.lg-on.lg-lightweight.vscode-light { --lg-fill: 0.42; --lg-fill-hover: 0.62; }
 .lg-lightweight :is(.round-btn, .rail :is(.project-pill, .history-list, .api-value-figure)) { --lg-bd: none; }
 .lg-lightweight .detail-slider { -webkit-backdrop-filter: none; backdrop-filter: none; }
-/* Pause decorative infinite shimmers/pulses in lightweight mode to keep idle/streaming GPU load minimal (pending-spin stays active). */
-body.lg-lightweight :is(.thought-fold.is-live .thought-icon, .tool-thumb.is-loading, .viewed-images-tile.is-loading, .todo-step-halo, .todo-step-core) { animation: none; }
+/* Pause decorative infinite shimmers/pulses in lightweight mode to keep idle/streaming GPU load minimal. */
+body.lg-lightweight :is(.tool-thumb.is-loading, .viewed-images-tile.is-loading, .todo-step-halo, .todo-step-core) { animation: none; }
 
 /* ---------- The island as glass (liquid-glass.js adds body.lg-island once it has drawn the dock's silhouette) ----------
    The lower slab is always a single rounded contour (stackShapes), so it renders as a pure GPU-composited CSS slab
@@ -14773,16 +14807,7 @@ button.turn-queue-combined-badge:focus-visible { outline: 1px solid var(--accent
   padding: 56px 32px 48px;
   text-align: center;
 }
-.qc-spinner {
-  width: 20px;
-  height: 20px;
-  margin-bottom: 10px;
-  border-radius: 50%;
-  border: 2px solid rgb(var(--ink) / 0.14);
-  border-top-color: var(--accent);
-  animation: qc-spin 0.75s linear infinite;
-}
-@keyframes qc-spin { to { transform: rotate(360deg); } }
+.qc-spinner { width: 26px; height: 26px; margin-bottom: 8px; }
 .qc-loading strong { font: 600 15px/1.3 var(--font-text); color: var(--text-primary); }
 .qc-loading span,
 .qc-empty p { margin: 0; max-width: 46ch; font: 400 13px/1.5 var(--font-text); color: var(--text-secondary); }
@@ -14882,7 +14907,6 @@ button.turn-queue-combined-badge:focus-visible { outline: 1px solid var(--accent
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .qc-spinner { animation: none; }
   .qc-switch input, .qc-switch input::after, .qc-sources > summary::before, .qc-apply-btn { transition: none; }
 }
 
@@ -14904,17 +14928,9 @@ button.turn-queue-combined-badge:focus-visible { outline: 1px solid var(--accent
     filter: none !important;
   }
   @media (prefers-reduced-motion: no-preference) {
-    /* Keep one compositor rotation/pulse as feedback while the active chat or parallel split lanes are working. */
-    :root[data-reduced-effects] .msg-pending:not(.is-waiting) .pending-orb::before,
-    :root[data-reduced-effects] .msg-pending.is-tool .pending-tool-icon svg,
-    :root[data-reduced-effects] .msg-pending:not(.is-waiting) .dot-glyph svg,
-    :root[data-reduced-effects] .ia-spinner::before,
-    :root[data-reduced-effects] .rtn-spinner::before,
-    :root[data-reduced-effects] .history-spinner::before,
-    :root[data-reduced-effects] .is-loading .ring-loader circle,
-    :root[data-reduced-effects] .agents-rail-state.is-running::after,
-    :root[data-reduced-effects] .agents-rail-state.is-reconnecting::after {
-      animation-duration: var(--pending-loop) !important;
+    /* The usage rings keep turning while they load. <dot-matrix> looks after itself. */
+    :root[data-reduced-effects] .is-loading .ring-loader circle {
+      animation-duration: 2.4s !important;
       animation-iteration-count: infinite !important;
     }
   }
@@ -15509,7 +15525,7 @@ body.vscode-light .cm-code-block {
   color: #0369a1;
 }
 
-/* Inline links & GitHub origin mark */
+/* Inline links & the icon of their site */
 .cm-link {
   color: #60a5fa;
   border-radius: 4px;
@@ -15522,13 +15538,13 @@ body.vscode-light .cm-link {
 }
 .cm-link-scheme,
 .cm-link-path,
-.cm-gh-badge > span {
+.cm-site-badge > span {
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, currentColor 38%, transparent);
   text-underline-offset: 2.5px;
   text-decoration-thickness: 1px;
 }
-.cm-link.is-active .cm-gh-raw {
+.cm-link.is-active .cm-site-raw {
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, currentColor 38%, transparent);
   text-underline-offset: 2.5px;
@@ -15541,22 +15557,22 @@ body.vscode-light .cm-link {
 .cm-link.is-active > .cm-link-scheme {
   opacity: 0.92;
 }
-.cm-gh-origin {
+.cm-site {
   position: relative;
   display: inline;
   text-decoration: none;
 }
-.cm-gh-raw {
+.cm-site-raw {
   color: transparent;
   text-decoration: none;
   transition: color 110ms var(--eo-ease), opacity 110ms var(--eo-ease);
 }
-.cm-link.is-active .cm-gh-raw,
-.cm-md-link.is-active .cm-gh-raw {
+.cm-link.is-active .cm-site-raw,
+.cm-md-link.is-active .cm-site-raw {
   color: inherit;
   opacity: 0.85;
 }
-.cm-gh-badge {
+.cm-site-badge {
   position: absolute;
   inset: 0;
   display: inline-flex;
@@ -15570,17 +15586,15 @@ body.vscode-light .cm-link {
   text-decoration: none;
   transition: opacity 110ms var(--eo-ease);
 }
-.cm-gh-badge > span {
-  font-size: 9.5px;
+.cm-site-badge > span {
   letter-spacing: -0.02em;
   opacity: 0.55;
   text-decoration: none;
 }
-.cm-gh-origin.is-compact .cm-gh-badge {
+.cm-site.is-compact .cm-site-badge {
   gap: 3px;
 }
-.cm-gh-origin.is-compact .cm-gh-badge > span {
-  font-size: 11px;
+.cm-site.is-compact .cm-site-badge > span {
   letter-spacing: 0;
   opacity: 1;
   text-decoration: underline;
@@ -15588,7 +15602,7 @@ body.vscode-light .cm-link {
   text-underline-offset: 2.5px;
   text-decoration-thickness: 1px;
 }
-.cm-gh-ico {
+.cm-site-ico {
   width: 13px;
   height: 13px;
   flex: none;
@@ -15596,16 +15610,28 @@ body.vscode-light .cm-link {
   color: currentColor;
   opacity: 0.95;
 }
-.cm-gh-origin.is-compact .cm-gh-ico {
+.cm-site.is-compact .cm-site-ico {
   width: 11px;
   height: 11px;
 }
-.cm-gh-origin.is-compact .cm-gh-ico {
-  width: 11px;
-  height: 11px;
+img.cm-site-ico {
+  border-radius: 2px;
+  object-fit: contain;
+  opacity: 1;
 }
-.cm-link.is-active .cm-gh-badge,
-.cm-md-link.is-active .cm-gh-badge {
+body:not(.vscode-light, .vscode-high-contrast-light) img.cm-site-ico.is-dark {
+  padding: 1px;
+  background: #f4f4f5;
+}
+.cm-site.is-plain .cm-site-raw {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 38%, transparent);
+  text-underline-offset: 2.5px;
+  text-decoration-thickness: 1px;
+}
+.cm-link.is-active .cm-site-badge,
+.cm-md-link.is-active .cm-site-badge {
   opacity: 0;
 }
 .cm-md-link-label {
@@ -15631,7 +15657,7 @@ body.vscode-light .cm-md-link.is-active .cm-md-link-url {
   color: #0969da;
 }
 @media (prefers-reduced-motion: reduce) {
-  .cm-delim, .cm-quote-mark, .cm-fence-delim, .cm-link-scheme, .cm-gh-raw, .cm-gh-badge, .cm-md-link-url {
+  .cm-delim, .cm-quote-mark, .cm-fence-delim, .cm-link-scheme, .cm-site-raw, .cm-site-badge, .cm-md-link-url {
     transition: none;
   }
 }
@@ -16308,17 +16334,8 @@ body.vscode-light .mention-chip .share-auto-pill.is-on {
   background: color-mix(in srgb, var(--branch) 12%, transparent);
   color: var(--text-secondary);
 }
-.chat-branch[data-status='running'] .chat-branch-status::before {
-  content: '';
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--branch);
-  animation: chat-branch-pulse 1.4s var(--eo-ease, ease) infinite;
-}
+.chat-branch-status dot-matrix { width: 12px; height: 12px; }
 .chat-branch[data-status='failed'] .chat-branch-status { border-color: color-mix(in srgb, var(--fg-red) 35%, transparent); background: color-mix(in srgb, var(--fg-red) 12%, transparent); color: var(--fg-red); }
-@keyframes chat-branch-pulse { 50% { opacity: 0.35; transform: scale(0.8); } }
-@media (prefers-reduced-motion: reduce) { .chat-branch[data-status='running'] .chat-branch-status::before { animation: none; } }
 .chat-branch-prompt {
   padding-left: 23px;
   font: 500 13px/1.4 var(--font-text);

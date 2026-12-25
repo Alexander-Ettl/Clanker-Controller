@@ -1459,6 +1459,7 @@
       formatOverride: reply.convertedFormat || ext,
       size: reply.size,
       compact: true,
+      autoCenter: true,
       onMarkup: onMarkupCad ? (snap) => onMarkupCad({ path: filePath, name, snap }) : null,
       onAttachView: onAttachCad ? (snap) => onAttachCad({ path: filePath, name, snap }) : null,
       onAnswerSelection: onAnswerCad ? (cad) => onAnswerCad({ path: filePath, name, cad }) : null,

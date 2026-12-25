@@ -84,3 +84,18 @@ test('parses headings, lists, blockquotes, and suppresses markdown inside fenced
     ],
   );
 });
+
+test('any website is a link, also without https, but files, code and words are not', () => {
+  const links = (text) => CM.parseComposerMarkdown(text).inline.filter((t) => t.kind === 'link').map((t) => text.slice(t.start, t.end));
+  for (const url of ['youtube.com', 'YouTube.com', 'docs.astro.dev/en', 'spiegel.de', 'claude.ai', 'bbc.co.uk/news', 'youtu.be/dQw4', 'socket.io/docs', 'example.com:8080/a?b=1', 'www.wikipedia.org', 'http://localhost:3000/x']) {
+    assert.deepEqual(links(`Look at ${url}, please`), [url], url);
+  }
+  for (const text of ['main.rs', 'src/main.ts', 'README.md', 'java.io', 'this.app', 'it is done.it works', 'user.name', 'node.js', 'file.zip', 'max@gmail.com', 'max.muster@web.de', './youtube.com', 'com.google.android', 'foo.com.bar', 'app.dev(1)', 'v1.0.de_x', 'use `youtube.com` here', 'e.g. this']) {
+    assert.deepEqual(links(text), [], text);
+  }
+  const [yt] = CM.parseComposerMarkdown('youtube.com/watch').inline;
+  assert.deepEqual([yt.host, yt.url, yt.originLabel, yt.compactOrigin, yt.isGithub], ['youtube.com', 'https://youtube.com/watch', 'youtube.com', true, false]);
+  const [www] = CM.parseComposerMarkdown('www.youtube.com').inline;
+  assert.deepEqual([www.host, www.originLabel], ['www.youtube.com', 'youtube.com']);
+  assert.equal(CM.parseComposerMarkdown('https://github.com.evil.com/x').inline[0].isGithub, false);
+});

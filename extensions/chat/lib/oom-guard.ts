@@ -587,14 +587,17 @@ class OomGuard {
     const victim = toolCandidates[0] || agentCandidates[0];
     if (!victim) return null;
 
-    const name = path.basename(victim.exe || '') || victim.program.split(' ')[0] || `pid ${victim.pid}`;
+    // Chromium/Electron renderers overwrite /proc/<pid>/cmdline with spaces instead of NULs, putting the full
+    // flag list inside argv[0]; strip at the first whitespace so the process name stays short and legible.
+    const exeToken = (victim.exe || '').trim().split(/\s+/)[0] || '';
+    const name = path.basename(exeToken) || victim.program.trim().split(/\s+/)[0] || `pid ${victim.pid}`;
     try { this.signal(victim.pid, 'SIGTERM'); } catch { /* may already be exiting */ }
     const escalate = setTimeout(() => {
       try { this.signal(victim.pid, 'SIGKILL'); } catch { /* already gone */ }
     }, 1500);
     escalate.unref?.();
 
-    const info: EmergencyStopInfo = { pid: victim.pid, name, cmdline: victim.cmdline.slice(0, 160), rssMb: Math.round(victim.rssMb), usedPct: Number(stats.usedPct.toFixed(1)), maxRamPercent: limit };
+    const info: EmergencyStopInfo = { pid: victim.pid, name, cmdline: victim.cmdline.slice(0, 240), rssMb: Math.round(victim.rssMb), usedPct: Number(stats.usedPct.toFixed(1)), maxRamPercent: limit };
     this.log(`memory guard: RAM ${info.usedPct}% >= ${limit}% limit — stopped runaway process ${info.name} (pid ${info.pid}, ${info.rssMb} MB RSS)`);
     try { this.onEmergencyStop?.(info); } catch { /* ignore listener errors */ }
     return info;

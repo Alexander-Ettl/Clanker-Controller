@@ -48,6 +48,11 @@ test('PROMPT-INJ-01: default snapshot exposes all 5 injections and verbatim fres
   assert.ok(snap.preview.resumed.includes(SETTINGS_HINT));
   assert.ok(snap.preview.resumed.includes(PREVIEW_HINT));
   assert.ok(snap.preview.freshTokens > snap.preview.resumedTokens);
+  assert.ok(snap.mcpBudget.coreTokens > 0, 'real MCP core schema tokens measured');
+  assert.ok(snap.mcpBudget.reactTokens > 0, 'real MCP react tool schema tokens measured');
+  assert.equal(snap.preview.mcpTokens, snap.mcpBudget.coreTokens + snap.mcpBudget.reactTokens);
+  assert.equal(snap.preview.freshTotalTokens, snap.preview.freshTokens + snap.preview.mcpTokens);
+  assert.equal(snap.preview.resumedTotalTokens, snap.preview.resumedTokens + snap.preview.mcpTokens);
 });
 
 test('PROMPT-INJ-02: pureAgentDefaults suppresses every injection, MCP tool, and leaves only [Your message]', () => {
@@ -84,6 +89,9 @@ test('PROMPT-INJ-02: pureAgentDefaults suppresses every injection, MCP tool, and
   assert.equal(snap.preview.resumedChars, 0);
   assert.equal(snap.preview.freshTokens, 0);
   assert.equal(snap.preview.resumedTokens, 0);
+  assert.equal(snap.preview.mcpTokens, 0);
+  assert.equal(snap.preview.freshTotalTokens, 0);
+  assert.equal(snap.preview.resumedTotalTokens, 0);
   assert.equal(snap.preview.mcpToolsAttached, false);
   assert.equal(snap.preview.activeCount, 0);
 });

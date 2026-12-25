@@ -7,7 +7,11 @@ import { openChat } from './ui-tester/boot.mts';
 const outDir = path.resolve(process.env.STATUS_WORDS_OUT || 'out/ui-status-words');
 fs.mkdirSync(outDir, { recursive: true });
 
-const browser = await chromium.launch({ headless: true, channel: process.platform === 'win32' ? 'msedge' : undefined });
+const browser = await chromium.launch({
+  headless: true,
+  channel: process.platform === 'win32' ? 'msedge' : undefined,
+  args: ['--disable-dev-shm-usage', '--disable-gpu'],
+});
 try {
   for (const theme of ['light', 'dark']) {
     const { page, problems } = await openChat(browser, { width: 720, height: 640 });
@@ -33,9 +37,9 @@ try {
     const pill = page.locator('.msg-pending');
     await pill.waitFor({ state: 'visible' });
 
-    // Fresh default is Emote (emoji + label at default detail level).
-    assert.equal(await pill.evaluate((el) => el.classList.contains('is-emote')), true, 'fresh install defaults to emote pill');
-    assert.ok((await pill.locator('.pending-emote').textContent())?.trim(), 'default emote pill displays an emoji');
+    // Fresh default is Expressive (live dot-matrix glyph + calm grounded wording).
+    assert.equal(await pill.evaluate((el) => el.classList.contains('is-emote')), false, 'fresh install defaults to expressive dot-matrix pill');
+    assert.equal(await pill.locator('.pending-glyph').isVisible(), true, 'default expressive pill displays dot-matrix glyph');
 
     await send({ type: 'statusWording', mode: 'expressive' });
     await page.clock.runFor(100);
@@ -103,27 +107,38 @@ try {
       });
     }
 
+    // Legacy 'plain' maps cleanly to 'expressive' (dot matrix).
     await send({ type: 'statusWording', mode: 'plain' });
-    const plainLabel = await pill.locator('.pending-label').textContent();
-    assert.ok(['Working', 'Thinking', 'Busy', 'Active', 'Running', 'Processing', 'In progress', 'On it', 'Still working', 'Handling it'].includes(plainLabel), `plain mode shows neutral word, got "${plainLabel}"`);
 
-    // Plain: one dot-matrix glyph per activity replaces the orb and the tool icon; other modes keep theirs.
+    // One dot matrix per activity; in the emoji modes the emoji takes its place.
     const glyph = pill.locator('.pending-glyph');
     const glyphState = () => pill.evaluate((el) => ({
-      activity: (el.querySelector('.pending-glyph') as HTMLElement).dataset.activity,
-      others: ['.pending-orb', '.pending-tool-icon', '.pending-emote'].filter((s) => getComputedStyle(el.querySelector(s)!).display !== 'none' && !(el.querySelector(s) as HTMLElement).hidden),
+      activity: el.querySelector('.pending-glyph')!.getAttribute('activity') || 'working',
+      others: ['.pending-emote'].filter((s) => getComputedStyle(el.querySelector(s)!).display !== 'none' && !(el.querySelector(s) as HTMLElement).hidden),
     }));
     assert.equal(await glyph.isVisible(), true);
-    assert.deepEqual(await glyphState(), { activity: 'working', others: [] });
+    assert.deepEqual(await glyphState(), { activity: 'plan', others: [] });
     // Linux always runs the lightweight renderer; the dots must move there too.
     const moving = (lightweight: boolean) => glyph.evaluate((el, on) => {
       const was = document.body.classList.contains('lg-lightweight');
       document.body.classList.toggle('lg-lightweight', on);
-      const count = el.getAnimations({ subtree: true }).filter((a) => a instanceof CSSAnimation && a.playState === 'running').length;
+      const count = el.shadowRoot!.getAnimations().filter((a) => a instanceof CSSAnimation && a.playState === 'running').length;
       document.body.classList.toggle('lg-lightweight', was);
       return count;
     }, lightweight);
-    for (const [name, command, activity] of [['read_file', 'src/a.ts', 'read'], ['grep', 'needle', 'search'], ['edit_file', 'src/a.ts', 'edit'], ['run_command', 'git status', 'shell'], ['run_command', 'npm test', 'test'], ['web_search', 'dots', 'web'], ['generate_image', 'a cat', 'other']]) {
+    for (const [name, command, activity] of [
+      ['read_file', 'src/a.ts', 'read'],
+      ['grep', 'needle', 'search'],
+      ['edit_file', 'src/a.ts', 'edit'],
+      ['run_command', 'git status', 'git'],
+      ['run_command', 'npm run build', 'build'],
+      ['run_command', 'ls -la', 'shell'],
+      ['run_command', 'npm test', 'test'],
+      ['run_command', 'clanker-preview render part.step', 'cad'],
+      ['web_search', 'dots', 'web'],
+      ['generate_image', 'a cat', 'image'],
+      ['clanker_present', '', 'chart'],
+    ]) {
       const toolId = `glyph-${activity}`;
       await send({ type: 'tool_start', toolId, name, command, startedAt: (await page.evaluate(() => Date.now())) - 3000 });
       await page.clock.runFor(1100);
@@ -131,22 +146,21 @@ try {
       assert.ok(await moving(true) > 0 && await moving(false) > 0, `${activity} glyph moves in both renderers`);
       if (activity === 'search') {
         const box = await pill.boundingBox();
-        await page.screenshot({ path: path.join(outDir, `pill-plain-${theme}.png`), clip: { x: Math.max(0, box.x - 12), y: Math.max(0, box.y - 10), width: box.width + 24, height: box.height + 20 } });
+        await page.screenshot({ path: path.join(outDir, `pill-dot-matrix-${theme}.png`), clip: { x: Math.max(0, box.x - 12), y: Math.max(0, box.y - 10), width: box.width + 24, height: box.height + 20 } });
       }
       await send({ type: 'tool_end', toolId, output: 'ok' });
       await page.clock.runFor(1100);
     }
     // Let the dots land: their flight to a new shape is a one-off, separate from the glyph's own loop.
-    await page.waitForFunction(() => document.querySelector('.pending-glyph').getAnimations({ subtree: true }).every((a) => a instanceof CSSAnimation), null, { polling: 20 });
+    await page.waitForFunction(() => document.querySelector('.pending-glyph').shadowRoot.getAnimations().every((a) => a instanceof CSSAnimation), null, { polling: 20 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    assert.equal(await glyph.evaluate((el) => el.getAnimations({ subtree: true }).length), 0, 'reduced motion rests the dots');
+    assert.equal(await glyph.evaluate((el) => el.shadowRoot!.getAnimations().length), 0, 'reduced motion rests the dots');
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await send({ type: 'statusWording', mode: 'expressive' });
-    assert.equal(await glyph.isVisible(), false);
-    assert.equal(await pill.locator('.pending-orb').isVisible(), true);
+    assert.equal(await glyph.isVisible(), true);
 
     // Continuity regression: adding new steps must never detach/re-insert .msg-pending,
-    // replay .is-entering, or reset the orb spinner clock.
+    // replay .is-entering, or reset the clock of the dots.
     await page.evaluate(() => {
       window.__pillMutations = { removed: 0, added: 0 };
       const pillEl = document.querySelector('.msg-pending');
@@ -175,8 +189,8 @@ try {
       window.__pillObs?.disconnect();
       const pillEl = document.querySelector('.msg-pending');
       const anims = pillEl
-        ? pillEl.getAnimations({ subtree: true })
-          .filter((a) => a.animationName?.startsWith('pending-') && a.animationName !== 'pending-in')
+        ? pillEl.querySelector('.pending-glyph').shadowRoot.getAnimations()
+          .filter((a) => a instanceof CSSAnimation)
           .map((a) => ({ name: a.animationName, startTime: a.startTime, currentTime: a.currentTime }))
         : [];
       return {
@@ -191,9 +205,8 @@ try {
     assert.equal(stepStability.isLast, true, 'pill must stay at the end of the turn');
     assert.equal(stepStability.isEntering, false, 'pill must not replay entrance animation on new steps');
     assert.deepEqual(stepStability.mutations, { removed: 0, added: 0 }, 'adding steps must never detach or re-insert .msg-pending');
-    const spinAnim = stepStability.anims.find((a) => a.name === 'pending-spin');
-    assert.ok(spinAnim, 'pending-spin animation should be active');
-    assert.equal(spinAnim.startTime, 0, 'pending-spin must stay pinned to document timeline origin (startTime=0)');
+    assert.ok(stepStability.anims.length > 0, 'the dots keep moving');
+    assert.ok(stepStability.anims.every((a) => a.startTime === 0), 'the dots stay pinned to the start of the page clock');
 
     // Hidden thoughts (detail level 1) must never hide the pill while reasoning streams.
     await send({ type: 'detailLevel', level: 1 });
@@ -213,7 +226,7 @@ try {
 
     assert.equal(await row.locator('[data-role="statusWordingPreview"]').count(), 0, 'preview pill must not be rendered');
 
-    for (const [idx, mode] of [[0, 'plain'], [1, 'emote'], [2, 'expressive'], [3, 'silly'], [4, 'unhinged']]) {
+    for (const [idx, mode] of [[0, 'expressive'], [1, 'emote'], [2, 'silly'], [3, 'unhinged']]) {
       await row.locator(`[data-status-wording="${mode}"]`).click();
       await page.clock.runFor(220);
       assert.equal(await row.getAttribute('data-level'), String(idx));
@@ -232,7 +245,7 @@ try {
               return { ...text.toJSON(), offset: (text.left + text.right - tick.left - tick.right) / 2 };
             });
           });
-          for (const label of labels.slice(1, 4)) assert.ok(Math.abs(label.offset) < 1, `Label missed its tick at ${width}px`);
+          for (const label of labels.slice(1, 3)) assert.ok(Math.abs(label.offset) < 1, `Label missed its tick at ${width}px`);
           for (const [i, label] of labels.entries()) {
             for (const next of labels.slice(i + 1)) {
               assert.ok(label.right <= next.left || label.bottom <= next.top || next.bottom <= label.top, `Labels overlap at ${width}px`);
@@ -244,7 +257,7 @@ try {
         await page.evaluate(() => window.sent.findLast((m) => m.type === 'setStatusWording')),
         { type: 'setStatusWording', mode },
       );
-      if (theme === 'dark' || mode === 'unhinged' || mode === 'emote') {
+      if (theme === 'dark' || mode === 'unhinged' || mode === 'expressive') {
         await row.screenshot({ path: path.join(outDir, `slider-${mode}-${theme}.png`), animations: 'disabled' });
       }
     }
@@ -254,10 +267,10 @@ try {
       await page.evaluate(() => window.sent.findLast((m) => m.type === 'setStatusWording')),
       { type: 'setStatusWording', mode: 'silly' },
     );
-    await row.locator('[data-status-wording="plain"]').click();
+    await row.locator('[data-status-wording="expressive"]').click();
     assert.deepEqual(
       await page.evaluate(() => window.sent.findLast((m) => m.type === 'setStatusWording')),
-      { type: 'setStatusWording', mode: 'plain' },
+      { type: 'setStatusWording', mode: 'expressive' },
     );
 
     assert.deepEqual(problems, []);

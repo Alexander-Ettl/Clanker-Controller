@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright';
 import { openChat } from './ui-tester/boot.mts';
+import dotMatrix from '../webview-src/scripts/dot-matrix.ts';
 
 const out = process.env.PENDING_LINE_OUT;
 if (out) fs.mkdirSync(out, { recursive: true });
@@ -24,6 +25,8 @@ try {
       });
     }
     const line = page.locator('#transcript .msg-pending');
+    // The dots move inside their own element, which a subtree query does not enter.
+    await page.evaluate(() => { (window as any).motion = (el: Element) => [...el.getAnimations({ subtree: true }), ...el.querySelector('.pending-glyph')!.shadowRoot!.getAnimations()]; });
     const text = (part: string) => line.locator(`.pending-${part}`).textContent();
     async function shot(state: string) {
       if (!out) return;
@@ -31,9 +34,9 @@ try {
       await page.screenshot({ path: path.join(out, `${name}-${state}.png`), clip: { x: Math.max(0, box.x - 8), y: box.y - 6, width: Math.min(width - Math.max(0, box.x - 8), 440), height: box.height + 12 } });
     }
     /** Script-driven motion only (dots, words, clock); the endless CSS loops do not count. */
-    const moving = () => line.evaluate(el => el.getAnimations({ subtree: true }).filter(a => !(a instanceof CSSAnimation) && !(a instanceof CSSTransition)).length);
-    const settled = () => page.waitForFunction(() => !document.querySelector('#transcript .msg-pending')!.getAnimations({ subtree: true })
-      .some(a => !(a instanceof CSSAnimation) && !(a instanceof CSSTransition)), null, { polling: 20 });
+    const moving = () => line.evaluate(el => (window as any).motion(el).filter((a: Animation) => !(a instanceof CSSAnimation) && !(a instanceof CSSTransition)).length);
+    const settled = () => page.waitForFunction(() => !(window as any).motion(document.querySelector('#transcript .msg-pending'))
+      .some((a: Animation) => !(a instanceof CSSAnimation) && !(a instanceof CSSTransition)), null, { polling: 20 });
     let id = 0;
     /** Starts a step and ends the one before it; its status takes over in the same tick, so motion can be read right away. */
     async function step(tool: string, command: string, at?: number) {
@@ -44,7 +47,7 @@ try {
         for (const data of msgs) window.dispatchEvent(new MessageEvent('message', { data }));
         document.dispatchEvent(new CustomEvent('clanker-webview-visibility')); // paints the status now instead of on the next second
         const el = document.querySelector('#transcript .msg-pending')!;
-        const anims = el.getAnimations({ subtree: true }).filter(a => !(a instanceof CSSAnimation) && !(a instanceof CSSTransition));
+        const anims: Animation[] = (window as any).motion(el).filter((a: Animation) => !(a instanceof CSSAnimation) && !(a instanceof CSSTransition));
         const longest = Math.max(0, ...anims.map(a => Number(a.effect!.getComputedTiming().endTime)));
         if (freeze !== undefined) for (const a of anims) { a.pause(); a.currentTime = freeze; }
         return { count: anims.length, longest, label: el.querySelector('.pending-label')!.textContent, detail: el.querySelector('.pending-detail')!.textContent,
@@ -55,7 +58,7 @@ try {
         ...(id > 1 ? [{ type: 'tool_end', toolId: last, output: 'ok' }] : []),
       ], freeze: at });
     }
-    const resume = () => line.evaluate(el => el.getAnimations({ subtree: true }).forEach(a => { if (a.playState === 'paused') a.play(); }));
+    const resume = () => line.evaluate(el => (window as any).motion(el).forEach((a: Animation) => { if (a.playState === 'paused') a.play(); }));
 
     await send({ type: 'detailLevel', level: 4 });
     await send({ type: 'statusWording', mode: 'plain' });
@@ -71,7 +74,7 @@ try {
     // One bare line in every mode, with the activity sign at the same place.
     const layout = () => line.evaluate((el) => {
       const css = getComputedStyle(el);
-      const boxes = [...el.querySelectorAll('.pending-orb, .pending-glyph, .pending-emote, .pending-tool-icon, .pending-label, .pending-detail, .pending-time, .pending-total-time')]
+      const boxes = [...el.querySelectorAll('.pending-glyph, .pending-emote, .pending-label, .pending-detail, .pending-time, .pending-total-time')]
         .map(part => part.getBoundingClientRect()).filter(box => box.width);
       return {
         capsule: [css.borderTopWidth, css.backgroundImage, css.backgroundColor, css.boxShadow, css.backdropFilter],
@@ -115,11 +118,7 @@ try {
     await resume();
     await settled();
     assert.equal(await line.locator('.pending-ghost, .pending-part').count(), 0, 'nothing is left behind');
-    assert.equal(await line.locator('.pending-glyph circle').count(), await page.evaluate(() => {
-      const box = document.createElement('div');
-      box.innerHTML = (window as any).ClankerStatusWords.dotGlyph('search');
-      return box.querySelectorAll('circle').length;
-    }));
+    assert.equal(await line.locator('.pending-glyph circle').count(), dotMatrix.svgFor('search').split('<circle').length - 1);
     // Interrupted halfway, the next step still ends clean.
     await step('edit_file', 'src/parser.ts');
     await step('read_file', 'src/lexer.ts');

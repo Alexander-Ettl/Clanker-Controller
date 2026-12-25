@@ -56,7 +56,7 @@ test('typecheck fails when any declared project config disappears', (t) => {
   const tools = path.join(dir, 'tools');
   put(tools, 'node_modules/typescript/bin/tsc', 'process.exitCode = 0;');
   const configs = ['tsconfig.json', 'tsconfig.host-lib.json', 'tsconfig.host-migrated.json',
-    'tsconfig.extension.json', 'extensions/chat/webview-src/tsconfig.json', 'extensions/chat/webview-src/tsconfig.scripts.json',
+    'tsconfig.modules.json', 'tsconfig.extension.json', 'extensions/chat/webview-src/tsconfig.json', 'extensions/chat/webview-src/tsconfig.scripts.json',
     'apps/atlas/tsconfig.json'];
   for (const rel of configs) put(dir, rel, '{}');
   const env = { ...process.env, TS_TOOLS: tools };
@@ -83,4 +83,18 @@ test('the offline UI command rejects a mistyped scenario rather than passing wit
   assert.equal(r.status, 1, r.stderr);
   assert.match(r.stderr, /Unknown UI scenario: nonexistent-fixture-id/);
   assert.equal(fs.existsSync(path.join(dir, 'out')), false);
+});
+
+test('a runner installs the package for its own platform, else the universal one, and never another platform\'s', async (t) => {
+  const { pickVsix } = await import('../../../scripts/pick-vsix.mts');
+  const folder = (...names: string[]) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-vsix-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); for (const n of names) put(dir, n, ''); return dir; };
+  const name = (v: { file: string }) => path.basename(v.file);
+  const release = folder('ai-chat-panel-0.6.5-linux-x64.vsix', 'ai-chat-panel-0.6.5-win32-x64.vsix', 'ai-chat-panel-0.6.5.vsix', 'clanker-theme-0.1.1.vsix');
+  assert.equal(name(pickVsix(release, 'win32', 'x64')), 'ai-chat-panel-0.6.5-win32-x64.vsix');
+  assert.equal(name(pickVsix(release, 'linux', 'x64')), 'ai-chat-panel-0.6.5-linux-x64.vsix');
+  for (const [platform, arch] of [['win32', 'arm64'], ['darwin', 'arm64']]) assert.deepEqual(pickVsix(release, platform, arch), { file: path.join(release, 'ai-chat-panel-0.6.5.vsix'), target: null });
+  assert.throws(() => pickVsix(folder('ai-chat-panel-0.6.5-linux-x64.vsix'), 'win32', 'x64'), /No package for win32-x64/);
+  assert.throws(() => pickVsix(path.join(release, 'ai-chat-panel-0.6.5-linux-x64.vsix'), 'win32', 'x64'), /No package for win32-x64/, 'a named file is checked too');
+  assert.throws(() => pickVsix(folder('ai-chat-panel-0.6.4.vsix', 'ai-chat-panel-0.6.5.vsix'), 'linux', 'x64'), /several versions/);
+  assert.throws(() => pickVsix(folder('clanker-theme-0.1.1.vsix'), 'linux', 'x64'), /No ai-chat-panel VSIX/);
 });

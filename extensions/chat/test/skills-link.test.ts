@@ -87,7 +87,16 @@ test('the capability index names each feature, protects secrets and points at th
   assert.match(hint, /never ask for secrets in chat/);
   assert.match(hint, /clanker-ctl/);
   assert.ok(hint.includes('/ext/skills/clanker-controller/SKILL.md'));
-  assert.ok(hint.split(/\s+/).length < 130, 'about 100 words: it is paid on every new session');
+  assert.ok(hint.split(/\s+/).length < 150, 'about 130 words: it is paid on every new session');
+});
+
+test('the capability index names a module as a tool when it is on and as something to ask for when it is not', () => {
+  const module = { id: 'simulation', title: 'Simulation', useWhen: 'a part carries a load', commands: { fea: 'x', collisions: 'y' } };
+  const hint = (status) => capabilitiesHint('/s.md', [{ ...module, status }]);
+  assert.match(hint('on'), /when a part carries a load: `clanker-preview fea\|collisions` \(skill clanker-simulation\)/);
+  assert.match(hint('available'), /clanker_module_install.*simulation \(when a part carries a load\)/);
+  assert.doesNotMatch(hint('blocked'), /simulation/);
+  assert.doesNotMatch(capabilitiesHint('/s.md'), /simulation|fea|module/i, 'a computer without modules hears nothing about them');
 });
 
 test('every block format in the shapes hint is valid, and it returns every few turns', () => {
@@ -106,5 +115,5 @@ test('the bundled clanker-controller skill is a short router that names every ca
   const text = fs.readFileSync(file, 'utf8');
   assert.match(text, /^---\nname: clanker-controller\n/);
   for (const word of ['clanker-ui', 'clanker-preview', 'cartoon', 'Secure Text Transfer', 'stage open', 'clanker-orchestrate', 'clanker-load-agent', 'council']) assert.ok(text.includes(word), word);
-  assert.ok(text.split(/\s+/).length < 600, 'a router, not a manual: it is loaded whenever an agent opens it');
+  assert.ok(text.split(/\s+/).length < 660, 'a router, not a manual: it is loaded whenever an agent opens it');
 });

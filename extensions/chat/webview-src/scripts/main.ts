@@ -1222,10 +1222,7 @@
 
       item.append(tile, peek);
       if (!expanded && st.running) {
-        const orb = document.createElement('span');
-        orb.className = 'pending-orb history-spinner';
-        orb.setAttribute('aria-hidden', 'true');
-        item.append(orb);
+        item.append(runningBadge());
       }
       branch.append(item);
       if (expanded) branch.append(renderChatsTray(project.id, project.name, st.sessions, { allowNewChat: true }));
@@ -1364,10 +1361,7 @@
 
       item.append(tile, peek);
       if (!expanded && entry.running) {
-        const orb = document.createElement('span');
-        orb.className = 'pending-orb history-spinner';
-        orb.setAttribute('aria-hidden', 'true');
-        item.append(orb);
+        item.append(runningBadge());
       }
       group.append(item, folderLabel);
       if (expanded) {
@@ -1436,10 +1430,7 @@
       item.addEventListener('mouseenter', () => sizePeek(item));
       item.append(tile, peek);
       if (!expanded && unassignedStats.running) {
-        const orb = document.createElement('span');
-        orb.className = 'pending-orb history-spinner';
-        orb.setAttribute('aria-hidden', 'true');
-        item.append(orb);
+        item.append(runningBadge());
       }
       branch.append(item);
       if (expanded) branch.append(renderChatsTray('__unassigned__', 'Unassigned', unassignedStats.sessions, { allowNewChat: false }));
@@ -4616,7 +4607,7 @@
       'syncSidebarControls', 'chatCost', 'fleet', 'cliStatus', 'cliConnections',
       'typingPrefs', 'voice', 'resets', 'apiValue', 'usageHistory', 'micDevices',
       'projectIcons', 'postTurnSettings', 'remoteGateway', 'acpAgents', 'skills',
-      'videoPresets', 'voiceDictionary', 'hotkeyConflicts', 'localDecision', 'secureRecipientsList', 'secretDropState',
+      'videoPresets', 'voiceDictionary', 'hotkeyConflicts', 'localDecision', 'secureRecipientsList', 'secretDropState', 'modules',
     ]);
     const eagerMount = new Set([
       'showTab', 'openSkill', 'focusSkills', 'focusPostTurn', 'prefillSharedSkill',
@@ -6223,30 +6214,56 @@
       label.setAttribute('aria-live', 'polite');
     }
     let updateNavigation;
+    let edgePrev: HTMLButtonElement | null = null;
+    let edgeNext: HTMLButtonElement | null = null;
     if (navigable) {
       const nav = document.createElement('div');
       nav.className = 'image-lightbox-nav';
       nav.setAttribute('role', 'group');
       nav.setAttribute('aria-label', 'Attachment navigation');
-      const prev = lightboxButton('image-lightbox-step', 'Previous attachment', CHEVRON_SVG);
-      const next = lightboxButton('image-lightbox-step', 'Next attachment', CHEVRON_SVG);
+      const prev = lightboxButton('image-lightbox-step', 'Previous image', CHEVRON_SVG);
+      const next = lightboxButton('image-lightbox-step', 'Next image', CHEVRON_SVG);
       prev.setAttribute('aria-keyshortcuts', 'ArrowLeft <');
       next.setAttribute('aria-keyshortcuts', 'ArrowRight >');
-      prev.title = 'Previous attachment (← or <)';
-      next.title = 'Next attachment (→ or >)';
+      prev.title = 'Previous (← or <)';
+      next.title = 'Next (→ or >)';
       const count = document.createElement('span');
       count.className = 'image-lightbox-count';
+
+      edgePrev = lightboxButton('image-lightbox-edge is-prev', 'Previous image', CHEVRON_SVG);
+      edgeNext = lightboxButton('image-lightbox-edge is-next', 'Next image', CHEVRON_SVG);
+      edgePrev.setAttribute('aria-keyshortcuts', 'ArrowLeft <');
+      edgeNext.setAttribute('aria-keyshortcuts', 'ArrowRight >');
+      edgePrev.title = 'Previous (←)';
+      edgeNext.title = 'Next (→)';
+
       updateNavigation = () => {
-        prev.setAttribute('aria-disabled', String(index === 0));
-        next.setAttribute('aria-disabled', String(index === gallery.items.length - 1));
+        const atStart = index === 0;
+        const atEnd = index === gallery.items.length - 1;
+        prev.setAttribute('aria-disabled', String(atStart));
+        next.setAttribute('aria-disabled', String(atEnd));
+        edgePrev?.setAttribute('aria-disabled', String(atStart));
+        edgeNext?.setAttribute('aria-disabled', String(atEnd));
         count.textContent = `${index + 1} / ${gallery.items.length}`;
       };
-      prev.addEventListener('click', () => move(-1));
-      next.addEventListener('click', () => move(1));
+      const stepBy = (delta: number) => (event: Event) => {
+        event.stopPropagation();
+        move(delta);
+      };
+      prev.addEventListener('click', stepBy(-1));
+      next.addEventListener('click', stepBy(1));
+      edgePrev.addEventListener('click', stepBy(-1));
+      edgeNext.addEventListener('click', stepBy(1));
       nav.append(prev, next, count);
       topNavSlot.append(nav);
+      box.append(edgePrev, edgeNext);
     }
     let visit = 0;
+    function warmNeighbor(targetIndex: number) {
+      const neighbor = gallery.items[targetIndex];
+      if (!neighbor || !neighbor.file || neighbor.kind === 'chip' || neighbor.reply || previewCache.has(neighbor.file)) return;
+      void loadPreview(neighbor.file, { fallbackPaths: neighbor.fallbackPaths }).catch(() => {});
+    }
     function visitItem() {
       const item = gallery.items[index];
       const currentVisit = ++visit;
@@ -6263,6 +6280,10 @@
       else {
         show({ loading: true });
         void loadPreview(item.file, { fallbackPaths: item.fallbackPaths }).then(show);
+      }
+      if (navigable) {
+        warmNeighbor(index + 1);
+        warmNeighbor(index - 1);
       }
     }
     function move(delta) {
@@ -9339,7 +9360,7 @@
   }
 
   const isMac = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || '');
-  const normalizeStatusWording = (mode) => (window.ClankerStatusWords?.normalizeMode ? window.ClankerStatusWords.normalizeMode(mode) : (['plain', 'emote', 'expressive', 'silly', 'unhinged'].includes(mode) ? mode : 'emote'));
+  const normalizeStatusWording = (mode) => (window.ClankerStatusWords?.normalizeMode ? window.ClankerStatusWords.normalizeMode(mode) : (['expressive', 'emote', 'silly', 'unhinged'].includes(mode) ? mode : 'expressive'));
   let statusWordingMode = normalizeStatusWording(window.STATUS_WORDING);
   let ctrlEnterBehavior = window.CTRL_ENTER_BEHAVIOR === 'interrupt' ? 'interrupt' : 'steer';
   window.addEventListener('clanker-ctrl-enter-changed', (ev: Event) => {
@@ -9358,7 +9379,7 @@
   function createPendingIndicator() {
     const el = document.createElement('div');
     el.className = 'msg-pending';
-    el.innerHTML = '<span class="pending-orb" aria-hidden="true"></span><span class="pending-glyph dot-glyph" aria-hidden="true" hidden></span><span class="pending-emote" aria-hidden="true" hidden></span><span class="pending-tool-icon" aria-hidden="true" hidden></span><span class="pending-head"><span class="pending-label" aria-hidden="true">Thinking</span><span class="pending-time" aria-hidden="true"></span><span class="pending-total-time" aria-hidden="true"></span></span><span class="pending-detail"></span><span class="pending-tokens"></span><span class="pending-progress" role="progressbar" aria-label="Getting ready" hidden><i></i></span><span class="pending-live" role="status" aria-live="polite" aria-atomic="true"></span>';
+    el.innerHTML = '<dot-matrix class="pending-glyph"></dot-matrix><span class="pending-emote" aria-hidden="true" hidden></span><span class="pending-head"><span class="pending-label" aria-hidden="true">Thinking</span><span class="pending-time" aria-hidden="true"></span><span class="pending-total-time" aria-hidden="true"></span></span><span class="pending-detail"></span><span class="pending-tokens"></span><span class="pending-progress" role="progressbar" aria-label="Getting ready" hidden><i></i></span><span class="pending-live" role="status" aria-live="polite" aria-atomic="true"></span>';
     return el;
   }
   // The line changes in place: words that stay keep still, new ones rise in as the old ones leave, the clock glides along
@@ -9455,46 +9476,8 @@
       }
     });
   }
-  /** Each dot flies to the nearest free place in the next shape; spare dots merge into a neighbour, missing ones split off. */
-  function morphPendingGlyph(host: HTMLElement, svgHtml: string) {
-    const box = host.getBoundingClientRect();
-    const old = [...host.querySelectorAll('circle')].map((circle) => {
-      const rect = circle.getBoundingClientRect();
-      let opacity = 1;
-      for (let node: Element = circle; node !== host; node = node.parentElement) opacity *= Number(getComputedStyle(node).opacity);
-      return { x: rect.x + rect.width / 2 - box.x, y: rect.y + rect.height / 2 - box.y, r: rect.width / 2, opacity };
-    });
-    host.innerHTML = svgHtml;
-    const next = [...host.querySelectorAll('circle')].map((circle) => ({
-      circle, x: circle.cx.baseVal.value, y: circle.cy.baseVal.value, r: circle.r.baseVal.value }));
-    if (!old.length || !next.length) return;
-    type Dot = { x: number; y: number };
-    const distance = (a: Dot, b: Dot) => Math.hypot(a.x - b.x, a.y - b.y);
-    const nearest = <T extends Dot>(dot: Dot, list: T[]) => list.reduce((best, other) => (distance(dot, other) < distance(dot, best) ? other : best));
-    const pairs = old.flatMap((a) => next.map((b) => ({ a, b, d: distance(a, b) }))).sort((p, q) => p.d - q.d);
-    const source = new Map<(typeof next)[number], (typeof old)[number]>();
-    const used = new Set<(typeof old)[number]>();
-    for (const { a, b } of pairs) if (!used.has(a) && !source.has(b)) { used.add(a); source.set(b, a); }
-    next.forEach((dot, i) => {
-      const start = source.get(dot) || { ...nearest(dot, old), r: 0.4 };
-      dot.circle.animate([{ cx: `${start.x}px`, cy: `${start.y}px`, r: `${start.r}px`, opacity: Math.max(start.opacity, 0.35) }, {}],
-        { duration: 260, delay: i * 8, easing: 'cubic-bezier(0.34, 1.25, 0.5, 1)', fill: 'backwards' });
-    });
-    for (const spare of old) {
-      if (used.has(spare)) continue;
-      const target = nearest(spare, next);
-      const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-      circle.setAttribute('r', '0');
-      host.firstElementChild.append(circle);
-      circle.animate([
-        { cx: `${spare.x}px`, cy: `${spare.y}px`, r: `${spare.r}px`, opacity: spare.opacity },
-        { cx: `${target.x}px`, cy: `${target.y}px`, r: '0.3px', opacity: 0 },
-      ], { duration: 200, easing: PENDING_EASE }).onfinish = () => circle.remove();
-    }
-  }
   const pendingEl = createPendingIndicator();
   const pendingEmote = pendingEl.querySelector<HTMLElement>('.pending-emote');
-  const pendingToolIcon = pendingEl.querySelector<HTMLElement>('.pending-tool-icon');
   const pendingGlyph = pendingEl.querySelector<HTMLElement>('.pending-glyph');
   const pendingLive = pendingEl.querySelector<HTMLElement>('.pending-live');
   const pendingTime = pendingEl.querySelector<HTMLElement>('.pending-time');
@@ -9504,8 +9487,8 @@
   let pendingHoverTool = null;
   let pendingEnteredTurn = null;
   let pendingEnterTimer = 0;
-  // Keeps every pending-* animation (orb spin, glow breath, text sweep) locked to one continuous
-  // document.timeline origin so tool/state transitions or host switches never jump or reset the spinner.
+  // Keeps every pending-* animation (text sweep, emoji breath) locked to one continuous
+  // document.timeline origin so tool/state transitions or host switches never jump or restart it.
   let pendingAnimPinFrame = 0;
   function pinPendingAnimations({ scheduleFrame = false } = {}) {
     if (!pendingEl.isConnected || typeof pendingEl.getAnimations !== 'function') return;
@@ -9524,17 +9507,19 @@
       });
     }
   }
-  // Plain wording shows a dot-matrix glyph for the current activity instead of the orb and tool icons; '' switches it off.
-  function setPendingGlyph(activity: string) {
-    if ((pendingGlyph.dataset.activity || '') === activity) return;
-    pendingGlyph.dataset.activity = activity;
-    const svg = activity ? window.ClankerStatusWords.dotGlyph(activity) : '';
-    if (activity && pendingMoves(pendingEl)) morphPendingGlyph(pendingGlyph, svg);
-    else pendingGlyph.innerHTML = svg;
-    pendingGlyph.hidden = !activity;
-    pendingEl.classList.toggle('is-glyph', Boolean(activity));
-    pinPendingAnimations({ scheduleFrame: true });
+  /** What a tool call does, as a <dot-matrix> activity; without a tool the agent is thinking, unless `state` says more. */
+  function toolActivity(tool?: { name?: string; kind?: string; command?: string } | null, state = {}): string {
+    const words = window.ClankerStatusWords;
+    if (!words) return 'working';
+    const kind = tool ? tool.kind || toolKind(tool.name) : '';
+    if (typeof words.classifyDotMatrixActivity === 'function') {
+      return words.classifyDotMatrixActivity({ toolName: tool?.name || '', toolKind: kind, command: tool?.command || '', ...state });
+    }
+    return kind === 'shell' && words.isTestCommand(tool.command || '') ? 'test'
+      : words.classifyCompactActivity({ toolName: tool?.name || '', toolKind: kind, ...state });
   }
+  /** The badge on a tile whose chat is running. */
+  const runningBadge = () => Object.assign(document.createElement('dot-matrix'), { className: 'history-spinner' });
   // Inserts a new step directly before pendingEl when it lives in the same host so pendingEl is never
   // detached/re-attached (which restarts CSS animations).
   function appendBeforePending(host, node) {
@@ -9562,10 +9547,8 @@
     pendingEl.removeAttribute('role');
     pendingEl.removeAttribute('aria-label');
     pendingEl.title = 'Close this conversation in the other Codex app. Stop cancels only this waiting send.';
-    pendingToolIcon.hidden = true;
-    delete pendingToolIcon.dataset.kind;
     pendingEmote.hidden = true;
-    setPendingGlyph(statusWordingMode === 'plain' && window.ClankerStatusWords ? 'waiting' : '');
+    pendingGlyph.setAttribute('activity', 'waiting');
     pendingProgress.hidden = true;
     pendingProgress.removeAttribute('aria-valuenow');
     if (pendingHoverTool) {
@@ -9610,11 +9593,6 @@
     pendingEl.classList.toggle('is-waiting', Boolean(preparing));
     pendingEl.classList.toggle('is-timer', Boolean(wait));
     pendingEl.classList.toggle('is-tool', Boolean(tool));
-    if (pendingToolIcon.dataset.kind !== kind) {
-      pendingToolIcon.dataset.kind = kind;
-      pendingToolIcon.innerHTML = kind ? TOOL_ICONS[kind] || TOOL_ICONS.other : '';
-      pendingToolIcon.hidden = !kind;
-    }
     if (Boolean(tool) !== wasTool && pendingEl.isConnected) {
       pinPendingAnimations({ scheduleFrame: true });
     }
@@ -9642,6 +9620,15 @@
     const compact = detailLevel === 1 && statusWordingMode === 'emote' && Boolean(words?.classifyCompactActivity);
     const seed = `${currentChatId || ''}:${turnStartedAt || 0}:${turnStatusNonce || freshStatusNonce()}`;
     const writing = Boolean(turnLastDeltaAt && now - turnLastDeltaAt < 3500);
+    const streamState = liveThought
+      ? 'reasoning'
+      : writing
+        ? 'writing'
+        : (turnLastToolEndAt && now - turnLastToolEndAt < 3500)
+          ? 'reading_results'
+          : (turnHadTools && turnLastToolEndAt && now - turnLastToolEndAt < 12000)
+            ? 'planning'
+            : 'idle';
     let picked;
     if (compact) {
       // Only tool identifiers/protocol kinds and receipt of a reply delta are inputs.
@@ -9658,15 +9645,6 @@
       picked = words.compactActivityWord(state.activity, seed, activeTurnEmote);
     } else {
       compactPending = undefined;
-      const streamState = liveThought
-        ? 'reasoning'
-        : writing
-          ? 'writing'
-          : (turnLastToolEndAt && now - turnLastToolEndAt < 3500)
-            ? 'reading_results'
-            : (turnHadTools && turnLastToolEndAt && now - turnLastToolEndAt < 12000)
-              ? 'planning'
-              : 'idle';
       const toolDisplay = tool ? toolDisplayName(tool.name, kind) : '';
       const narrow = typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth < 260;
       picked = words?.pickStatusWord({
@@ -9688,9 +9666,7 @@
           : kind === 'shell' ? 'Running command' : toolDisplay ? `Running tool: ${toolDisplay}` : 'Thinking',
       };
     }
-    setPendingGlyph(statusWordingMode !== 'plain' || !words ? ''
-      : kind === 'shell' && words.isTestCommand(tool.command || '') ? 'test'
-        : words.classifyCompactActivity({ preparing: Boolean(preparing), waiting: Boolean(wait), toolName: tool?.name || '', toolKind: kind, writing }));
+    pendingGlyph.setAttribute('activity', toolActivity(tool, { preparing: Boolean(preparing), waiting: Boolean(wait), writing, state: streamState }));
     pendingEl.classList.toggle('is-compact-active', compact && busy && !preparing && !wait);
     const compactTip = compact ? picked.announced : '';
     if (!preparing && pendingEl.title !== compactTip) pendingEl.title = compactTip;
@@ -9836,7 +9812,7 @@
     summary.setAttribute('aria-label', 'Thought process');
     const icon = document.createElement('span');
     icon.className = 'thought-icon';
-    icon.innerHTML = THOUGHT_ICON;
+    icon.innerHTML = `${live ? '<dot-matrix></dot-matrix>' : ''}${THOUGHT_ICON}`; // the brain takes over once the thought is finished
     const label = document.createElement('span');
     label.className = 'thought-label';
     label.textContent = 'Thought process';
@@ -10226,6 +10202,7 @@
     const pill = document.createElement('span');
     pill.className = 'chat-branch-status';
     pill.textContent = BRANCH_STATUS[status];
+    if (status === 'running') pill.prepend(document.createElement('dot-matrix'));
     head.append(icon, kind, branchModelChip(String(b.agent || ''), String(b.modelLabel || '')), pill);
     const prompt = document.createElement('span');
     prompt.className = 'chat-branch-prompt';
@@ -11716,7 +11693,7 @@
       const box = document.createElement('div');
       box.className = 'qc-loading';
       box.setAttribute('role', 'status');
-      box.innerHTML = `<span class="qc-spinner" aria-hidden="true"></span><strong>Reading ${state.beforeCount} queued prompt${state.beforeCount === 1 ? '' : 's'}</strong><span>Finding related prompts. The queue is paused for review.</span>`;
+      box.innerHTML = `<dot-matrix class="qc-spinner"></dot-matrix><strong>Reading ${state.beforeCount} queued prompt${state.beforeCount === 1 ? '' : 's'}</strong><span>Finding related prompts. The queue is paused for review.</span>`;
       box.append(textBtn('Cancel', closeSheet));
       body.append(box);
       return;
@@ -12017,9 +11994,9 @@
     scroll.scrollTop = scrollTop;
   }
   // A queued turn's attachments in right-packed frequency order (left -> right, ending beside Model):
-  //   Other attachments -> Replies -> Skills -> Photos -> [Model (rightmost)]
+  //   Other attachments -> Replies -> Skills -> Photos -> Picks -> [Model (rightmost)]
   // Packed tightly to the right with no empty spacer columns so the prompt text keeps the full available width.
-  function queuedFilesBadge(files, quotes = [], skills = []) {
+  function queuedFilesBadge(files, quotes = [], skills = [], uiPick = null) {
     const badge = document.createElement('span');
     badge.className = 'turn-queue-files';
     const tips = [];
@@ -12063,7 +12040,7 @@
     }
     // 3. Skills
     if (skills.length) addPart(PLUS_ICONS.skill, skills.length, 'skill', 'skills', skills.join('\n'), 'is-skill');
-    // 4. Photos (directly left of Model)
+    // 4. Photos
     if (photoFiles.length) {
       addPart(
         queueSvg('<rect x="2" y="3" width="12" height="10" rx="2"/><circle cx="10.4" cy="6" r="1.1"/><path d="m2.5 12 3.5-3.5 2.5 2.5 2-2 3 3"/>'),
@@ -12072,6 +12049,22 @@
         'photos',
         photoFiles.map((file) => file.name).join('\n'),
         'is-photo',
+      );
+    }
+    // 5. AI option picks (directly left of Model)
+    if (uiPick) {
+      const pickCount = Number.isInteger(uiPick.count) && uiPick.count > 0 ? uiPick.count : 1;
+      const tipParts = [
+        uiPick.title ? `Picked from ${uiPick.title}` : 'Picked from AI options',
+        uiPick.label || '',
+      ].filter(Boolean);
+      addPart(
+        queueSvg('<circle cx="8" cy="8" r="5.75"/><path d="m5.5 8.1 1.7 1.7 3.3-3.5"/>'),
+        pickCount,
+        'pick',
+        'picks',
+        tipParts.join(' · '),
+        'is-pick',
       );
     }
     badge.title = tips.join('\n');
@@ -12491,10 +12484,14 @@
     }
     const files = entry.files || (scheduled ? (entry.attachments || []).map(file => ({ name: file.name, mime: file.mimeType })) : []);
     const quotes = parsedPrompt.quotes;
-    const filesKey = JSON.stringify([files, parsedPrompt.skills, quotes.map((q) => [q.kind, q.source, q.text])]);
+    const uiPick = !scheduled && entry.uiPick ? entry.uiPick : null;
+    const pickCount = uiPick ? (Number.isInteger(uiPick.count) && uiPick.count > 0 ? uiPick.count : 1) : 0;
+    const filesKey = JSON.stringify([files, parsedPrompt.skills, quotes.map((q) => [q.kind, q.source, q.text]), pickCount, uiPick?.label || '', uiPick?.title || '']);
     if (row.queueFilesKey !== filesKey) {
       row.querySelector('.turn-queue-files')?.remove();
-      if (files.length || quotes.length || parsedPrompt.skills.length) row.insertBefore(queuedFilesBadge(files, quotes, parsedPrompt.skills), row.querySelector(':scope > .turn-queue-controls'));
+      if (files.length || quotes.length || parsedPrompt.skills.length || pickCount) {
+        row.insertBefore(queuedFilesBadge(files, quotes, parsedPrompt.skills, uiPick), row.querySelector(':scope > .turn-queue-controls'));
+      }
       row.queueFilesKey = filesKey;
     }
     // Queued parallel split entries render their upcoming worktree lanes cleanly inside the queue row until they start running.
@@ -15341,6 +15338,52 @@
     }
   }
 
+  function submitUiActionPrompt(text: string, meta?: { label?: string; title?: string; column?: string; recommended?: boolean }) {
+    const cleanText = String(text || '').trim();
+    if (!cleanText || composerEl.classList.contains('is-voice')) return false;
+    const uiPick = {
+      count: 1,
+      ...(meta?.label ? { label: String(meta.label).trim().slice(0, 64) } : {}),
+      ...(meta?.title ? { title: String(meta.title).trim().slice(0, 80) } : {}),
+    };
+    let finalText = cleanText;
+    const uiDeltaLines = formatUiDeltaContextLines();
+    if (uiDeltaLines) {
+      finalText = `${finalText}\n\n${uiDeltaLines}`;
+      pendingUiDeltas.clear();
+      renderUiDeltaChip();
+    }
+    const turn = {
+      id: crypto.randomUUID(),
+      text: finalText,
+      modelId: pendingModelId || activeModelId,
+      attachments: [],
+      files: [],
+      mentions: [],
+      shareIntent: null,
+      verify: autoVerify,
+      pipeline: false,
+      planMode,
+      uiPick,
+    };
+    if (scheduleArmed) {
+      schedulePrompt(finalText, null, undefined);
+      scheduleChoice = null;
+      scheduleTimer.clear();
+      refreshScheduleDefault();
+      return 'queued';
+    }
+    if (busy || turnQueue.length || queuePaused || hasScheduledPending()) {
+      turnQueue.push(turn);
+      queueAction('queueTurn', { turn });
+      renderTurnQueue();
+      return 'queued';
+    }
+    pendingRevertSendFirst = false;
+    steerTurn(turn);
+    return 'sent';
+  }
+
   let cuiBlockSeq = 0;
   function renderClankerUiBlock(code, complete) {
     const inlineReact = tryApplyInlineReactionBlock(code, complete);
@@ -15356,6 +15399,7 @@
       fetchMapTile: requestMapTile,
       loadImage: (src) => loadPreview(src),
       onStateChange: handleUiBlockStateChange,
+      onActionPrompt: submitUiActionPrompt,
       onPrefillPrompt: (text) => {
         if (!text || composerEl.classList.contains('is-voice')) return;
         promptInput.value = text;
@@ -16222,10 +16266,12 @@
         const meta = [statsText, timeText].filter(Boolean).join(' · ');
         return { running: false, label, stepsText, elapsedText, timeText, statsText, meta: meta ? `· ${meta}` : '', fullText: [label, statsText, timeText].filter(Boolean).join(' · ') };
       }
-      const label = agent.reconnecting ? 'Reconnecting' : inlineActivityVerb(activeInlineTool(agent));
+      const tool = activeInlineTool(agent);
+      const label = agent.reconnecting ? 'Reconnecting' : inlineActivityVerb(tool);
       const meta = [stepsText, elapsedText].filter(Boolean).join(' · ');
       return {
         running: true,
+        activity: agent.reconnecting ? 'bridge' : toolActivity(tool),
         label,
         stepsText,
         elapsedText,
@@ -16783,7 +16829,7 @@
       if (group.mode !== 'single') {
         group.mode = 'single';
         group.colsById.clear();
-        group.el.innerHTML = `<div class="ia-single"><span class="ia-node-diamond" aria-hidden="true"></span><button type="button" class="ia-single-btn"><span class="ia-agent-identity"></span><span class="ia-single-name"></span><span class="ia-single-model"><span class="ia-mark" aria-hidden="true"></span><span class="ia-single-sub"></span></span><span class="ia-status-pill"><span class="pending-orb ia-spinner" aria-hidden="true" hidden></span><span class="ia-dot" aria-hidden="true"></span><span class="ia-col-status-label pending-label" hidden></span><span class="ia-status-text"></span><span class="ia-plain-status"></span></span>${IA_OPEN_SVG}</button></div>`;
+        group.el.innerHTML = `<div class="ia-single"><span class="ia-node-diamond" aria-hidden="true"></span><button type="button" class="ia-single-btn"><span class="ia-agent-identity"></span><span class="ia-single-name"></span><span class="ia-single-model"><span class="ia-mark" aria-hidden="true"></span><span class="ia-single-sub"></span></span><span class="ia-status-pill"><dot-matrix class="ia-spinner" hidden></dot-matrix><span class="ia-dot" aria-hidden="true"></span><span class="ia-col-status-label pending-label" hidden></span><span class="ia-status-text"></span><span class="ia-plain-status"></span></span>${IA_OPEN_SVG}</button></div>`;
         const btn = group.el.querySelector('.ia-single-btn');
         btn.addEventListener('click', () => openAgentById(btn.dataset.agentId));
         group.refs = {
@@ -16822,6 +16868,7 @@
       refs.modelWrap.hidden = !sub;
       refs.pill.className = `ia-status-pill${tone ? ` ${tone}` : ''}`;
       refs.spinner.hidden = !activity.running;
+      refs.spinner.setAttribute('activity', activity.activity || 'working');
       refs.dot.hidden = activity.running;
       refs.dot.className = `ia-dot${tone ? ` ${tone}` : ''}`;
       refs.statusLabel.hidden = !activity.running;
@@ -16953,7 +17000,7 @@
         const colEl = document.createElement('div');
         colEl.className = 'ia-col';
         colEl.dataset.agentId = agent.id;
-        colEl.innerHTML = `<span class="ia-col-spine" aria-hidden="true"></span><button type="button" class="ia-col-btn"><span class="ia-roster-row"><span class="ia-roster-name"></span><span class="ia-roster-status"></span></span><span class="ia-col-top"><span class="ia-col-swarm-mark" aria-hidden="true"></span><span class="ia-col-name"></span><span class="ia-col-dur"></span><span class="pending-orb ia-spinner ia-top-spinner" aria-hidden="true" hidden></span><span class="ia-dot ia-top-dot" aria-hidden="true"></span>${IA_OPEN_SVG}</span><span class="ia-col-model"><span class="ia-mark" aria-hidden="true"></span><span class="ia-col-model-text"></span><span class="ia-col-model-open" aria-hidden="true">${IA_OPEN_SVG}</span></span><span class="ia-col-swarm-sub"></span><span class="ia-col-meta"><span class="pending-orb ia-spinner" aria-hidden="true" hidden></span><span class="ia-dot" aria-hidden="true"></span><span class="ia-col-status-label pending-label" hidden></span><span class="ia-col-meta-text"></span></span><span class="ia-col-telemetry"><span class="ia-col-stats"></span><span class="ia-col-time"></span></span></button>`;
+        colEl.innerHTML = `<span class="ia-col-spine" aria-hidden="true"></span><button type="button" class="ia-col-btn"><span class="ia-roster-row"><span class="ia-roster-name"></span><span class="ia-roster-status"></span></span><span class="ia-col-top"><span class="ia-col-swarm-mark" aria-hidden="true"></span><span class="ia-col-name"></span><span class="ia-col-dur"></span><dot-matrix class="ia-spinner ia-top-spinner" hidden></dot-matrix><span class="ia-dot ia-top-dot" aria-hidden="true"></span>${IA_OPEN_SVG}</span><span class="ia-col-model"><span class="ia-mark" aria-hidden="true"></span><span class="ia-col-model-text"></span><span class="ia-col-model-open" aria-hidden="true">${IA_OPEN_SVG}</span></span><span class="ia-col-swarm-sub"></span><span class="ia-col-meta"><dot-matrix class="ia-spinner" hidden></dot-matrix><span class="ia-dot" aria-hidden="true"></span><span class="ia-col-status-label pending-label" hidden></span><span class="ia-col-meta-text"></span></span><span class="ia-col-telemetry"><span class="ia-col-stats"></span><span class="ia-col-time"></span></span></button>`;
         const btn = colEl.querySelector('.ia-col-btn');
         btn.addEventListener('click', () => openAgentById(colEl.dataset.agentId || agent.id));
         col = {
@@ -17010,7 +17057,10 @@
       setAgentText(col.name, seatName);
       setAgentText(col.dur, activity.elapsedText || '');
       col.dur.hidden = !activity.elapsedText;
-      col.topSpinner.hidden = !activity.running;
+      for (const sign of [col.topSpinner, col.spinner]) {
+        sign.hidden = !activity.running;
+        sign.setAttribute('activity', activity.activity || 'working');
+      }
       col.topDot.hidden = activity.running;
       col.topDot.className = `ia-dot ia-top-dot${tone ? ` ${tone}` : ''}`;
       setAgentText(col.modelText, modelLabel);
@@ -17025,7 +17075,6 @@
       setAgentText(col.swarmSub, [shortModel, swarmState].filter(Boolean).join(' · '));
       col.swarmSub.className = `ia-col-swarm-sub${tone ? ` ${tone}` : ''}`;
       col.meta.className = `ia-col-meta${tone ? ` ${tone}` : ''}`;
-      col.spinner.hidden = !activity.running;
       col.dot.hidden = activity.running;
       col.dot.className = `ia-dot${tone ? ` ${tone}` : ''}`;
       col.statusLabel.hidden = !activity.running;
@@ -17328,7 +17377,11 @@
       if (tab.getAttribute('aria-label') !== ariaLabel) tab.setAttribute('aria-label', ariaLabel);
       paintAgentMark(tab.querySelector('.agents-mark'), agent, state.cls);
       const railState = tab.querySelector('.agents-rail-state');
-      if (railState && railState.className !== `agents-rail-state ${state.cls}`) railState.className = `agents-rail-state ${state.cls}`;
+      if (railState && railState.className !== `agents-rail-state ${state.cls}`) {
+        railState.className = `agents-rail-state ${state.cls}`;
+        railState.innerHTML = state.cls === 'is-running' || state.cls === 'is-reconnecting' ? '<dot-matrix></dot-matrix>' : '';
+      }
+      railState?.firstElementChild?.setAttribute('activity', state.cls === 'is-reconnecting' ? 'bridge' : toolActivity(activeInlineTool(agent)));
       setAgentText(tab.querySelector('.agents-tab-name'), name);
       const st = tab.querySelector('.agents-st');
       if (st.className !== `agents-st ${state.cls}`) st.className = `agents-st ${state.cls}`;
@@ -17389,15 +17442,9 @@
     }
     const reconnecting = Boolean(agent.reconnecting);
     const tool = !reconnecting && activeTool ? toolInfo.get(activeTool) : null;
-    const kind = reconnecting ? 'reconnecting' : tool?.kind || '';
+    const kind = tool?.kind || '';
     pending.classList.toggle('is-tool', Boolean(tool || reconnecting));
-    pending.classList.toggle('is-reconnecting', reconnecting);
-    const icon = pending.querySelector('.pending-tool-icon');
-    if (icon.dataset.kind !== kind) {
-      icon.dataset.kind = kind;
-      icon.innerHTML = reconnecting ? RETRY_SVG : kind ? TOOL_ICONS[kind] || TOOL_ICONS.other : '';
-      icon.hidden = !kind;
-    }
+    pending.querySelector('.pending-glyph').setAttribute('activity', reconnecting ? 'bridge' : toolActivity(tool));
     const label = reconnecting ? 'Reconnecting'
       : kind === 'shell' ? 'Running command' : tool ? `Running tool · ${toolDisplayName(tool.name, kind)}` : 'Thinking';
     const detail = reconnecting ? agent.reconnecting
@@ -20637,6 +20684,7 @@
       formatOverride: reply.convertedFormat || ext,
       size: reply.size || update.size,
       compact: true,
+      autoCenter: true,
       initialCamera: prevCamera,
       sourceHint: update.engine || entry.engine || '',
       onMarkup: (window.attachmentMarkup || window.CLANKER_LAZY_ASSETS?.attachmentMarkup) ? (snap) => openCadMarkup({ path: filePath, name, snap, source: 'chat' }) : null,
@@ -23162,6 +23210,7 @@
     tile: HTMLButtonElement;
     loaded: boolean;
     inlineUri: string;
+    reply?: Record<string, any> | null;
   };
   type ViewedImagesGroupState = {
     items: ViewedImageItem[];
@@ -23216,10 +23265,97 @@
     }
   }
 
+  function collectTurnViewedImages(origin: ViewedImageItem): ViewedImageItem[] {
+    const scope = origin.tile.closest('.turn') || origin.tile.closest('.tool-viewed-images');
+    if (!scope) return [origin];
+    const cards = scope.matches('.tool-viewed-images')
+      ? [scope]
+      : [...scope.querySelectorAll('.tool-viewed-images')];
+    const out: ViewedImageItem[] = [];
+    const seen = new Set<string>();
+    for (const card of cards) {
+      const state = viewedImagesState.get(card as HTMLElement);
+      if (!state) continue;
+      for (const item of state.items) {
+        const key = item.normPath || item.path;
+        if (item === origin) {
+          if (key && seen.has(key)) {
+            const idx = out.findIndex((existing) => (existing.normPath || existing.path) === key);
+            if (idx >= 0) out[idx] = origin;
+          } else {
+            if (key) seen.add(key);
+            out.push(origin);
+          }
+          continue;
+        }
+        if (key && seen.has(key)) continue;
+        if (key) seen.add(key);
+        out.push(item);
+      }
+    }
+    if (!out.includes(origin)) out.push(origin);
+    return out;
+  }
+
+  function openViewedImagesGallery(origin: ViewedImageItem) {
+    const list = collectTurnViewedImages(origin);
+    const items = list.map((it) => {
+      const cached = it.reply || (it.path ? previewCache.get(it.path) : null) || null;
+      const file = it.path || '';
+      const dot = file.lastIndexOf('.');
+      const ext = dot >= 0 ? file.slice(dot + 1).toLowerCase() : '';
+      return {
+        kind: 'viewed',
+        file,
+        ext,
+        label: it.name || baseName(file) || 'image',
+        inlineUri: it.inlineUri || '',
+        reply: cached && cached.uri && !cached.error ? cached : null,
+        sourceItem: it,
+      };
+    });
+    const index = Math.max(0, list.indexOf(origin));
+    openLightbox('', '', false, null, null, {
+      gallery: {
+        items,
+        index,
+        preview: (entry, reply) => {
+          const validReply = reply && reply.uri && !reply.error ? reply : null;
+          if (validReply) {
+            entry.sourceItem.reply = validReply;
+            const caption = validReply.name || entry.label;
+            const pathVal = validReply.path || entry.file;
+            return [
+              validReply.uri,
+              caption,
+              false,
+              { uri: validReply.uri, name: caption, path: pathVal, mime: validReply.mime, dims: validReply.dims },
+              null,
+              { openPath: pathVal },
+            ];
+          }
+          if (entry.inlineUri) {
+            return [
+              entry.inlineUri,
+              entry.label,
+              false,
+              { uri: entry.inlineUri, name: entry.label, path: entry.file },
+              null,
+              { openPath: entry.file },
+            ];
+          }
+          const status = attachmentPreviewStatus(reply?.loading ? 'Loading preview…' : reply?.error || entry.sourceItem.errorText || 'Preview unavailable');
+          return ['', entry.label, false, { name: entry.label, path: entry.file }, null, { openPath: entry.file, viewer: status, noDownload: true }];
+        },
+      },
+    });
+  }
+
   function applyViewedImageSource(item: ViewedImageItem, uri: string, reply: Record<string, any> | null = null) {
     const tile = item.tile;
     tile.classList.remove('is-loading', 'is-missing');
     tile.classList.add('is-loaded');
+    if (reply?.uri && !reply.error) item.reply = reply;
     const existingImg = tile.querySelector('img');
     const img = existingImg || document.createElement('img');
     img.alt = reply?.name || item.name;
@@ -23227,13 +23363,7 @@
     if (reply) setPreviewImageSource(img, reply);
     else img.src = uri;
     if (!existingImg) tile.replaceChildren(img);
-    tile.onclick = () => {
-      if (reply || !item.inlineUri) {
-        peek({ type: 'image', value: item.path }, tile);
-      } else {
-        openLightbox(item.inlineUri, item.name, false, { uri: item.inlineUri, name: item.name, path: item.path }, null, { openPath: item.path });
-      }
-    };
+    tile.onclick = () => openViewedImagesGallery(item);
   }
 
   function renderViewedImageFallback(item: ViewedImageItem, noteText: string) {
@@ -23252,7 +23382,7 @@
     subEl.textContent = noteText || 'Unavailable';
     tile.replaceChildren(ico, nameEl, subEl);
     tile.title = `${item.path}${noteText ? ` — ${noteText}` : ''}`;
-    tile.onclick = () => peek({ type: 'image', value: item.path }, tile);
+    tile.onclick = () => openViewedImagesGallery(item);
   }
 
   function loadViewedImageTile(item: ViewedImageItem, { eager = true } = {}) {
@@ -23544,8 +23674,6 @@
     time.className = 'tool-time';
     const initialMs = done ? Number(durationMs) : Date.now() - startMs;
     if (Number.isFinite(initialMs) && initialMs >= 1000) time.textContent = formatDuration(initialMs);
-    const state = document.createElement('span');
-    state.className = 'tool-state';
     const trail = document.createElement('span');
     trail.className = 'tool-trail';
     if (!done && !host && !previewOnly && kind !== 'todo') {
@@ -23565,7 +23693,13 @@
       });
       trail.append(bgBtn);
     }
-    trail.append(meta, time, state);
+    trail.append(meta, time);
+    if (!done) {
+      const sign = document.createElement('dot-matrix');
+      sign.className = 'tool-state';
+      sign.setAttribute('activity', toolActivity({ name, kind, command }));
+      trail.append(sign);
+    }
 
     if (output && (typeof output.added === 'number' || typeof output.removed === 'number')) {
       const added = Number(output.added) || 0;
@@ -23688,11 +23822,14 @@
     card.querySelector('.tool-thumbs')?.remove();
     const wrap = document.createElement('div');
     wrap.className = 'tool-thumbs';
+    const galleryItems: Array<{ uri: string; caption: string }> = [];
     for (let i = 0; i < images.length; i++) {
       const item = images[i];
       if (!item?.mime || !item?.data) continue;
       const uri = `data:${item.mime};base64,${item.data}`;
       const caption = `${card.querySelector('.tool-name')?.textContent || 'Tool'} image${images.length > 1 ? ` ${i + 1}` : ''}`;
+      const itemIndex = galleryItems.length;
+      galleryItems.push({ uri, caption });
       const thumb = document.createElement('button');
       thumb.type = 'button';
       thumb.className = 'tool-thumb';
@@ -23702,7 +23839,19 @@
       img.alt = caption;
       img.draggable = false;
       thumb.append(img);
-      thumb.addEventListener('click', () => openLightbox(uri, caption, false, { uri, name: caption }));
+      thumb.addEventListener('click', () => {
+        if (galleryItems.length > 1) {
+          openLightbox('', '', false, null, null, {
+            gallery: {
+              items: galleryItems.map((entry) => ({ kind: 'inline', uri: entry.uri, label: entry.caption })),
+              index: itemIndex,
+              preview: (entry) => [entry.uri, entry.label, false, { uri: entry.uri, name: entry.label }, null, {}],
+            },
+          });
+        } else {
+          openLightbox(uri, caption, false, { uri, name: caption });
+        }
+      });
       wrap.append(thumb);
     }
     if (wrap.childElementCount) card.insertBefore(wrap, body);
@@ -24238,7 +24387,6 @@
   }
 
   const WARN_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.75 15 14.25H1z"/><path d="M8 6.25v3.5"/><path d="M8 11.9v.1"/></svg>';
-  const RETRY_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.25 8a5.25 5.25 0 1 1-1.54-3.71"/><path d="M13.25 2.25v3.5h-3.5"/></svg>';
   const WIFI_OFF_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 2l12 12"/><path d="M5.7 5.7A7.2 7.2 0 0 0 1.8 7.5"/><path d="M14.2 7.5a7.2 7.2 0 0 0-5.4-2.1"/><path d="M4.2 9.9a4.4 4.4 0 0 1 4.2-1.1"/><path d="M11.8 9.9a4.4 4.4 0 0 0-.6-.5"/><circle cx="8" cy="12.6" r="0.85" fill="currentColor" stroke="none"/></svg>';
 
   function fallbackRetryTurn(host) {
@@ -24779,6 +24927,23 @@
     allow.focus({ preventScroll: true });
   }
 
+  /** An agent needs an optional module. The same event comes again for every change, so it updates the card that is there. */
+  function showModuleCard(data) {
+    const existing = transcriptEl.querySelector<HTMLDetailsElement>(`.module-card[data-action-id="${CSS.escape(String(data.actionId || ''))}"]`);
+    const card = (window as any).ClankerModules.card(data, (message) => vscode.postMessage(message), existing);
+    if (!existing) {
+      clearEmptyState();
+      appendBeforePending(turnHost(), card);
+      scrollTranscriptToEnd();
+    }
+    // Still open after the turn: the user may answer later, and it must not fold away with the finished steps.
+    card.dataset.deferred = 'true';
+    if (card.classList.contains('resolved')) pendingCards.delete(data.actionId);
+    else pendingCards.set(data.actionId, card);
+    syncPending();
+    return card;
+  }
+
   // AskUserQuestion: one block per question, options as tappable pills
   // (radio or multi-select), plus a free "Other" answer.
   function appendQuestionCard({ agent, actionId, questions, deferred = false, modelId, settled: storedSettlement, answers: storedAnswers = null }) {
@@ -25085,6 +25250,43 @@
     note.removeAttribute('role');
     tuckOldMemoryNotices(note.parentElement);
   }
+  let memoryNoticePopoverId = 0;
+  /** Splits a memory-guard notice into friendly plain copy (levels 1-3) and concise technical detail (levels 4-5 / hover). */
+  function parseMemoryNoticeCopy(text: string, detail?: string): { plain: string; full: string; meta: string; command: string } {
+    const rawDetail = String(detail || '').trim();
+    const detailLines = rawDetail ? rawDetail.split('\n') : [];
+    const cmdLineIdx = detailLines.findIndex((line) => /^Command:\s*/i.test(line));
+    let command = cmdLineIdx >= 0 ? detailLines.splice(cmdLineIdx, 1)[0].replace(/^Command:\s*/i, '').trim() : '';
+    const meta = detailLines.join('\n').trim();
+    const match = /^Clanker stopped\s+(.+?)\s+to keep the editor responsive\.?$/i.exec(text.trim());
+    if (!match) {
+      return { plain: text, full: text, meta, command };
+    }
+    const rawTarget = match[1].trim();
+    const firstToken = rawTarget.split(/\s+/)[0] || rawTarget;
+    const shortName = firstToken.split(/[\\/]/).pop() || firstToken;
+    // If an older/raw notice stuffed the full flag list into `text`, move the full command into the popover command block.
+    if (!command && rawTarget !== shortName) command = rawTarget;
+    const isGeneric = /^(a|the)\s+background\s+process$/i.test(rawTarget);
+    const plain = 'Clanker stopped a background process to keep the editor responsive.';
+    const full = isGeneric ? plain : `Clanker stopped ${shortName} to keep the editor responsive.`;
+    return { plain, full, meta, command };
+  }
+  function scheduleMemorySettle(note: HTMLElement) {
+    setTimeout(() => {
+      if (!note.isConnected || note.classList.contains('is-settled')) return;
+      if (note.matches(':hover, :focus-within')) {
+        const settleWhenDone = () => {
+          if (!note.isConnected || note.classList.contains('is-settled')) return;
+          if (!note.matches(':hover, :focus-within')) settleMemoryNotice(note);
+        };
+        note.addEventListener('pointerleave', settleWhenDone, { once: true });
+        note.addEventListener('focusout', settleWhenDone, { once: true });
+        return;
+      }
+      settleMemoryNotice(note);
+    }, MEMORY_NOTICE_MS);
+  }
   function appendNotice(text: string, provider: any = null, { kind, detail, target, sticky = false }: { kind?: string; detail?: string; target?: HTMLElement | null; sticky?: boolean } = {}) {
     if (kind === 'memory') {
       if (!target && transcriptEl.querySelector('.empty-state')) return; // nothing runs here, and it would leave a blank chat
@@ -25122,18 +25324,76 @@
     if (isSubagentQuota) note.classList.add('is-subagent-quota');
     note.innerHTML = icon;
     if (kind === 'memory' || kind === 'reconnecting') note.setAttribute('role', 'status');
-    if (detail) note.title = detail;
     const label = document.createElement('span');
     label.className = 'chat-notice-text';
-    label.textContent = text;
     if (kind === 'memory') {
+      const copy = parseMemoryNoticeCopy(text, detail);
       const heading = document.createElement('strong');
       heading.textContent = 'Waiting for computer resources';
-      label.prepend(heading, ' ');
-    } else if (kind === 'reconnecting') {
-      setReconnectText(label, text);
+      const plainEl = document.createElement('span');
+      plainEl.className = 'chat-notice-plain';
+      const subjectIdx = copy.plain.indexOf('a background process');
+      if (subjectIdx >= 0) {
+        const subject = document.createElement('span');
+        subject.className = 'chat-notice-subject';
+        subject.textContent = 'a background process';
+        plainEl.append(copy.plain.slice(0, subjectIdx), subject, copy.plain.slice(subjectIdx + 'a background process'.length));
+      } else {
+        plainEl.textContent = copy.plain;
+      }
+      const fullEl = document.createElement('span');
+      fullEl.className = 'chat-notice-full';
+      fullEl.textContent = copy.full;
+      label.append(heading, ' ', plainEl, fullEl);
+      const hasExtra = copy.plain !== copy.full || Boolean(copy.meta || copy.command);
+      if (hasExtra) {
+        const popId = `mem-notice-pop-${++memoryNoticePopoverId}`;
+        note.classList.add('has-detail');
+        note.tabIndex = 0;
+        note.setAttribute('aria-describedby', popId);
+        const pop = document.createElement('div');
+        pop.id = popId;
+        pop.className = 'chat-notice-popover';
+        pop.setAttribute('role', 'tooltip');
+        const popHead = document.createElement('div');
+        popHead.className = 'chat-notice-popover-head';
+        popHead.textContent = 'What happened';
+        const popBody = document.createElement('div');
+        popBody.className = 'chat-notice-popover-body';
+        popBody.textContent = copy.full;
+        pop.append(popHead, popBody);
+        if (copy.meta) {
+          const popMeta = document.createElement('div');
+          popMeta.className = 'chat-notice-popover-meta';
+          popMeta.textContent = copy.meta;
+          pop.append(popMeta);
+        }
+        if (copy.command) {
+          const popCmd = document.createElement('code');
+          popCmd.className = 'chat-notice-popover-cmd';
+          popCmd.textContent = copy.command;
+          pop.append(popCmd);
+        }
+        const positionPopover = () => {
+          const noteRect = note.getBoundingClientRect();
+          const containerRect = (note.closest('.transcript') || document.documentElement).getBoundingClientRect();
+          const needed = (pop.offsetHeight || 160) + 14;
+          const spaceAbove = noteRect.top - Math.max(0, containerRect.top);
+          const spaceBelow = Math.min(window.innerHeight, containerRect.bottom) - noteRect.bottom;
+          note.classList.toggle('is-popover-below', spaceAbove < needed && spaceBelow > spaceAbove);
+        };
+        note.addEventListener('pointerenter', positionPopover);
+        note.addEventListener('focusin', positionPopover);
+        note.append(label, pop);
+      } else {
+        note.append(label);
+      }
+    } else {
+      if (detail) note.title = detail;
+      label.textContent = text;
+      if (kind === 'reconnecting') setReconnectText(label, text);
+      note.append(label);
     }
-    note.append(label);
     if (provider) {
       if (provider.detail) note.dataset.providerDetail = String(provider.detail);
       if (provider.warning) {
@@ -25149,7 +25409,7 @@
       }
     }
     host.insertBefore(note, pending);
-    if (kind === 'memory' && !sticky) setTimeout(() => settleMemoryNotice(note), MEMORY_NOTICE_MS);
+    if (kind === 'memory' && !sticky) scheduleMemorySettle(note);
     if (!target) scrollTranscriptToEnd();
   }
   function clearDaemonStalledNotice() {
@@ -25559,6 +25819,7 @@
     const flush = () => { if (anchor) { settleTransientMarkers(anchor.closest('.turn')); collapseTurn(anchor, startedAt && endedAt ? Date.parse(endedAt) - Date.parse(startedAt) : null); } anchor = null; };
     const storedTool = (message, at) => {
       if (message.event?.type === 'question_required' && message.event.deferred) return appendQuestionCard(message.event);
+      if (message.event?.type === 'module_card') return showModuleCard(message.event);
       if (message.event?.type === 'provider_notice') return appendNotice(message.event.text, message.event);
       const isTodo = toolKind(message.event?.name) === 'todo';
       if (isTodo && currentTurnEl) {
@@ -27145,10 +27406,7 @@
     if (latestAgent) card.dataset.agent = latestAgent;
 
     if (hasRunning && !isExpanded) {
-      const orb = document.createElement('span');
-      orb.className = 'pending-orb history-spinner';
-      orb.setAttribute('aria-hidden', 'true');
-      card.append(orb);
+      card.append(runningBadge());
     }
 
     const head = document.createElement('div');
@@ -27374,7 +27632,7 @@
     card.dataset.signature = signature;
     reusableHistoryCards.set(session.id, card);
     // The same look as the rail's Recent tiles: a chat bubble whose rim is white for the chat in this window, blue for
-    // one that ran in the last minutes, orange when it waits for you; a running chat wears the orb on its top right.
+    // one that ran in the last minutes, orange when it waits for you; a running chat wears the dot matrix on its top right.
     card.className = `history-card${session.state ? ` is-${session.state}` : ''}${session.active ? ' is-recent' : ''}${session.id === currentChatId ? ' is-current' : ''}`;
     card.dataset.id = session.id;
     if (activeFolders.length) {
@@ -27404,12 +27662,9 @@
       head.append(mark);
     }
     const latest = (session.models || []).at(-1);
-    if (latest) card.dataset.agent = latest; // the orb's colour
+    if (latest) card.dataset.agent = latest;
     if (session.state === 'running') {
-      const orb = document.createElement('span');
-      orb.className = 'pending-orb history-spinner';
-      orb.setAttribute('aria-hidden', 'true');
-      card.append(orb);
+      card.append(runningBadge());
     }
     const titleEl = document.createElement('span');
     titleEl.className = 'history-title';
@@ -28462,6 +28717,10 @@
         appendQuestionCard({ ...message, questions: Array.isArray(message.questions) ? message.questions : [] });
         break;
       }
+      case 'module_card': {
+        showModuleCard(message);
+        break;
+      }
       case 'approval_cancelled': {
         const card = pendingCards.get(message.actionId);
         if (card) { settleCard(card, 'No longer needed', 'denied'); pendingCards.delete(message.actionId); }
@@ -29028,6 +29287,7 @@
       case 'secureKeygenResult': chatSettings.secureKeygenResult?.(message); break;
       case 'secureDecryptFilePicked': chatSettings.secureDecryptFilePicked?.(message); break;
       case 'secureDecryptResult': chatSettings.secureDecryptResult?.(message); break;
+      case 'modulesState': chatSettings.modules?.(message); break;
       case 'secretDropState': chatSettings.secretDropState?.(message); break;
       case 'secretDropError': chatSettings.secretDropError?.(message); break;
       case 'policyHook': chatSettings.policyHook?.(message); break;
@@ -29257,6 +29517,7 @@
         break;
       }
       case 'skillIconGenerated': chatSettings.skillIconGenerated(message); break;
+      case 'linkIcon': void typingAssist?.linkIcon(message.host, message.icon); break;
       case 'typingPrefs': typingAssist?.prefs(message.prefs); chatSettings.typingPrefs(message); break;
       case 'typingResult': typingAssist?.result(message); break;
       case 'dictionaryChanged': typingAssist?.reset({ keepIgnore: true }); break;

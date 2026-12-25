@@ -146,7 +146,7 @@ export const scenarios = [
     assert.equal(await status.locator('.pending-label').innerText(), 'Running command');
     assert.match(await status.locator('.pending-time').innerText(), /^27m/);
     assert.match(await status.locator('.pending-total-time').innerText(), /^27m.* total$/);
-    assert.equal(await status.locator('.pending-tool-icon svg').count(), 1);
+    assert.equal(await status.locator('.pending-glyph').getAttribute('activity'), 'shell');
     assert.equal(await status.evaluate(el => getComputedStyle(el).boxShadow), 'none', 'the status stands bare, without a capsule');
   } },
   { id: 'transcript-notices', focus: '.turn:has(.chat-notice.is-memory)', setup: async page => {
@@ -159,7 +159,9 @@ export const scenarios = [
     await send({ type: 'notice', text: 'Reconnecting... 3/5' });
     const memory = page.locator('.chat-notice.is-memory');
     const retry = page.locator('.chat-notice.is-reconnecting');
-    assert.match(await memory.innerText(), /^Waiting for computer resources\s+Clanker stopped code/);
+    assert.match(await memory.innerText(), /^Waiting for computer resources\s+Clanker stopped a background process to keep the editor responsive\./);
+    assert.match(await memory.locator('.chat-notice-popover').textContent() || '', /Clanker stopped code to keep the editor responsive\./);
+    assert.match(await memory.locator('.chat-notice-popover').textContent() || '', /RAM use reached 96%/);
     assert.equal(await memory.locator('svg').count(), 1);
     assert.equal(await retry.count(), 1);
     assert.equal(await retry.locator('.notice-attempts i').count(), 5);
@@ -485,23 +487,25 @@ export const scenarios = [
     await post({ type: 'chatLoaded', chat });
     // The rail has its own running chat and usage indicators. Check the chat independently
     // while visible, but require every animation (including the rail) to pause when hidden.
-    const perpetual = (includeRail = false) => page.evaluate(all => document.getAnimations()
+    // Animations inside <dot-matrix> count too; a document query does not enter them.
+    const perpetual = (includeRail = false) => page.evaluate(all => [...new Set([document, ...[...document.querySelectorAll('dot-matrix')].map(sign => sign.shadowRoot)]
+      .filter(root => all || !root.host?.closest('.rail')).flatMap(root => root.getAnimations())
       .filter(a => a.playState === 'running' && a.effect.getTiming().iterations === Infinity && (all || !a.effect.target.closest('.rail')))
-      .map(a => a.animationName), includeRail);
+      .map(a => a.animationName))], includeRail);
     assert.deepEqual(await perpetual(), []);
     assert.equal(await page.locator('.ig-rim, defs filter[id^="lg-"]').count(), 0);
     const frost = page.locator('.island-glass:not(.island-glass-upper) .ig-frost');
     await page.waitForFunction(() => document.body.classList.contains('lg-lightweight') && document.body.classList.contains('lg-island'));
     assert.equal(await frost.evaluate(el => getComputedStyle(el).backdropFilter), 'blur(5px)');
+    await post({ type: 'statusWording', mode: 'plain' }); // the emoji modes have an emoji where the dots are
     await post({ type: 'chatLoaded', chat, running: { agentId: 'codex', modelLabel: 'GPT', startedAt: Date.now() } });
     await page.locator('.msg-pending').waitFor();
-    assert.deepEqual(await perpetual(), ['pending-spin']);
+    assert.deepEqual(await perpetual(), ['on']);
     assert.equal(await frost.evaluate(el => getComputedStyle(el).backdropFilter), 'none');
     await post({ type: 'webviewVisibility', visible: false });
     assert.deepEqual(await perpetual(true), []);
-    assert.equal(await page.locator('.msg-pending .pending-orb').evaluate(el => getComputedStyle(el, '::before').animationPlayState), 'paused');
     await post({ type: 'webviewVisibility', visible: true });
-    assert.deepEqual(await perpetual(), ['pending-spin']);
+    assert.deepEqual(await perpetual(), ['on']);
     await post({ type: 'turn_complete', agent: 'codex' });
     assert.deepEqual(await perpetual(), []);
     await page.locator('#modelPill').click();

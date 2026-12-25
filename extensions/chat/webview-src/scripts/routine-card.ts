@@ -68,15 +68,29 @@
       .slice(0, 26);
   }
 
-  function formatLaneTool(rawTool) {
-    const t = String(rawTool || '').trim();
-    if (!t) return 'Thinking';
-    const lower = t.toLowerCase();
-    if (/(?:^|_)(?:bash|shell|command|exec|run_command|terminal)$/.test(lower)) return 'Running command';
-    if (/(?:^|_)(?:edit_file|write_file|replace|patch|edit)$/.test(lower)) return 'Editing';
-    if (/(?:^|_)(?:read_file|view_file|read)$/.test(lower)) return 'Reading';
-    if (/(?:^|_)(?:grep|search|find|rg|glob)$/.test(lower)) return 'Searching';
-    return t.replace(/[_-]+/g, ' ').replace(/^\w/, (ch) => ch.toUpperCase());
+  const LANE_TOOLS: Array<[RegExp, string, string]> = [
+    [/(?:^|_)(?:bash|shell|command|exec|run_command|terminal)$/, 'Running command', 'shell'],
+    [/(?:^|_)(?:edit_file|write_file|replace|patch|edit)$/, 'Editing', 'edit'],
+    [/(?:^|_)(?:read_file|view_file|read)$/, 'Reading', 'read'],
+    [/(?:^|_)(?:grep|search|find|rg|glob)$/, 'Searching', 'search'],
+  ];
+  /** What a lane is doing, in words and as a <dot-matrix> activity. */
+  function laneActivity(lane) {
+    if (lane.status === 'verifying') return { label: 'Verifying', activity: 'test' };
+    if (lane.status === 'queued') return { label: 'Queued', activity: 'waiting' };
+    const tool = String(lane.currentTool || '').trim();
+    if (!tool) return { label: 'Thinking', activity: 'working' };
+    const known = LANE_TOOLS.find(([pattern]) => pattern.test(tool.toLowerCase()));
+    return known ? { label: known[1], activity: known[2] }
+      : { label: tool.replace(/[_-]+/g, ' ').replace(/^\w/, (ch) => ch.toUpperCase()), activity: 'other' };
+  }
+  /** A lane's state: the moving sign while it works, a still dot otherwise. */
+  function laneMark(lane) {
+    const tone = statusTone(lane.status);
+    const mark = document.createElement(tone === 'run' ? 'dot-matrix' : 'span');
+    mark.className = tone === 'run' ? 'rtn-spinner' : `rtn-dot is-${tone}`;
+    if (tone === 'run') mark.setAttribute('activity', laneActivity(lane).activity);
+    return mark;
   }
 
   function formatDuration(ms) {
@@ -416,8 +430,7 @@
 
         const head = document.createElement('div');
         head.className = 'rtn-hover-head';
-        const dot = document.createElement('span');
-        dot.className = `rtn-dot is-${statusTone(lane.status)}`;
+        const dot = laneMark(lane);
         const title = document.createElement('span');
         title.className = 'rtn-hover-title';
         title.textContent = lane.title || lane.id;
@@ -725,13 +738,10 @@
       stateEl.className = 'rtn-lane-state';
       const isWorking = lane.status === 'running' || lane.status === 'verifying';
       if (isWorking) {
-        const spinner = document.createElement('span');
-        spinner.className = 'pending-orb rtn-spinner';
-        spinner.setAttribute('aria-hidden', 'true');
         const label = document.createElement('span');
         label.className = 'rtn-lane-state-label pending-label';
-        label.textContent = lane.status === 'verifying' ? 'Verifying' : formatLaneTool(lane.currentTool);
-        stateEl.append(spinner, label);
+        label.textContent = laneActivity(lane).label;
+        stateEl.append(laneMark(lane), label);
         if (lane.changedFiles?.length) {
           const filesEl = document.createElement('span');
           filesEl.className = 'rtn-lane-state-meta';
@@ -914,8 +924,7 @@
         row.type = 'button';
         row.className = 'rtn-overflow-row';
         row.addEventListener('click', () => postAction('focusLane', { runId: run.runId, laneId: lane.id }));
-        const dot = document.createElement('span');
-        dot.className = `rtn-dot is-${statusTone(lane.status)}`;
+        const dot = laneMark(lane);
         const name = document.createElement('span');
         name.className = 'rtn-overflow-name';
         name.textContent = lane.title || lane.id;

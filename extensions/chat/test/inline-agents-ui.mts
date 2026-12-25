@@ -262,7 +262,7 @@ try {
     assert.equal(inlineCheck.colTopsHidden, true, `${theme}: shared-topic council cards avoid repeating the identical heading 3x`);
     assert.ok(inlineCheck.colNames.every((n) => !/council-ui/i.test(n)), `${theme}: raw AI slugs replaced with human-readable titles (${JSON.stringify(inlineCheck.colNames)})`);
     assert.equal(inlineCheck.modelRowsInline, true, `${theme}: provider icon and model name sit side-by-side`);
-    assert.equal(inlineCheck.runningSpinnerVisible, true, `${theme}: running card uses standard .pending-orb spinner`);
+    assert.equal(inlineCheck.runningSpinnerVisible, true, `${theme}: running card shows the dot matrix`);
     assert.equal(inlineCheck.runningDotHidden, true, `${theme}: running card hides static running dot`);
     assert.equal(inlineCheck.runningStatusLabel, 'Reading files', `${theme}: running card shows clean activity label`);
     assert.match(inlineCheck.runningStats, /1 step · \d+s/, `${theme}: running card shows steps and elapsed time (${inlineCheck.runningStats})`);

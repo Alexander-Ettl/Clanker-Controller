@@ -194,6 +194,29 @@ test('active memory watchdog trims caches at 85% and stops the largest runaway c
   assert.equal(stops[0].maxRamPercent, 95);
 });
 
+test('emergency stop strips space-joined Chromium renderer flags from info.name', () => {
+  const chromiumCmd = '/opt/pw/chrome-headless-shell --type=renderer --headless=old --no-sandbox --disable-dev-shm-usage --disable-gpu';
+  const system = fakeSystem({
+    memTotalKb: 16000000,
+    memAvailableKb: 400000,
+    extraProcs: [[19, 14, AGENT_SCOPE, chromiumCmd, 500, 1900]],
+  });
+  // Chromium renderers overwrite /proc/<pid>/cmdline with spaces instead of NUL bytes.
+  system.files.set('/proc/19/cmdline', chromiumCmd);
+  const stops = [];
+  const { g } = guard(system, {
+    maxRamPercent: () => 95,
+    listAgentPids: () => [14],
+    signal: () => {},
+    onEmergencyStop: (info) => stops.push(info),
+    now: () => 50000,
+  });
+  g.checkMemory();
+  assert.equal(stops.length, 1);
+  assert.equal(stops[0].name, 'chrome-headless-shell');
+  assert.match(stops[0].cmdline, /--type=renderer/);
+});
+
 test('queued work waits for memory at 90%+; interactive sends pass below 95% and gate at 95%', async () => {
   const system = fakeSystem({ memTotalKb: 16000000, memAvailableKb: 300 * 1024 });
   let clock = 0, released = 0, trimmed = 0, recovers = true;
