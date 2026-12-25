@@ -1,7 +1,10 @@
 name: Release
 
-# Push a tag `v<version>` that matches extensions/chat/package.json to publish all three
-# extensions (chat, theme) to Open VSX and the VS Code Marketplace.
+# Push a tag `v<version>` that matches extensions/chat/package.json to publish to Open VSX,
+# the VS Code Marketplace, and GitHub Releases.
+# Channel routing uses VS Code's standard major.minor.patch parity:
+#   - Even minor (e.g. 0.6.x, 0.8.x): stable channel (publishes chat + theme, strict release notes + collage).
+#   - Odd minor  (e.g. 0.7.x, 0.9.x): pre-release channel (publishes chat with --pre-release, GitHub pre-release).
 # Open VSX uses the OVSX_PAT repository secret. The Marketplace uses Trusted Publishing.
 # workflow_dispatch only builds the packages and uploads them as an artifact.
 on:
@@ -100,26 +103,50 @@ jobs:
             exit 1
           fi
 
+      - name: Determine release channel
+        id: channel
+        run: |
+          node - <<'JS' >> "$GITHUB_OUTPUT"
+          const version = String(require('./extensions/chat/package.json').version || '');
+          const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
+          if (!match) {
+            console.error(`::error::extensions/chat/package.json version "${version}" must use strict major.minor.patch (odd minor like 0.7.0 for pre-releases; Marketplace and Open VSX reject -beta/-rc suffixes).`);
+            process.exit(1);
+          }
+          const isPrerelease = Number(match[2]) % 2 === 1;
+          console.log(`version=${version}`);
+          console.log(`is_prerelease=${isPrerelease}`);
+          console.error(`Channel: ${isPrerelease ? 'pre-release' : 'stable'} (v${version})`);
+          JS
+
       - name: Tag must match the extension version
         if: github.ref_type == 'tag'
         run: |
-          version=$(node -p "require('./extensions/chat/package.json').version")
+          version="${{ steps.channel.outputs.version }}"
           if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
             echo "::error::Tag ${GITHUB_REF_NAME} does not match extensions/chat/package.json version ${version}. Bump the version, commit, then tag."
             exit 1
           fi
 
       - name: Release notes must exist for this tag
+        id: notes
         if: github.ref_type == 'tag'
         run: |
           notes="docs/release-notes/${GITHUB_REF_NAME}.md"
+          is_prerelease="${{ steps.channel.outputs.is_prerelease }}"
           if [ ! -s "$notes" ]; then
+            if [ "$is_prerelease" = "true" ]; then
+              echo "mode=generate" >> "$GITHUB_OUTPUT"
+              echo "Pre-release ${GITHUB_REF_NAME} has no $notes; GitHub will generate release notes."
+              exit 0
+            fi
             echo "::error::Missing $notes. Write the release notes (Highlights, Improvements, Fixes) before tagging; see docs/publishing.md."
             exit 1
           fi
-          node - "$notes" <<'JS'
+          node - "$notes" "$is_prerelease" <<'JS'
           const fs = require('node:fs');
           const notes = fs.readFileSync(process.argv[2], 'utf8');
+          const isPrerelease = process.argv[3] === 'true';
           const imgs = [
             ...[...notes.matchAll(/!\[[^\]]*\]\(([^)\s]+)/g)].map((m) => m[1]),
             ...[...notes.matchAll(/<img\b[^>]*\bsrc=["']([^"']+)["']/gi)].map((m) => m[1]),
@@ -131,11 +158,12 @@ jobs:
           }
           const hasHttpsImg = imgs.some((u) => /^https:\/\//i.test(u));
           const noVisualOptOut = /<!--\s*no-visual-changes\s*-->/i.test(notes);
-          if (!hasHttpsImg && !noVisualOptOut) {
+          if (!isPrerelease && !hasHttpsImg && !noVisualOptOut) {
             console.error('::error::Release notes must include a hosted HTTPS visual collage image (see github-ai-disclosure skill) or explicitly declare <!-- no-visual-changes -->.');
             process.exit(1);
           }
           JS
+          echo "mode=file" >> "$GITHUB_OUTPUT"
 
       - name: Download linux-x64 clanker-core
         uses: actions/download-artifact@v8
@@ -157,14 +185,20 @@ jobs:
           # Per-platform VSIXs ship only their own native clankerd binary; the universal fallback (--no-bin)
           # covers macOS / ARM64 with the pure-JS engine. Heavy optional vendor assets (OCCT WASM + PDF.js
           # cmaps/standard_fonts) are stripped into vendor-manifest.json and cached on demand via SHA-256.
-          node scripts/package-marketplace.mts --publisher "$PUBLISHER" --only chat --target linux-x64 --bin-dir "$RUNNER_TEMP/clanker-bin" --stage "$RUNNER_TEMP/clanker-publish"
-          node scripts/package-marketplace.mts --publisher "$PUBLISHER" --only chat --target win32-x64 --bin-dir "$RUNNER_TEMP/clanker-bin" --stage "$RUNNER_TEMP/clanker-publish"
-          node scripts/package-marketplace.mts --publisher "$PUBLISHER" --only chat --no-bin --stage "$RUNNER_TEMP/clanker-publish"
-          node scripts/package-marketplace.mts --publisher "$PUBLISHER" --only theme --stage "$RUNNER_TEMP/clanker-publish"
+          pre_args=()
+          if [ "${{ steps.channel.outputs.is_prerelease }}" = "true" ]; then
+            pre_args=(--pre-release)
+          fi
+          node scripts/package-marketplace.mts --publisher "$PUBLISHER" --only chat --target linux-x64 --bin-dir "$RUNNER_TEMP/clanker-bin" --stage "$RUNNER_TEMP/clanker-publish" "${pre_args[@]}"
+          node scripts/package-marketplace.mts --publisher "$PUBLISHER" --only chat --target win32-x64 --bin-dir "$RUNNER_TEMP/clanker-bin" --stage "$RUNNER_TEMP/clanker-publish" "${pre_args[@]}"
+          node scripts/package-marketplace.mts --publisher "$PUBLISHER" --only chat --no-bin --stage "$RUNNER_TEMP/clanker-publish" "${pre_args[@]}"
+          if [ "${{ steps.channel.outputs.is_prerelease }}" != "true" ]; then
+            node scripts/package-marketplace.mts --publisher "$PUBLISHER" --only theme --stage "$RUNNER_TEMP/clanker-publish"
+          fi
 
       - name: Smoke-test packaged ai-chat-panel VSIXs
         run: |
-          version=$(node -p "require('./extensions/chat/package.json').version")
+          version="${{ steps.channel.outputs.version }}"
           node scripts/build-rust-core.mts --verify-vsix "${{ runner.temp }}/clanker-publish/out/ai-chat-panel-${version}-linux-x64.vsix" --require-platforms linux-x64
           node scripts/build-rust-core.mts --verify-vsix "${{ runner.temp }}/clanker-publish/out/ai-chat-panel-${version}-win32-x64.vsix" --require-platforms win32-x64
           node scripts/build-rust-core.mts --verify-vsix "${{ runner.temp }}/clanker-publish/out/ai-chat-panel-${version}.vsix" --skip-bin
@@ -182,11 +216,25 @@ jobs:
         # A re-run of a tag (to publish what an earlier run could not) finds the release already there: add the files to it.
         run: |
           files=("$RUNNER_TEMP"/clanker-publish/out/*.vsix "$RUNNER_TEMP"/clanker-publish/out/clanker-module-*.tgz)
+          is_prerelease="${{ steps.channel.outputs.is_prerelease }}"
+          notes_mode="${{ steps.notes.outputs.mode }}"
+          prerelease_flag=()
+          if [ "$is_prerelease" = "true" ]; then
+            prerelease_flag=(--prerelease)
+          fi
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
-            gh release edit "$GITHUB_REF_NAME" --notes-file "docs/release-notes/${GITHUB_REF_NAME}.md"
+            if [ "$notes_mode" = "file" ]; then
+              gh release edit "$GITHUB_REF_NAME" "${prerelease_flag[@]}" --notes-file "docs/release-notes/${GITHUB_REF_NAME}.md"
+            elif [ "$is_prerelease" = "true" ]; then
+              gh release edit "$GITHUB_REF_NAME" --prerelease
+            fi
           else
-            gh release create "$GITHUB_REF_NAME" "${files[@]}" --title "$GITHUB_REF_NAME" --notes-file "docs/release-notes/${GITHUB_REF_NAME}.md"
+            if [ "$notes_mode" = "file" ]; then
+              gh release create "$GITHUB_REF_NAME" "${files[@]}" --title "$GITHUB_REF_NAME" "${prerelease_flag[@]}" --notes-file "docs/release-notes/${GITHUB_REF_NAME}.md"
+            else
+              gh release create "$GITHUB_REF_NAME" "${files[@]}" --title "$GITHUB_REF_NAME" "${prerelease_flag[@]}" --generate-notes
+            fi
           fi
         env:
           GH_TOKEN: ${{ github.token }}
@@ -194,25 +242,41 @@ jobs:
       - name: Publish to Open VSX
         if: github.ref_type == 'tag'
         run: |
-          version=$(node -p "require('./extensions/chat/package.json').version")
+          version="${{ steps.channel.outputs.version }}"
+          is_prerelease="${{ steps.channel.outputs.is_prerelease }}"
           # Publish per-platform target VSIXs first, then the universal fallback last
           # so target-specific variants are never shadowed by a generic version entry.
-          for f in \
-            "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}-linux-x64.vsix" \
-            "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}-win32-x64.vsix" \
-            "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}.vsix" \
-            "$RUNNER_TEMP"/clanker-publish/out/clanker-theme-*.vsix; do
-            npx --yes ovsx publish "$f" --skip-duplicate
-          done
+          chat_files=(
+            "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}-linux-x64.vsix"
+            "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}-win32-x64.vsix"
+            "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}.vsix"
+          )
+          if [ "$is_prerelease" = "true" ]; then
+            for f in "${chat_files[@]}"; do
+              npx --yes ovsx publish "$f" --pre-release --skip-duplicate
+            done
+          else
+            for f in "${chat_files[@]}" "$RUNNER_TEMP"/clanker-publish/out/clanker-theme-*.vsix; do
+              npx --yes ovsx publish "$f" --skip-duplicate
+            done
+          fi
 
       - name: Publish to the VS Code Marketplace
         if: github.ref_type == 'tag'
         run: |
-          version=$(node -p "require('./extensions/chat/package.json').version")
-          for f in \
-            "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}-linux-x64.vsix" \
-            "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}-win32-x64.vsix" \
-            "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}.vsix" \
-            "$RUNNER_TEMP"/clanker-publish/out/clanker-theme-*.vsix; do
-            npx --yes @vscode/vsce publish --oidc --packagePath "$f" --skip-duplicate
-          done
+          version="${{ steps.channel.outputs.version }}"
+          is_prerelease="${{ steps.channel.outputs.is_prerelease }}"
+          chat_files=(
+            "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}-linux-x64.vsix"
+            "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}-win32-x64.vsix"
+            "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}.vsix"
+          )
+          if [ "$is_prerelease" = "true" ]; then
+            for f in "${chat_files[@]}"; do
+              npx --yes @vscode/vsce publish --oidc --pre-release --packagePath "$f" --skip-duplicate
+            done
+          else
+            for f in "${chat_files[@]}" "$RUNNER_TEMP"/clanker-publish/out/clanker-theme-*.vsix; do
+              npx --yes @vscode/vsce publish --oidc --packagePath "$f" --skip-duplicate
+            done
+          fi

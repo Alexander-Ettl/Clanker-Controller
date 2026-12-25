@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Builds the Marketplace / Open VSX packages for the extensions. See docs/publishing.md.
-//   node scripts/package-marketplace.mts --publisher <id> [--target linux-x64|win32-x64|universal] [--stage <dir>] [--bin-dir <dir> | --no-bin] [--only chat|theme] [--no-vendor-diet] [--fast-occt-dir <dir> | --no-fast-occt]
+//   node scripts/package-marketplace.mts --publisher <id> [--target linux-x64|win32-x64|universal] [--stage <dir>] [--bin-dir <dir> | --no-bin] [--only chat|theme] [--pre-release] [--no-vendor-diet] [--fast-occt-dir <dir> | --no-fast-occt]
 //
 // Why a staging copy: the repo keeps `publisher: "local"` so the installed dev junctions keep their extension ID
 // and chat storage. The published build needs a real publisher, the shared voice-router/lib bundled in, optional
@@ -42,6 +42,7 @@ if (target && !PLATFORM_KEY_RE.test(target)) {
   process.exit(2);
 }
 const only = opt('only');
+const preRelease = args.includes('--pre-release');
 const noBin = args.includes('--no-bin');
 const noVendorDiet = args.includes('--no-vendor-diet');
 const fastOcctArg = opt('fast-occt-dir');
@@ -332,9 +333,20 @@ for (const ext of EXTENSIONS) {
   delete manifest.private; // vsce refuses to publish a private package
   fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 
+  if (preRelease && !/^\d+\.\d+\.\d+$/.test(String(manifest.version || ''))) {
+    console.error(`Pre-release versions must use numeric major.minor.patch (odd minor, e.g. 0.7.0), got "${manifest.version}".`);
+    process.exit(2);
+  }
+
   const file = path.join(outDir, `${manifest.name}-${manifest.version}${extTarget ? `-${extTarget}` : ''}.vsix`);
-  const cmd = ['--yes', '@vscode/vsce', 'package', '--no-dependencies', '--allow-star-activation', '--out', file, ...(extTarget ? ['--target', extTarget] : [])];
-  console.log(`\n== ${manifest.displayName} (${publisher}.${manifest.name}@${manifest.version}${extTarget ? ` [${extTarget}]` : ''})`);
+  const cmd = [
+    '--yes', '@vscode/vsce', 'package',
+    '--no-dependencies', '--allow-star-activation',
+    ...(preRelease ? ['--pre-release'] : []),
+    '--out', file,
+    ...(extTarget ? ['--target', extTarget] : []),
+  ];
+  console.log(`\n== ${manifest.displayName} (${publisher}.${manifest.name}@${manifest.version}${extTarget ? ` [${extTarget}]` : ''}${preRelease ? ' [pre-release]' : ''})`);
   const r = spawnSync(npx, cmd, { cwd: dest, env, stdio: 'inherit', shell: process.platform === 'win32' });
   if (r.status !== 0) process.exit(r.status || 1);
   const vsixMb = (fs.statSync(file).size / (1024 * 1024)).toFixed(2);
