@@ -6,6 +6,7 @@ use std::time::Duration;
 use thiserror::Error;
 
 use crate::auth::Token;
+use crate::hub_home::HubHome;
 
 pub const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 pub const DEFAULT_SHARED_IDLE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
@@ -29,6 +30,13 @@ Options:
   --shared                  Run as a persistent per-user shared daemon (disables parent-PID
                             watchdog and persists discovery JSON to --state-file; also CLANKERD_SHARED=1)
   --state-file <PATH>       Path to the shared daemon discovery JSON file (0600 on Unix)
+
+Commands:
+  clankerd hub [run]        Run this computer as a hub other computers can work on, until stopped
+  clankerd hub status       Say whether the hub is running
+  clankerd hub stop         Stop the hub once its running turns are finished
+  clankerd link             Used by other computers over SSH; joins them to the hub
+
   -V, --version             Print version JSON and exit
   -h, --help                Print this help";
 
@@ -70,6 +78,8 @@ pub struct Config {
     pub shared: bool,
     /// Discovery JSON file path written in shared mode (defaults to `state::default_shared_state_path()`).
     pub state_file: Option<PathBuf>,
+    /// Set when this daemon is a hub: it stays up without an editor and works for other computers.
+    pub hub: Option<HubHome>,
 }
 
 impl Default for Config {
@@ -83,6 +93,7 @@ impl Default for Config {
             auth_timeout: DEFAULT_AUTH_TIMEOUT,
             shared: false,
             state_file: None,
+            hub: None,
         }
     }
 }

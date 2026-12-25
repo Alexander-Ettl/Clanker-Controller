@@ -1,0 +1,297 @@
+//! RPCs for working across machines.
+//!
+//! `clanker/nodes.*` runs on the user's own computer: the machine list, connections, moving code.
+//! `clanker/hub.*` and `clanker/code.*` run on a hub and are refused by an ordinary daemon. Each call
+//! gets its own thread, because it may wait for a network or for Git.
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::SyncSender;
+use std::sync::{Arc, OnceLock};
+use std::thread;
+
+use clanker_protocol::{Envelope, RpcError};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::code_sync::{
+    self, SyncParams, METHOD_CODE_ATTACH, METHOD_CODE_GET, METHOD_CODE_KNOWN, METHOD_CODE_PREPARE,
+    METHOD_CODE_PUT, METHOD_CODE_RESULT,
+};
+use crate::hub::Hub;
+use crate::hub_chats::HubChats;
+use crate::hub_code::{parse, to_value, ChatParams, HubCode};
+use crate::hub_home::HubHome;
+use crate::node_info::{hub_info, ToolCache};
+use crate::node_setup;
+use crate::nodes::{NodeBroker, NodeRecord};
+
+pub const METHOD_NODES_LIST: &str = "clanker/nodes.list";
+pub const METHOD_NODES_SAVE: &str = "clanker/nodes.save";
+pub const METHOD_NODES_REMOVE: &str = "clanker/nodes.remove";
+pub const METHOD_NODES_OPEN: &str = "clanker/nodes.open";
+pub const METHOD_NODES_CHECK: &str = "clanker/nodes.check";
+pub const METHOD_NODES_INSTALL: &str = "clanker/nodes.install";
+pub const METHOD_NODES_SEND_CODE: &str = "clanker/nodes.sendCode";
+pub const METHOD_NODES_FETCH_CODE: &str = "clanker/nodes.fetchCode";
+pub const METHOD_NODES_DIFF_CODE: &str = "clanker/nodes.diffCode";
+pub const METHOD_NODES_APPLY_CODE: &str = "clanker/nodes.applyCode";
+pub const METHOD_NODES_UNDO_CODE: &str = "clanker/nodes.undoCode";
+pub const METHOD_NODES_SEND_FILE: &str = "clanker/nodes.sendFile";
+pub const METHOD_HUB_INFO: &str = "clanker/hub.info";
+pub const METHOD_HUB_CHATS: &str = "clanker/hub.chats";
+pub const METHOD_HUB_CHAT: &str = "clanker/hub.chat";
+pub const METHOD_HUB_OPEN: &str = "clanker/hub.open";
+pub const METHOD_HUB_SEND: &str = "clanker/hub.send";
+pub const METHOD_HUB_UPDATE: &str = "clanker/hub.update";
+pub const METHOD_HUB_DELETE: &str = "clanker/hub.delete";
+pub const METHOD_HUB_STOP: &str = "clanker/hub.stop";
+pub const METHOD_HUB_APPROVE: &str = "clanker/hub.approve";
+pub const METHOD_HUB_ANSWER: &str = "clanker/hub.answer";
+pub const METHOD_HUB_SUGGEST: &str = "clanker/hub.suggest";
+pub const METHOD_HUB_DECIDE: &str = "clanker/hub.decide";
+pub const METHOD_CODE_DIFF: &str = "clanker/code.diff";
+pub const METHOD_CODE_REMOVE: &str = "clanker/code.remove";
+
+const MAX_CALLS: usize = 16;
+const ERR_BUSY: &str = "SERVICE_BUSY";
+const ERR_NOT_A_HUB: &str = "NOT_A_HUB";
+
+pub fn is_remote_rpc(method: &str) -> bool {
+    ["clanker/nodes.", "clanker/hub.", "clanker/code."]
+        .iter()
+        .any(|p| method.starts_with(p))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NodeParams {
+    node_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InstallParams {
+    node_id: String,
+    #[serde(default)]
+    binaries: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SendFileParams {
+    node_id: String,
+    chat_id: String,
+    path: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InfoParams {
+    #[serde(default)]
+    refresh: bool,
+}
+
+pub struct RemoteServices {
+    broker: OnceLock<NodeBroker>,
+    hub: Option<HubSide>,
+    tools: ToolCache,
+    calls: AtomicUsize,
+}
+
+/// What only a hub has.
+pub struct HubSide {
+    pub code: Arc<HubCode>,
+    pub chats: Arc<HubChats>,
+}
+
+struct Running<'a>(&'a AtomicUsize);
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl RemoteServices {
+    pub fn new(home: Option<HubHome>, hub: &Arc<Hub>) -> Self {
+        Self {
+            broker: OnceLock::new(),
+            hub: home.map(|home| {
+                let code = Arc::new(HubCode::new(home));
+                let chats = HubChats::start(Arc::clone(&code), hub);
+                hub.set_hub_chats(Arc::downgrade(&chats));
+                HubSide { code, chats }
+            }),
+            tools: ToolCache::default(),
+            calls: AtomicUsize::new(0),
+        }
+    }
+
+    pub fn broker(&self) -> &NodeBroker {
+        self.broker.get_or_init(NodeBroker::default)
+    }
+
+    pub fn hub(&self) -> Option<&HubSide> {
+        self.hub.as_ref()
+    }
+
+    /// Whether another machine is in use right now, so the daemon must not shut down as idle.
+    pub fn is_busy(&self) -> bool {
+        self.calls.load(Ordering::SeqCst) > 0
+            || self.broker.get().is_some_and(|b| b.connections() > 0)
+    }
+
+    pub fn shutdown(&self) {
+        if let Some(broker) = self.broker.get() {
+            broker.close_all();
+        }
+        if let Some(hub) = &self.hub {
+            hub.chats.flush();
+        }
+    }
+
+    pub fn submit(
+        self: &Arc<Self>,
+        id: String,
+        method: String,
+        params: Value,
+        out: SyncSender<Vec<u8>>,
+    ) -> bool {
+        let answer = |out: &SyncSender<Vec<u8>>, id: String, result: Result<Value, RpcError>| {
+            let frame = match result {
+                Ok(value) => Envelope::ok_res(id, value),
+                Err(error) => Envelope::err_res(id, error),
+            };
+            let mut bytes = serde_json::to_vec(&frame).unwrap_or_default();
+            bytes.push(b'\n');
+            out.send(bytes).is_ok()
+        };
+        if self.calls.fetch_add(1, Ordering::SeqCst) >= MAX_CALLS {
+            self.calls.fetch_sub(1, Ordering::SeqCst);
+            return answer(
+                &out,
+                id,
+                Err(RpcError::new(
+                    ERR_BUSY,
+                    "Too many transfers at once. Try again in a moment.",
+                )),
+            );
+        }
+        let this = Arc::clone(self);
+        let spawned = thread::Builder::new()
+            .name("clankerd-remote".into())
+            .spawn(move || {
+                let _running = Running(&this.calls);
+                let result = this.run(&method, params);
+                answer(&out, id, result);
+            });
+        if spawned.is_err() {
+            self.calls.fetch_sub(1, Ordering::SeqCst);
+        }
+        spawned.is_ok()
+    }
+
+    fn run(&self, method: &str, params: Value) -> Result<Value, RpcError> {
+        if method.starts_with("clanker/nodes.") {
+            return self.on_this_computer(method, params);
+        }
+        let HubSide { code, chats } = self.hub.as_ref().ok_or_else(|| {
+            RpcError::new(
+                ERR_NOT_A_HUB,
+                "This only works on a computer that runs a hub.",
+            )
+        })?;
+        match method {
+            METHOD_HUB_INFO => {
+                let refresh = parse::<InfoParams>(params).unwrap_or_default().refresh;
+                to_value(&hub_info(code.home(), self.tools.get(refresh)))
+            }
+            METHOD_HUB_CHATS => Ok(json!({ "chats": chats.list()? })),
+            METHOD_HUB_CHAT => chats.get(&parse(params)?),
+            METHOD_HUB_OPEN => chats.open(parse(params)?),
+            METHOD_HUB_SEND => to_value(&chats.send(parse(params)?)?),
+            METHOD_HUB_UPDATE => chats.update(parse(params)?),
+            METHOD_HUB_DELETE => {
+                let p: ChatParams = parse(params)?;
+                let done = chats.delete(&p.chat_id)?;
+                code.remove(&p)?;
+                Ok(done)
+            }
+            METHOD_HUB_STOP => chats.stop(&parse::<ChatParams>(params)?.chat_id),
+            METHOD_HUB_APPROVE => chats.approve(parse(params)?),
+            METHOD_HUB_ANSWER => chats.answer(parse(params)?),
+            METHOD_HUB_SUGGEST => chats.suggest(parse(params)?),
+            METHOD_HUB_DECIDE => chats.decide(parse(params)?),
+            METHOD_CODE_KNOWN => to_value(&code.known(parse(params)?)?),
+            METHOD_CODE_PUT => code.put(parse(params)?),
+            METHOD_CODE_PREPARE => to_value(&code.prepare(parse(params)?)?),
+            METHOD_CODE_RESULT => to_value(&code.result(parse(params)?)?),
+            METHOD_CODE_GET => code.get(parse(params)?),
+            METHOD_CODE_DIFF => code.diff(parse(params)?),
+            METHOD_CODE_ATTACH => code.attach(parse(params)?),
+            METHOD_CODE_REMOVE => {
+                let p: ChatParams = parse(params)?;
+                if chats.is_running(&p.chat_id) {
+                    return Err(RpcError::new(
+                        "CHAT_RUNNING",
+                        "Stop the running turn first.",
+                    ));
+                }
+                code.remove(&p)
+            }
+            _ => Err(unknown(method)),
+        }
+    }
+
+    fn on_this_computer(&self, method: &str, params: Value) -> Result<Value, RpcError> {
+        let broker = self.broker();
+        match method {
+            METHOD_NODES_LIST => Ok(json!({ "nodes": broker.list()? })),
+            METHOD_NODES_SAVE => to_value(&broker.save(parse::<NodeRecord>(params)?)?),
+            METHOD_NODES_REMOVE => {
+                let id = parse::<NodeParams>(params)?.node_id;
+                Ok(json!({ "removed": broker.remove(&id)? }))
+            }
+            METHOD_NODES_OPEN => to_value(&broker.open(&parse::<NodeParams>(params)?.node_id)?),
+            METHOD_NODES_CHECK => {
+                let mut link = broker.connect(&parse::<NodeParams>(params)?.node_id)?;
+                link.call(METHOD_HUB_INFO, json!({ "refresh": true }))
+            }
+            METHOD_NODES_INSTALL => {
+                let p: InstallParams = parse(params)?;
+                let node = node_setup::install(&broker.get(&p.node_id)?, &p.binaries)?;
+                to_value(&broker.save(node)?)
+            }
+            METHOD_NODES_SEND_CODE => {
+                let p: SyncParams = parse(params)?;
+                code_sync::send(&mut broker.connect(&p.node_id)?, &p)
+            }
+            METHOD_NODES_FETCH_CODE => {
+                let p: SyncParams = parse(params)?;
+                code_sync::fetch(&mut broker.connect(&p.node_id)?, &p)
+            }
+            METHOD_NODES_SEND_FILE => {
+                let p: SendFileParams = parse(params)?;
+                let path = std::path::Path::new(&p.path);
+                let mut link = broker.connect(&p.node_id)?;
+                let upload = code_sync::upload(&mut link, path)?;
+                let name = path
+                    .file_name()
+                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                link.call(
+                    METHOD_CODE_ATTACH,
+                    json!({ "chatId": p.chat_id, "name": name, "upload": upload }),
+                )
+            }
+            METHOD_NODES_DIFF_CODE => code_sync::diff(&parse(params)?),
+            METHOD_NODES_APPLY_CODE => code_sync::apply(&parse(params)?),
+            METHOD_NODES_UNDO_CODE => code_sync::undo(&parse(params)?),
+            _ => Err(unknown(method)),
+        }
+    }
+}
+
+fn unknown(method: &str) -> RpcError {
+    RpcError::new("UNKNOWN_METHOD", format!("unknown method {method}"))
+}

@@ -37,6 +37,7 @@ use crate::hub::{
     lock, ApprovalDisposition, ChannelReader, DrainPoll, Hub, IdlePoll, MuxInput, RouterWriter,
     CLIENT_QUEUE_FRAMES, HOST_REQ_TIMEOUT,
 };
+use crate::remote::{is_remote_rpc, RemoteServices};
 use crate::routine_orchestrator::RoutineOrchestrator;
 use crate::services::ServicePool;
 use crate::signals;
@@ -132,6 +133,7 @@ struct ConnCtx {
     token: Token,
     hub: Arc<Hub>,
     services: Arc<ServicePool>,
+    remote: Arc<RemoteServices>,
     ctl: Arc<CtlServer>,
     orchestrator: Arc<RoutineOrchestrator>,
     mux_tx: Sender<MuxInput>,
@@ -158,6 +160,15 @@ impl ConnCtx {
             "core": Handshake::v04_default(env!("CARGO_PKG_VERSION")),
             "services": ServiceCapabilities::current(),
         });
+        payload["clients"] = json!(self.hub.client_count());
+        if let Some(side) = self.remote.hub() {
+            let home = side.code.home();
+            payload["hub"] = json!({
+                "home": home.dir().to_string_lossy(),
+                "sessionDir": home.chats().to_string_lossy(),
+                "attachmentsDir": home.attachments().to_string_lossy(),
+            });
+        }
         if let Some(sha) = &self.binary_sha256 {
             payload["binarySha256"] = Value::String(sha.clone());
         }
@@ -231,6 +242,7 @@ pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, Dae
 
     let token_for_state = token.expose().to_owned();
     let services = Arc::new(ServicePool::start());
+    let remote = Arc::new(RemoteServices::new(config.hub.clone(), &hub));
 
     let state_guard_initial = if config.shared || config.state_file.is_some() {
         let state_path = config
@@ -266,6 +278,7 @@ pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, Dae
         token,
         hub: Arc::clone(&hub),
         services: Arc::clone(&services),
+        remote: Arc::clone(&remote),
         ctl: Arc::clone(&ctl),
         orchestrator: Arc::clone(&orchestrator),
         mux_tx: mux_tx.clone(),
@@ -329,6 +342,9 @@ pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, Dae
                 }
             }
         } else if let Some(idle_timeout) = config.idle_timeout {
+            if remote.is_busy() {
+                hub.touch();
+            }
             match hub.idle_poll(now, idle_timeout) {
                 IdlePoll::Idle => latch.request(ShutdownReason::IdleTimeout),
                 IdlePoll::Probe(frame) => {
@@ -343,6 +359,7 @@ pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, Dae
         guard.remove_now();
     }
 
+    remote.shutdown();
     teardown(
         reason,
         &mux_tx,
@@ -596,6 +613,12 @@ fn serve_connection(conn: Conn, ctx: &ConnCtx) {
                         }
                         continue;
                     }
+                    if is_remote_rpc(&method) {
+                        if !ctx.remote.submit(id, method, params, out.clone()) {
+                            break;
+                        }
+                        continue;
+                    }
                     if !ctx.services.submit(id, method, params, out.clone()) {
                         break;
                     }
@@ -618,6 +641,19 @@ fn serve_connection(conn: Conn, ctx: &ConnCtx) {
                     rejects = 0;
                     ctx.hub.touch();
                     let mut should_forward = true;
+                    // On a hub only the hub itself starts and steers turns, with its own tools.
+                    if ctx.remote.hub().is_some() {
+                        if let Some(id) = refused_on_a_hub(&envelope) {
+                            let frame = encode(&Envelope::err_res(
+                                id,
+                                RpcError::new("HUB_ONLY", "Use the clanker/hub requests on a hub."),
+                            ));
+                            if out.try_send(frame).is_err() {
+                                break;
+                            }
+                            continue;
+                        }
+                    }
                     if let Envelope::Cmd {
                         id,
                         chat_id,
@@ -734,6 +770,20 @@ fn serve_connection(conn: Conn, ctx: &ConnCtx) {
     }
 
     ctx.hub.unregister(client_id);
+}
+
+/// The id to answer when a hub does not take this command from a client.
+fn refused_on_a_hub(envelope: &Envelope) -> Option<String> {
+    match envelope {
+        Envelope::Cmd {
+            command: Command::ActivePids { .. },
+            ..
+        } => None,
+        Envelope::Cmd { id, .. } => {
+            Some(id.clone().unwrap_or_else(|| FALLBACK_FRAME_ID.to_owned()))
+        }
+        _ => None,
+    }
 }
 
 fn handle_daemon_rpc(

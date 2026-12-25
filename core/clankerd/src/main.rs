@@ -5,6 +5,7 @@ use clanker_core::{DriverRegistry, Multiplexer};
 use clanker_protocol::Handshake;
 use clankerd::auth::take_token_from_env;
 use clankerd::config::{parse_args_with_shared_env, take_shared_from_env, Action, USAGE};
+use clankerd::hub_home::HubHome;
 use clankerd::{transport, AUTH_METHOD};
 
 /// Returns `true` when invoked as a multi-call `clanker-core` binary via `argv[0]`.
@@ -44,6 +45,69 @@ fn run_core_stdio(args: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// `clankerd link` and `clankerd hub [run|status|stop]`.
+fn run_hub_command(command: &str, args: &[String]) -> ExitCode {
+    // SSH and services start without the shell profile. Done before any thread exists.
+    std::env::set_var("PATH", clanker_core::process::locate::full_path());
+    // Meant for the daemon an editor starts, never for a hub.
+    let _ = take_token_from_env();
+    let _ = take_shared_from_env();
+    let home = HubHome::default_dir();
+    if command == "link" {
+        return clankerd::link::run(&home);
+    }
+    match args.first().map(String::as_str) {
+        None | Some("run") => {
+            let started = home
+                .create()
+                .and_then(|()| home.config())
+                .map_err(|e| e.to_string())
+                .and_then(|config| {
+                    clankerd::run(&config, &mut std::io::stdout()).map_err(|e| e.to_string())
+                });
+            match started {
+                Ok(_) => ExitCode::SUCCESS,
+                Err(err) => {
+                    clanker_core::log_line!("clankerd: {err}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some("status") => {
+            let welcome = home
+                .read_state()
+                .and_then(|state| clankerd::link::connect(&state).ok())
+                .map(|(_, _, welcome)| welcome);
+            println!(
+                "{}",
+                serde_json::json!({
+                    "running": welcome.is_some(),
+                    "home": home.dir().to_string_lossy(),
+                    "version": welcome.as_ref().and_then(|w| w.get("version")),
+                    "activeTurns": welcome.as_ref().and_then(|w| w.get("activeSessions")),
+                    "clients": welcome.as_ref().and_then(|w| w.get("clients")),
+                })
+            );
+            if welcome.is_some() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(3)
+            }
+        }
+        Some("stop") => match clankerd::link::drain(&home) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("clankerd: {err}");
+                ExitCode::from(3)
+            }
+        },
+        Some(other) => {
+            eprintln!("clankerd: unknown hub command `{other}`\n\n{USAGE}");
+            ExitCode::from(2)
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let mut raw_args = std::env::args();
     let argv0 = raw_args.next();
@@ -60,6 +124,10 @@ fn main() -> ExitCode {
     // `clankerd dots run ...`: the Dots provider's runner (one chat turn), not the daemon.
     if args.first().map(String::as_str) == Some("dots") {
         return ExitCode::from(u8::try_from(clankerd::dots_cli::run(&args[1..])).unwrap_or(1));
+    }
+
+    if let Some(command @ ("hub" | "link")) = args.first().map(String::as_str) {
+        return run_hub_command(command, &args[1..]);
     }
 
     let env_token = match take_token_from_env() {

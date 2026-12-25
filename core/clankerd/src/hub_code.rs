@@ -1,0 +1,514 @@
+//! The hub's side of moving code: its bare repositories, one worktree per chat, uploads.
+//!
+//! `Places` remembers for each chat where its code is. Everything a caller names (project, chat,
+//! upload) is checked against a narrow alphabet before it becomes part of a path.
+
+use std::collections::HashMap;
+use std::fs;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use clanker_core::chat_store::{is_valid_chat_id, write_atomic};
+use clanker_core::code_transfer::{self as code, ApplyOutcome, FileChange, SkippedFile};
+use clanker_protocol::RpcError;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::agent_bridge_events::{b64_decode, b64_encode};
+use crate::auth::Token;
+use crate::frames::ERR_INVALID_PARAMS;
+use crate::hub::lock;
+use crate::hub_home::HubHome;
+use crate::state::now_unix_ms;
+
+pub const ERR_CODE: &str = "CODE_TRANSFER";
+/// Raw bytes per frame; base64 makes 5.6 MB of it, well under the 16 MiB frame limit.
+pub const CHUNK: usize = 4 * 1024 * 1024;
+const MAX_UPLOAD: u64 = 4 * 1024 * 1024 * 1024;
+const MAX_ATTACHMENT: u64 = 100 * 1024 * 1024;
+
+pub(crate) fn code_err(e: impl std::fmt::Display) -> RpcError {
+    RpcError::new(ERR_CODE, e.to_string())
+}
+
+fn bad(message: &str) -> RpcError {
+    RpcError::new(ERR_INVALID_PARAMS, message)
+}
+
+pub(crate) fn parse<T: serde::de::DeserializeOwned>(params: Value) -> Result<T, RpcError> {
+    serde_json::from_value(params).map_err(|e| bad(&format!("invalid parameters: {e}")))
+}
+
+pub(crate) fn to_value<T: Serialize>(value: &T) -> Result<Value, RpcError> {
+    serde_json::to_value(value).map_err(code_err)
+}
+
+fn check_chat(id: &str) -> Result<(), RpcError> {
+    if is_valid_chat_id(id) && !id.ends_with(".lock") {
+        Ok(())
+    } else {
+        Err(bad("invalid chatId"))
+    }
+}
+
+fn check_key(key: &str) -> Result<(), RpcError> {
+    if (8..=64).contains(&key.len()) && key.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Ok(())
+    } else {
+        Err(bad("invalid project"))
+    }
+}
+
+/// Where a chat's code is on this hub.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Place {
+    pub chat_id: String,
+    pub project: String,
+    #[serde(default)]
+    pub name: String,
+    pub dir: String,
+    pub branch: String,
+    /// The sender's state that the hub's work is compared with.
+    pub base: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+    #[serde(default)]
+    pub updated_at: u64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnownParams {
+    pub project: String,
+    pub chat_id: String,
+    #[serde(default)]
+    pub commits: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnownResult {
+    pub known: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Place>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PutParams {
+    /// Empty for the first chunk; the answer names the upload.
+    #[serde(default)]
+    pub upload: String,
+    pub offset: u64,
+    pub data: String,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrepareParams {
+    pub project: String,
+    #[serde(default)]
+    pub name: String,
+    pub chat_id: String,
+    #[serde(default)]
+    pub upload: Option<String>,
+    pub commit: String,
+    #[serde(default)]
+    pub head: Option<String>,
+    #[serde(default)]
+    pub user_name: Option<String>,
+    #[serde(default)]
+    pub user_email: Option<String>,
+    #[serde(default)]
+    pub origin: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrepareResult {
+    pub place: Place,
+    pub created: bool,
+    /// Files that changed on both computers. The hub's copy was left as it is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatParams {
+    pub chat_id: String,
+    #[serde(default)]
+    pub have: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResultInfo {
+    pub place: Place,
+    pub commit: String,
+    pub changes: Vec<FileChange>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<SkippedFile>,
+    /// `None` when the caller already has every object.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download: Option<String>,
+    #[serde(default)]
+    pub size: u64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GetParams {
+    pub download: String,
+    pub offset: u64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachParams {
+    pub chat_id: String,
+    pub name: String,
+    pub upload: String,
+}
+
+pub struct HubCode {
+    home: HubHome,
+    locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+}
+
+impl HubCode {
+    pub fn new(home: HubHome) -> Self {
+        Self {
+            home,
+            locks: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub fn home(&self) -> &HubHome {
+        &self.home
+    }
+
+    /// Git allows one writer per repository; a second request waits instead of failing on a lock file.
+    fn project_lock(&self, key: &str) -> Arc<Mutex<()>> {
+        Arc::clone(lock(&self.locks).entry(key.to_owned()).or_default())
+    }
+
+    fn repo(&self, key: &str) -> PathBuf {
+        self.home.repos().join(format!("{key}.git"))
+    }
+
+    fn place_file(&self, chat_id: &str) -> PathBuf {
+        self.home.places().join(format!("{chat_id}.json"))
+    }
+
+    pub fn place(&self, chat_id: &str) -> Option<Place> {
+        check_chat(chat_id).ok()?;
+        serde_json::from_slice(&fs::read(self.place_file(chat_id)).ok()?).ok()
+    }
+
+    fn save_place(&self, place: &Place) -> Result<(), RpcError> {
+        let bytes = serde_json::to_vec_pretty(place).map_err(code_err)?;
+        write_atomic(&self.place_file(&place.chat_id), &bytes).map_err(code_err)
+    }
+
+    pub fn known(&self, params: KnownParams) -> Result<KnownResult, RpcError> {
+        check_key(&params.project)?;
+        check_chat(&params.chat_id)?;
+        let repo = self.repo(&params.project);
+        Ok(KnownResult {
+            known: if repo.is_dir() {
+                code::known_commits(&repo, &params.commits)
+            } else {
+                Vec::new()
+            },
+            place: self
+                .place(&params.chat_id)
+                .filter(|p| Path::new(&p.dir).is_dir()),
+        })
+    }
+
+    fn upload_path(&self, id: &str) -> Result<PathBuf, RpcError> {
+        if id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            Ok(self.home.uploads().join(format!("{id}.part")))
+        } else {
+            Err(bad("unknown upload"))
+        }
+    }
+
+    fn new_upload(&self) -> Result<(String, PathBuf), RpcError> {
+        self.sweep_uploads();
+        let id = Token::generate().map_err(code_err)?.expose()[..32].to_owned();
+        let path = self.upload_path(&id)?;
+        fs::create_dir_all(self.home.uploads()).map_err(code_err)?;
+        Ok((id, path))
+    }
+
+    /// Leftovers of transfers that broke off.
+    fn sweep_uploads(&self) {
+        for entry in fs::read_dir(self.home.uploads())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let old = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age.as_secs() > 24 * 3600);
+            if old {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+
+    pub fn put(&self, params: PutParams) -> Result<Value, RpcError> {
+        let bytes = b64_decode(&params.data).ok_or_else(|| bad("invalid data"))?;
+        let (id, path) = if params.upload.is_empty() {
+            if params.offset != 0 {
+                return Err(bad("a new upload starts at 0"));
+            }
+            self.new_upload()?
+        } else {
+            (params.upload.clone(), self.upload_path(&params.upload)?)
+        };
+        let mut open = fs::OpenOptions::new();
+        open.append(true);
+        if params.upload.is_empty() {
+            open.create_new(true);
+        }
+        let mut file = open.open(&path).map_err(|_| bad("unknown upload"))?;
+        let size = file.metadata().map_err(code_err)?.len();
+        if size != params.offset {
+            return Err(RpcError::new(
+                ERR_CODE,
+                format!("the upload continues at {size}, not {}", params.offset),
+            ));
+        }
+        if size + bytes.len() as u64 > MAX_UPLOAD {
+            let _ = fs::remove_file(&path);
+            return Err(RpcError::new(ERR_CODE, "The project is too large to send."));
+        }
+        file.write_all(&bytes).map_err(code_err)?;
+        Ok(json!({ "upload": id, "size": size + bytes.len() as u64 }))
+    }
+
+    /// Puts a chat's code in place, or brings the sender's newer edits into the existing worktree.
+    pub fn prepare(&self, params: PrepareParams) -> Result<PrepareResult, RpcError> {
+        check_key(&params.project)?;
+        check_chat(&params.chat_id)?;
+        let guard = self.project_lock(&params.project);
+        let _guard = lock(&guard);
+        let repo = self.repo(&params.project);
+        code::ensure_bare_repo(&repo).map_err(code_err)?;
+        let bundle = params
+            .upload
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(|id| self.upload_path(id))
+            .transpose()?;
+        let name = format!("refs/clanker/{}/base", params.chat_id);
+        let imported = code::import_bundle(&repo, bundle.as_deref(), &params.commit, &name);
+        if let Some(file) = &bundle {
+            let _ = fs::remove_file(file);
+        }
+        imported.map_err(code_err)?;
+        code::configure_repo(
+            &repo,
+            params.user_name.as_deref(),
+            params.user_email.as_deref(),
+            params.origin.as_deref(),
+        );
+
+        if let Some(mut place) = self
+            .place(&params.chat_id)
+            .filter(|p| p.project == params.project && Path::new(&p.dir).join(".git").exists())
+        {
+            if place.base == params.commit {
+                return Ok(PrepareResult {
+                    place,
+                    created: false,
+                    conflicts: Vec::new(),
+                });
+            }
+            let undo = format!("refs/clanker/{}/undo", params.chat_id);
+            let done: ApplyOutcome =
+                code::apply_result(Path::new(&place.dir), &place.base, &params.commit, &undo)
+                    .map_err(code_err)?;
+            if done.applied {
+                place.base = params.commit;
+                place.head = params.head;
+                place.updated_at = now_unix_ms();
+                self.save_place(&place)?;
+            }
+            return Ok(PrepareResult {
+                place,
+                created: false,
+                conflicts: done.conflicts,
+            });
+        }
+
+        let dir = self.home.work().join(&params.project).join(&params.chat_id);
+        let short: String = params
+            .chat_id
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .take(12)
+            .collect();
+        let place = Place {
+            chat_id: params.chat_id.clone(),
+            project: params.project,
+            name: params
+                .name
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(80)
+                .collect(),
+            dir: dir.to_string_lossy().into_owned(),
+            branch: format!("clanker/{short}"),
+            base: params.commit,
+            head: params.head,
+            updated_at: now_unix_ms(),
+        };
+        code::prepare_worktree(
+            &repo,
+            &dir,
+            &place.branch,
+            &place.base,
+            place.head.as_deref(),
+        )
+        .map_err(code_err)?;
+        self.save_place(&place)?;
+        Ok(PrepareResult {
+            place,
+            created: true,
+            conflicts: Vec::new(),
+        })
+    }
+
+    /// Records what the agent left in the chat's worktree and gets it ready for download.
+    pub fn result(&self, params: ChatParams) -> Result<ResultInfo, RpcError> {
+        let place = self
+            .place(&params.chat_id)
+            .ok_or_else(|| RpcError::new(ERR_CODE, "This chat has no code on this computer."))?;
+        let guard = self.project_lock(&place.project);
+        let _guard = lock(&guard);
+        let repo = self.repo(&place.project);
+        let snap = code::snapshot(Path::new(&place.dir), "Clanker: result").map_err(code_err)?;
+        let name = format!("refs/clanker/{}/result", params.chat_id);
+        code::import_bundle(&repo, None, &snap.commit, &name).map_err(code_err)?;
+        let changes = code::changes(&repo, &place.base, &snap.commit).map_err(code_err)?;
+        let mut info = ResultInfo {
+            place,
+            commit: snap.commit.clone(),
+            changes,
+            skipped: snap.skipped,
+            download: None,
+            size: 0,
+        };
+        if let Some(file) =
+            code::create_bundle(&repo, &snap.commit, &params.have).map_err(code_err)?
+        {
+            let (id, path) = self.new_upload()?;
+            let moved = fs::rename(&file, &path)
+                .or_else(|_| fs::copy(&file, &path).map(|_| ()))
+                .map_err(code_err);
+            let _ = fs::remove_file(&file);
+            moved?;
+            info.size = fs::metadata(&path).map_err(code_err)?.len();
+            info.download = Some(id);
+        }
+        Ok(info)
+    }
+
+    pub fn get(&self, params: GetParams) -> Result<Value, RpcError> {
+        let path = self.upload_path(&params.download)?;
+        let mut file = fs::File::open(&path).map_err(|_| bad("unknown download"))?;
+        let size = file.metadata().map_err(code_err)?.len();
+        file.seek(SeekFrom::Start(params.offset))
+            .map_err(code_err)?;
+        let mut buf = Vec::new();
+        file.take(CHUNK as u64)
+            .read_to_end(&mut buf)
+            .map_err(code_err)?;
+        let next = params.offset + buf.len() as u64;
+        if next >= size {
+            let _ = fs::remove_file(&path);
+        }
+        Ok(json!({ "data": b64_encode(&buf), "next": next, "size": size }))
+    }
+
+    /// Changes against the sender's state, for showing without downloading anything.
+    pub fn diff(&self, params: ChatParams) -> Result<Value, RpcError> {
+        let place = self
+            .place(&params.chat_id)
+            .ok_or_else(|| RpcError::new(ERR_CODE, "This chat has no code on this computer."))?;
+        let dir = Path::new(&place.dir);
+        let snap = code::snapshot(dir, "Clanker: view").map_err(code_err)?;
+        let changes = code::changes(dir, &place.base, &snap.commit).map_err(code_err)?;
+        let (text, truncated) =
+            code::diff_text(dir, &place.base, &snap.commit, 2 * 1024 * 1024).map_err(code_err)?;
+        Ok(json!({ "changes": changes, "diff": text, "truncated": truncated }))
+    }
+
+    /// Deletes a chat's worktree. The result stays reachable in the hub's repository.
+    pub fn remove(&self, params: &ChatParams) -> Result<Value, RpcError> {
+        let Some(place) = self.place(&params.chat_id) else {
+            return Ok(json!({ "removed": false }));
+        };
+        let _ = self.result(ChatParams {
+            chat_id: params.chat_id.clone(),
+            have: vec![],
+        });
+        let guard = self.project_lock(&place.project);
+        let _guard = lock(&guard);
+        code::remove_worktree(&self.repo(&place.project), Path::new(&place.dir))
+            .map_err(code_err)?;
+        let _ = fs::remove_file(self.place_file(&params.chat_id));
+        Ok(json!({ "removed": true }))
+    }
+
+    /// Turns an upload into an attachment the agent can open.
+    pub fn attach(&self, params: AttachParams) -> Result<Value, RpcError> {
+        check_chat(&params.chat_id)?;
+        let from = self.upload_path(&params.upload)?;
+        let size = fs::metadata(&from)
+            .map_err(|_| bad("unknown upload"))?
+            .len();
+        if size > MAX_ATTACHMENT {
+            let _ = fs::remove_file(&from);
+            return Err(RpcError::new(ERR_CODE, "Attachments can be up to 100 MB."));
+        }
+        let clean: String = params
+            .name
+            .chars()
+            .map(|c| {
+                if c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ') {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let clean = clean.trim_matches([' ', '.']);
+        let clean: String = clean
+            .chars()
+            .rev()
+            .take(120)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        let dir = self.home.attachments().join(&params.chat_id);
+        fs::create_dir_all(&dir).map_err(code_err)?;
+        let to = dir.join(format!(
+            "{}-{}",
+            &params.upload[..8],
+            if clean.is_empty() { "file" } else { &clean }
+        ));
+        fs::rename(&from, &to).map_err(code_err)?;
+        Ok(json!({ "path": to.to_string_lossy(), "size": size }))
+    }
+}

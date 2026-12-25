@@ -17,7 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::{self, Read, Write};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TrySendError};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::acp_host::{self, AcpHostManager};
+use crate::hub_chats::{self, HubChats};
 use crate::routine_orchestrator::RoutineOrchestrator;
 use crate::transport::Conn;
 use crate::turn_journal::{
@@ -639,6 +640,8 @@ pub struct Hub {
     journal: TurnJournalWriter,
     acp_host: Arc<AcpHostManager>,
     routine_orchestrator: Mutex<Option<Weak<RoutineOrchestrator>>>,
+    /// Set on a hub: writes the chats there.
+    hub_chats: OnceLock<Weak<HubChats>>,
 }
 
 /// Alias emphasizing `Hub`'s role as the authoritative multi-client session hub.
@@ -683,7 +686,62 @@ impl Hub {
             journal: TurnJournalWriter::start(),
             acp_host: Arc::new(AcpHostManager::new()),
             routine_orchestrator: Mutex::new(None),
+            hub_chats: OnceLock::new(),
         }
+    }
+
+    pub fn set_hub_chats(&self, chats: Weak<HubChats>) {
+        let _ = self.hub_chats.set(chats);
+    }
+
+    fn hub_chats(&self) -> Option<Arc<HubChats>> {
+        self.hub_chats.get().and_then(Weak::upgrade)
+    }
+
+    /// Starts a turn on behalf of [`HubChats`]. Whoever is attached to the chat sees it.
+    pub fn start_hub_turn(
+        &self,
+        chat_id: &str,
+        turn_id: &str,
+        cmd_id: String,
+        start: StartTurnCommand,
+    ) {
+        self.note_daemon_turn_start(chat_id, Some(turn_id), &start);
+        self.send_hub_command(
+            cmd_id,
+            chat_id,
+            Some(turn_id),
+            Command::StartTurn(Box::new(start)),
+        );
+    }
+
+    pub fn send_hub_command(
+        &self,
+        cmd_id: String,
+        chat_id: &str,
+        turn_id: Option<&str>,
+        command: Command,
+    ) {
+        self.send_to_mux(encode_frame(&Envelope::cmd(
+            Some(cmd_id),
+            Some(chat_id.to_owned()),
+            turn_id.map(str::to_owned),
+            command,
+        )));
+    }
+
+    /// The requests of a chat that wait for a yes or no.
+    pub fn pending_approvals(&self, chat_id: &str) -> Vec<Value> {
+        lock(&self.state)
+            .sessions
+            .get(chat_id)
+            .into_iter()
+            .flat_map(|s| s.pending_approvals.values())
+            .filter_map(|env| match env {
+                Envelope::Event { event, .. } => serde_json::to_value(event).ok(),
+                _ => None,
+            })
+            .collect()
     }
 
     pub fn set_routine_orchestrator(&self, orch: Weak<RoutineOrchestrator>) {
@@ -1128,6 +1186,24 @@ impl Hub {
         chat_id: Option<&str>,
         cmd: &RespondApprovalCommand,
     ) -> ApprovalDisposition {
+        self.note_approval(Some(client_id), chat_id, cmd)
+    }
+
+    /// The same for an answer that did not come over a daemon connection.
+    pub fn settle_approval(
+        &self,
+        chat_id: &str,
+        cmd: &RespondApprovalCommand,
+    ) -> ApprovalDisposition {
+        self.note_approval(None, Some(chat_id), cmd)
+    }
+
+    fn note_approval(
+        &self,
+        client_id: Option<u64>,
+        chat_id: Option<&str>,
+        cmd: &RespondApprovalCommand,
+    ) -> ApprovalDisposition {
         let mut st = lock(&self.state);
         let resolved_chat_id = chat_id
             .filter(|s| !s.trim().is_empty())
@@ -1149,7 +1225,7 @@ impl Hub {
         let Some(session) = st.sessions.get_mut(&cid) else {
             return ApprovalDisposition::Forward;
         };
-        session.subscribers.insert(client_id);
+        session.subscribers.extend(client_id);
 
         if let Some(pending_env) = session.pending_approvals.remove(&cmd.action_id) {
             session.settled_approvals.insert(cmd.action_id.clone());
@@ -1357,6 +1433,12 @@ impl Hub {
                         }
                         return;
                     }
+                    if id.starts_with(hub_chats::CMD_ID_PREFIX) {
+                        if let Some(chats) = self.hub_chats() {
+                            chats.answered(&id, ok, error.as_ref());
+                        }
+                        return;
+                    }
                     if id.starts_with(QUEUE_CMD_ID_PREFIX) {
                         let pause_op = {
                             let mut st = lock(&self.state);
@@ -1423,6 +1505,9 @@ impl Hub {
                         .routine_orchestrator()
                         .filter(|orch| orch.active_run_count() > 0)
                         .map(|orch| (orch, chat_id.clone(), event.clone()));
+                    let hub_event = self
+                        .hub_chats()
+                        .map(|chats| (chats, chat_id.clone(), event.clone()));
                     let (journal_ops, next_turn_frame) = {
                         let mut st = lock(&self.state);
                         let is_new = !st.sessions.contains_key(chat_id.as_str());
@@ -1560,6 +1645,9 @@ impl Hub {
                     }
                     if let Some(cmd_frame) = next_turn_frame {
                         self.send_to_mux(cmd_frame);
+                    }
+                    if let Some((chats, cid, ev)) = hub_event {
+                        chats.observe(&cid, &ev);
                     }
                     if let Some((orch, cid, ev)) = orch_hook {
                         orch.on_stream_event(&cid, &ev);

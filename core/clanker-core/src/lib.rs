@@ -12,6 +12,7 @@ macro_rules! log_line {
 
 pub mod chat_run;
 pub mod chat_store;
+pub mod code_transfer;
 pub mod codex_server;
 pub mod cost;
 pub mod drivers;
