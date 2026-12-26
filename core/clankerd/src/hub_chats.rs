@@ -927,6 +927,7 @@ impl HubChats {
                 turn_id: None,
             });
         }
+        doc.remove("archived"); // it is in use again
         let running = lock(&self.turns).get(&params.chat_id).map(|t| t.id.clone());
         if let Some(turn_id) = running {
             if params.steer {
@@ -1324,7 +1325,10 @@ impl HubChats {
 
     pub fn delete(&self, chat_id: &str) -> Result<Value, RpcError> {
         if self.is_running(chat_id) {
-            return Err(bad("Stop the running turn first."));
+            return Err(RpcError::new(
+                "CHAT_RUNNING",
+                "Stop the running turn first.",
+            ));
         }
         let mut chats = lock(&self.chats);
         self.need(&mut chats, chat_id)?;

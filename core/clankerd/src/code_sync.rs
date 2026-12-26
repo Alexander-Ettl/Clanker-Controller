@@ -6,6 +6,7 @@
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::thread;
 
 use clanker_core::chat_store::is_valid_chat_id;
 use clanker_core::code_transfer as code;
@@ -63,6 +64,36 @@ impl SyncParams {
     fn undo_ref(&self) -> String {
         format!("refs/clanker/{}/undo", self.chat_id)
     }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FoldersParams {
+    pub dirs: Vec<PathBuf>,
+}
+
+/// Which of these folders is the project a hub calls by its key. Folders without history are left out.
+pub fn project_keys(params: &FoldersParams) -> Value {
+    let key = |dir: &PathBuf| {
+        let root = code::repo_root(dir).ok()?;
+        Some(json!({ "dir": dir, "project": code::project_key(&root).ok()? }))
+    };
+    let found: Vec<Value> = params
+        .dirs
+        .chunks(8)
+        .flat_map(|some| {
+            thread::scope(|scope| {
+                let asked: Vec<_> = some
+                    .iter()
+                    .map(|dir| scope.spawn(move || key(dir)))
+                    .collect();
+                asked
+                    .into_iter()
+                    .filter_map(|one| one.join().ok().flatten())
+                    .collect::<Vec<_>>()
+            })
+        })
+        .collect();
+    json!({ "projects": found })
 }
 
 fn from_value<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, RpcError> {

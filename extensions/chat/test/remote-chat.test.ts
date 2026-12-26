@@ -7,6 +7,8 @@ const Module = require('node:module');
 const path = require('node:path');
 require('./model-fixture.ts').seedModels();
 const { remoteWorld, findClankerd, until } = require('./remote-world.ts');
+const { handlePlaceMessage } = require('../lib/remote-place-actions.ts');
+const { chatFrom, HubCleanup } = require('../lib/remote-chats-elsewhere.ts');
 const { ChatStore } = require('../lib/chat-store.ts');
 const { ChatRecovery } = require('../lib/chat-recovery.ts');
 const { mergeMessages, showSnapshot, messagesForHub, planQueue, queueFromHub, queueKey } = require('../lib/remote-chat.ts');
@@ -101,7 +103,8 @@ test('the queue is changed there only where it differs', () => {
 const binary = process.platform === 'win32' ? null : findClankerd();
 // Each scene has its own two computers, so they run side by side.
 const scenes = [];
-const scene = (name, run) => scenes.push([name, run]);
+// SCENE=phone runs only the scenes with that word in the name.
+const scene = (name, run) => { if (name.includes(process.env.SCENE || '')) scenes.push([name, run]); };
 
 async function chatOnServer(t) {
   const world = await remoteWorld(t, binary);
@@ -270,7 +273,6 @@ scene('Stop ends the turn over there and holds the queue', async (t) => {
 
 scene('the buttons above the composer: both versions, undo, look, and leaving a computer that is away', async (t) => {
   const { world, repo, manager, run, window, posts, notices, idle } = await chatOnServer(t);
-  const { handlePlaceMessage } = require('../lib/remote-place-actions.ts');
   const { RemotePanel } = require('../lib/remote-panel.ts');
   const panel = new RemotePanel({ nodes: world.nodes, fetchDaemon: async () => '', openTerminal: () => {}, confirmRemove: async () => true });
   window.deps = { chatWindowManager: manager };
@@ -320,7 +322,6 @@ scene('the buttons above the composer: both versions, undo, look, and leaving a 
 
 scene('a guest reads one chat, suggests a message, and only the owner sends it', async (t) => {
   const { world, manager, run, window, posts, notices, idle } = await chatOnServer(t);
-  const { handlePlaceMessage } = require('../lib/remote-place-actions.ts');
   const { RemotePanel } = require('../lib/remote-panel.ts');
   const panel = new RemotePanel({ nodes: world.nodes, fetchDaemon: async () => '', openTerminal: () => {}, confirmRemove: async () => true });
   window.deps = { chatWindowManager: manager };
@@ -396,7 +397,6 @@ cat >> "$HOME/claude-input.log"
 echo '{"ok":true,"session_id":"session_01H5WNSAQCy19m72DDsXCdJw","url":"https://claude.ai/code/session_01H5WNSAQCy19m72DDsXCdJw"}'
 `;
 const pressIn = (window, world, extra = {}) => {
-  const { handlePlaceMessage } = require('../lib/remote-place-actions.ts');
   const { RemotePanel } = require('../lib/remote-panel.ts');
   const panel = new RemotePanel({ nodes: world.nodes, fetchDaemon: async () => '', openTerminal: () => {}, confirmRemove: async () => true });
   const tools = { panel, ask: async () => undefined, openSettings: () => {}, origin: async () => 'https://github.com/me/project.git', ...extra };
@@ -476,6 +476,76 @@ scene('Claude’s cloud starts in a terminal, and the answer comes back through 
   assert.deepEqual(run.chat.place.result.files.map((file) => file.path), ['fixed.txt']);
   assert.equal(run.placeMessage().place.notice, null);
   assert.ok(posts.length);
+});
+
+scene('a chat that began on the phone opens here, and a deleted one is gone over there', async (t) => {
+  const { world, repo, store, manager, run, window, posts, notices, idle } = await chatOnServer(t);
+  const cleanup = new HubCleanup({ nodes: world.nodes, file: path.join(world.dir, 'session', 'deleted.json') });
+  cleanup.waitMs = 50;
+  Object.assign(manager.deps, { hubCleanup: cleanup });
+  await run.startTurn({ text: 'make the thing', modelId: claude() }, { origin: window });
+  await idle();
+  await until(() => run.chat.place.result, 'the result');
+  const { link } = run;
+  const there = async () => (await link.call('clanker/hub.chats')).chats;
+  // The phone starts one in the same project: the hub gives it its own folder.
+  const known = JSON.parse(world.read(`.clanker/hub/places/${run.chat.id}.json`));
+  const place = (await link.call('clanker/code.prepare', { project: known.project, name: known.name, chatId: 'from-phone', commit: known.base })).place;
+  await link.call('clanker/hub.send', { chatId: 'from-phone', id: 'p1', text: 'from the sofa', title: 'Sofa', agent: 'claude', cwd: place.dir });
+  await until(async () => (await there()).find((card) => card.id === 'from-phone')?.state === 'idle', 'the turn of the phone');
+
+  const projects = [{ id: 'other', name: 'Other', root: world.dir }, { id: 'mine', name: 'Mine', root: repo }];
+  assert.equal((await chatFrom({ nodes: world.nodes, node: world.node, chatId: 'from-phone', projects, blank: store.create() })).chat.projectId, 'mine', 'found by its history, not by its folder name');
+  assert.equal((await chatFrom({ nodes: world.nodes, node: world.node, chatId: 'from-phone', projects: projects.slice(0, 1), blank: store.create() })).missing, known.name || 'its project');
+
+  const asked = [];
+  const tools = { panel: { nodes: world.nodes, view: () => ({ nodes: [], available: true, error: '' }), load: async () => {} }, origin: async () => '', choose: async (items) => { asked.push(items); return items[0]; } };
+  window.deps = { chatWindowManager: manager };
+  window.restoreChat = async (id) => { window.run = manager.runFor(id); window.run.hosts.add(window); };
+  await handlePlaceMessage(window, { type: 'placeMenu' }, tools);
+  const row = await until(() => posts.findLast((message) => message.type === 'placePopover')?.clouds[0], 'the row for it');
+  assert.equal(row.label, 'One more chat on Home server');
+  await handlePlaceMessage(window, { type: 'setPlace', nodeId: row.id }, tools);
+  assert.deepEqual(asked[0].map((item) => item.label), ['Sofa']);
+  const opened = window.run;
+  assert.equal(opened.chat.id, 'from-phone');
+  assert.deepEqual(roles(opened.chat), ['user', 'assistant', 'tool']);
+  assert.equal(opened.chat.messages[1].text, 'Grüße 🚀 first. \n\nSecond.');
+  await until(() => opened.online, 'the connection');
+  assert.deepEqual((await opened.lookAtResult()).files.map((file) => file.path), ['agent.txt']);
+  await opened.startTurn({ text: 'and now from the desk', modelId: claude() }, { origin: window });
+  await idle(opened);
+  assert.equal(opened.chat.messages.filter((entry) => entry.role === 'user').length, 2);
+  await handlePlaceMessage(window, { type: 'placeMenu' }, tools);
+  assert.deepEqual(notices(), []);
+
+  // A chat that comes home is put away over there.
+  await manager.setChatPlace(run.chat.id, null);
+  assert.equal((await there()).find((card) => card.id === run.chat.id).archived, true);
+
+  // Deleted while it works and the line is down: it goes as soon as the computer answers.
+  await opened.startTurn({ text: 'please-wait' }, { origin: window });
+  world.cut({ down: true });
+  await until(() => !opened.online, 'the end of the line');
+  window.run = null; opened.hosts.clear();
+  await manager.deleteChat('from-phone');
+  assert.equal(cleanup.isWaiting('from-phone'), true);
+  assert.equal(manager.knowsChat('from-phone'), true, 'it does not come back as a chat to open');
+  world.up();
+  await world.nodes.link(world.node.id).retryNow();
+  await until(() => !cleanup.isWaiting('from-phone'), 'the clean-up');
+  assert.equal((await there()).some((card) => card.id === 'from-phone'), false);
+  assert.equal(fs.existsSync(place.dir), false, 'its folder is gone too');
+
+  // Out of the bin again: the conversation is still here and goes there anew.
+  assert.ok(manager.restoreDeletedChat('from-phone'));
+  const again = manager.runFor('from-phone');
+  window.attach(again);
+  await until(() => again.online && !again.pulling && !again.chat.place.opened, 'it to notice');
+  world.go(); // the conversation it gets contains the word the stand-in waits at
+  await again.startTurn({ text: 'once more', modelId: claude() });
+  await idle(again);
+  assert.match(world.read('input.log').split('\n').at(-2), /from the sofa/, 'the agent there knows the conversation');
 });
 
 test('with another computer', { skip: binary ? false : 'no clankerd with a hub is built here', concurrency: 10 }, async (t) => {

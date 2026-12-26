@@ -20,7 +20,7 @@ use crate::code_sync::{
     METHOD_CODE_PUT, METHOD_CODE_RESULT,
 };
 use crate::hub::Hub;
-use crate::hub_chats::HubChats;
+use crate::hub_chats::{HubChats, ERR_UNKNOWN_CHAT};
 use crate::hub_code::{parse, to_value, ChatParams, HubCode, PrepareParams};
 use crate::hub_home::HubHome;
 use crate::hub_web::{HubWeb, METHOD_HUB_WEB};
@@ -40,6 +40,7 @@ pub const METHOD_NODES_FETCH_CODE: &str = "clanker/nodes.fetchCode";
 pub const METHOD_NODES_DIFF_CODE: &str = "clanker/nodes.diffCode";
 pub const METHOD_NODES_APPLY_CODE: &str = "clanker/nodes.applyCode";
 pub const METHOD_NODES_UNDO_CODE: &str = "clanker/nodes.undoCode";
+pub const METHOD_NODES_PROJECTS: &str = "clanker/nodes.projects";
 pub const METHOD_NODES_SEND_FILE: &str = "clanker/nodes.sendFile";
 pub const METHOD_HUB_INFO: &str = "clanker/hub.info";
 pub const METHOD_HUB_CHATS: &str = "clanker/hub.chats";
@@ -234,10 +235,14 @@ impl RemoteServices {
             METHOD_HUB_UPDATE => chats.update(parse(params)?),
             METHOD_HUB_DELETE => {
                 let p: ChatParams = parse(params)?;
-                let done = chats.delete(&p.chat_id)?;
+                let done = chats.delete(&p.chat_id);
+                // A first try may have ended half-way, so the rest goes even when the chat is gone already.
+                if done.as_ref().is_err_and(|e| e.code != ERR_UNKNOWN_CHAT) {
+                    return done;
+                }
                 web.chat_gone(&p.chat_id)?;
                 code.remove(&p)?;
-                Ok(done)
+                done
             }
             METHOD_HUB_STOP => chats.stop(&parse::<ChatParams>(params)?.chat_id),
             METHOD_HUB_APPROVE => chats.approve(parse(params)?),
@@ -291,6 +296,7 @@ impl RemoteServices {
                 let node = node_setup::install(&broker.get(&p.node_id)?, &p.binaries)?;
                 to_value(&broker.save(node)?)
             }
+            METHOD_NODES_PROJECTS => Ok(code_sync::project_keys(&parse(params)?)),
             METHOD_NODES_SEND_CODE => {
                 let p: SyncParams = parse(params)?;
                 code_sync::send(&mut broker.connect(&p.node_id)?, &p)

@@ -31,6 +31,8 @@ interface ChatWatcher {
 
 // A connection starts an SSH session and perhaps the hub over there.
 const LINK_TIMEOUT_MS = 50_000;
+/** A connection that no open chat needs ends after this time. */
+const REST_MS = 5 * 60_000;
 const RETRY_MS = [1_000, 2_000, 5_000, 10_000, 30_000, 60_000];
 /** Trying again does not help until somebody changes something. */
 const NEEDS_PERSON = new Set(['NODE_UNKNOWN', 'NODE_INVALID', 'NODE_SSH_SIGN_IN', 'NODE_HOST_KEY', 'NODE_NOT_INSTALLED', 'NODE_VERSION']);
@@ -52,7 +54,9 @@ class RemoteLink extends EventEmitter {
   watchers: Map<string, ChatWatcher> = new Map();
   opening: Promise<any> | null = null;
   retryTimer: ReturnType<typeof setTimeout> | null = null;
+  restTimer: ReturnType<typeof setTimeout> | null = null;
   attempts = 0;
+  calls = 0;
   closed = false;
 
   constructor(nodeId: string, nodes: RemoteNodes) {
@@ -122,7 +126,22 @@ class RemoteLink extends EventEmitter {
   }
 
   async call(method: string, params: Json = {}, onResult?: (result: any) => void): Promise<any> {
-    return (await this.ready()).sendRpc(method, params, onResult);
+    this.calls++;
+    try { return await (await this.ready()).sendRpc(method, params, onResult); } finally { this.calls--; this.restSoon(); }
+  }
+
+  restSoon(): void {
+    if (this.restTimer) clearTimeout(this.restTimer);
+    this.restTimer = null;
+    if (this.watchers.size || this.calls || this.closed) return;
+    this.restTimer = setTimeout(() => {
+      const { client } = this;
+      if (this.watchers.size || this.calls || !client) return;
+      this.client = null;
+      this.setState('offline');
+      try { client.shutdownNow(); } catch { /* already gone */ }
+    }, REST_MS);
+    this.restTimer.unref?.();
   }
 
   /** What the computer is and which tools are signed in there; asked once per connection unless `refresh` is set. */
@@ -157,6 +176,7 @@ class RemoteLink extends EventEmitter {
       this.client.unregisterEngine(chatId, engine);
       this.client.detachSession?.(chatId)?.catch?.(() => {});
     }
+    this.restSoon();
   }
 
   retryNow(): Promise<any> {
@@ -167,6 +187,7 @@ class RemoteLink extends EventEmitter {
   close(): void {
     this.closed = true;
     if (this.retryTimer) clearTimeout(this.retryTimer);
+    if (this.restTimer) clearTimeout(this.restTimer);
     const client = this.client;
     this.client = null;
     this.setState('offline');

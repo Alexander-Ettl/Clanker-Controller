@@ -33,7 +33,7 @@ Status: ☐ open · ◐ in progress · ☑ built and tested · ★ also proven o
 - ★ **7. Phone and browser.** Pairing, devices, roles, live chat, approvals, questions, queue, files, new chat; starts again after a reboot
 - ☑ **8. Guests.** Invite somebody to one chat from the editor; they read and suggest, the owner sends
 - ★ **9. Provider clouds.** Codex (proven end to end), Claude (start in a terminal and messages proven; the answer through a branch tested with a stand-in), Copilot (tested with a stand-in)
-- ☐ **10. Handoff** between places with a briefing and the code
+- ☑ **10. Handoff.** Any place to any other with the conversation and the code; a chat started on the phone opens in the editor; deleting or moving a chat tidies up over there
 - ☐ **11. Slack and Teams.** Notifications out, drafted tasks in
 - ☐ **12. Release check** on both machines with one command
 - ☐ **13. Account safety.** Tests for each rule in the plan; remove what breaks them
@@ -64,3 +64,5 @@ Status: ☐ open · ◐ in progress · ☑ built and tested · ★ also proven o
 ## Not done
 
 Filled in at the end.
+- 2026-12-26 · Bug: after a chat was deleted on the other computer the editor kept its last reply running for ever. It now ends it, and the next message brings the conversation there again.
+- 2026-12-26 · A chat finds its project on another computer through the first commit, not through the folder name. A chat whose project is missing can still go on; its changes stay where they are.

@@ -5,6 +5,7 @@
 
 const { isUnreachable } = require('./remote-chat-run.ts');
 const { cloudRows, isGitHub, cloudPage } = require('./cloud-place.ts');
+const { chatsOn, elsewhereRow, elsewhereOf, chatItem } = require('./remote-chats-elsewhere.ts');
 
 type Json = Record<string, any>;
 
@@ -32,15 +33,54 @@ const textOf = (error: unknown): string => String((error as Error)?.message || e
 const files = (count: number): string => (count === 1 ? 'One file' : `${count} files`);
 const names = (list: string[]): string => list.slice(0, 5).join(', ') + (list.length > 5 ? ` and ${list.length - 5} more` : '');
 
-function popover(host: any, panel: any, github: boolean): Json {
+function popover(host: any, panel: any, github: boolean, elsewhere: Json[] = []): Json {
   const run = host.run;
   const view = panel.view();
   return {
     type: 'placePopover', chatId: run.chat.id, current: run.placeMessage().place,
     available: view.available, error: view.error, busy: Boolean(run.turn || run.starting),
     nodes: view.nodes.map(({ id, label, host: address, state, busy, problem }: Json) => ({ id, label, host: address, state, busy, problem: problem?.text || '' })),
-    clouds: github ? cloudRows() : [],
+    clouds: [...elsewhere, ...(github ? cloudRows() : [])],
   };
+}
+
+/** The list of places first, then what only the other computers have, as each of them answers. */
+async function placeMenu(host: any, tools: Tools): Promise<void> {
+  const { run } = host;
+  const { panel } = tools;
+  const manager = host.deps.chatWindowManager;
+  const github = isGitHub(await tools.origin(run));
+  const elsewhere: Json[] = [];
+  const show = (refresh: boolean) => { if (host.run === run) host.panel.webview.postMessage({ ...popover(host, panel, github, elsewhere), ...(refresh ? { refresh } : {}) }); };
+  show(false);
+  await panel.load();
+  show(true);
+  void Promise.all(panel.nodes.known.map(async (node: Json) => {
+    // One that is asleep or too old simply adds nothing here; its own row says why.
+    const cards: Json[] = await chatsOn(panel.nodes, node.id, (id: string) => manager.knowsChat(id)).catch(() => []);
+    if (cards.length) elsewhere.push(elsewhereRow(node.id, node.label, cards.length));
+    show(true);
+  }));
+}
+
+/** Lets the person pick a chat that only another computer has, and opens it in this window. Without `nodeId`: of all computers. */
+async function openElsewhere(host: any, nodeId: string | null, tools: Tools): Promise<void> {
+  const { nodes } = tools.panel;
+  const manager = host.deps.chatWindowManager;
+  if (!nodeId) await tools.panel.load();
+  const from: Json[] = nodeId ? [nodes.get(nodeId)].filter(Boolean) : nodes.known;
+  const answers = await Promise.allSettled(from.map((node) => chatsOn(nodes, node.id, (id: string) => manager.knowsChat(id))));
+  const items = answers.flatMap((answer, at) => (answer.status === 'fulfilled' ? answer.value.map((card: Json) => ({ ...chatItem(card, from.length > 1 ? from[at].label : ''), nodeId: from[at].id })) : []));
+  if (!items.length) {
+    const failed = answers.findIndex((answer) => answer.status === 'rejected');
+    host.run.post({ type: 'notice', text: failed >= 0 ? `${from[failed].label} cannot be reached: ${textOf((answers[failed] as PromiseRejectedResult).reason)}` : 'Every chat on your other computers is in this list already.' });
+    return;
+  }
+  const picked = await tools.choose(items, 'Chats on your other computers', 'It stays there and goes on there. You see it and write here.');
+  if (!picked) return;
+  const missing = await manager.adoptChat(picked.nodeId, picked.chatId);
+  await host.restoreChat(picked.chatId);
+  if (missing) host.run.post({ type: 'notice', text: `“${missing}” is not among your projects here. You can go on in this chat; the changes stay on the other computer.` });
 }
 
 async function setPlace(host: any, nodeId: string | null, tools: Tools): Promise<void> {
@@ -154,12 +194,9 @@ async function handlePlaceMessage(host: any, message: Json, tools: Tools): Promi
   if (!['placeMenu', 'setPlace', 'placeAction', 'decideSuggestion'].includes(message.type)) return false;
   if (!run || (message.chatId && message.chatId !== run.chat.id)) return true;
   try {
-    if (message.type === 'placeMenu') {
-      const github = isGitHub(await tools.origin(run));
-      host.panel.webview.postMessage(popover(host, tools.panel, github));
-      await tools.panel.load();
-      if (host.run === run) host.panel.webview.postMessage({ ...popover(host, tools.panel, github), refresh: true });
-    } else if (message.type === 'setPlace') await setPlace(host, message.nodeId ? String(message.nodeId) : null, tools);
+    if (message.type === 'placeMenu') await placeMenu(host, tools);
+    else if (message.type === 'setPlace' && elsewhereOf(message.nodeId)) await openElsewhere(host, elsewhereOf(message.nodeId), tools);
+    else if (message.type === 'setPlace') await setPlace(host, message.nodeId ? String(message.nodeId) : null, tools);
     else if (message.type === 'decideSuggestion') await run.decideSuggestion?.({ id: String(message.id || ''), accept: message.accept === true, text: message.text ? String(message.text) : '' });
     else if (message.action === 'settings') tools.openSettings();
     else if (run.chat.place) {
@@ -180,4 +217,4 @@ async function handlePlaceMessage(host: any, message: Json, tools: Tools): Promi
   return true;
 }
 
-module.exports = { handlePlaceMessage };
+module.exports = { handlePlaceMessage, openElsewhere };

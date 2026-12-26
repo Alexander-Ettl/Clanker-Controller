@@ -13402,6 +13402,23 @@ class ChatWindowManager {
     return next;
   }
 
+  /** In the list, or deleted here and only not yet on the other computer. */
+  knowsChat(chatId: string): boolean {
+    return this.runs.has(chatId) || this.deps.hubCleanup?.isWaiting(chatId) || this.deps.chatStore.list().some((chat: AnyRecord) => chat.id === chatId);
+  }
+
+  /** Takes a chat that so far only another computer has into this list. It stays over there. Returns the name of a project that is missing here. */
+  async adoptChat(nodeId: string, chatId: string): Promise<string> {
+    if (this.knowsChat(chatId)) return '';
+    const node = this.deps.remoteNodes?.get(nodeId);
+    if (!node) throw new Error('This computer is no longer in the list.');
+    const { chatFrom } = require('./lib/remote-chats-elsewhere.ts');
+    const { chat, missing } = await chatFrom({ nodes: this.deps.remoteNodes, node, chatId, projects: this.deps.projects?.list() || null, blank: this.deps.chatStore.create() });
+    if (!this.knowsChat(chatId)) this.deps.chatStore.save(chat);
+    this.deps.notifyHistory?.();
+    return missing;
+  }
+
   /**
    * Deliberate cross-project chat relocation (rail drag-and-drop or "Move to project…" menu, UI-05).
    * Enforces strict guardrails atomically across the chat (and its fork family), copies attachments non-destructively,
@@ -13927,8 +13944,10 @@ class ChatWindowManager {
       }
     }
     if (run && !run.host) { run.revokeCtlEnv?.(); run.disposeSideEngines?.(); run.streamEngine.dispose(); this.runs.delete(id); }
-    this.releaseWorktree(run?.chat || this.deps.chatStore.load(id));
+    const chat = run?.chat || this.deps.chatStore.load(id);
+    this.releaseWorktree(chat);
     this.deps.chatStore.delete(id);
+    void this.deps.hubCleanup?.deleted(chat);
     this.recentSelections.delete(id);
   }
 
@@ -14035,6 +14054,7 @@ class ChatWindowManager {
   restoreDeletedChat(id) {
     if (typeof id !== 'string' || !id) return null;
     const restored = this.deps.chatStore.restoreDeleted?.(id) || null;
+    if (restored) this.deps.hubCleanup?.restored(id);
     this.deps.notifyHistory();
     return restored;
   }
@@ -17544,6 +17564,8 @@ function activate(context: import('vscode').ExtensionContext) {
   const remoteNodes = new RemoteNodes();
   context.subscriptions.push(remoteNodes);
   const { RemotePanel, daemonFor } = require('./lib/remote-panel.ts');
+  const { HubCleanup } = require('./lib/remote-chats-elsewhere.ts');
+  const hubCleanup = new HubCleanup({ nodes: remoteNodes, file: path.join(SESSION_DIR, 'deleted-on-other-computers.json'), log });
   const remotePanel = new RemotePanel({
     nodes: remoteNodes,
     connect: () => chatWindowManager?.connectDaemonServiceClient({ timeoutMs: 5000 }),
@@ -17556,7 +17578,7 @@ function activate(context: import('vscode').ExtensionContext) {
   });
   chatWindowManager = new ChatWindowManager(context.extensionUri, {
     secrets: context.secrets,
-    remoteNodes, remotePanel, sessionManager, chatStore, projects, postTurnStore, workspaceSync, defaultProjectId, cliAccounts, geminiApiKeys, knowledge, voiceCapture, voiceDir, workspaceDir, sessionDir: SESSION_DIR, attachmentsDir, vendorAssetCache, cadSceneCache, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, getCostMeter: () => costMeter, codexCommands, codexThreadTitles, codexChatSync, slashCommands, schedulerQueue, notifySchedulerQueue, onQueueResumed: (chatId) => void watchdog?.tick(chatId), renameChat, getEditorTheme: () => editorTheme, getActiveEditorFile: (dir) => activeEditorTracker.forWorkspace(dir), notify, notifyHistory, onActivityChanged: () => syncActivityIndicators(), onDaemonDrainChanged: () => onDaemonSynced?.(), onTelegramEvent, keepAwake, livePreview, livePreviewWatch, stageManager,
+    remoteNodes, remotePanel, hubCleanup, sessionManager, chatStore, projects, postTurnStore, workspaceSync, defaultProjectId, cliAccounts, geminiApiKeys, knowledge, voiceCapture, voiceDir, workspaceDir, sessionDir: SESSION_DIR, attachmentsDir, vendorAssetCache, cadSceneCache, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, getCostMeter: () => costMeter, codexCommands, codexThreadTitles, codexChatSync, slashCommands, schedulerQueue, notifySchedulerQueue, onQueueResumed: (chatId) => void watchdog?.tick(chatId), renameChat, getEditorTheme: () => editorTheme, getActiveEditorFile: (dir) => activeEditorTracker.forWorkspace(dir), notify, notifyHistory, onActivityChanged: () => syncActivityIndicators(), onDaemonDrainChanged: () => onDaemonSynced?.(), onTelegramEvent, keepAwake, livePreview, livePreviewWatch, stageManager,
     authGate, checkOnline,
     // Which scheduling mode (usage reset, timer, calendar) the clock starts with: the one used last, kept for good.
     getScheduleMode: () => context.globalState.get('scheduleMode', 'reset'),
@@ -19157,6 +19179,10 @@ function activate(context: import('vscode').ExtensionContext) {
       hotkeyDispatcher.dispatch('editor', 'down', { supportsHold: false });
     }),
     vscode.commands.registerCommand('aiChatPanel.openVoiceRecordings', () => { fs.mkdirSync(voiceDir, { recursive: true }); return vscode.env.openExternal(vscode.Uri.file(voiceDir)); }),
+    vscode.commands.registerCommand('aiChatPanel.openChatFromComputer', () => {
+      const host = chatWindowManager.getOrCreateActive();
+      return getRemotePlaceActionsMod().openElsewhere(host, null, host.placeTools()).catch((error: Error) => void vscode.window.showWarningMessage(error.message));
+    }),
     vscode.commands.registerCommand('aiChatPanel.chooseProject', () => chatWindowManager.getOrCreateActive().chooseProject()),
     vscode.commands.registerCommand('aiChatPanel.switchGeminiAccount', async () => switchAccountFor('gemini')),
     vscode.commands.registerCommand('aiChatPanel.switchProviderAccount', async () => {

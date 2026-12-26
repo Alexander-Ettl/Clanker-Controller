@@ -288,10 +288,25 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
           await this.pullOnce();
         } while (this.pullAgain && this.online && !this.disposed);
       })().catch((error) => {
-        if (codeOf(error) === 'CHAT_UNKNOWN') this.rev = 0;
+        if (codeOf(error) === 'CHAT_UNKNOWN') this.goneThere();
         else if (this.online) h.log.warn('remote', `Could not read chat ${this.chat.id}: ${textOf(error)}`);
       }).finally(() => { this.pulling = null; });
       return this.pulling!;
+    }
+
+    /** Not brought there yet, or deleted there. The next message brings the conversation and the code again. */
+    goneThere() {
+      this.rev = 0;
+      if (!this.place.opened || this.disposed) return;
+      this.sent.clear();
+      for (const turn of this.queue) delete turn.hubKey;
+      this.hubQueue = { order: [], paused: false };
+      this.chat.place = { ...this.place, opened: false, cwd: undefined, task: undefined };
+      if (this.turn) {
+        this.turnEnded({ type: 'turn_complete', interrupted: true, agent: this.turnAgent });
+        return;
+      }
+      this.postPlace();
     }
 
     async pullOnce() {
@@ -712,8 +727,20 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       return done;
     }
 
+    /** A chat that only another computer had, and that has no project here, still talks to the agent there. */
+    requireProject() {
+      if (this.place.code === false && !this.chat.projectId) return;
+      super.requireProject();
+    }
+
+    async leave(options: Json = {}) {
+      await this.takeHome(options);
+      // Phones list what is on that computer. This chat goes on somewhere else.
+      if (this.online && this.place.opened) await this.link.call('clanker/hub.update', { chatId: this.chat.id, archived: true }).catch(() => {});
+    }
+
     /** The chat goes somewhere else: nothing may start over there any more, and the work done there comes here. */
-    async leave({ withoutChanges = false, marks = false }: Json = {}) {
+    async takeHome({ withoutChanges = false, marks = false }: Json = {}) {
       if (withoutChanges) {
         if (this.online) await this.link.call('clanker/hub.update', { chatId: this.chat.id, remove: this.hubQueue.order }).catch(() => {});
         return;

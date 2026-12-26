@@ -8,6 +8,7 @@ import { chromium } from 'playwright';
 import { openChat } from './ui-tester/boot.mts';
 
 const { cloudRows, cloudNotice, CLOUDS } = createRequire(import.meta.url)('../lib/cloud-place.ts');
+const { elsewhereRow } = createRequire(import.meta.url)('../lib/remote-chats-elsewhere.ts');
 const outDir = path.resolve(process.env.REMOTE_PLACE_OUT || 'out/ui-review/remote-place');
 fs.mkdirSync(outDir, { recursive: true });
 
@@ -64,7 +65,7 @@ async function scene(theme: 'dark' | 'light', width: number, sidebar: boolean) {
   await page.clock.runFor(100);
   await chip.click();
   assert.equal((await last('placeMenu'))?.type, 'placeMenu');
-  const clouds = cloudRows();
+  const clouds = [elsewhereRow('n1', 'Home server', 2), ...cloudRows()];
   const nodes = computers.nodes.map((node) => ({ id: node.id, label: node.label, host: node.host, state: node.state, busy: '', problem: node.problem?.text || '' }));
   await send({ type: 'placePopover', chatId: 'chat-1', current: null, available: true, error: '', busy: false, nodes, clouds });
   const popover = page.locator('#worktreePopover');
