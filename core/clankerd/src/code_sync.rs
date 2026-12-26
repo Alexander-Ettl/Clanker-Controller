@@ -75,7 +75,11 @@ pub struct FoldersParams {
 pub fn project_keys(params: &FoldersParams) -> Value {
     let key = |dir: &PathBuf| {
         let root = code::repo_root(dir).ok()?;
-        Some(json!({ "dir": dir, "project": code::project_key(&root).ok()? }))
+        let origin = code::read_identity(&root).origin;
+        Some(json!({
+            "dir": dir, "project": code::project_key(&root).ok()?,
+            "origin": origin.as_deref().map(code::origin_key),
+        }))
     };
     let found: Vec<Value> = params
         .dirs
@@ -144,8 +148,8 @@ pub fn upload(link: &mut NodeLink, file: &Path) -> Result<String, RpcError> {
 pub fn send(link: &mut NodeLink, params: &SyncParams) -> Result<Value, RpcError> {
     let dir = params.check()?;
     let root = code::repo_root(&dir).map_err(no_repo)?;
-    let snap = code::snapshot_committed_in_root(&root, "Clanker: sent from another computer")
-        .map_err(no_repo)?;
+    let snap =
+        code::snapshot_to_send(&root, "Clanker: sent from another computer").map_err(no_repo)?;
     let project = code::project_key_for_head(&root, snap.head.as_deref()).map_err(no_repo)?;
     let commits = code::recent_commits(&root, &snap.commit, 400).map_err(code_err)?;
     let known: KnownResult = from_value(link.call(

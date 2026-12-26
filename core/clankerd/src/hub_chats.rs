@@ -4,13 +4,13 @@
 //! requests (send, stop, approve, reorder), and the hub changes the chat and tells everybody. So two
 //! devices cannot overwrite each other, and a turn is recorded in full even when nobody is connected.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender, SyncSender, TrySendError};
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -29,6 +29,7 @@ use crate::cloud::{self, Cloud, CloudTask};
 use crate::frames::ERR_INVALID_PARAMS;
 use crate::hub::{lock, ApprovalDisposition, Hub};
 use crate::hub_code::HubCode;
+use crate::hub_rules;
 use crate::node_info::ToolInfo;
 use crate::state::now_unix_ms;
 use crate::turn_journal::{format_iso_utc_ms, now_iso_utc, TurnAccumulator, TurnSnapshot};
@@ -41,6 +42,8 @@ pub const ERR_TOOL_MISSING: &str = "TOOL_MISSING";
 pub const ERR_CHAT_IO: &str = "CHAT_IO";
 const CHECKPOINT: Duration = Duration::from_secs(2);
 const LOADED_CHATS: usize = 48;
+/// Without a finished turn, chats that wait for a place are looked at this often: a disk may have been cleared.
+const MOVE_UP: Duration = Duration::from_secs(30);
 const BRIEFING_CHARS: usize = 60_000;
 const MAX_QUEUE: usize = 200;
 const WATCH_BACKLOG: usize = 2048;
@@ -60,7 +63,17 @@ const TERMINAL_CHARS: usize = 20_000;
 
 /// Marks a chat whose title was written by somebody in a channel.
 const BORROWED: &str = "titleBorrowed";
+/// The owner knows that answers of the clouds are readable by everybody.
+const PUBLIC_OK: &str = "publicOk";
+const CLAIM_LEASE_MS: u64 = 3 * 60 * 1000;
 const WANTS_CODE: &str = "wantsCode";
+/// The chat goes on elsewhere. Two places that both take messages would drift apart.
+const MOVED: &str = "movedTo";
+pub const ERR_MOVED: &str = "CHAT_MOVED";
+/// Marks a waiting message that only waits for a free place.
+const NEXT: &str = "next";
+const NO_ROOM: &str =
+    "As many agents as this computer may run are at work. This one starts when another is done.";
 
 /// One message to an agent, and how to run it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -102,6 +115,9 @@ pub struct SendParams {
     /// The device or person that wrote it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
+    /// Somebody other than the owner wrote it. It asks before it does anything, whatever the chat may do otherwise.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_others: bool,
     /// Give it to the running turn instead of waiting for the end.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub steer: bool,
@@ -198,6 +214,9 @@ pub struct UpdateParams {
     pub archived: Option<bool>,
     #[serde(default)]
     pub paused: Option<bool>,
+    /// The chat goes on in another place with this name, and nothing is sent here any more. Empty: it is back.
+    #[serde(default)]
+    pub moved_to: Option<String>,
     /// New order of the waiting messages. Ids that are not in it stay behind the others.
     #[serde(default)]
     pub order: Option<Vec<String>>,
@@ -223,6 +242,9 @@ pub struct AnswerParams {
 #[serde(rename_all = "camelCase")]
 pub struct ApproveParams {
     pub chat_id: String,
+    /// The device that answered.
+    #[serde(default)]
+    pub by: Option<String>,
     #[serde(flatten)]
     pub answer: RespondApprovalCommand,
 }
@@ -234,6 +256,9 @@ pub struct SuggestParams {
     pub text: String,
     #[serde(default)]
     pub from: String,
+    /// The guest's device, which may see its own suggestions again.
+    #[serde(skip)]
+    pub device: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -247,6 +272,9 @@ pub struct DecideParams {
     pub text: Option<String>,
     #[serde(default)]
     pub by: Option<String>,
+    /// What the agent may do with this one message. Without it, it asks.
+    #[serde(default)]
+    pub permission_mode: Option<PermissionMode>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -312,6 +340,18 @@ struct Turn {
 struct Loaded {
     doc: Map<String, Value>,
     used: Instant,
+    /// A reply that could not be saved is only here. It is tried again until it is on disk.
+    unsaved: bool,
+}
+
+impl Loaded {
+    fn new(doc: Map<String, Value>) -> Self {
+        Self {
+            doc,
+            used: Instant::now(),
+            unsaved: false,
+        }
+    }
 }
 
 enum Pending {
@@ -326,6 +366,27 @@ enum Job {
         clean: bool,
     },
     Requeue(Box<SendParams>),
+    MoveUp,
+}
+
+/// While it exists, no turn starts in this chat: its files are being changed.
+pub struct Held<'a> {
+    chats: &'a HubChats,
+    chat_id: String,
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        let mut held = lock(&self.chats.held);
+        if let Some(count) = held.get_mut(&self.chat_id) {
+            *count -= 1;
+            if *count == 0 {
+                held.remove(&self.chat_id);
+            }
+        }
+        drop(held);
+        let _ = lock(&self.chats.jobs).send(Job::MoveUp);
+    }
 }
 
 pub struct HubChats {
@@ -347,6 +408,9 @@ pub struct HubChats {
     looks: Mutex<HashMap<String, Instant>>,
     /// Cloud chats currently being polled, so concurrent looks never overlap.
     looking: Mutex<HashSet<String>>,
+    /// Chats with a message that waits until fewer agents work, the longest waiting first.
+    line: Mutex<VecDeque<String>>,
+    held: Mutex<HashMap<String, usize>>,
 }
 
 fn bad(message: &str) -> RpcError {
@@ -534,6 +598,8 @@ impl HubChats {
         let (tx, rx) = mpsc::channel();
         let this = Arc::new_cyclic(|me| Self {
             dir: code.home().chats(),
+            line: Mutex::default(),
+            held: Mutex::default(),
             code,
             hub: Arc::downgrade(hub),
             chats: Mutex::new(HashMap::new()),
@@ -551,18 +617,28 @@ impl HubChats {
         let weak = Arc::downgrade(&this);
         let _ = thread::Builder::new()
             .name("clankerd-hub-chats".into())
-            .spawn(move || loop {
-                let job = rx.recv_timeout(CHECKPOINT);
-                let Some(this) = weak.upgrade() else { break };
-                match job {
-                    Ok(Job::Finish {
-                        chat_id,
-                        turn_id,
-                        clean,
-                    }) => this.finish(&chat_id, &turn_id, clean),
-                    Ok(Job::Requeue(params)) => this.requeue(*params),
-                    Err(RecvTimeoutError::Timeout) => this.checkpoint(),
-                    Err(RecvTimeoutError::Disconnected) => break,
+            .spawn(move || {
+                let mut moved = Instant::now();
+                loop {
+                    let job = rx.recv_timeout(CHECKPOINT);
+                    let Some(this) = weak.upgrade() else { break };
+                    match job {
+                        Ok(Job::Finish {
+                            chat_id,
+                            turn_id,
+                            clean,
+                        }) => this.finish(&chat_id, &turn_id, clean),
+                        Ok(Job::Requeue(params)) => this.requeue(*params),
+                        Ok(Job::MoveUp) => this.move_up(),
+                        Err(RecvTimeoutError::Timeout) => {
+                            this.checkpoint();
+                            if moved.elapsed() > MOVE_UP {
+                                moved = Instant::now();
+                                this.move_up();
+                            }
+                        }
+                        Err(RecvTimeoutError::Disconnected) => break,
+                    }
                 }
             });
         this
@@ -605,14 +681,24 @@ impl HubChats {
             let Some(mut doc) = self.read(chat_id).map_err(io_err)? else {
                 return Ok(None);
             };
-            if !lock(&self.turns).contains_key(chat_id) && close_interrupted(&mut doc) {
-                self.write(chat_id, &mut doc)?;
+            if !lock(&self.turns).contains_key(chat_id) {
+                let running = self.running_file(chat_id);
+                if let Some(Value::Object(last)) = fs::read(&running)
+                    .ok()
+                    .and_then(|raw| serde_json::from_slice(&raw).ok())
+                {
+                    take_up(&mut doc, last);
+                }
+                if close_interrupted(&mut doc) {
+                    self.write(chat_id, &mut doc)?;
+                }
+                let _ = fs::remove_file(running);
             }
             if chats.len() >= LOADED_CHATS {
                 let turns = lock(&self.turns);
                 let oldest = chats
                     .iter()
-                    .filter(|(id, _)| !turns.contains_key(*id))
+                    .filter(|(id, c)| !turns.contains_key(*id) && !c.unsaved)
                     .min_by_key(|(_, c)| c.used)
                     .map(|(id, _)| id.clone());
                 drop(turns);
@@ -620,13 +706,7 @@ impl HubChats {
                     chats.remove(&id);
                 }
             }
-            chats.insert(
-                chat_id.to_owned(),
-                Loaded {
-                    doc,
-                    used: Instant::now(),
-                },
-            );
+            chats.insert(chat_id.to_owned(), Loaded::new(doc));
         }
         Ok(chats.get_mut(chat_id).map(|c| {
             c.used = Instant::now();
@@ -645,6 +725,28 @@ impl HubChats {
                 "This chat does not exist on this computer.",
             )
         })
+    }
+
+    /// The text of a reply that is still running, apart from the chat: saving it does not write the whole chat again.
+    fn running_file(&self, chat_id: &str) -> PathBuf {
+        self.code.home().running().join(format!("{chat_id}.json"))
+    }
+
+    /// Changes a chat. Either the change is on disk afterwards, or the chat is as it was: a message that could not
+    /// be saved must not count as sent.
+    fn edit<T>(
+        &self,
+        chats: &mut HashMap<String, Loaded>,
+        chat_id: &str,
+        change: impl FnOnce(&mut Map<String, Value>) -> Result<T, RpcError>,
+    ) -> Result<T, RpcError> {
+        let doc = self.need(chats, chat_id)?;
+        let before = doc.clone();
+        let done = change(doc);
+        if done.is_err() {
+            *doc = before;
+        }
+        done
     }
 
     /// Saves under a new revision.
@@ -896,18 +998,34 @@ impl HubChats {
 
     pub fn open(&self, params: OpenParams) -> Result<Value, RpcError> {
         let mut chats = lock(&self.chats);
-        let created = self.load(&mut chats, &params.chat_id)?.is_none();
+        let chat_id = params.chat_id.clone();
+        let created = self.load(&mut chats, &chat_id)?.is_none();
         if created {
-            chats.insert(
-                params.chat_id.clone(),
-                Loaded {
-                    doc: new_doc(&params.chat_id),
-                    used: Instant::now(),
-                },
-            );
+            chats.insert(chat_id.clone(), Loaded::new(new_doc(&chat_id)));
         }
-        let doc = self.need(&mut chats, &params.chat_id)?;
+        let done = self.edit(&mut chats, &chat_id, |doc| {
+            self.open_in(doc, params, created)
+        });
+        if done.is_err() && created {
+            chats.remove(&chat_id);
+        }
+        drop(chats);
+        let (dirty, rev) = done?;
+        if dirty {
+            self.changed(&chat_id, rev);
+        }
+        Ok(json!({ "created": created, "rev": rev }))
+    }
+
+    fn open_in(
+        &self,
+        doc: &mut Map<String, Value>,
+        params: OpenParams,
+        created: bool,
+    ) -> Result<(bool, u64), RpcError> {
         let mut dirty = created;
+        // Whoever brings the chat here wants to go on with it here.
+        dirty |= doc.remove(MOVED).is_some();
         for (key, value) in [("title", &params.title), ("project", &params.project)] {
             if let Some(value) = value.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
                 if text_of(doc, key) != Some(value) {
@@ -963,20 +1081,23 @@ impl HubChats {
         } else {
             rev_of(doc)
         };
-        drop(chats);
-        if dirty {
-            self.changed(&params.chat_id, rev);
-        }
-        Ok(json!({ "created": created, "rev": rev }))
+        Ok((dirty, rev))
     }
 
     fn check_cwd(&self, cwd: &str) -> Result<String, RpcError> {
         let path = Path::new(cwd);
-        if path.is_absolute() && path.is_dir() {
-            Ok(cwd.to_owned())
-        } else {
-            Err(bad("This folder does not exist on this computer."))
+        if !path.is_absolute() || !path.is_dir() {
+            return Err(bad("This folder does not exist on this computer."));
         }
+        if self.code.rules.now()?.only_hub_folders {
+            let real = |p: &Path| fs::canonicalize(p).map_err(io_err);
+            if !real(path)?.starts_with(real(&self.code.home().work())?) {
+                return Err(hub_rules::refuse(
+                    "Agents work only in projects that were sent to this computer.",
+                ));
+            }
+        }
+        Ok(cwd.to_owned())
     }
 
     fn check_message(&self, params: &SendParams) -> Result<(), RpcError> {
@@ -1024,52 +1145,151 @@ impl HubChats {
 
     pub fn send(&self, params: SendParams) -> Result<SendResult, RpcError> {
         self.check_message(&params)?;
+        self.check_prompt(params.prompt.as_deref().unwrap_or(&params.text), &params)?;
         self.bring_code(&params.chat_id)?;
+        let chat_id = params.chat_id.clone();
         let mut chats = lock(&self.chats);
-        if self.load(&mut chats, &params.chat_id)?.is_none() {
-            chats.insert(
-                params.chat_id.clone(),
-                Loaded {
-                    doc: new_doc(&params.chat_id),
-                    used: Instant::now(),
-                },
-            );
+        let created = self.load(&mut chats, &chat_id)?.is_none();
+        if created {
+            chats.insert(chat_id.clone(), Loaded::new(new_doc(&chat_id)));
         }
-        let doc = self.need(&mut chats, &params.chat_id)?;
+        let done = self.edit(&mut chats, &chat_id, |doc| self.send_in(doc, params));
+        let sent = match done {
+            Ok(sent) => sent,
+            Err(e) => {
+                if created {
+                    chats.remove(&chat_id);
+                }
+                return Err(e);
+            }
+        };
+        if sent.state == SendState::Known {
+            return Ok(sent);
+        }
+        if sent.state == SendState::Queued {
+            self.next(&chat_id, self.need(&mut chats, &chat_id)?);
+        }
+        let rev = rev_of(self.need(&mut chats, &chat_id)?);
+        drop(chats);
+        self.changed(&chat_id, rev);
+        Ok(sent)
+    }
+
+    fn send_in(
+        &self,
+        doc: &mut Map<String, Value>,
+        params: SendParams,
+    ) -> Result<SendResult, RpcError> {
         let known = list(doc, "messages")
             .iter()
             .chain(list(doc, "queue"))
             .any(|m| id_is(m, &params.id));
+        let done = |state, turn_id| Ok(SendResult { state, turn_id });
         if known {
-            return Ok(SendResult {
-                state: SendState::Known,
-                turn_id: None,
-            });
+            return done(SendState::Known, None);
+        }
+        if let Some(to) = text_of(doc, MOVED) {
+            return Err(RpcError::new(
+                ERR_MOVED,
+                format!("This chat goes on in another place now ({to}). Open it there."),
+            ));
         }
         doc.remove("archived"); // it is in use again
         let running = lock(&self.turns).get(&params.chat_id).map(|t| t.id.clone());
-        if let Some(turn_id) = running {
-            if params.steer {
-                self.steer(doc, params, &turn_id)?;
-                return Ok(SendResult {
-                    state: SendState::Steered,
-                    turn_id: Some(turn_id),
-                });
-            }
-            return self.wait_in_line(chats, params);
-        }
-        if params.queue {
-            return self.wait_in_line(chats, params);
+        if let Some(turn_id) = running.as_ref().filter(|_| params.steer) {
+            self.steer(doc, params, turn_id)?;
+            return done(SendState::Steered, Some(turn_id.clone()));
         }
         let chat_id = params.chat_id.clone();
-        let turn_id = self.begin(doc, params)?;
-        let rev = rev_of(doc);
-        drop(chats);
-        self.changed(&chat_id, rev);
-        Ok(SendResult {
-            state: SendState::Started,
-            turn_id: Some(turn_id),
+        if running.is_some() || params.queue {
+            self.enqueue(doc, params, false)?;
+        } else if self.has_room(&chat_id, params.cloud.is_some() || task_of(doc).is_some())? {
+            let turn_id = self.begin(doc, params)?;
+            return done(SendState::Started, Some(turn_id));
+        } else {
+            // It would run now if there were room, so it goes before what waits and does not mind a pause.
+            self.enqueue(doc, params, true)?;
+            if let Some(item) = list_mut(doc, "queue")
+                .first_mut()
+                .and_then(Value::as_object_mut)
+            {
+                item.insert(NEXT.into(), json!(true));
+            }
+        }
+        self.write(&chat_id, doc)?;
+        done(SendState::Queued, None)
+    }
+
+    /// The check of whoever runs this hub. It is asked here because a phone and a channel have no editor that asks.
+    fn check_prompt(&self, text: &str, params: &SendParams) -> Result<(), RpcError> {
+        let Some(command) = self.code.rules.now()?.prompt_check else {
+            return Ok(());
+        };
+        let place = self.code.place(&params.chat_id);
+        hub_rules::ask(
+            &command,
+            &json!({
+                "event": "PrePrompt",
+                "prompt": text,
+                "agent": params.agent.as_deref().unwrap_or(""),
+                "project": place.as_ref().map_or("", |p| &p.name),
+                "workspace": place.as_ref().map_or("", |p| &p.dir),
+                "by": params.from.as_deref().unwrap_or(""),
+            }),
+        )
+    }
+
+    /// How many agents work, how many chats wait for a place, and how many could not be saved yet.
+    pub fn load_now(&self) -> (usize, usize, usize) {
+        (
+            lock(&self.turns).len(),
+            lock(&self.line).len(),
+            lock(&self.chats).values().filter(|c| c.unsaved).count(),
+        )
+    }
+
+    /// Whether another agent may start now. A message to a cloud needs no agent here.
+    fn has_room(&self, chat_id: &str, cloud: bool) -> Result<bool, RpcError> {
+        if lock(&self.held).contains_key(chat_id) {
+            return Ok(false);
+        }
+        let most = self.code.rules.now()?.max_running;
+        let working = lock(&self.turns)
+            .values()
+            .filter(|t| t.cloud.is_none())
+            .count();
+        Ok(cloud || working < most)
+    }
+
+    /// Keeps turns from starting in this chat, as long as the result lives. Fails when one is running.
+    pub fn hold(&self, chat_id: &str) -> Result<Held<'_>, RpcError> {
+        let _no_start = lock(&self.chats);
+        if self.is_running(chat_id) {
+            return Err(still_running());
+        }
+        *lock(&self.held).entry(chat_id.to_owned()).or_default() += 1;
+        Ok(Held {
+            chats: self,
+            chat_id: chat_id.to_owned(),
         })
+    }
+
+    /// Gives the chats that wait for a place another chance, in their order.
+    fn move_up(&self) {
+        let waiting: Vec<String> = lock(&self.line).drain(..).collect();
+        for chat_id in waiting {
+            let mut chats = lock(&self.chats);
+            let Ok(doc) = self.need(&mut chats, &chat_id) else {
+                continue;
+            };
+            let before = rev_of(doc);
+            self.next(&chat_id, doc);
+            let rev = rev_of(doc);
+            drop(chats);
+            if rev != before {
+                self.changed(&chat_id, rev);
+            }
+        }
     }
 
     /// A task from Slack or Teams takes up no space before the owner accepts it.
@@ -1082,27 +1302,9 @@ impl HubChats {
         let Some(key) = key else { return Ok(()) };
         self.code.prepare_known(chat_id, &key)?;
         let mut chats = lock(&self.chats);
-        let doc = self.need(&mut chats, chat_id)?;
-        doc.remove(WANTS_CODE);
-        self.write(chat_id, doc).map(|_| ())
-    }
-
-    fn wait_in_line(
-        &self,
-        mut chats: MutexGuard<'_, HashMap<String, Loaded>>,
-        params: SendParams,
-    ) -> Result<SendResult, RpcError> {
-        let chat_id = params.chat_id.clone();
-        let doc = self.need(&mut chats, &chat_id)?;
-        self.enqueue(doc, params, false)?;
-        self.write(&chat_id, doc)?;
-        self.next(&chat_id, doc);
-        let rev = rev_of(doc);
-        drop(chats);
-        self.changed(&chat_id, rev);
-        Ok(SendResult {
-            state: SendState::Queued,
-            turn_id: None,
+        self.edit(&mut chats, chat_id, |doc| {
+            doc.remove(WANTS_CODE);
+            self.write(chat_id, doc).map(|_| ())
         })
     }
 
@@ -1138,6 +1340,8 @@ impl HubChats {
             let chosen = params.agent.as_deref().and_then(Cloud::of_agent);
             Some(chosen.unwrap_or(last))
         });
+        let rules = self.code.rules.now()?;
+        self.code.check_space(&rules)?;
         let mut task =
             cloud.map(|cloud| task_in(doc, cloud).unwrap_or_else(|| CloudTask::new(cloud)));
         let agent = params
@@ -1146,6 +1350,7 @@ impl HubChats {
             .or_else(|| task.as_ref().map(|t| t.provider.agent().to_owned()))
             .or_else(|| text_of(doc, "agent").map(str::to_owned))
             .ok_or_else(|| bad("Choose an agent for this chat first."))?;
+        rules.allows_agent(&agent)?;
         if let Some(task) = &task {
             self.check_cloud(&chat_id, task, &agent, &params)?;
         }
@@ -1175,13 +1380,16 @@ impl HubChats {
         let model_id = keep(&params.model_id, "modelId");
         let model_label = keep(&params.model_label, "modelLabel");
         let effort = keep(&params.effort, "effort");
-        let permission_mode = params
-            .permission_mode
-            .or_else(|| {
-                doc.get("permissionMode")
-                    .and_then(|v| serde_json::from_value(v.clone()).ok())
-            })
-            .unwrap_or(PermissionMode::Ask);
+        let usual = doc
+            .get("permissionMode")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .filter(|_| !params.from_others);
+        let permission_mode = rules.permission(
+            params
+                .permission_mode
+                .or(usual)
+                .unwrap_or(PermissionMode::Ask),
+        );
         let cwd = match params.cwd.as_deref().or(text_of(doc, "cwd")) {
             Some(cwd) => self.check_cwd(cwd)?,
             None => match self.code.place(&chat_id) {
@@ -1298,7 +1506,10 @@ impl HubChats {
         list_mut(doc, "messages").extend([user, reply]);
         doc.insert("agent".into(), json!(agent));
         doc.insert("cwd".into(), json!(cwd));
-        doc.insert("permissionMode".into(), json!(permission_mode));
+        if !params.from_others {
+            doc.insert("permissionMode".into(), json!(permission_mode));
+        }
+        doc.remove("queueNote");
         for (key, value) in [
             ("model", model),
             ("modelId", model_id),
@@ -1319,6 +1530,13 @@ impl HubChats {
             make_current(doc, task);
         }
         self.write(&chat_id, doc)?;
+        self.code.record.add(
+            "turn.start",
+            json!({
+                "chat": chat_id, "turn": turn_id, "agent": agent, "model": start.model, "cloud": cloud,
+                "permission": permission_mode, "by": params.from, "fromOthers": params.from_others.then_some(true),
+            }),
+        );
 
         let mut acc = TurnAccumulator::default();
         acc.reset(Some(&agent), start.model.as_deref());
@@ -1369,7 +1587,7 @@ impl HubChats {
         }
         list_mut(doc, "messages").push(message);
         let chat_id = params.chat_id.clone();
-        let rev = self.write(&chat_id, doc)?;
+        self.write(&chat_id, doc)?;
         let cmd_id = format!(
             "{CMD_ID_PREFIX}{}",
             self.seq.fetch_add(1, Ordering::Relaxed)
@@ -1386,47 +1604,88 @@ impl HubChats {
             },
         );
         hub.send_hub_command(cmd_id, &chat_id, Some(turn_id), command);
-        self.changed(&chat_id, rev);
         Ok(())
     }
 
     /// The agent could not take a message in the middle of its turn: let it wait for the end instead.
     fn requeue(&self, params: SendParams) {
-        let chat_id = params.chat_id.clone();
+        let (chat_id, id) = (params.chat_id.clone(), params.id.clone());
         let mut chats = lock(&self.chats);
+        let done = self.edit(&mut chats, &chat_id, |doc| {
+            list_mut(doc, "messages").retain(|m| !id_is(m, &id));
+            let params = SendParams {
+                steer: false,
+                ..params
+            };
+            self.enqueue(doc, params, true)?;
+            self.write(&chat_id, doc)
+        });
         let Ok(doc) = self.need(&mut chats, &chat_id) else {
             return;
         };
-        list_mut(doc, "messages").retain(|m| !id_is(m, &params.id));
-        let done = if self.is_running(&chat_id) {
-            self.enqueue(
-                doc,
-                SendParams {
-                    steer: false,
-                    ..params
-                },
-                true,
-            )
-            .and_then(|()| self.write(&chat_id, doc))
-        } else {
-            self.begin(
-                doc,
-                SendParams {
-                    steer: false,
-                    ..params
-                },
-            )
-            .map(|_| rev_of(doc))
-        };
-        drop(chats);
-        if let Ok(rev) = done {
-            self.changed(&chat_id, rev);
+        match done {
+            Ok(_) => self.next(&chat_id, doc),
+            Err(e) => {
+                // It stays where it was written, and says that nobody read it.
+                let why = format!("The agent did not get this message: {}", e.message);
+                clanker_core::log_line!("clankerd: {why}");
+                if let Some(message) = list_mut(doc, "messages")
+                    .iter_mut()
+                    .find(|m| id_is(m, &id))
+                    .and_then(Value::as_object_mut)
+                {
+                    message.insert("error".into(), json!(why));
+                }
+                doc.insert("queueError".into(), json!(why));
+                self.save_or_retry(&mut chats, &chat_id);
+            }
         }
+        let rev = chats.get(&chat_id).map_or(0, |c| rev_of(&c.doc));
+        drop(chats);
+        self.changed(&chat_id, rev);
+    }
+
+    /// For what already happened and cannot be taken back. When the disk is full it is saved later.
+    fn save_or_retry(&self, chats: &mut HashMap<String, Loaded>, chat_id: &str) {
+        let Some(loaded) = chats.get_mut(chat_id) else {
+            return;
+        };
+        loaded.unsaved = match self.write(chat_id, &mut loaded.doc) {
+            Ok(_) => false,
+            Err(e) => {
+                clanker_core::log_line!("clankerd: a chat is saved later: {}", e.message);
+                true
+            }
+        };
     }
 
     pub fn update(&self, params: UpdateParams) -> Result<Value, RpcError> {
+        for text in params.edit.iter().flat_map(BTreeMap::values) {
+            let whose = SendParams {
+                chat_id: params.chat_id.clone(),
+                ..SendParams::default()
+            };
+            self.check_prompt(text, &whose)?;
+        }
+        for new in params.put.iter().flatten() {
+            self.check_prompt(new.prompt.as_deref().unwrap_or(&new.text), new)?;
+        }
+        let chat_id = params.chat_id.clone();
         let mut chats = lock(&self.chats);
-        let doc = self.need(&mut chats, &params.chat_id)?;
+        self.edit(&mut chats, &chat_id, |doc| self.update_in(doc, params))?;
+        let doc = self.need(&mut chats, &chat_id)?;
+        self.next(&chat_id, doc);
+        let rev = rev_of(doc);
+        drop(chats);
+        self.changed(&chat_id, rev);
+        Ok(json!({ "rev": rev }))
+    }
+
+    fn update_in(
+        &self,
+        doc: &mut Map<String, Value>,
+        params: UpdateParams,
+    ) -> Result<u64, RpcError> {
         if let Some(title) = params.title.as_deref().map(short_title) {
             if !title.is_empty() {
                 doc.insert("title".into(), json!(title));
@@ -1435,6 +1694,15 @@ impl HubChats {
         }
         if let Some(archived) = params.archived {
             doc.insert("archived".into(), json!(archived));
+        }
+        match params.moved_to.as_deref().map(str::trim) {
+            None => {}
+            Some("") => {
+                doc.remove(MOVED);
+            }
+            Some(to) => {
+                doc.insert(MOVED.into(), json!(short_title(to)));
+            }
         }
         if let Some(remove) = &params.remove {
             list_mut(doc, "queue").retain(|m| !remove.iter().any(|id| id_is(m, id)));
@@ -1480,27 +1748,25 @@ impl HubChats {
         if let Some(paused) = params.paused {
             doc.insert("queuePaused".into(), json!(paused));
         }
-        self.write(&params.chat_id, doc)?;
-        self.next(&params.chat_id, doc);
-        let rev = rev_of(doc);
-        drop(chats);
-        self.changed(&params.chat_id, rev);
-        Ok(json!({ "rev": rev }))
+        self.write(&params.chat_id, doc)
     }
 
     pub fn delete(&self, chat_id: &str) -> Result<Value, RpcError> {
-        if self.is_running(chat_id) {
-            return Err(RpcError::new(
-                "CHAT_RUNNING",
-                "Stop the running turn first.",
-            ));
-        }
         let mut chats = lock(&self.chats);
+        // Asked while nothing can start: turns begin only with this lock.
+        if self.is_running(chat_id) {
+            return Err(still_running());
+        }
         self.need(&mut chats, chat_id)?;
         chats.remove(chat_id);
         fs::remove_file(self.path(chat_id)).map_err(io_err)?;
         lock(&self.cards).remove(chat_id);
+        let _ = fs::remove_file(self.running_file(chat_id));
+        lock(&self.line).retain(|id| id != chat_id);
         drop(chats);
+        self.code
+            .record
+            .add("chat.delete", json!({ "chat": chat_id }));
         if let Some(hub) = self.hub.upgrade() {
             hub.send_hub_command(
                 format!(
@@ -1567,6 +1833,13 @@ impl HubChats {
             Command::RespondApproval(params.answer.clone()),
         );
         self.settled(&params.chat_id, &params.answer.action_id);
+        self.code.record.add(
+            "approval",
+            json!({
+                "chat": params.chat_id, "by": params.by, "approved": params.answer.approved,
+                "outcome": params.answer.outcome, "option": params.answer.option_id,
+            }),
+        );
         Ok(json!({ "accepted": true }))
     }
 
@@ -1625,20 +1898,25 @@ impl HubChats {
         if text.is_empty() || text.len() > 64 * 1024 {
             return Err(bad("The suggestion is empty or too long."));
         }
-        let mut chats = lock(&self.chats);
-        let doc = self.need(&mut chats, &params.chat_id)?;
-        let suggestions = list_mut(doc, "suggestions");
-        if suggestions.len() >= 50 {
-            return Err(bad("The owner has many open suggestions. Try again later."));
-        }
         let id = format!(
             "suggestion-{}-{}",
             now_unix_ms(),
             self.seq.fetch_add(1, Ordering::Relaxed)
         );
-        suggestions
-            .push(json!({ "id": id, "text": text, "from": params.from, "at": now_iso_utc() }));
-        let rev = self.write(&params.chat_id, doc)?;
+        let mut chats = lock(&self.chats);
+        let rev = self.edit(&mut chats, &params.chat_id, |doc| {
+            let suggestions = list_mut(doc, "suggestions");
+            if suggestions.len() >= 50 {
+                return Err(bad("The owner has many open suggestions. Try again later."));
+            }
+            let mut new =
+                json!({ "id": id, "text": text, "from": params.from, "at": now_iso_utc() });
+            if let Some(device) = &params.device {
+                new["device"] = json!(device);
+            }
+            suggestions.push(new);
+            self.write(&params.chat_id, doc)
+        })?;
         drop(chats);
         self.changed(&params.chat_id, rev);
         Ok(json!({ "id": id }))
@@ -1650,47 +1928,59 @@ impl HubChats {
         if params.accept && params.text.as_deref().is_some_and(|t| t.trim().is_empty()) {
             return Err(bad("The message is empty."));
         }
-        let mut chats = lock(&self.chats);
-        let doc = self.need(&mut chats, &params.chat_id)?;
-        let suggestions = list_mut(doc, "suggestions");
-        let Some(at) = suggestions.iter().position(|s| id_is(s, &params.id)) else {
+        let chat_id = params.chat_id.clone();
+        let taken = {
+            let mut chats = lock(&self.chats);
+            let doc = self.need(&mut chats, &chat_id)?;
+            list(doc, "suggestions")
+                .iter()
+                .find(|s| id_is(s, &params.id))
+                .cloned()
+        };
+        let Some(taken) = taken else {
             return Ok(json!({ "accepted": false, "alreadySettled": true }));
         };
-        let taken = suggestions.remove(at);
-        let rev = self.write(&params.chat_id, doc)?;
-        drop(chats);
-        self.changed(&params.chat_id, rev);
-        if !params.accept {
-            return Ok(json!({ "accepted": false }));
-        }
-        let text = params
-            .text
-            .or_else(|| taken["text"].as_str().map(str::to_owned))
-            .unwrap_or_default();
         // The message carries the name of who wrote it, not of who let it through.
-        let from = taken["from"].as_str().map(str::to_owned).or(params.by);
-        let chat_id = params.chat_id.clone();
-        let sent = self.send(SendParams {
-            chat_id: params.chat_id,
-            id: params.id,
-            text,
-            from,
-            ..SendParams::default()
+        let from = taken["from"].as_str().filter(|f| !f.is_empty());
+        // It goes out first and leaves the list after that. When something fails in between it is still in the list,
+        // and its id keeps it from going out twice.
+        let sent = if params.accept {
+            Some(
+                self.send(SendParams {
+                    chat_id: params.chat_id,
+                    id: params.id.clone(),
+                    text: params
+                        .text
+                        .or_else(|| taken["text"].as_str().map(str::to_owned))
+                        .unwrap_or_default(),
+                    from: from.map(str::to_owned).or_else(|| params.by.clone()),
+                    from_others: true,
+                    permission_mode: params.permission_mode,
+                    ..SendParams::default()
+                })?,
+            )
+        } else {
+            None
+        };
+        let mut chats = lock(&self.chats);
+        let rev = self.edit(&mut chats, &chat_id, |doc| {
+            list_mut(doc, "suggestions").retain(|s| !id_is(s, &params.id));
+            self.write(&chat_id, doc)
         });
-        match sent {
-            Ok(sent) => Ok(json!({ "accepted": true, "state": sent.state })),
-            Err(error) => {
-                // It did not go out, so it waits for an answer again.
-                let mut chats = lock(&self.chats);
-                if let Ok(doc) = self.need(&mut chats, &chat_id) {
-                    list_mut(doc, "suggestions").push(taken);
-                    let rev = self.write(&chat_id, doc)?;
-                    drop(chats);
-                    self.changed(&chat_id, rev);
-                }
-                Err(error)
-            }
+        drop(chats);
+        match rev {
+            Ok(rev) => self.changed(&chat_id, rev),
+            Err(e) if sent.is_none() => return Err(e),
+            Err(e) => clanker_core::log_line!("clankerd: {}", e.message),
         }
+        self.code.record.add(
+            "suggestion",
+            json!({ "chat": chat_id, "from": from, "accepted": params.accept, "by": params.by }),
+        );
+        Ok(match sent {
+            Some(sent) => json!({ "accepted": true, "state": sent.state }),
+            None => json!({ "accepted": false }),
+        })
     }
 
     // --- Providers' clouds ---------------------------------------------------------------------
@@ -1756,6 +2046,14 @@ impl HubChats {
             let Some(this) = weak.upgrade() else { return };
             let agent = task.provider.agent().to_owned();
             let said = this.cloud_dir(&chat_id).and_then(|(dir, head)| {
+                if cloud::answers_in_public(task.provider, &cloud::github_of(&dir)?)
+                    && !this.public_ok(&chat_id)
+                {
+                    return Err(RpcError::new(cloud::ERR_CLOUD_PUBLIC, format!(
+                        "This repository is public, so everybody could read {}’s answers there. Allow it for this chat in the editor, or choose Codex, which answers only here.",
+                        task.provider.name(),
+                    )));
+                }
                 if task.provider == Cloud::Gemini {
                     let repo = cloud::github_of(&dir)?;
                     return Ok(Err(cloud::for_terminal(
@@ -1769,7 +2067,10 @@ impl HubChats {
             });
             let event = match said {
                 Ok(Err(message)) => {
-                    this.change_task(&chat_id, task.provider, |task| task.start = Some(message));
+                    this.change_task(&chat_id, task.provider, |task| {
+                        task.start = Some(message);
+                        task.claimed = None;
+                    });
                     clanker_core::stream_events::delta(&agent, "Gemini gets this in Antigravity’s cloud, through a terminal that your editor opens. The answer and the changes arrive here when Gemini has pushed them to GitHub.")
                 }
                 Ok(Ok(said)) => {
@@ -1795,6 +2096,12 @@ impl HubChats {
                 &clanker_core::stream_events::turn_complete(&agent),
             );
         });
+    }
+
+    fn public_ok(&self, chat_id: &str) -> bool {
+        let mut chats = lock(&self.chats);
+        self.need(&mut chats, chat_id)
+            .is_ok_and(|doc| doc.get(PUBLIC_OK) == Some(&json!(true)))
     }
 
     /// Changes what the chat remembers about its cloud, and tells everybody.
@@ -1825,19 +2132,29 @@ impl HubChats {
                     .as_deref()
                     .and_then(cloud::claude_session)
                     .ok_or_else(|| cloud::bad("That is not the address of a Claude session."))?;
-                let mut chats = lock(&self.chats);
-                let doc = self.need(&mut chats, id)?;
                 let mut task = CloudTask::new(Cloud::Claude);
                 task.url = Some(cloud::claude_url(&session));
                 task.id = Some(session);
-                make_current(doc, &task);
-                let rev = self.write(id, doc)?;
+                let mut chats = lock(&self.chats);
+                // The session comes first, before any message has made the chat.
+                if self.load(&mut chats, id)?.is_none() {
+                    chats.insert(id.clone(), Loaded::new(new_doc(id)));
+                }
+                let rev = self.edit(&mut chats, id, |doc| {
+                    make_current(doc, &task);
+                    self.write(id, doc)
+                })?;
                 drop(chats);
                 self.changed(id, rev);
                 Ok(json!({ "cloud": task }))
             }
             "look" => {
+                // Asking Codex for a lost answer costs a turn, so two looks at the same time must not both do it.
+                if !lock(&self.looking).insert(id.clone()) {
+                    return Ok(json!({ "looking": true }));
+                }
                 self.look_at_clouds(id, true, params.provider);
+                lock(&self.looking).remove(id);
                 Ok(json!({}))
             }
             "claim" => {
@@ -1846,22 +2163,53 @@ impl HubChats {
                 let doc = self.need(&mut chats, id)?;
                 let mut task =
                     task_in(doc, of).ok_or_else(|| cloud::bad("This chat is not in a cloud."))?;
-                let Some(prompt) = task.start.take() else {
+                let now = now_unix_ms();
+                let taken = task
+                    .claimed
+                    .is_some_and(|at| now.saturating_sub(at) < CLAIM_LEASE_MS);
+                let (Some(prompt), false) = (task.start.clone(), taken) else {
                     return Ok(json!({ "prompt": null })); // another editor was faster
                 };
-                task.waiting = true;
-                task.note = None;
+                // It stays here until the editor says that the terminal has it: an editor can close in between.
+                task.claimed = Some(now);
                 put_task(doc, &task);
-                let rev = self.write(id, doc)?;
-                drop(chats);
-                self.changed(id, rev);
-                lock(&self.looks).insert(id.clone(), Instant::now() + look_soon());
+                self.write(id, doc)?;
                 Ok(json!({ "prompt": prompt }))
+            }
+            "handed" => {
+                let of = params.provider.unwrap_or(Cloud::Gemini);
+                self.change_task(id, of, |task| {
+                    task.start = None;
+                    task.claimed = None;
+                    task.waiting = true;
+                    task.note = None;
+                });
+                lock(&self.looks).insert(id.clone(), Instant::now() + look_soon());
+                Ok(json!({}))
+            }
+            "visibility" => {
+                let (dir, _) = self.cloud_dir(id)?;
+                let repo = cloud::github_of(&dir)?;
+                let of = params.provider.unwrap_or(Cloud::Claude);
+                let ask = !self.public_ok(id) && cloud::answers_in_public(of, &repo);
+                Ok(json!({ "repo": repo, "ask": ask }))
+            }
+            "allowPublic" => {
+                let mut chats = lock(&self.chats);
+                if self.load(&mut chats, id)?.is_none() {
+                    chats.insert(id.clone(), Loaded::new(new_doc(id)));
+                }
+                self.edit(&mut chats, id, |doc| {
+                    doc.insert(PUBLIC_OK.into(), json!(true));
+                    self.write(id, doc)
+                })?;
+                Ok(json!({}))
             }
             "release" => {
                 let of = params.provider.unwrap_or(Cloud::Gemini);
                 self.change_task(id, of, |task| {
                     task.start = params.prompt;
+                    task.claimed = None;
                     task.waiting = false;
                     task.note = params.note;
                 });
@@ -2022,13 +2370,17 @@ impl HubChats {
             let Ok(raw) = fs::read(file.path()) else {
                 continue;
             };
-            // Most chats never were in a cloud; this saves reading them as JSON.
-            if !raw.windows(7).any(|w| w == b"\"cloud\"") {
+            // Most chats never were in a cloud and wait for nothing; this saves reading them as JSON.
+            let has = |sign: &[u8]| raw.windows(sign.len()).any(|w| w == sign);
+            if !has(b"\"cloud\"") && !has(b"\"queue\":[{") {
                 continue;
             }
             let Ok(Value::Object(doc)) = serde_json::from_slice::<Value>(&raw) else {
                 continue;
             };
+            if let (Some(id), false) = (text_of(&doc, "id"), list(&doc, "queue").is_empty()) {
+                lock(&self.line).push_back(id.to_owned());
+            }
             let open = tasks_of(&doc)
                 .iter()
                 .any(|task| task.waiting || task.unmerged || task.busy.is_some());
@@ -2036,6 +2388,7 @@ impl HubChats {
                 lock(&self.looks).insert(id.to_owned(), Instant::now());
             }
         }
+        let _ = lock(&self.jobs).send(Job::MoveUp);
     }
 
     /// `asked`: a person wants to know, about one provider or all.
@@ -2086,8 +2439,9 @@ impl HubChats {
                 self.change_task(chat_id, of, |task| task.note = Some(note));
             }
             Ok((None, _)) => {}
-            // Every try may cost a turn, so after some of them only a person asks again. Without a network it costs nothing.
-            Err(e) if of == Cloud::Codex && !cloud::connection_lost(&e.message) => {
+            // Every try may cost a turn, so after some of them only a person asks again. Only a Codex that was never
+            // reached costs nothing.
+            Err(e) if of == Cloud::Codex && !cloud::never_reached(&e.message) => {
                 self.change_task(chat_id, of, |task| {
                     task.tries += 1;
                     if asked || task.tries >= LOST_TRIES {
@@ -2357,27 +2711,30 @@ impl HubChats {
         if (!clean || refused) && !lost && !list(doc, "queue").is_empty() {
             doc.insert("queuePaused".into(), json!(true));
         }
-        if let Err(e) = self.write(chat_id, doc) {
-            clanker_core::log_line!("clankerd: {}", e.message);
+        self.code.record.add(
+            "turn.end",
+            json!({
+                "chat": chat_id, "turn": turn_id, "agent": turn.agent, "model": snapshot.model,
+                "ms": now_unix_ms().saturating_sub(turn.started_at), "cloud": turn.cloud,
+                "end": if snapshot.interrupted == Some(true) { "stopped" } else if clean && !refused { "done" } else { "failed" },
+                "tokens": snapshot.total_tokens, "costUsd": snapshot.cost_usd, "usage": snapshot.usage,
+            }),
+        );
+        self.save_or_retry(&mut chats, chat_id);
+        if chats.get(chat_id).is_some_and(|c| !c.unsaved) {
+            let _ = fs::remove_file(self.running_file(chat_id));
         }
-        self.next(chat_id, doc);
-        let rev = rev_of(doc);
+        if let Ok(doc) = self.need(&mut chats, chat_id) {
+            self.next(chat_id, doc);
+        }
+        let rev = chats.get(chat_id).map_or(0, |c| rev_of(&c.doc));
         drop(chats);
         self.changed(chat_id, rev);
+        self.move_up();
     }
 
     /// Starts the first waiting message, if nothing runs and the queue is not paused.
     fn next(&self, chat_id: &str, doc: &mut Map<String, Value>) {
-        if self.is_running(chat_id)
-            || doc.get("queuePaused").and_then(Value::as_bool) == Some(true)
-            || list(doc, "queue").is_empty()
-        {
-            return;
-        }
-        // What waits may build on the answer that is still being fetched.
-        if task_in(doc, Cloud::Codex).is_some_and(|t| t.waiting) {
-            return;
-        }
         let first = |key: &str| {
             list(doc, "queue")
                 .first()
@@ -2385,6 +2742,16 @@ impl HubChats {
                 .and_then(Value::as_bool)
                 == Some(true)
         };
+        if self.is_running(chat_id)
+            || list(doc, "queue").is_empty()
+            || !first(NEXT) && doc.get("queuePaused").and_then(Value::as_bool) == Some(true)
+        {
+            return;
+        }
+        // What waits may build on the answer that is still being fetched.
+        if task_in(doc, Cloud::Codex).is_some_and(|t| t.waiting) {
+            return;
+        }
         if first("hold") {
             return;
         }
@@ -2399,17 +2766,37 @@ impl HubChats {
             let _ = self.write(chat_id, doc);
             return;
         }
+        let cloud = list(doc, "queue")[0].get("cloud").is_some() || task_of(doc).is_some();
+        // Rules that cannot be read are an error that `begin` reports.
+        if !self.has_room(chat_id, cloud).unwrap_or(true) {
+            let mut line = lock(&self.line);
+            if !line.iter().any(|id| id == chat_id) {
+                line.push_back(chat_id.to_owned());
+            }
+            drop(line);
+            if !lock(&self.held).contains_key(chat_id) && !doc.contains_key("queueNote") {
+                doc.insert("queueNote".into(), json!(NO_ROOM));
+                let _ = self.write(chat_id, doc);
+            }
+            return;
+        }
+        let before = doc.clone();
+        doc.remove("queueError");
         let item = list_mut(doc, "queue").remove(0);
-        let started = serde_json::from_value::<SendParams>(item.clone())
+        let started = serde_json::from_value::<SendParams>(item)
             .map_err(io_err)
             .and_then(|params| self.begin(doc, params));
         if let Err(e) = started {
             clanker_core::log_line!("clankerd: a waiting message could not start: {}", e.message);
-            list_mut(doc, "queue").insert(0, item);
+            *doc = before;
+            if let Some(item) = list_mut(doc, "queue")
+                .first_mut()
+                .and_then(Value::as_object_mut)
+            {
+                item.remove(NEXT);
+            }
             doc.insert("queuePaused".into(), json!(true));
             doc.insert("queueError".into(), json!(e.message));
-            let _ = self.write(chat_id, doc);
-        } else if doc.remove("queueError").is_some() {
             let _ = self.write(chat_id, doc);
         }
     }
@@ -2425,22 +2812,24 @@ impl HubChats {
             })
             .collect();
         for (chat_id, turn_id, snapshot) in due {
-            let mut chats = lock(&self.chats);
-            let Ok(doc) = self.need(&mut chats, &chat_id) else {
-                continue;
-            };
-            if let Some(message) = list_mut(doc, "messages")
-                .iter_mut()
-                .rev()
-                .find(|m| id_is(m, &turn_id))
-                .and_then(Value::as_object_mut)
-            {
-                write_snapshot(message, &snapshot);
-            }
-            // The revision stays: viewers already follow the text live.
-            if let Err(e) = write_json_atomic_ref(&self.path(&chat_id), doc) {
+            let mut reply = Map::new();
+            reply.insert("id".into(), json!(turn_id));
+            write_snapshot(&mut reply, &snapshot);
+            if let Err(e) = write_json_atomic_ref(&self.running_file(&chat_id), &reply) {
                 clanker_core::log_line!("clankerd: cannot save a running reply: {e}");
+                if let Some(turn) = lock(&self.turns).get_mut(&chat_id) {
+                    turn.acc.mark_dirty();
+                }
             }
+        }
+        let mut chats = lock(&self.chats);
+        let unsaved: Vec<String> = chats
+            .iter()
+            .filter(|(_, c)| c.unsaved)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for chat_id in unsaved {
+            self.save_or_retry(&mut chats, &chat_id);
         }
     }
 
@@ -2533,6 +2922,23 @@ fn new_doc(chat_id: &str) -> Map<String, Value> {
     doc.insert("createdAt".into(), json!(now_iso_utc()));
     doc.insert("messages".into(), json!([]));
     doc
+}
+
+fn still_running() -> RpcError {
+    RpcError::new("CHAT_RUNNING", "Stop the running turn first.")
+}
+
+/// Puts what was last saved of a running reply into the chat.
+fn take_up(doc: &mut Map<String, Value>, last: Map<String, Value>) {
+    let id = text_of(&last, "id").unwrap_or("").to_owned();
+    if let Some(message) = list_mut(doc, "messages")
+        .iter_mut()
+        .rev()
+        .find(|m| id_is(m, &id) && m.get("inProgress").and_then(Value::as_bool) == Some(true))
+        .and_then(Value::as_object_mut)
+    {
+        message.extend(last);
+    }
 }
 
 fn close_interrupted(doc: &mut Map<String, Value>) -> bool {

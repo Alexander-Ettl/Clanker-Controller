@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{mpsc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -26,12 +26,16 @@ use clanker_core::process::{current_cli_env, headless_env, locate, resolve_spawn
 use clanker_protocol::RpcError;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::frames::ERR_INVALID_PARAMS;
+use crate::hub::lock;
 
 pub const ERR_CLOUD: &str = "CLOUD";
 /// A Claude session has to be started in a terminal first.
 pub const ERR_CLOUD_START: &str = "CLOUD_START";
+/// Answers would be readable by everybody, and nobody has agreed to that yet.
+pub const ERR_CLOUD_PUBLIC: &str = "CLOUD_PUBLIC";
 const SAY_LIMIT: Duration = Duration::from_secs(120);
 const PATCH_LIMIT: Duration = Duration::from_secs(420);
 const MAX_OUTPUT: u64 = 16 * 1024 * 1024;
@@ -121,6 +125,9 @@ pub struct CloudTask {
     /// A message that an editor still has to hand over in a terminal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<String>,
+    /// When an editor took that message to hand it over. It has to say that it did; until then the message stays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claimed: Option<u64>,
     /// How often getting an answer after a lost connection has failed.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub tries: u32,
@@ -158,6 +165,7 @@ impl CloudTask {
             waiting: false,
             unmerged: false,
             start: None,
+            claimed: None,
             tries: 0,
             since: 0,
             answered: None,
@@ -311,13 +319,11 @@ pub fn claude_url(id: &str) -> String {
     format!("https://claude.ai/code/{id}")
 }
 
-/// The branch a chat's answers from Claude or Gemini arrive on.
+/// The branch a chat's answers from Claude or Gemini arrive on. Its name says nothing about the chat, and no two chats
+/// share one.
 pub fn answer_branch(provider: Cloud, chat_id: &str) -> String {
-    let short: String = chat_id
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
-        .take(12)
-        .collect();
+    let digest = Sha256::digest(chat_id.as_bytes());
+    let short: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
     format!("{}/clanker-{short}", provider.agent())
 }
 
@@ -688,17 +694,57 @@ fn codex_answer(task: &CloudTask, dir: &Path) -> Result<Answer, RpcError> {
         &Cloud::Codex.program()?,
         &["exec", "resume", id, "--cloud", "--json", "-"],
         dir,
-        "The connection was interrupted, so your last answer did not arrive. If you have finished my last request, repeat your complete final answer to it and change nothing. If you have not, finish it first.",
+        "The connection was interrupted, so your last answer did not arrive. If you have finished my last request, repeat your complete final answer to it and change nothing. If you have not, do not go on with it: reply with one line that starts with NOT FINISHED: and says what is still open, and change nothing.",
         PATCH_LIMIT,
     )?;
     let text = last_answer(&done.out)
         .filter(|_| done.ok)
         .ok_or_else(|| fail(format!("Codex’s answer did not arrive: {}", done.reason())))?;
+    let text = match text.trim().strip_prefix("NOT FINISHED:") {
+        Some(open) => format!(
+            "Codex was interrupted before it had finished. Still open: {}\n\nWrite “go on” to let it continue.",
+            open.trim()
+        ),
+        None => text,
+    };
     Ok(Answer {
         commit: None,
         branch: None,
         text: shorten(&text),
     })
+}
+
+/// Whether the provider was never reached, so that trying cost nothing.
+pub fn never_reached(error: &str) -> bool {
+    let error = error.to_ascii_lowercase();
+    [
+        "error sending request",
+        "network is unreachable",
+        "dns error",
+    ]
+    .iter()
+    .any(|sign| error.contains(sign))
+}
+
+/// Everything but Codex answers through commits or a pull request, which everybody can read when the repository is
+/// public.
+pub fn answers_in_public(provider: Cloud, repo: &str) -> bool {
+    static PRIVATE: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
+    if !provider.answers_later() {
+        return false;
+    }
+    let known = lock(&PRIVATE)
+        .get(repo)
+        .is_some_and(|at| at.elapsed() < Duration::from_secs(3600));
+    if known {
+        return false;
+    }
+    // Not knowing counts as public: asking once too often does no harm.
+    let public = code::is_public_on_github(repo) != Some(false);
+    if !public {
+        lock(&PRIVATE).insert(repo.to_owned(), Instant::now());
+    }
+    public
 }
 
 fn last_answer(stream: &str) -> Option<String> {

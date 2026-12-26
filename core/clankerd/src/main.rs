@@ -66,6 +66,7 @@ fn run_hub_command(command: &str, args: &[String]) -> ExitCode {
                 clanker_core::log_line!("clankerd: the hub is already running");
                 return ExitCode::SUCCESS;
             }
+            let own_file = std::env::current_exe();
             let started = home
                 .create()
                 .and_then(|()| home.config())
@@ -74,6 +75,23 @@ fn run_hub_command(command: &str, args: &[String]) -> ExitCode {
                     clankerd::run(&config, &mut std::io::stdout()).map_err(|e| e.to_string())
                 });
             match started {
+                Ok(clankerd::ShutdownReason::Replaced) => {
+                    // A service or a container is started again by whoever runs it, but only after a failure.
+                    let own = std::process::id();
+                    let service = std::env::var("SYSTEMD_EXEC_PID").ok();
+                    if own == 1 || service.is_some_and(|pid| pid == own.to_string()) {
+                        return ExitCode::from(75);
+                    }
+                    match own_file.and_then(|exe| home.spawn_program(&exe)) {
+                        Ok(()) => ExitCode::SUCCESS,
+                        Err(err) => {
+                            clanker_core::log_line!(
+                                "clankerd: the new version did not start: {err}"
+                            );
+                            ExitCode::FAILURE
+                        }
+                    }
+                }
                 Ok(_) => ExitCode::SUCCESS,
                 Err(err) => {
                     clanker_core::log_line!("clankerd: {err}");
@@ -108,6 +126,47 @@ fn run_hub_command(command: &str, args: &[String]) -> ExitCode {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::from(3)
+            }
+        }
+        Some("health") => match clankerd::link::ask(&home, "clanker/hub.health") {
+            Ok(health) => {
+                println!("{health}");
+                if health["ok"] == true {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::FAILURE
+                }
+            }
+            Err(err) => {
+                println!("{}", serde_json::json!({ "ok": false, "problems": [err] }));
+                ExitCode::from(3)
+            }
+        },
+        Some(what @ ("backup" | "restore")) => {
+            let Some(folder) = args.get(1) else {
+                eprintln!("clankerd: which folder? `clankerd hub {what} <FOLDER>`");
+                return ExitCode::from(2);
+            };
+            let folder = Path::new(folder);
+            let running = home
+                .read_state()
+                .is_some_and(|state| clankerd::link::connect(&state).is_ok());
+            let done = if what == "backup" {
+                clankerd::hub_care::backup(&home, folder)
+            } else if running {
+                Err("Stop the hub first: clankerd hub stop".to_owned())
+            } else {
+                clankerd::hub_care::restore(&home, folder)
+            };
+            match done {
+                Ok(list) => {
+                    println!("{list}");
+                    ExitCode::SUCCESS
+                }
+                Err(err) => {
+                    eprintln!("clankerd: {err}");
+                    ExitCode::FAILURE
+                }
             }
         }
         Some("autostart") => {

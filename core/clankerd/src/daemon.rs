@@ -62,6 +62,8 @@ pub enum ShutdownReason {
     IdleTimeout,
     /// `clankerd/drain` completed with zero active turns and zero child CLIs.
     Drained,
+    /// Drained because a new version was installed; the caller starts it.
+    Replaced,
     Signal,
 }
 
@@ -72,6 +74,7 @@ impl ShutdownReason {
             Self::ParentExited => "parent_exited",
             Self::IdleTimeout => "idle_timeout",
             Self::Drained => "drained",
+            Self::Replaced => "replaced by a new version",
             Self::Signal => "signal",
         }
     }
@@ -141,6 +144,9 @@ struct ConnCtx {
     shared: bool,
     binary_sha256: Option<String>,
     draining: Arc<AtomicBool>,
+    /// A newer program lies where this one was started from. It takes over once nothing runs.
+    replaced: Arc<AtomicBool>,
+    started_from: Option<PathBuf>,
     drain_started_at: Arc<Mutex<Option<Instant>>>,
     shutdown_requested_at: Arc<Mutex<Option<Instant>>>,
     state_guard: Arc<Mutex<Option<StateFileGuard>>>,
@@ -202,6 +208,8 @@ pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, Dae
     hub.set_routine_orchestrator(Arc::downgrade(&orchestrator));
     let binary_sha256 = state::compute_current_exe_sha256();
     let draining = Arc::new(AtomicBool::new(false));
+    let replaced = Arc::new(AtomicBool::new(false));
+    let started_from = std::env::current_exe().ok();
     let drain_started_at: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
 
     let mux_thread = {
@@ -287,6 +295,8 @@ pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, Dae
         shared: config.shared,
         binary_sha256: binary_sha256.clone(),
         draining: Arc::clone(&draining),
+        replaced: Arc::clone(&replaced),
+        started_from,
         drain_started_at: Arc::clone(&drain_started_at),
         shutdown_requested_at: Arc::clone(&shutdown_requested_at),
         state_guard: Arc::clone(&state_guard),
@@ -331,6 +341,14 @@ pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, Dae
         hub.sweep_expired_host_reqs(now, HOST_REQ_TIMEOUT);
         hub.flush_due_checkpoints(now);
 
+        if replaced.load(Ordering::SeqCst)
+            && !draining.load(Ordering::SeqCst)
+            && hub.active_session_count() == 0
+            && remote.at_rest()
+        {
+            clanker_core::log_line!("clankerd: making room for the new version");
+            begin_drain(&draining, &state_guard, &drain_started_at);
+        }
         let drain_since = *lock(&drain_started_at);
         if draining.load(Ordering::SeqCst) {
             if let Some(started_at) = drain_since {
@@ -372,7 +390,24 @@ pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, Dae
         accept_thread,
     );
     drop(token_file);
+    if replaced.load(Ordering::SeqCst) && reason == ShutdownReason::Drained {
+        return Ok(ShutdownReason::Replaced);
+    }
     Ok(reason)
+}
+
+/// No new turns from here on. Returns whether the state file was there to be removed.
+fn begin_drain(
+    draining: &AtomicBool,
+    state_guard: &Mutex<Option<StateFileGuard>>,
+    started_at: &Mutex<Option<Instant>>,
+) -> bool {
+    draining.store(true, Ordering::SeqCst);
+    let removed = lock(state_guard)
+        .take()
+        .is_some_and(|mut guard| guard.remove_now());
+    lock(started_at).get_or_insert_with(Instant::now);
+    removed
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -809,6 +844,18 @@ fn handle_daemon_rpc(
 ) -> bool {
     let hub = &ctx.hub;
     match method {
+        METHOD_DRAIN if params["whenIdle"] == true => {
+            // Only the program that was installed in place of this one; two different copies would take turns.
+            let same_place = ctx
+                .started_from
+                .as_deref()
+                .is_some_and(|own| params["exe"].as_str() == own.to_str());
+            if same_place && ctx.remote.hub().is_some() {
+                ctx.replaced.store(true, Ordering::SeqCst);
+            }
+            let frame = encode(&Envelope::ok_res(id, json!({ "whenIdle": same_place })));
+            out.try_send(frame).is_ok()
+        }
         METHOD_DRAIN => {
             ctx.draining.store(true, Ordering::SeqCst);
             ctx.services.stop_agent_bridge();

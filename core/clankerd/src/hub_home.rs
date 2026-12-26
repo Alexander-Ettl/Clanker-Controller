@@ -46,6 +46,14 @@ impl HubHome {
     pub fn chats(&self) -> PathBuf {
         self.0.join("chats")
     }
+    /// What running replies have said so far.
+    pub fn running(&self) -> PathBuf {
+        self.0.join("running")
+    }
+    /// Who did what, see `hub_record`.
+    pub fn record(&self) -> PathBuf {
+        self.0.join("record")
+    }
     pub fn repos(&self) -> PathBuf {
         self.0.join("repos")
     }
@@ -55,6 +63,10 @@ impl HubHome {
     /// Files of deleted chats that were in no result, see `HubCode::remove`.
     pub fn kept(&self) -> PathBuf {
         self.0.join("kept")
+    }
+    /// Which chats were deleted when, and what of them is still here.
+    pub fn gone(&self) -> PathBuf {
+        self.0.join("gone")
     }
     pub fn places(&self) -> PathBuf {
         self.0.join("places")
@@ -79,6 +91,7 @@ impl HubHome {
         for dir in [
             self.0.clone(),
             self.chats(),
+            self.running(),
             self.repos(),
             self.work(),
             self.places(),
@@ -119,9 +132,14 @@ impl HubHome {
 
     /// Starts the hub so that it outlives this process and the SSH session it may be in.
     pub fn spawn_detached(&self) -> io::Result<()> {
+        self.spawn_program(&std::env::current_exe()?)
+    }
+
+    /// `exe`: a program whose file was replaced no longer finds its own path, so it has to have asked before.
+    pub fn spawn_program(&self, exe: &Path) -> io::Result<()> {
         self.create()?;
         #[cfg(windows)]
-        if self.start_on_the_desktop() {
+        if self.start_on_the_desktop(exe) {
             return Ok(());
         }
         let log_path = self.log_file();
@@ -132,7 +150,7 @@ impl HubHome {
             .create(true)
             .append(true)
             .open(&log_path)?;
-        let mut cmd = Command::new(std::env::current_exe()?);
+        let mut cmd = Command::new(exe);
         cmd.arg("hub")
             .env(HOME_ENV, &self.0)
             // The hub manages its own bearer token; never inherit an editor daemon's token.
@@ -148,7 +166,7 @@ impl HubHome {
     /// session cannot read them. A task that runs as that user, without administrator rights, starts
     /// the hub there. Returns `false` when nobody is logged in at the computer.
     #[cfg(windows)]
-    fn start_on_the_desktop(&self) -> bool {
+    fn start_on_the_desktop(&self, exe: &Path) -> bool {
         use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
         let mut session = 1;
         // SAFETY: writes one number into a valid local.
@@ -156,9 +174,6 @@ impl HubHome {
         if !known || session != 0 || *self != Self::standard() {
             return false;
         }
-        let Ok(exe) = std::env::current_exe() else {
-            return false;
-        };
         let name = format!(
             "Clanker Hub {}",
             std::env::var("USERNAME").unwrap_or_default()

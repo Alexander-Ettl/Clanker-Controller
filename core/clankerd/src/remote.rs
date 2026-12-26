@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, OnceLock};
 use std::thread;
+use std::time::Instant;
 
 use clanker_protocol::{Envelope, RpcError};
 use serde::Deserialize;
@@ -20,6 +21,7 @@ use crate::code_sync::{
     METHOD_CODE_PUT, METHOD_CODE_RESULT,
 };
 use crate::hub::Hub;
+use crate::hub_care;
 use crate::hub_channels::{HubChannels, METHOD_HUB_CHANNELS};
 use crate::hub_chats::{HubChats, ERR_UNKNOWN_CHAT};
 use crate::hub_code::{parse, to_value, ChatParams, HubCode, PrepareParams};
@@ -57,11 +59,15 @@ pub const METHOD_HUB_APPROVE: &str = "clanker/hub.approve";
 pub const METHOD_HUB_ANSWER: &str = "clanker/hub.answer";
 pub const METHOD_HUB_SUGGEST: &str = "clanker/hub.suggest";
 pub const METHOD_HUB_DECIDE: &str = "clanker/hub.decide";
+pub const METHOD_HUB_HEALTH: &str = "clanker/hub.health";
 pub const METHOD_HUB_AUTOSTART: &str = "clanker/hub.autostart";
 pub const METHOD_CODE_DIFF: &str = "clanker/code.diff";
 pub const METHOD_CODE_REMOVE: &str = "clanker/code.remove";
 
-const MAX_CALLS: usize = 16;
+/// Transfers can take minutes on a slow line. They have places of their own, so that they never keep a question to a
+/// chat waiting.
+const MAX_TRANSFERS: usize = 16;
+const MAX_QUESTIONS: usize = 32;
 const ERR_BUSY: &str = "SERVICE_BUSY";
 const ERR_NOT_A_HUB: &str = "NOT_A_HUB";
 
@@ -120,7 +126,9 @@ pub struct RemoteServices {
     broker: OnceLock<NodeBroker>,
     hub: Option<HubSide>,
     tools: Arc<ToolCache>,
-    calls: AtomicUsize,
+    transfers: AtomicUsize,
+    questions: AtomicUsize,
+    since: Instant,
 }
 
 /// What only a hub has.
@@ -148,6 +156,7 @@ impl RemoteServices {
                 let code = Arc::new(HubCode::new(home));
                 let chats = HubChats::start(Arc::clone(&code), hub);
                 hub.set_hub_chats(Arc::downgrade(&chats));
+                hub_care::start(&chats, &code);
                 let web = HubWeb::new(Arc::clone(&code), Arc::clone(&chats), Arc::clone(&tools));
                 web.resume();
                 let channels = HubChannels::start(&web);
@@ -167,7 +176,9 @@ impl RemoteServices {
                 }
             }),
             tools,
-            calls: AtomicUsize::new(0),
+            transfers: AtomicUsize::new(0),
+            questions: AtomicUsize::new(0),
+            since: Instant::now(),
         }
     }
 
@@ -181,8 +192,17 @@ impl RemoteServices {
 
     /// Whether another machine is in use right now, so the daemon must not shut down as idle.
     pub fn is_busy(&self) -> bool {
-        self.calls.load(Ordering::SeqCst) > 0
+        self.transfers.load(Ordering::SeqCst) + self.questions.load(Ordering::SeqCst) > 0
             || self.broker.get().is_some_and(|b| b.connections() > 0)
+    }
+
+    /// Whether a hub could stop now without anybody noticing more than a short interruption.
+    pub fn at_rest(&self) -> bool {
+        !self.is_busy()
+            && self
+                .hub
+                .as_ref()
+                .is_none_or(|side| matches!(side.chats.load_now(), (0, 0, 0)))
     }
 
     pub fn shutdown(&self) {
@@ -211,8 +231,16 @@ impl RemoteServices {
             bytes.push(b'\n');
             out.send(bytes).is_ok()
         };
-        if self.calls.fetch_add(1, Ordering::SeqCst) >= MAX_CALLS {
-            self.calls.fetch_sub(1, Ordering::SeqCst);
+        fn seats<'a>(this: &'a RemoteServices, method: &str) -> (&'a AtomicUsize, usize) {
+            if method.starts_with("clanker/hub.") {
+                (&this.questions, MAX_QUESTIONS)
+            } else {
+                (&this.transfers, MAX_TRANSFERS)
+            }
+        }
+        let (taken, most) = seats(self, &method);
+        if taken.fetch_add(1, Ordering::SeqCst) >= most {
+            taken.fetch_sub(1, Ordering::SeqCst);
             return answer(
                 &out,
                 id,
@@ -226,12 +254,12 @@ impl RemoteServices {
         let spawned = thread::Builder::new()
             .name("clankerd-remote".into())
             .spawn(move || {
-                let _running = Running(&this.calls);
+                let _running = Running(seats(&this, &method).0);
                 let result = this.run(&method, params);
                 answer(&out, id, result);
             });
         if spawned.is_err() {
-            self.calls.fetch_sub(1, Ordering::SeqCst);
+            taken.fetch_sub(1, Ordering::SeqCst);
         }
         spawned.is_ok()
     }
@@ -251,17 +279,6 @@ impl RemoteServices {
                 "This only works on a computer that runs a hub.",
             )
         })?;
-        // Files must not change under an agent that is working on them.
-        let idle = |chat_id: &str| {
-            if chats.is_running(chat_id) {
-                Err(RpcError::new(
-                    "CHAT_RUNNING",
-                    "Stop the running turn first.",
-                ))
-            } else {
-                Ok(())
-            }
-        };
         match method {
             METHOD_HUB_INFO => {
                 let refresh = parse::<InfoParams>(params).unwrap_or_default().refresh;
@@ -273,6 +290,8 @@ impl RemoteServices {
             METHOD_HUB_SEND => to_value(&chats.send(parse(params)?)?),
             METHOD_HUB_UPDATE => chats.update(parse(params)?),
             METHOD_HUB_DELETE => {
+                // Usually the result stays for a while, in case the deletion was a mistake.
+                let forever = params["forever"] == true;
                 let p: ChatParams = parse(params)?;
                 let done = chats.delete(&p.chat_id);
                 // A first try may have ended half-way, so the rest goes even when the chat is gone already.
@@ -281,6 +300,10 @@ impl RemoteServices {
                 }
                 web.chat_gone(&p.chat_id)?;
                 let gone = code.remove(&p)?;
+                if forever {
+                    code.erase(&p.chat_id)?;
+                    return done;
+                }
                 done.map(|mut done| {
                     for key in ["kept", "keptIn"] {
                         if !gone[key].is_null() {
@@ -294,6 +317,7 @@ impl RemoteServices {
             METHOD_HUB_APPROVE => chats.approve(parse(params)?),
             METHOD_HUB_ANSWER => chats.answer(parse(params)?),
             METHOD_HUB_SUGGEST => chats.suggest(parse(params)?),
+            METHOD_HUB_HEALTH => Ok(hub_care::health(chats, code, self.since)),
             METHOD_HUB_AUTOSTART => {
                 let on = params.get("on").and_then(Value::as_bool);
                 to_value(&autostart(code.home(), on)?)
@@ -307,7 +331,8 @@ impl RemoteServices {
             METHOD_CODE_PUT => code.put(parse(params)?),
             METHOD_CODE_PREPARE => {
                 let p: PrepareParams = parse(params)?;
-                idle(&p.chat_id)?;
+                // Files must not change under an agent that is working on them, and none may start meanwhile.
+                let _held = chats.hold(&p.chat_id)?;
                 to_value(&code.prepare(p)?)
             }
             METHOD_CODE_RESULT => to_value(&code.result(parse(params)?)?),
@@ -316,7 +341,7 @@ impl RemoteServices {
             METHOD_CODE_ATTACH => code.attach(parse(params)?),
             METHOD_CODE_REMOVE => {
                 let p: ChatParams = parse(params)?;
-                idle(&p.chat_id)?;
+                let _held = chats.hold(&p.chat_id)?;
                 code.remove(&p)
             }
             _ => Err(unknown(method)),

@@ -881,6 +881,7 @@ fn api(web: &HubWeb, device: &Device, request: &Request, body: Vec<u8>) -> Resul
                 chat_id,
                 text: body.text,
                 from: device.name.clone(),
+                device: Some(device.id.clone()),
             }));
         }
         (true, _) => owner()?,
@@ -903,7 +904,11 @@ fn api(web: &HubWeb, device: &Device, request: &Request, body: Vec<u8>) -> Resul
         "stop" => done(web.chats.stop(&chat_id)),
         "approve" => {
             let answer: RespondApprovalCommand = read(&body)?;
-            done(web.chats.approve(ApproveParams { chat_id, answer }))
+            done(web.chats.approve(ApproveParams {
+                chat_id,
+                by: Some(device.name.clone()),
+                answer,
+            }))
         }
         "answer" => {
             let body: AnswerBody = read(&body)?;
@@ -921,6 +926,7 @@ fn api(web: &HubWeb, device: &Device, request: &Request, body: Vec<u8>) -> Resul
                 accept: body.accept,
                 text: body.text,
                 by: Some(device.name.clone()),
+                permission_mode: None,
             }))
         }
         "update" => {
@@ -954,7 +960,7 @@ fn choices(web: &HubWeb) -> Result<Value, Reply> {
         .code
         .projects()
         .iter()
-        .map(|p| json!({ "project": p.project, "name": p.name, "updatedAt": p.updated_at }))
+        .map(|p| json!({ "project": p.choice(), "name": p.name, "updatedAt": p.updated_at }))
         .collect();
     let tools: Vec<Value> = web
         .tools
@@ -1089,17 +1095,16 @@ fn message_view(message: &Value, guest: bool) -> Value {
 fn chat_view(device: &Device, got: &Value) -> Value {
     let guest = device.role == Role::Guest;
     let doc = &got["chat"];
-    let mut view = pick(
-        doc,
-        &[
-            "id",
-            "title",
-            "agent",
-            "modelLabel",
-            "archived",
-            "suggestions",
-        ],
-    );
+    let mut view = pick(doc, &["id", "title", "agent", "modelLabel", "archived"]);
+    // Guests see what they suggested themselves, not what others did.
+    let suggestions: Vec<Value> = doc["suggestions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|s| !guest || s["device"] == json!(device.id))
+        .map(|s| Value::Object(pick(s, &["id", "text", "from", "at"])))
+        .collect();
+    view.insert("suggestions".into(), json!(suggestions));
     let messages: Vec<Value> = doc["messages"]
         .as_array()
         .map(|all| all.iter().map(|m| message_view(m, guest)).collect())
@@ -1109,7 +1114,10 @@ fn chat_view(device: &Device, got: &Value) -> Value {
     view.insert("rev".into(), got["rev"].clone());
     view.insert("running".into(), got["running"].clone());
     if !guest {
-        view.extend(pick(doc, &["project", "permissionMode", "queuePaused"]));
+        view.extend(pick(
+            doc,
+            &["project", "permissionMode", "queuePaused", "queueNote"],
+        ));
         let queue: Vec<Value> = doc["queue"]
             .as_array()
             .map(|all| {
@@ -1136,6 +1144,7 @@ fn list_view(web: &HubWeb, device: &Device) -> Value {
             if guest {
                 card.project = None;
                 card.queued = 0;
+                card.suggestions = 0;
             }
             serde_json::to_value(card).ok()
         })

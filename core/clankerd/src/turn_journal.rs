@@ -120,6 +120,11 @@ impl TurnAccumulator {
         self.dirty = false;
     }
 
+    /// Saving failed, so there is still something to save.
+    pub fn mark_dirty(&mut self) {
+        self.dirty = true;
+    }
+
     pub fn snapshot(&self) -> TurnSnapshot {
         self.snapshot.clone()
     }

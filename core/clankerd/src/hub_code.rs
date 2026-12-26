@@ -14,12 +14,16 @@ use clanker_core::code_transfer::{self as code, ApplyOutcome, FileChange, Skippe
 use clanker_protocol::RpcError;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use crate::agent_bridge_events::{b64_decode, b64_encode};
 use crate::auth::Token;
 use crate::frames::ERR_INVALID_PARAMS;
 use crate::hub::lock;
+use crate::hub_care::Space;
 use crate::hub_home::HubHome;
+use crate::hub_record::Record;
+use crate::hub_rules::{RuleBook, Rules};
 use crate::state::now_unix_ms;
 
 pub const ERR_CODE: &str = "CODE_TRANSFER";
@@ -193,13 +197,37 @@ pub struct AttachParams {
 
 pub struct HubCode {
     home: HubHome,
+    pub rules: RuleBook,
+    pub record: Record,
+    space: Space,
     locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     bare_ready: Mutex<HashSet<PathBuf>>,
+}
+
+impl Place {
+    /// What a person chooses in a list: the project, and which copy of it on the internet.
+    pub fn choice(&self) -> String {
+        match &self.origin {
+            None => self.project.clone(),
+            Some(origin) => {
+                let digest = Sha256::digest(code::origin_key(origin).as_bytes());
+                let short: String = digest.iter().take(4).map(|b| format!("{b:02x}")).collect();
+                format!("{}.{short}", self.project)
+            }
+        }
+    }
+
+    pub fn is_choice(&self, choice: &str) -> bool {
+        self.project == choice || self.choice() == choice
+    }
 }
 
 impl HubCode {
     pub fn new(home: HubHome) -> Self {
         Self {
+            rules: RuleBook::new(&home),
+            record: Record::new(&home),
+            space: Space::default(),
             home,
             locks: Mutex::new(HashMap::new()),
             bare_ready: Mutex::new(HashSet::new()),
@@ -219,12 +247,21 @@ impl HubCode {
         &self.home
     }
 
+    /// Whether there is room for more. Asked before something comes in and before an agent starts.
+    pub fn check_space(&self, rules: &Rules) -> Result<(), RpcError> {
+        self.space.check(&self.home, rules)
+    }
+
+    pub fn space(&self) -> &Space {
+        &self.space
+    }
+
     /// Git allows one writer per repository; a second request waits instead of failing on a lock file.
-    fn project_lock(&self, key: &str) -> Arc<Mutex<()>> {
+    pub(crate) fn project_lock(&self, key: &str) -> Arc<Mutex<()>> {
         Arc::clone(lock(&self.locks).entry(key.to_owned()).or_default())
     }
 
-    fn repo(&self, key: &str) -> PathBuf {
+    pub(crate) fn repo(&self, key: &str) -> PathBuf {
         self.home.repos().join(format!("{key}.git"))
     }
 
@@ -240,6 +277,7 @@ impl HubCode {
     /// The newest known state of every project that was ever sent here.
     pub fn projects(&self) -> Vec<Place> {
         let mut newest: HashMap<String, Place> = HashMap::new();
+        // A fork has the same history as its original and shares its storage here, but it is another project.
         for entry in fs::read_dir(self.home.places())
             .into_iter()
             .flatten()
@@ -251,9 +289,10 @@ impl HubCode {
             else {
                 continue;
             };
-            let known = newest.get(&place.project);
+            let choice = place.choice();
+            let known = newest.get(&choice);
             if known.is_none_or(|k| k.updated_at < place.updated_at) {
-                newest.insert(place.project.clone(), place);
+                newest.insert(choice, place);
             }
         }
         let mut all: Vec<Place> = newest.into_values().collect();
@@ -263,6 +302,7 @@ impl HubCode {
 
     /// Keeps a file that came in one piece; its id goes to `attach`.
     pub fn store(&self, bytes: &[u8]) -> Result<String, RpcError> {
+        self.check_space(&self.rules.now()?)?;
         let (id, path) = self.new_upload()?;
         fs::write(path, bytes).map_err(code_err)?;
         Ok(id)
@@ -340,6 +380,7 @@ impl HubCode {
     }
 
     pub fn put(&self, params: PutParams) -> Result<Value, RpcError> {
+        self.check_space(&self.rules.now()?)?;
         let bytes = b64_decode(&params.data).ok_or_else(|| bad("invalid data"))?;
         let (id, path) = if params.upload.is_empty() {
             if params.offset != 0 {
@@ -376,7 +417,7 @@ impl HubCode {
         let known = self
             .projects()
             .into_iter()
-            .find(|p| p.project == key)
+            .find(|p| p.is_choice(key))
             .ok_or_else(|| RpcError::new("NO_PROJECT", "This project is no longer on the hub."))?;
         let prepared = self.prepare(PrepareParams {
             project: known.project,
@@ -395,6 +436,7 @@ impl HubCode {
     pub fn prepare(&self, params: PrepareParams) -> Result<PrepareResult, RpcError> {
         check_key(&params.project)?;
         check_chat(&params.chat_id)?;
+        self.check_space(&self.rules.now()?)?;
         let guard = self.project_lock(&params.project);
         let _guard = lock(&guard);
         let repo = self.repo(&params.project);
@@ -501,12 +543,9 @@ impl HubCode {
         }
 
         let dir = self.home.work().join(&params.project).join(&params.chat_id);
-        let short: String = params
-            .chat_id
-            .chars()
-            .filter(char::is_ascii_alphanumeric)
-            .take(12)
-            .collect();
+        // The beginning of an id can be the same for several chats, and Git has one worktree for a branch.
+        let digest = Sha256::digest(params.chat_id.as_bytes());
+        let short: String = digest.iter().take(6).map(|b| format!("{b:02x}")).collect();
         let place = Place {
             chat_id: params.chat_id.clone(),
             project: params.project.clone(),
@@ -543,7 +582,7 @@ impl HubCode {
     }
 
     /// Records what the agent left in the chat's worktree.
-    fn keep_result(&self, place: &Place) -> Result<code::Snapshot, RpcError> {
+    pub(crate) fn keep_result(&self, place: &Place) -> Result<code::Snapshot, RpcError> {
         let guard = self.project_lock(&place.project);
         let _guard = lock(&guard);
         let snap =
@@ -649,7 +688,8 @@ impl HubCode {
         Ok(json!({ "changes": changes, "diff": text, "truncated": truncated }))
     }
 
-    /// Deletes a chat's worktree. The result stays reachable in the hub's repository.
+    /// Deletes a chat's worktree. The result stays reachable in the hub's repository until `hub_care` clears it away,
+    /// or `erase` does so at once.
     pub fn remove(&self, params: &ChatParams) -> Result<Value, RpcError> {
         let Some(place) = self.place(&params.chat_id) else {
             return Ok(json!({ "removed": false }));
@@ -665,6 +705,7 @@ impl HubCode {
         code::remove_worktree(&self.repo(&place.project), Path::new(&place.dir))
             .map_err(code_err)?;
         let _ = fs::remove_file(self.place_file(&params.chat_id));
+        self.note_gone(&place)?;
         let dir = self.home.kept().join(&params.chat_id);
         Ok(json!({ "removed": true, "kept": kept, "keptIn": (!kept.is_empty()).then_some(dir) }))
     }

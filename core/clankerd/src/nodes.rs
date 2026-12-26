@@ -49,6 +49,7 @@ pub const ERR_HOST_KEY: &str = "NODE_HOST_KEY";
 pub const ERR_NOT_INSTALLED: &str = "NODE_NOT_INSTALLED";
 pub const ERR_VERSION: &str = "NODE_VERSION";
 pub const ERR_LINK: &str = "NODE_LINK";
+pub const ERR_SLOW: &str = "NODE_SLOW";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -293,6 +294,20 @@ pub fn explain_ssh_failure(stderr: &str, exit: Option<i32>, node: &NodeRecord) -
     )
 }
 
+struct ClearLater<'a>(&'a Mutex<Option<Instant>>);
+
+impl Drop for ClearLater<'_> {
+    fn drop(&mut self) {
+        *lock(self.0) = None;
+    }
+}
+
+/// Git may work for minutes on a large project; every other answer takes seconds.
+fn time_for(method: &str) -> Duration {
+    let long = method.starts_with("clanker/code.") || method == crate::remote::METHOD_HUB_DELETE;
+    Duration::from_secs(if long { 20 * 60 } else { 3 * 60 })
+}
+
 enum LinkTransport {
     Child {
         child: Arc<Mutex<Child>>,
@@ -301,6 +316,9 @@ enum LinkTransport {
         last_seen: Arc<Mutex<Instant>>,
         in_pool: Arc<AtomicBool>,
         closed: Arc<AtomicBool>,
+        /// Until when the call that is waiting now may take.
+        answer_by: Arc<Mutex<Option<Instant>>>,
+        too_slow: Arc<AtomicBool>,
     },
     /// Direct socket/pipe connection to this computer's own hub (avoids spawning `clankerd link`).
     Direct {
@@ -458,6 +476,8 @@ impl NodeLink {
                 last_seen: Arc::new(Mutex::new(Instant::now())),
                 in_pool: Arc::new(AtomicBool::new(false)),
                 closed: Arc::new(AtomicBool::new(false)),
+                answer_by: Arc::default(),
+                too_slow: Arc::default(),
             },
             welcome: hello.welcome.unwrap_or_else(|| json!({})),
         };
@@ -493,11 +513,14 @@ impl NodeLink {
             last_seen,
             in_pool,
             closed,
+            answer_by,
+            too_slow,
             ..
         } = &self.transport
         else {
             return;
         };
+        let (answer_by, too_slow) = (Arc::clone(answer_by), Arc::clone(too_slow));
         let (child, stdin) = (Arc::clone(child), Arc::clone(stdin));
         let (last_seen, in_pool, closed) = (
             Arc::clone(last_seen),
@@ -510,6 +533,12 @@ impl NodeLink {
                 thread::sleep(Duration::from_millis(250));
                 if !in_pool.load(Ordering::SeqCst) && lock(&last_seen).elapsed() > SILENCE_LIMIT {
                     // Kill first: a writer blocked on a dead connection holds the input lock.
+                    let _ = lock(&child).kill();
+                    break;
+                }
+                // The other computer answers the heartbeat even when its hub hangs.
+                if lock(&answer_by).is_some_and(|by| Instant::now() > by) {
+                    too_slow.store(true, Ordering::SeqCst);
                     let _ = lock(&child).kill();
                     break;
                 }
@@ -563,8 +592,22 @@ impl NodeLink {
                 stdin,
                 reader,
                 last_seen,
+                answer_by,
+                too_slow,
                 ..
             } => {
+                let lost = || {
+                    if too_slow.load(Ordering::SeqCst) {
+                        RpcError::new(
+                            ERR_SLOW,
+                            "The other computer did not answer in time. Its hub may hang; restart it there.",
+                        )
+                    } else {
+                        lost()
+                    }
+                };
+                *lock(answer_by) = Some(Instant::now() + time_for(method));
+                let _clear = ClearLater(answer_by);
                 Self::send(stdin, &bytes).map_err(|_| lost())?;
                 let reader = reader.as_mut().ok_or_else(lost)?;
                 loop {

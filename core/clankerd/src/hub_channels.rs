@@ -12,7 +12,6 @@
 //! standard input, so they do not show in the list of processes.
 
 use std::collections::{BTreeSet, HashMap};
-use std::fs;
 use std::io::Write;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -31,6 +30,7 @@ use crate::agent_bridge_events::{b64_decode, b64_encode, hmac_sha256, iso};
 use crate::auth::random_hex;
 use crate::frames::ERR_INVALID_PARAMS;
 use crate::hub::lock;
+use crate::hub_care::read_or_put_aside;
 use crate::hub_chats::{GetParams, HubChats, OpenParams, SuggestParams, Watched};
 use crate::hub_web::HubWeb;
 use crate::state::now_unix_ms;
@@ -60,6 +60,8 @@ const MAX_OPEN: usize = 20;
 /// Teams signs its calls; one that is older than this was recorded and sent again.
 const TEAMS_AGE: u64 = 10 * 60 * 1000;
 const MAX_TAKEN: usize = 1_000;
+/// How long a task from Slack is remembered, for the case that the place in the channel could not be saved.
+const NOTED_LIFE: u64 = 3600 * 1000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -412,16 +414,10 @@ fn from_env(name: &str) -> Option<String> {
 impl HubChannels {
     pub fn start(web: &Arc<HubWeb>) -> Arc<Self> {
         let file = web.code.home().channels_file();
-        let saved = fs::read(file)
-            .ok()
-            .and_then(|raw| match serde_json::from_slice(&raw) {
-                Ok(saved) => Some(saved),
-                Err(e) => {
-                    clanker_core::log_line!("clankerd: channels.json cannot be read: {e}");
-                    None
-                }
-            })
-            .unwrap_or_default();
+        let saved = read_or_put_aside(&file).unwrap_or_else(|e| {
+            clanker_core::log_line!("clankerd: channels.json cannot be read: {e}");
+            Saved::default()
+        });
         let (tx, rx) = mpsc::channel();
         let stand_in = from_env(SLACK_API_ENV);
         let this = Arc::new(Self {
@@ -581,7 +577,7 @@ impl HubChannels {
             let known = self
                 .web
                 .upgrade()
-                .is_some_and(|web| web.code.projects().iter().any(|p| p.project == project));
+                .is_some_and(|web| web.code.projects().iter().any(|p| p.is_choice(&project)));
             if !project.is_empty() && !known {
                 return Err(bad(
                     "This project is not on that computer yet. Run one chat of it there first.",
@@ -690,7 +686,7 @@ impl HubChannels {
                 json!({
                     "id": c.id, "kind": c.kind, "name": c.name, "posts": c.posts(), "reads": c.reads(),
                     "all": c.all, "answers": c.answers, "project": c.project,
-                    "projectName": projects.iter().find(|p| Some(&p.project) == c.project.as_ref()).map(|p| &p.name),
+                    "projectName": c.project.as_ref().and_then(|c| projects.iter().find(|p| p.is_choice(c))).map(|p| &p.name),
                     "problem": problems.get(&c.id),
                     "path": (c.kind == Kind::Teams).then_some(&path),
                     "address": base.as_ref().filter(|_| c.kind == Kind::Teams).map(|base| format!("{base}{path}")),
@@ -700,7 +696,7 @@ impl HubChannels {
         json!({
             "channels": channels,
             "added": added,
-            "projects": projects.iter().map(|p| json!({ "project": p.project, "name": p.name })).collect::<Vec<_>>(),
+            "projects": projects.iter().map(|p| json!({ "project": p.choice(), "name": p.name })).collect::<Vec<_>>(),
         })
     }
 
@@ -743,7 +739,8 @@ impl HubChannels {
         };
         let mut found: Vec<Value> = Vec::new();
         let mut cursor = String::new();
-        for _ in 0..5 {
+        // The newest come first. Whoever stops early loses the oldest, so this goes far back.
+        for _ in 0..25 {
             let mut query = vec![("channel", room), ("oldest", after), ("limit", "200")];
             query.extend(thread.map(|ts| ("ts", ts)));
             if !cursor.is_empty() {
@@ -793,10 +790,9 @@ impl HubChannels {
 
     /// Asks one channel for new mentions.
     fn look_at(&self, channel: &Channel, threads: bool) -> Result<(), String> {
-        let (Some(token), Some(bot)) = (&channel.token, &channel.bot) else {
+        let (Some(_), Some(bot)) = (&channel.token, &channel.bot) else {
             return Ok(());
         };
-        let mention = format!("<@{bot}");
         let mut places = vec![(None, channel.last.clone())];
         if threads {
             let now = now_unix_ms();
@@ -814,19 +810,17 @@ impl HubChannels {
             );
         }
         for (thread, after) in places {
+            let mut seen = None;
+            let mut done = Ok(());
             for message in self.slack_messages(channel, thread.as_deref(), &after)? {
-                let ts = message["ts"].as_str().unwrap_or("").to_owned();
-                let text = message["text"].as_str().unwrap_or("");
-                let person = message["bot_id"].is_null()
-                    && matches!(
-                        message["subtype"].as_str(),
-                        None | Some("file_share" | "thread_broadcast")
-                    );
-                let place = thread
-                    .clone()
-                    .or_else(|| message["thread_ts"].as_str().map(str::to_owned))
-                    .unwrap_or_else(|| ts.clone());
-                // Marked as read first: a task that cannot be saved must not come back for ever.
+                done = self.look_at_message(channel, thread.as_deref(), bot, &message);
+                if done.is_err() {
+                    break;
+                }
+                seen = message["ts"].as_str().map(str::to_owned);
+            }
+            // Once for all of them. After a crash before this they come again, and `is_new` knows each task.
+            if let Some(ts) = seen {
                 self.change(|saved| {
                     match &thread {
                         Some(thread) => {
@@ -847,24 +841,49 @@ impl HubChannels {
                     Ok(())
                 })
                 .map_err(|e| e.message)?;
-                if !person || !text.contains(&mention) {
-                    continue;
-                }
-                // A reply that was also shown in the channel comes by twice, here and in its thread.
-                let shown = message["subtype"].as_str() == Some("thread_broadcast");
-                if shown && !self.is_new(&format!("{}:{ts}", channel.id), THREAD_LIFE)? {
-                    continue;
-                }
-                let name = self.slack_name(token, message["user"].as_str().unwrap_or(""));
-                let answer = self.take(channel, &place, &ts, &from_slack(text, bot), &name);
-                let _ = lock(&self.out).send(News {
-                    channel: channel.id.clone(),
-                    thread: Some(place),
-                    text: answer,
-                    link: None,
-                });
             }
+            done?;
         }
+        Ok(())
+    }
+
+    /// Takes one message as a task when a person mentioned the app in it. Fails only when it should come again.
+    fn look_at_message(
+        &self,
+        channel: &Channel,
+        thread: Option<&str>,
+        bot: &str,
+        message: &Value,
+    ) -> Result<(), String> {
+        let ts = message["ts"].as_str().unwrap_or("");
+        let text = message["text"].as_str().unwrap_or("");
+        let person = message["bot_id"].is_null()
+            && matches!(
+                message["subtype"].as_str(),
+                None | Some("file_share" | "thread_broadcast")
+            );
+        if !person || !text.contains(&format!("<@{bot}")) {
+            return Ok(());
+        }
+        // A reply that was also shown in the channel comes by twice, here and in its thread.
+        let shown = message["subtype"].as_str() == Some("thread_broadcast");
+        let keep = if shown { THREAD_LIFE } else { NOTED_LIFE };
+        if !self.is_new(&format!("{}:{ts}", channel.id), keep)? {
+            return Ok(());
+        }
+        let place = thread
+            .or_else(|| message["thread_ts"].as_str())
+            .unwrap_or(ts)
+            .to_owned();
+        let token = channel.token.as_deref().unwrap_or("");
+        let name = self.slack_name(token, message["user"].as_str().unwrap_or(""));
+        let answer = self.take(channel, &place, ts, &from_slack(text, bot), &name);
+        let _ = lock(&self.out).send(News {
+            channel: channel.id.clone(),
+            thread: Some(place),
+            text: answer,
+            link: None,
+        });
         Ok(())
     }
 
@@ -1004,6 +1023,7 @@ impl HubChannels {
             chat_id: chat_id.to_owned(),
             text: text.to_owned(),
             from: format!("{name} ({})", channel.kind.name()),
+            device: None,
         };
         let known = lock(&self.saved)
             .threads
@@ -1035,7 +1055,7 @@ impl HubChannels {
         );
         let project = match &channel.project {
             Some(key) => {
-                let known = web.code.projects().into_iter().find(|p| p.project == *key);
+                let known = web.code.projects().into_iter().find(|p| p.is_choice(key));
                 Some(
                     known
                         .ok_or_else(|| fail("This project is no longer on the hub."))?

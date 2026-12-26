@@ -131,6 +131,7 @@ impl World {
             .env("PATH", "/usr/bin:/bin")
             .env("CLANKERD_TOKEN", TOKEN)
             .env("CLANKER_CLOUD_LOOK_MS", "60")
+            .env("CLANKER_GITHUB", &github)
             .env("CLANKER_CLOUD_SLEPT_MS", "1500")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -246,6 +247,21 @@ fn send(hub: &mut Client, chat: &str, id: &str, text: &str, cloud: Option<&str>)
     call(hub, "clanker/hub.send", params)
 }
 
+fn branch(agent: &str, chat: &str) -> String {
+    let of = clankerd::cloud::Cloud::of_agent(agent).unwrap();
+    clankerd::cloud::answer_branch(of, chat)
+}
+
+/// The stand-in for GitHub shows its repository to everybody, as GitHub does with a public one.
+fn allow_public(hub: &mut Client, chat: &str) {
+    let ask = json!({ "chatId": chat, "action": "visibility", "provider": "claude" });
+    let seen = ok(hub, "clanker/hub.cloud", ask.clone());
+    assert_eq!(seen, json!({ "repo": "me/project", "ask": true }));
+    let allow = json!({ "chatId": chat, "action": "allowPublic" });
+    ok(hub, "clanker/hub.cloud", allow);
+    assert_eq!(ok(hub, "clanker/hub.cloud", ask)["ask"], false);
+}
+
 fn paths(changes: &Value) -> Vec<&str> {
     let list = changes["changes"].as_array().unwrap();
     list.iter().map(|c| c["path"].as_str().unwrap()).collect()
@@ -341,6 +357,27 @@ fn claude_answers_later_through_a_branch() {
         "https://claude.ai/code/session_01H5WNSAQCy19m72DDsXCdJw"
     );
 
+    // Everybody could read the answer, so nothing goes out before the owner has agreed.
+    send(&mut hub, "chat-2", "m0", "fix it", Some("claude"));
+    let chat = chat_where(&mut hub, "chat-2", "the refusal", |c| {
+        c["messages"].as_array().unwrap().len() == 2
+    });
+    let error = chat["messages"][1]["error"].as_str().unwrap();
+    assert!(error.contains("public"), "{error}");
+    assert_eq!(world.read("claude.log"), "");
+    ok(
+        &mut hub,
+        "clanker/hub.delete",
+        json!({ "chatId": "chat-2", "forever": true }),
+    );
+    ok(&mut local, "clanker/nodes.sendCode", world.code("chat-2"));
+    allow_public(&mut hub, "chat-2");
+    ok(
+        &mut hub,
+        "clanker/hub.cloud",
+        join("session_01H5WNSAQCy19m72DDsXCdJw"),
+    );
+
     send(&mut hub, "chat-2", "m1", "fix it", Some("claude"));
     let chat = chat_where(&mut hub, "chat-2", "the hand-over", |c| {
         c["cloud"]["waiting"] == true
@@ -356,12 +393,12 @@ fn claude_answers_later_through_a_branch() {
     );
     let input = world.read("claude-input.log");
     assert!(
-        input.starts_with("fix it") && input.contains("`claude/clanker-chat2`"),
+        input.starts_with("fix it") && input.contains(&branch("claude", "chat-2")),
         "{input}"
     );
 
     world.push(
-        "claude/clanker-chat2",
+        &branch("claude", "chat-2"),
         "fixed.txt",
         "Fixed it.\n\nThe button works.\n\nClaude-Session: https://claude.ai/code/x",
     );
@@ -377,7 +414,7 @@ fn claude_answers_later_through_a_branch() {
     assert_eq!(paths(&result), ["fixed.txt"]);
 
     // Claude goes on by itself: the next push is another answer, and only its own changes are new.
-    world.push("claude/clanker-chat2", "more.txt", "One more thing");
+    world.push(&branch("claude", "chat-2"), "more.txt", "One more thing");
     chat_where(&mut hub, "chat-2", "a later answer", |c| {
         c["messages"].as_array().unwrap().len() == 4
     });
@@ -391,7 +428,7 @@ fn claude_answers_later_through_a_branch() {
             .unwrap(),
     );
     std::fs::write(there.join("local.env"), "KEY=1\n").unwrap();
-    world.push("claude/clanker-chat2", "local.env", "With settings");
+    world.push(&branch("claude", "chat-2"), "local.env", "With settings");
     chat_where(&mut hub, "chat-2", "the answer without changes", |c| {
         c["messages"].as_array().unwrap().len() == 5 && c["cloud"]["unmerged"] == true
     });
@@ -437,6 +474,7 @@ fn a_chat_moves_between_the_clouds_message_by_message() {
     let join =
         json!({ "chatId": "mix", "action": "join", "session": "session_01H5WNSAQCy19m72DDsXCdJw" });
     ok(&mut hub, "clanker/hub.cloud", join);
+    allow_public(&mut hub, "mix");
     send(&mut hub, "mix", "m1", "draw a pelican", Some("claude"));
     chat_where(&mut hub, "mix", "Claude has it", |c| {
         c["cloud"]["waiting"] == true
@@ -458,7 +496,7 @@ fn a_chat_moves_between_the_clouds_message_by_message() {
     assert!(!input.contains("on the branch"), "{input}");
 
     // Claude's answer still finds its way.
-    world.push("claude/clanker-mix", "pelican.txt", "Here it is.");
+    world.push(&branch("claude", "mix"), "pelican.txt", "Here it is.");
     let chat = chat_where(&mut hub, "mix", "Claude answers", |c| {
         c["messages"].as_array().unwrap().len() == 5
     });
@@ -480,8 +518,8 @@ fn a_chat_moves_between_the_clouds_message_by_message() {
         "Here it is.",
         "make it blue",
         "https://github.com/me/project",
-        "`claude/clanker-mix`",
-        "`gemini/clanker-mix`",
+        &branch("claude", "mix"),
+        &branch("gemini", "mix"),
     ] {
         assert!(prompt.contains(part), "{part}: {prompt}");
     }
@@ -489,7 +527,12 @@ fn a_chat_moves_between_the_clouds_message_by_message() {
     let release = json!({ "chatId": "mix", "action": "release", "provider": "gemini", "prompt": prompt, "note": "No terminal." });
     ok(&mut hub, "clanker/hub.cloud", release);
     assert_eq!(ok(&mut hub, "clanker/hub.cloud", claim)["prompt"], prompt);
-    world.push("gemini/clanker-mix", "blue.txt", "It is blue now.");
+    // The message leaves the hub only when the terminal has it: an editor can close in between.
+    let there = ok(&mut hub, "clanker/hub.chat", json!({ "chatId": "mix" }));
+    assert_eq!(there["chat"]["cloud"]["start"], prompt);
+    let handed = json!({ "chatId": "mix", "action": "handed", "provider": "gemini" });
+    ok(&mut hub, "clanker/hub.cloud", handed);
+    world.push(&branch("gemini", "mix"), "blue.txt", "It is blue now.");
     let chat = chat_where(&mut hub, "mix", "Gemini answers", |c| {
         c["messages"].as_array().unwrap().len() == 8
     });
@@ -505,7 +548,11 @@ fn a_chat_moves_between_the_clouds_message_by_message() {
     });
     let input = world.read("claude-input.log");
     let last = input.split("Since your last answer").nth(1).unwrap();
-    for part in ["count the files", "It is blue now.", "`gemini/clanker-mix`"] {
+    for part in [
+        "count the files",
+        "It is blue now.",
+        &branch("gemini", "mix"),
+    ] {
         assert!(last.contains(part), "{part}: {last}");
     }
     assert!(!last.contains("draw a pelican"), "{last}");
@@ -606,6 +653,7 @@ fn copilot_takes_one_task_and_answers_with_a_pull_request() {
     let world = World::new();
     let (mut local, mut hub) = world.clients();
     ok(&mut local, "clanker/nodes.sendCode", world.code("c3"));
+    allow_public(&mut hub, "c3");
     send(&mut hub, "c3", "m1", "fix it", Some("copilot"));
     let chat = chat_where(&mut hub, "c3", "the task", |c| {
         c["cloud"]["waiting"] == true

@@ -5,7 +5,6 @@
 //! without touching the others. The page itself is served by `hub_web_http`.
 
 use std::collections::{BTreeSet, HashMap};
-use std::fs;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -20,6 +19,7 @@ use subtle::ConstantTimeEq;
 use crate::auth::random_hex;
 use crate::frames::ERR_INVALID_PARAMS;
 use crate::hub::lock;
+use crate::hub_care::read_or_put_aside;
 use crate::hub_channels::HubChannels;
 use crate::hub_chats::HubChats;
 use crate::hub_code::HubCode;
@@ -48,6 +48,7 @@ const LOCAL_NAMES: [&str; 8] = [
     ".fritz.box",
 ];
 const MAX_DEVICES: usize = 100;
+const TAILSCALE_ASK_AGAIN: Duration = Duration::from_secs(60);
 /// Without 0, 1, I, L, O and U, which people mix up when they type.
 const CODE_ALPHABET: &[u8; 30] = b"23456789ABCDEFGHJKMNPQRSTVWXYZ";
 
@@ -238,10 +239,89 @@ fn address_towards(target: Ipv4Addr) -> Option<Ipv4Addr> {
     }
 }
 
-/// Tailscale gives every computer an address in 100.64.0.0/10 and answers itself on 100.100.100.100.
+/// Tailscale gives every computer an address in 100.64.0.0/10 and answers itself on 100.100.100.100. Some mobile
+/// and cable networks use the same range for their customers, and there nothing would be encrypted. So the address
+/// must also belong to Tailscale's own network card, or Tailscale must say that it is its own.
 pub fn tailscale_address() -> Option<Ipv4Addr> {
-    address_towards(Ipv4Addr::new(100, 100, 100, 100))
-        .filter(|ip| ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1]))
+    let ip = address_towards(Ipv4Addr::new(100, 100, 100, 100))
+        .filter(|ip| ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1]))?;
+    if card_with(ip).is_some_and(|name| name.starts_with("tailscale")) {
+        return Some(ip);
+    }
+    static ASKED: Mutex<Option<(Instant, Ipv4Addr, bool)>> = Mutex::new(None);
+    let mut asked = lock(&ASKED);
+    match *asked {
+        Some((at, about, own)) if about == ip && at.elapsed() < TAILSCALE_ASK_AGAIN => {
+            own.then_some(ip)
+        }
+        _ => {
+            let own = tailscale_says(ip);
+            *asked = Some((Instant::now(), ip, own));
+            own.then_some(ip)
+        }
+    }
+}
+
+/// The name of the network card that has this address.
+#[cfg(unix)]
+fn card_with(ip: Ipv4Addr) -> Option<String> {
+    let mut all: *mut libc::ifaddrs = std::ptr::null_mut();
+    // SAFETY: a valid place for the list, which is freed below.
+    if unsafe { libc::getifaddrs(&mut all) } != 0 {
+        return None;
+    }
+    let mut found = None;
+    let mut at = all;
+    while !at.is_null() {
+        // SAFETY: the list is valid until it is freed; an address of the family AF_INET is a sockaddr_in.
+        unsafe {
+            let card = &*at;
+            if !card.ifa_addr.is_null()
+                && i32::from((*card.ifa_addr).sa_family) == libc::AF_INET
+                && u32::from_be(
+                    std::ptr::read_unaligned(card.ifa_addr.cast::<libc::sockaddr_in>())
+                        .sin_addr
+                        .s_addr,
+                ) == u32::from(ip)
+            {
+                let name = std::ffi::CStr::from_ptr(card.ifa_name);
+                found = Some(name.to_string_lossy().into_owned());
+                break;
+            }
+            at = card.ifa_next;
+        }
+    }
+    // SAFETY: made by getifaddrs above, and nothing refers to it any more.
+    unsafe { libc::freeifaddrs(all) };
+    found
+}
+
+#[cfg(windows)]
+fn card_with(_: Ipv4Addr) -> Option<String> {
+    None
+}
+
+fn tailscale_says(ip: Ipv4Addr) -> bool {
+    let mut places = vec!["tailscale".to_owned()];
+    if cfg!(windows) {
+        places.push(r"C:\Program Files\Tailscale\tailscale.exe".into());
+    } else if cfg!(target_os = "macos") {
+        places.push("/Applications/Tailscale.app/Contents/MacOS/Tailscale".into());
+    }
+    places.iter().any(|program| {
+        let mut ask = std::process::Command::new(program);
+        ask.args(["ip", "-4"]).stdin(std::process::Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            ask.creation_flags(0x0800_0000);
+        }
+        ask.output().is_ok_and(|out| {
+            String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .any(|line| line.trim() == ip.to_string())
+        })
+    })
 }
 
 fn lan_address() -> Option<Ipv4Addr> {
@@ -272,16 +352,10 @@ fn check_url(url: &str) -> Result<String, RpcError> {
 
 impl HubWeb {
     pub fn new(code: Arc<HubCode>, chats: Arc<HubChats>, tools: Arc<ToolCache>) -> Arc<Self> {
-        let saved = fs::read(code.home().web_file())
-            .ok()
-            .and_then(|raw| match serde_json::from_slice(&raw) {
-                Ok(saved) => Some(saved),
-                Err(e) => {
-                    clanker_core::log_line!("clankerd: web.json cannot be read: {e}");
-                    None
-                }
-            })
-            .unwrap_or_default();
+        let saved = read_or_put_aside(&code.home().web_file()).unwrap_or_else(|e| {
+            clanker_core::log_line!("clankerd: web.json cannot be read: {e}");
+            Saved::default()
+        });
         Arc::new(Self {
             chats,
             code,
@@ -447,6 +521,9 @@ impl HubWeb {
                 self.save(&mut next)?;
                 *saved = next;
                 drop(saved);
+                self.code
+                    .record
+                    .add("device.remove", json!({ "device": id }));
                 self.poke();
             }
             Request::Change { id, name, chats } => {
@@ -620,12 +697,16 @@ impl HubWeb {
         self.save(&mut next)?;
         *saved = next;
         drop(saved);
+        self.code.record.add(
+            "device.add",
+            json!({ "device": device.id, "name": device.name, "role": device.role, "from": from }),
+        );
         lock(&self.tries).remove(&from);
         let cookie = format!("{}.{key}", device.id);
         Ok((device, cookie))
     }
 
-    pub fn device(&self, cookie: &str) -> Option<Device> {
+    pub fn device(self: &Arc<Self>, cookie: &str) -> Option<Device> {
         let (id, key) = cookie.split_once('.')?;
         let wanted = hash(key);
         let mut saved = lock(&self.saved);
@@ -639,11 +720,14 @@ impl HubWeb {
             device.last_seen = now;
         }
         let found = device.clone();
+        drop(saved);
         if stale {
-            let mut next = saved.clone();
-            if self.save(&mut next).is_ok() {
-                *saved = next;
-            }
+            // The page's server must not wait for the disk.
+            let web = Arc::clone(self);
+            std::thread::spawn(move || {
+                let mut saved = lock(&web.saved);
+                let _ = web.save(&mut saved);
+            });
         }
         Some(found)
     }

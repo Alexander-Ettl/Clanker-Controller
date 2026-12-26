@@ -33,7 +33,7 @@ pub const PING_EVERY: Duration = Duration::from_secs(10);
 /// Without a sign of life for this long, the other side is gone (closed laptop, lost network).
 pub const SILENCE_LIMIT: Duration = Duration::from_secs(40);
 const START_TIMEOUT: Duration = Duration::from_secs(12);
-const MAX_BACKLOG: usize = 256 * 1024 * 1024;
+const MAX_BACKLOG: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -102,8 +102,8 @@ pub fn connect(state: &SharedDaemonState) -> Result<(BufReader<Conn>, Conn, Valu
     }
 }
 
-fn send_drain(conn: &mut Conn) -> io::Result<()> {
-    let frame = Envelope::req("link-drain", None, None, METHOD_DRAIN, json!({}));
+fn send_drain(conn: &mut Conn, params: Value) -> io::Result<()> {
+    let frame = Envelope::req("link-drain", None, None, METHOD_DRAIN, params);
     let mut bytes = serde_json::to_vec(&frame)?;
     bytes.push(b'\n');
     conn.write_all(&bytes)
@@ -113,9 +113,32 @@ fn send_drain(conn: &mut Conn) -> io::Result<()> {
 pub fn drain(home: &HubHome) -> Result<(), String> {
     let state = home.read_state().ok_or("no hub is running")?;
     let (mut reader, mut conn, _) = connect(&state)?;
-    send_drain(&mut conn).map_err(|e| e.to_string())?;
+    send_drain(&mut conn, json!({})).map_err(|e| e.to_string())?;
     read_raw_line(&mut reader).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// Asks a running hub something without parameters.
+pub fn ask(home: &HubHome, method: &str) -> Result<Value, String> {
+    let state = home.read_state().ok_or("no hub is running")?;
+    let (mut reader, mut conn, _) = connect(&state)?;
+    let mut bytes = serde_json::to_vec(&Envelope::req("ask", None, None, method, json!({})))
+        .map_err(|e| e.to_string())?;
+    bytes.push(b'\n');
+    conn.write_all(&bytes).map_err(|e| e.to_string())?;
+    loop {
+        let line = read_raw_line(&mut reader)
+            .map_err(|e| e.to_string())?
+            .ok_or("the hub closed the connection")?;
+        if let Ok(Envelope::Res {
+            id, result, error, ..
+        }) = serde_json::from_slice(&line)
+        {
+            if id == "ask" {
+                return error.map_or_else(|| Ok(result.unwrap_or_default()), |e| Err(e.message));
+            }
+        }
+    }
 }
 
 /// Connects to the hub, starting it when needed, and replacing an idle one of another version.
@@ -132,11 +155,22 @@ pub fn connect_or_start(home: &HubHome) -> Result<(BufReader<Conn>, Conn, Value)
             // Only the last client may replace the hub: others would lose their connection.
             let others = welcome.get("clients").and_then(Value::as_u64).unwrap_or(1) > 0;
             let ending = welcome.get("draining") == Some(&json!(true));
-            if busy || (!ending && (same || others)) {
+            if !same && !ending && (busy || others) {
+                // It makes room for the new version as soon as nothing runs, however long that takes.
+                let exe = std::env::current_exe().unwrap_or_default();
+                let _ = send_drain(
+                    &mut conn,
+                    json!({ "whenIdle": true, "exe": exe.to_string_lossy() }),
+                );
+                let mut reader = reader;
+                read_raw_line(&mut reader).map_err(|e| e.to_string())?;
+                return Ok((reader, conn, welcome));
+            }
+            if busy || (!ending && same) {
                 return Ok((reader, conn, welcome));
             }
             if !ending {
-                let _ = send_drain(&mut conn);
+                let _ = send_drain(&mut conn, json!({}));
             }
         }
     }

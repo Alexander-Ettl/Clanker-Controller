@@ -420,12 +420,14 @@ pub fn snapshot(dir: &Path, message: &str) -> Result<Snapshot> {
 
 /// Same as [`snapshot`], when the caller already resolved `root` via [`repo_root`].
 pub fn snapshot_in_root(root: &Path, message: &str) -> Result<Snapshot> {
-    snapshot_inner(root, message, None, true)
+    snapshot_inner(root, message, None, true, false)
 }
 
-/// Same as [`snapshot_in_root`], but fails immediately on an unborn repository without writing objects.
-pub fn snapshot_committed_in_root(root: &Path, message: &str) -> Result<Snapshot> {
-    snapshot_inner(root, message, None, false)
+/// For sending to another computer: like [`snapshot_in_root`], but changes that are not committed yet stay here when
+/// the file looks like a secret, also when Git knows the file already. Its committed content goes along. Fails
+/// immediately on an unborn repository without writing objects.
+pub fn snapshot_to_send(root: &Path, message: &str) -> Result<Snapshot> {
+    snapshot_inner(root, message, None, false, true)
 }
 
 /// Captures the working tree in `root`. When `reuse_if_same` is `Some((head, tree))` and the
@@ -435,6 +437,7 @@ fn snapshot_inner(
     message: &str,
     reuse_if_same: Option<(Option<&str>, &str)>,
     allow_unborn: bool,
+    hold_secrets: bool,
 ) -> Result<Snapshot> {
     let meta = git_with(
         root,
@@ -498,6 +501,7 @@ fn snapshot_inner(
         let mut tracked_update = Vec::new();
         let mut to_remove = Vec::new();
         let mut staged_secrets = Vec::new();
+        let mut held_secrets = Vec::new();
         let mut has_staged_or_tracked = false;
         let mut needs_full_add_u = false;
 
@@ -534,6 +538,11 @@ fn snapshot_inner(
             let newly_added = (x == b'A' || y == b'A') && y != b'D';
             if newly_added && looks_secret(path) {
                 staged_secrets.push(path.to_owned());
+                continue;
+            }
+            // A deletion gives nothing away.
+            if hold_secrets && looks_secret(path) && x != b'D' && y != b'D' {
+                held_secrets.push(path.to_owned());
                 continue;
             }
             if y == b'D' {
@@ -585,6 +594,27 @@ fn snapshot_inner(
                     staged_secrets.push(path);
                 }
             }
+            if hold_secrets {
+                let changed = git_with(
+                    root,
+                    &[
+                        "diff-index",
+                        "--cached",
+                        "--name-only",
+                        "--diff-filter=MT",
+                        "--no-renames",
+                        "-z",
+                        head,
+                    ],
+                    &env,
+                    None,
+                )?;
+                for path in nul_list(&changed) {
+                    if looks_secret(&path) && !held_secrets.contains(&path) {
+                        held_secrets.push(path);
+                    }
+                }
+            }
         } else if !tracked_update.is_empty() {
             let mut list = tracked_update.join("\0").into_bytes();
             list.push(0);
@@ -630,12 +660,32 @@ fn snapshot_inner(
                 Some(&list),
             )?;
         }
-        if !staged_secrets.is_empty() {
-            skipped.extend(staged_secrets.into_iter().map(|path| SkippedFile {
-                path,
-                reason: "secret".to_owned(),
-            }));
+        if !held_secrets.is_empty() {
+            let mut list = held_secrets.join("\0").into_bytes();
+            list.push(0);
+            git_with(
+                root,
+                &[
+                    "--literal-pathspecs",
+                    "reset",
+                    "-q",
+                    "--pathspec-from-file=-",
+                    "--pathspec-file-nul",
+                    head,
+                ],
+                &env,
+                Some(&list),
+            )?;
         }
+        skipped.extend(
+            staged_secrets
+                .into_iter()
+                .chain(held_secrets)
+                .map(|path| SkippedFile {
+                    path,
+                    reason: "secret".to_owned(),
+                }),
+        );
         let tree = git_with(root, &["write-tree"], &env, None)?
             .trim()
             .to_owned();
@@ -720,6 +770,26 @@ fn snapshot_inner(
             &env,
             Some(&list),
         )?;
+    }
+    // Somebody may have staged a secret before the first commit.
+    let staged = git_with(root, &["ls-files", "-c", "-z"], &env, None)?;
+    let staged: Vec<String> = nul_list(&staged)
+        .into_iter()
+        .filter(|path| looks_secret(path))
+        .collect();
+    if !staged.is_empty() {
+        let mut list = staged.join("\0").into_bytes();
+        list.push(0);
+        git_with(
+            root,
+            &["update-index", "--force-remove", "-z", "--stdin"],
+            &env,
+            Some(&list),
+        )?;
+        skipped.extend(staged.into_iter().map(|path| SkippedFile {
+            path,
+            reason: "secret".to_owned(),
+        }));
     }
     let tree = git_with(root, &["write-tree"], &env, None)?
         .trim()
@@ -932,6 +1002,49 @@ pub fn delete_ref(repo: &Path, name: &str) -> Result<()> {
     git(repo, &["update-ref", "-d", name]).map(|_| ())
 }
 
+/// Removes every reference of a chat. Its objects go with the next [`pack`].
+pub fn forget_chat(repo: &Path, chat_id: &str) -> Result<()> {
+    let space = format!("refs/clanker/{chat_id}/");
+    check_ref(&format!("{space}result"))?;
+    let names = git(repo, &["for-each-ref", "--format=%(refname)", &space])?;
+    for name in names.lines().filter(|n| n.starts_with(&space)) {
+        delete_ref(repo, name)?;
+    }
+    Ok(())
+}
+
+/// Puts the objects of a repository together and drops those nothing refers to: at once with `now`, otherwise when
+/// they are two weeks old, because a transfer may just be bringing some that no reference names yet.
+pub fn pack(repo: &Path, now: bool) -> Result<()> {
+    if now {
+        git(repo, &["reflog", "expire", "--expire=now", "--all"])?;
+    }
+    let old = if now {
+        "--prune=now"
+    } else {
+        "--prune=2.weeks.ago"
+    };
+    git(repo, &["gc", "-q", old]).map(|_| ())
+}
+
+/// Everything a repository has in one file, all references included.
+pub fn bundle_everything(repo: &Path, file: &Path) -> Result<()> {
+    git(
+        repo,
+        &["bundle", "create", "-q", &file.to_string_lossy(), "--all"],
+    )
+    .map(|_| ())
+}
+
+/// Fills an empty repository from a file made by [`bundle_everything`].
+pub fn take_everything(repo: &Path, file: &Path) -> Result<()> {
+    git(
+        repo,
+        &["fetch", "-q", &file.to_string_lossy(), "+refs/*:refs/*"],
+    )
+    .map(|_| ())
+}
+
 pub fn ensure_bare_repo(path: &Path) -> Result<()> {
     if path.join("HEAD").is_file() {
         return split_settings(path);
@@ -1038,6 +1151,55 @@ pub fn github_repo(url: &str) -> Option<String> {
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
     };
     (plain(owner) && plain(name)).then(|| format!("{owner}/{name}"))
+}
+
+/// Where a repository comes from, whatever way of writing its address was used. A fork has another one.
+pub fn origin_key(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let rest = rest.split_once('@').map_or(rest, |(_, rest)| rest);
+    let rest = rest.trim_end_matches('/');
+    rest.strip_suffix(".git")
+        .unwrap_or(rest)
+        .replacen(':', "/", 1)
+        .to_ascii_lowercase()
+}
+
+/// Tests point this at a folder that plays GitHub.
+const GITHUB_ENV: &str = "CLANKER_GITHUB";
+
+/// Whether everybody can read a repository on GitHub: asked without any sign-in and without the person's own
+/// settings, which may lead elsewhere. `None` when GitHub cannot be reached.
+pub fn is_public_on_github(repo: &str) -> Option<bool> {
+    let base = std::env::var(GITHUB_ENV).unwrap_or_else(|_| "https://github.com".into());
+    let nothing = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    let env = [
+        ("GIT_CONFIG_GLOBAL", nothing),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+        ("GIT_ASKPASS", ""),
+        ("SSH_ASKPASS", ""),
+        QUIET[0],
+        QUIET[1],
+    ];
+    let url = format!("{base}/{repo}.git");
+    let asked = run(
+        &std::env::temp_dir(),
+        &["ls-remote", &url, "HEAD"],
+        &env,
+        None,
+    )
+    .ok()?;
+    if asked.code == 0 {
+        return Some(true);
+    }
+    // GitHub asks for a sign-in when a repository is private or does not exist.
+    [
+        "could not read Username",
+        "Authentication failed",
+        "not found",
+    ]
+    .iter()
+    .any(|sign| asked.stderr.contains(sign))
+    .then_some(false)
 }
 
 pub fn is_branch_name(repo: &Path, name: &str) -> bool {
@@ -1451,6 +1613,20 @@ fn loose_commit(root: &Path, tree: &str, message: &str, parent: Option<&str>) ->
     Ok(git_with(root, &args, &env, None)?.trim().to_owned())
 }
 
+/// Git ends with this when it does not know an option.
+const USAGE_ERROR: i32 = 129;
+
+fn merge_from_commits(
+    root: &Path,
+    [base, ours, theirs]: [&str; 3],
+    merge: &dyn Fn(&[&str]) -> Result<Output>,
+) -> Result<Output> {
+    let base = loose_commit(root, base, "Clanker: base", None)?;
+    let ours = loose_commit(root, ours, "Clanker: ours", Some(&base))?;
+    let theirs = loose_commit(root, theirs, "Clanker: theirs", Some(&base))?;
+    merge(&[&ours, &theirs])
+}
+
 /// `ours` with the changes between `base` and `theirs`, as a tree. Files that don't fit together are
 /// listed; the tree has them with conflict marks (a binary file stays as in `ours`).
 fn merged_tree(root: &Path, base: &str, ours: &str, theirs: &str) -> Result<(String, Vec<String>)> {
@@ -1472,22 +1648,26 @@ fn merged_tree(root: &Path, base: &str, ours: &str, theirs: &str) -> Result<(Str
     if base_tree == ours_tree {
         return Ok((theirs_tree.to_owned(), Vec::new())); // the usual case, and one an older Git can do too
     }
-    let merge_base = format!("--merge-base={base}");
-    let out = run(
-        root,
-        &[
+    let merge = |sides: &[&str]| {
+        let args = [
             "merge-tree",
             "--write-tree",
             "--name-only",
             "--no-messages",
             "-z",
-            &merge_base,
-            ours,
-            theirs,
-        ],
-        &[],
-        None,
-    )?;
+        ];
+        run(root, &[&args[..], sides].concat(), &[], None)
+    };
+    let mut out = merge(&[&format!("--merge-base={base}"), ours, theirs])?;
+    if out.code == USAGE_ERROR {
+        // Git 2.38 and 2.39 cannot be told the base, but find it when both sides come from the same commit.
+        out = merge_from_commits(root, [base_tree, ours_tree, theirs_tree], &merge)?;
+    }
+    if out.code == USAGE_ERROR {
+        return fail(
+            "Git on this computer is too old to combine changes. It needs version 2.38 or newer.",
+        );
+    }
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
     let mut fields = nul_list(&text).into_iter();
     let tree = fields.next().unwrap_or_default().trim().to_owned();
@@ -1691,6 +1871,7 @@ fn still_the_same(root: &Path, here: &Snapshot) -> Result<Option<Snapshot>> {
         "Clanker: folder before remote changes",
         Some((here.head.as_deref(), &here.tree)),
         true,
+        false,
     )?;
     Ok((now.tree != here.tree || now.head != here.head).then_some(now))
 }
@@ -1985,6 +2166,97 @@ mod tests {
         assert!(snap.skipped.iter().all(|s| s.reason == "secret"));
         assert!(!work.join(".env").exists() && work.join(".env.example").exists());
         assert!(work.join("keys/id_ed25519.pub").exists());
+    }
+
+    #[test]
+    fn a_change_to_a_secret_that_git_knows_stays_here_until_it_is_committed() {
+        let from = laptop();
+        for name in ["old.env", "both.env", "staged.env", "gone.env"] {
+            from.write(name, "committed\n");
+        }
+        git(&from.0, &["add", "-f", "."]).unwrap();
+        git(&from.0, &["commit", "-q", "-m", "secrets"]).unwrap();
+        from.write("staged.env", "SECRET\n");
+        from.write("both.env", "SECRET\n");
+        git(&from.0, &["add", "."]).unwrap();
+        from.write("both.env", "ANOTHER SECRET\n");
+        from.write("old.env", "SECRET\n");
+        from.write("new.txt", "goes along\n");
+        fs::remove_file(from.0.join("gone.env")).unwrap();
+        let before = git(&from.0, &["status", "--porcelain"]).unwrap();
+        let snap = snapshot_to_send(&from.0, "s").unwrap();
+        let held: Vec<_> = snap.skipped.iter().map(|s| s.path.as_str()).collect();
+        assert_eq!(held, ["both.env", "old.env", "staged.env"]);
+        let sent = |name: &str| git(&from.0, &["show", &format!("{}:{name}", snap.commit)]);
+        for name in held {
+            assert_eq!(sent(name).unwrap().trim(), "committed", "{name}");
+        }
+        assert_eq!(sent("new.txt").unwrap().trim(), "goes along");
+        assert!(sent("gone.env").is_err());
+        assert_eq!(git(&from.0, &["status", "--porcelain"]).unwrap(), before);
+        // A copy for this computer has everything: it is what an undo goes back to.
+        let here = snapshot(&from.0, "s").unwrap();
+        let kept = git(&from.0, &["show", &format!("{}:old.env", here.commit)]).unwrap();
+        assert_eq!(kept.trim(), "SECRET");
+    }
+
+    #[test]
+    fn a_staged_secret_does_not_go_along_before_the_first_commit() {
+        let from = laptop();
+        git(&from.0, &["checkout", "-q", "--orphan", "empty"]).unwrap();
+        from.write("staged.env", "SECRET\n");
+        git(&from.0, &["add", "-f", "staged.env"]).unwrap();
+        let snap = snapshot(&from.0, "s").unwrap();
+        assert!(snap.head.is_none());
+        assert!(snap.skipped.iter().any(|s| s.path == "staged.env"));
+        assert!(git(&from.0, &["show", &format!("{}:staged.env", snap.commit)]).is_err());
+    }
+
+    #[test]
+    fn an_older_git_combines_changes_in_the_same_way() {
+        let from = laptop();
+        let state = |name: &str, text: &str| {
+            from.write(name, text);
+            snapshot(&from.0, "s").unwrap().commit
+        };
+        let base = state("one.txt", "1\n");
+        let ours = state("two.txt", "ours\n");
+        fs::remove_file(from.0.join("two.txt")).unwrap();
+        let theirs = state("one.txt", "theirs\n");
+        let (wanted, conflicts) = merged_tree(&from.0, &base, &ours, &theirs).unwrap();
+        assert!(conflicts.is_empty());
+        let trees = [&base, &ours, &theirs]
+            .map(|c| git(&from.0, &["rev-parse", &format!("{c}^{{tree}}")]).unwrap());
+        let merge = |sides: &[&str]| {
+            assert_eq!(sides.len(), 2, "nothing an older Git does not know");
+            let args = [
+                "merge-tree",
+                "--write-tree",
+                "--name-only",
+                "--no-messages",
+                "-z",
+            ];
+            run(&from.0, &[&args[..], sides].concat(), &[], None)
+        };
+        let out = merge_from_commits(&from.0, [&trees[0], &trees[1], &trees[2]], &merge).unwrap();
+        let tree = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(
+            (out.code, tree.trim_end_matches('\0').trim()),
+            (0, wanted.as_str())
+        );
+    }
+
+    #[test]
+    fn a_fork_is_another_project_and_the_way_of_writing_is_not() {
+        let same = origin_key("git@github.com:Me/App.git");
+        for url in [
+            "https://github.com/me/app",
+            "https://x@github.com/me/app.git/",
+            "ssh://git@github.com/me/app",
+        ] {
+            assert_eq!(origin_key(url), same, "{url}");
+        }
+        assert_ne!(origin_key("https://github.com/you/app"), same);
     }
 
     #[test]
