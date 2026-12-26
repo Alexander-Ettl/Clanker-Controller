@@ -53,6 +53,7 @@ pub const NOTIFY_ID_PREFIX: &str = "clankerd-notify:";
 /// Prefix of daemon-initiated routine lane `StartTurn` command ids.
 pub const ROUTINE_CMD_ID_PREFIX: &str = "clankerd-rtn:";
 const MAX_DISPATCHED_IDS_HISTORY: usize = 256;
+const RELEASE_WARM: &str = r#"{"v":1,"kind":"cmd","command":{"type":"release_idle_warm"}}"#;
 const PROBE_INTERVAL: Duration = Duration::from_millis(250);
 const PROBE_FRESHNESS: Duration = Duration::from_secs(1);
 
@@ -1866,8 +1867,9 @@ impl Hub {
         {
             st.probe_seq += 1;
             st.probe_sent = Some(now);
+            // Some tools stay ready for the next message for a while. None comes any more.
             let frame = format!(
-                r#"{{"v":1,"kind":"cmd","id":"{PROBE_ID_PREFIX}{}","command":{{"type":"active_pids"}}}}"#,
+                "{RELEASE_WARM}\n{{\"v\":1,\"kind\":\"cmd\",\"id\":\"{PROBE_ID_PREFIX}{}\",\"command\":{{\"type\":\"active_pids\"}}}}",
                 st.probe_seq
             );
             let mut bytes = frame.into_bytes();

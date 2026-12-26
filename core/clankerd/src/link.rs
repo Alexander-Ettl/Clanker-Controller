@@ -152,6 +152,11 @@ pub fn connect_or_start(home: &HubHome) -> Result<(BufReader<Conn>, Conn, Value)
         }
         thread::sleep(Duration::from_millis(50));
     }
+    if answers(&endpoint) {
+        return Err(
+            "the hub was stopped and is still finishing a reply; try again when it is done".into(),
+        );
+    }
     home.spawn_detached()
         .map_err(|e| format!("cannot start the hub: {e}"))?;
     // After a power cut the state file still has the key of the hub before, at the same address. The new

@@ -78,6 +78,9 @@ Status: ☐ open · ◐ in progress · ☑ built and tested · ★ also proven o
 - 2026-12-26 · Bug: a hub that was started right after `hub stop` found the address still in use and gave up. Starting now waits for the old one.
 - 2026-12-26 · Bug: after a restart without a shutdown the state file still held the key of the hub before, and the first connection failed with "invalid bearer token". Found when the Windows PC had restarted. Starting now tries until the new hub answers with its own key.
 - 2026-12-26 · Intended: a committed `.env` travels with the repository (the user is told); full access given in the editor stays when the phone continues the chat (the page shows it).
+- 2026-12-26 · Bug: `hub stop`, and every update of a hub, waited for tools that stay ready after a reply, such as Antigravity, and kept the address taken meanwhile. A hub that is ending now lets them go.
+- 2026-12-26 · Antigravity's own `auto` mode refused a plain edit in the one try and ended without a word. The failed step shows it. "Ask" and "full access" worked. The same happens without another computer.
+- 2026-12-26 · Every release check left about 230 temporary folders on each computer. They now go into one folder that is removed.
 
 ## Rules and their tests
 

@@ -13,6 +13,11 @@ const windows = process.platform === 'win32';
 // Somebody may be working on this computer. Children inherit the priority.
 try { os.setPriority(os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* not allowed here */ }
 
+// Tests leave files behind when they are stopped. Here they all land in one folder, which goes at the end.
+// The name is short because the path of a socket may have only about a hundred characters.
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-'));
+for (const name of windows ? ['TEMP', 'TMP'] : ['TMPDIR']) process.env[name] = temp;
+
 type State = 'passed' | 'failed' | 'skipped';
 class Skip extends Error {}
 const report = (step: string, state: State, since: number, detail = '', log = ''): void => { console.log(JSON.stringify({ step, state, seconds: Math.round((Date.now() - since) / 1000), detail, ...(log ? { log: log.slice(-6000) } : {}) })); };
@@ -159,4 +164,9 @@ async function editor(): Promise<string> {
 }
 
 const steps: Record<string, () => Promise<string>> = { tests, hub, editor };
-if (await step('code', prepare)) for (const name of only) await step(name, steps[name]);
+try {
+  if (await step('code', prepare)) for (const name of only) await step(name, steps[name]);
+} finally {
+  // Windows holds on to a program for a moment after its end.
+  try { fs.rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }); } catch (error) { console.error(`left behind: ${temp} (${(error as NodeJS.ErrnoException).code})`); }
+}
