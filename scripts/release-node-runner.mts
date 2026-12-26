@@ -54,7 +54,8 @@ async function prepare(): Promise<string> {
   }
   if (!fs.existsSync(path.join(src, '.git'))) await must('git', ['--git-dir', store, 'worktree', 'add', '-q', '--force', '--detach', src, commit], { cwd: dir });
   await must('git', ['checkout', '-q', '--force', '--detach', commit]);
-  await must('git', ['clean', '-ffdxq', '-e', 'node_modules']);
+  // The editor of the last run stays, like the packages. On Windows its paths are too long for Git by default.
+  await must('git', ['-c', 'core.longpaths=true', 'clean', '-ffdxq', '-e', 'node_modules', '-e', '.vscode-test']);
   const at = (await must('git', ['rev-parse', 'HEAD'])).trim();
   if (at !== commit) throw new Error(`The code is at ${at}.`);
   // The same packages as last time need no second download.

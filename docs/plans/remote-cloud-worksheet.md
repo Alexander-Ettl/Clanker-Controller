@@ -76,6 +76,7 @@ Status: ☐ open · ◐ in progress · ☑ built and tested · ★ also proven o
 - 2026-12-26 · Reviewing took two rounds with four reviewers each and brought more than 50 findings, some of them twice. The gravest ones of round 2: another computer could send the editor any control message, a silent stranger could occupy every place of the phone page, and staged secrets travelled.
 - 2026-12-26 · Only the events of a turn are taken from another computer now, by a list of what is allowed instead of what is not.
 - 2026-12-26 · Bug: a hub that was started right after `hub stop` found the address still in use and gave up. Starting now waits for the old one.
+- 2026-12-26 · Bug: after a restart without a shutdown the state file still held the key of the hub before, and the first connection failed with "invalid bearer token". Found when the Windows PC had restarted. Starting now tries until the new hub answers with its own key.
 - 2026-12-26 · Intended: a committed `.env` travels with the repository (the user is told); full access given in the editor stays when the phone continues the chat (the page shows it).
 
 ## Rules and their tests

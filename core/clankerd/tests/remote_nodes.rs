@@ -598,6 +598,43 @@ fn a_message_cannot_bring_a_program_or_a_sign_in() {
     }
 }
 
+/// The file with the address and key of a hub that ended without a goodbye is still there.
+#[test]
+fn a_hub_starts_again_after_a_power_cut() {
+    let home = common::temp_dir("clanker-power");
+    let hub = |command: &str| {
+        Command::new(env!("CARGO_BIN_EXE_clankerd"))
+            .args(["hub", command])
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", "/usr/bin:/bin")
+            .output()
+            .unwrap()
+    };
+    let pid = || {
+        let state = std::fs::read(home.join(".clanker/hub/daemon.json")).unwrap();
+        serde_json::from_slice::<Value>(&state).unwrap()["pid"].to_string()
+    };
+    assert!(hub("start").status.success());
+    for _ in 0..6 {
+        let before = pid();
+        let _ = Command::new("kill").args(["-9", &before]).status();
+        let again = hub("start");
+        assert!(
+            again.status.success(),
+            "{}",
+            String::from_utf8_lossy(&again.stderr)
+        );
+        assert_ne!(pid(), before);
+    }
+    hub("stop");
+    // And at once again, while the last one is still going.
+    assert!(hub("start").status.success());
+    assert!(hub("status").status.success());
+    hub("stop");
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// The user's own skills and instructions: there, up to date, never over somebody else's words, and gone again.
 #[test]
 fn skills_go_along_and_leave_what_is_there_alone() {

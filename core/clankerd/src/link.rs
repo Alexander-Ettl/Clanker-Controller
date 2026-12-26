@@ -154,13 +154,21 @@ pub fn connect_or_start(home: &HubHome) -> Result<(BufReader<Conn>, Conn, Value)
     }
     home.spawn_detached()
         .map_err(|e| format!("cannot start the hub: {e}"))?;
-    let state = home.wait_ready(START_TIMEOUT).ok_or_else(|| {
-        format!(
-            "the hub did not start; see {}",
-            home.log_file().to_string_lossy()
-        )
-    })?;
-    connect(&state)
+    // After a power cut the state file still has the key of the hub before, at the same address. The new
+    // one replaces it a moment after it begins to listen.
+    let deadline = Instant::now() + START_TIMEOUT;
+    loop {
+        if let Some(Ok(connected)) = home.read_state().as_ref().map(connect) {
+            return Ok(connected);
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "the hub did not start; see {}",
+                home.log_file().to_string_lossy()
+            ));
+        }
+        thread::sleep(Duration::from_millis(40));
+    }
 }
 
 fn answers(endpoint: &str) -> bool {
