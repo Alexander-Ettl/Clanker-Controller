@@ -5,7 +5,7 @@
 //     placed in `lib/` so any top-level `lib/*.js` using `__dirname` keeps `__dirname === <ext>/lib`)
 //   - In-place bundled standalone CLI / worker entrypoints under `lib/` (preserving exact `__filename`
 //     and `require.main === module` behavior)
-//   - Untouched verbatim assets (`cloud-warmup-plan.ts`, pre-minified `vendor/` bundles)
+//   - Untouched verbatim assets (pre-minified `vendor/` bundles)
 //
 // Zero `lib/` modules are duplicated between `extension.bundle.js` and `lib/`.
 import fs from 'node:fs';
@@ -33,11 +33,7 @@ const VERBATIM_LIB_FILES = [
   path.join('vendor', 'hunspell', 'index.js'),
   path.join('vendor', 'pdf-lib', 'pdf-lib.min.js'),
 ];
-// Source files that are bundled for Electron runtime AND preserved on disk (e.g. copied verbatim into Docker builds).
-const KEEP_ON_DISK_LIB_FILES = [
-  'cloud-warmup-plan.ts',
-];
-const EXTERNAL_ASSET_DIRS = ['media', 'cloud-warmup'];
+const EXTERNAL_ASSET_DIRS = ['media'];
 
 function standaloneOutPath(file) {
   return file.endsWith('.ts') ? `${file.slice(0, -3)}.js` : file;
@@ -153,10 +149,6 @@ export async function bundleStagedChatExtension(dest) {
     if (fs.existsSync(p)) verbatimSet.add(p);
   }
   const keepOnDiskSet = new Set();
-  for (const rel of KEEP_ON_DISK_LIB_FILES) {
-    const p = path.join(libDir, rel);
-    if (fs.existsSync(p)) keepOnDiskSet.add(p);
-  }
 
   // Any JS `lib/` target referenced via `require.resolve('./...')` is kept at its exact path as a
   // bundled in-place module so `require.resolve()` never throws MODULE_NOT_FOUND.

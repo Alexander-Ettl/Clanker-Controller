@@ -22,7 +22,7 @@ case "$1" in
   auth) echo '{"loggedIn": true, "email": "someone@example.com"}'; exit 0 ;;
 esac
 printf '%s\n' "$*" >> "$HOME/args.log"
-env | grep -c 'LAPTOP_SECRET' >> "$HOME/leak.log"
+env | grep -c 'LAPTOP_SECRET\|SENT_ALONG' >> "$HOME/leak.log"
 input=$(head -n 1)
 printf '%s\n' "$input" >> "$HOME/input.log"
 echo '{"type":"system","subtype":"init","session_id":"session-1","model":"sonnet"}'
@@ -509,4 +509,39 @@ fn a_guest_only_suggests() {
     let chat = wait_idle(&mut remote, "c");
     assert_eq!(chat["chat"]["messages"][2]["text"], "try this, carefully");
     assert_eq!(chat["chat"]["suggestions"].as_array().unwrap().len(), 0);
+}
+
+/// Whoever sends a message chooses the tool by name and never what is run, with which sign-in or environment.
+#[test]
+fn a_message_cannot_bring_a_program_or_a_sign_in() {
+    let world = World::new();
+    let mut client = world.local();
+    let node = world.installed(&mut client);
+    let (mut remote, _) = world.remote(&mut client, &node);
+    script(
+        &world.home.join("other/claude"),
+        "#!/bin/sh\ntouch \"$HOME/other-ran\"\n",
+    );
+    ok(
+        &mut remote,
+        "clanker/hub.send",
+        json!({ "chatId": "c", "id": "m1", "text": "hi", "agent": "claude",
+            "env": { "SENT_ALONG": "1", "PATH": world.home.join("other"), "CLAUDE_CONFIG_DIR": world.home.join("other") },
+            "program": world.home.join("other/claude"), "command": world.home.join("other/claude"),
+            "args": ["--sent-along"], "token": "sk-sent-along" }),
+    );
+    let chat = wait_idle(&mut remote, "c");
+    let answer = chat["chat"]["messages"][1]["text"].as_str().unwrap();
+    assert!(answer.contains("second half"), "{answer}");
+    assert!(!world.home.join("other-ran").exists());
+    let args = std::fs::read_to_string(world.home.join("args.log")).unwrap();
+    assert!(!args.contains("sent-along"), "{args}");
+    let leaks = std::fs::read_to_string(world.home.join("leak.log")).unwrap();
+    assert!(leaks.lines().all(|n| n == "0"), "{leaks}");
+    let named = call(
+        &mut remote,
+        "clanker/hub.send",
+        json!({ "chatId": "d", "id": "m1", "text": "hi", "agent": world.home.join("other/claude") }),
+    );
+    assert!(!world.home.join("other-ran").exists(), "{named}");
 }

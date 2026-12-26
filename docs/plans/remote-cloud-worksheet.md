@@ -37,7 +37,7 @@ Status: ☐ open · ◐ in progress · ☑ built and tested · ★ also proven o
 - ☑ **10. Handoff.** Any place to any other with the conversation and the code; a chat started on the phone opens in the editor; deleting or moving a chat tidies up over there
 - ☑ **11. Slack and Teams.** News when a chat is done or waits; a mention becomes a draft that only the owner starts; tested with stand-ins for both services
 - ☐ **12. Release check** on both machines with one command
-- ☐ **13. Account safety.** Tests for each rule in the plan; remove what breaks them
+- ☑ **13. Account safety.** A test for each rule of the plan; the Google Cloud warm-up, which stored a Codex sign-in in a bucket, can no longer be set up or prolonged, only paused and removed
 - ☐ **14. Review and docs.** Council on the security design, full suites on three systems
 
 ## Findings
@@ -66,6 +66,18 @@ Status: ☐ open · ◐ in progress · ☑ built and tested · ★ also proven o
 - 2026-12-26 · Slack's low limit for reading messages (one request a minute) applies to apps sold outside its marketplace. An app of one's own workspace is exempt ([docs](https://docs.slack.dev/changelog/2025/05/29/rate-limit-changes-for-non-marketplace-apps)).
 - 2026-12-26 · Microsoft retired the old Teams connectors in May 2026. News goes through a Workflows address, tasks through an outgoing webhook, which works only in public channels ([docs](https://learn.microsoft.com/en-us/microsoftteams/platform/webhooks-and-connectors/how-to/add-outgoing-webhook)).
 - 2026-12-26 · A tool that ends with an error code no longer lets the hub's queue go on, and its reply is marked as failed.
+- 2026-12-26 · The Google Cloud warm-up copied a separate Codex sign-in into a storage bucket and refreshed it there, which breaks rules 1 and 2. A running one is left alone, its owner is told once, and it ends by itself within 30 days because prolonging is gone.
+- 2026-12-26 · Nine existing files read a provider's sign-in file on this computer, to show the account or the plan. None sends it anywhere. `test/account-rules.test.ts` names them and fails when a tenth appears.
+- 2026-12-26 · The code transfer held back `auth.json` but not the sign-in files of Antigravity and Gemini CLI. Now it does.
+
+## Rules and their tests
+
+| Rule | Where it is tested |
+|---|---|
+| Only the vendor's own tool, run as it is; a sign-in is never read for, or sent to, another computer | `account-rules.test.ts`; `remote_nodes.rs` `a_message_cannot_bring_a_program_or_a_sign_in`; `code_transfer.rs` `new_secret_files_stay_home_and_are_named` |
+| Each computer signs in once by itself | `sign_in.rs` starts the official sign-in over there; nothing else exists |
+| Nobody uses another person's subscription: guests, Slack and Teams only suggest | `remote_nodes.rs` `a_guest_only_suggests`; `hub_web.rs` `guests_viewers_and_other_pages_are_kept_in_their_place`; `hub_channels.rs` |
+| No second account of the same provider to get around a limit | `account-rules.test.ts` `only a click changes the account of a provider`; the hub's queue pauses on a limit |
 
 ## Not done
 

@@ -30,7 +30,6 @@ const VERBATIM_FILES = new Set([
 
 const EXTERNAL_ASSET_PREFIXES = [
   path.join(chatDir, 'media') + path.sep,
-  path.join(chatDir, 'cloud-warmup') + path.sep,
 ];
 
 const standaloneSrcSet = new Set(STANDALONES.map((name) => path.join(libDir, name)));

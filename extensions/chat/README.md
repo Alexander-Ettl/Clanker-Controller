@@ -42,7 +42,7 @@ At least one provider CLI must be installed and signed in. The first-run Setup g
 | `media/main.js`, `media/settings.js`, `media/style.css` | The chat and Settings webviews |
 | `media/launcher.js` | The Activity Bar launcher |
 | `test/` | Unit tests (`*.test.js`), Playwright UI suites (`*.mjs`), fake CLIs; see [`test/INDEX.md`](test/INDEX.md) |
-| `skills/`, `cloud-warmup/`, `bin/` | Bundled skills, the optional Google Cloud warm-up, and staged Rust binaries |
+| `skills/`, `bin/` | Bundled skills and staged Rust binaries |
 
 Projects and chat histories live in extension user storage: [`PROJECTS.md`](PROJECTS.md).
 

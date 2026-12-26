@@ -243,6 +243,7 @@ pub fn looks_secret(path: &str) -> bool {
         ]
         .iter()
         .any(|s| name.ends_with(s))
+        || name.contains("oauth-token")
         || (name.starts_with("id_") && !name.ends_with(".pub") && !name.contains('.'))
         || matches!(
             name.as_str(),
@@ -255,6 +256,8 @@ pub fn looks_secret(path: &str) -> bool {
                 | "credentials.json"
                 | "auth.json"
                 | ".credentials.json"
+                | ".claude.json"
+                | "oauth_creds.json"
                 | "service-account.json"
                 | "secrets.json"
                 | "secrets.yaml"
@@ -1297,7 +1300,16 @@ mod tests {
     #[test]
     fn new_secret_files_stay_home_and_are_named() {
         let from = laptop();
-        for name in [".env", "keys/id_ed25519", "cert.pem", "app/.env.local"] {
+        for name in [
+            ".env",
+            "keys/id_ed25519",
+            "cert.pem",
+            "app/.env.local",
+            ".codex/auth.json",
+            ".claude/.credentials.json",
+            ".gemini/oauth_creds.json",
+            ".gemini/antigravity-cli/antigravity-oauth-token",
+        ] {
             from.write(name, "SECRET\n");
         }
         from.write(".env.example", "KEY=\n");
@@ -1307,7 +1319,16 @@ mod tests {
         names.sort_unstable();
         assert_eq!(
             names,
-            [".env", "app/.env.local", "cert.pem", "keys/id_ed25519"]
+            [
+                ".claude/.credentials.json",
+                ".codex/auth.json",
+                ".env",
+                ".gemini/antigravity-cli/antigravity-oauth-token",
+                ".gemini/oauth_creds.json",
+                "app/.env.local",
+                "cert.pem",
+                "keys/id_ed25519"
+            ]
         );
         assert!(snap.skipped.iter().all(|s| s.reason == "secret"));
         assert!(!work.join(".env").exists() && work.join(".env.example").exists());

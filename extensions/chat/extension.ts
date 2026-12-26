@@ -18026,8 +18026,7 @@ function activate(context: import('vscode').ExtensionContext) {
   const waitForCliUpdate = agent => cliHub.pendingUpdate(agent);
   const warmupConfig = () => vscode.workspace.getConfiguration('aiChatPanel');
   const warmupChanged = () => { void launcher?.pushFleet(); for (const host of chatWindowManager?.hosts || []) void host.settingsPane?.pushFleet(); };
-  const cloudWarmup = new CloudWarmup({ context, vscode, models: () => getAvailableModels(), locate: agent => locate(agent).path || '',
-    enabledAgents: () => cliAccounts.enabledAgents(), subscription: agent => subscriptionBilled(agent), readQuotas, onChange: warmupChanged });
+  const cloudWarmup = new CloudWarmup({ context, vscode, onChange: warmupChanged });
   cloudWarmup.start();
   context.subscriptions.push(cloudWarmup);
   const sessionWarmup = new SessionWarmup({

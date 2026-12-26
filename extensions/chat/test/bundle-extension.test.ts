@@ -44,7 +44,6 @@ test('bundleStagedChatExtension deduplicates lib modules into a shared bundle, b
     'clanker-ctl.js',
     'clanker-preview.js',
     'clanker-secret.js',
-    'cloud-warmup-plan.ts',
     'loop-workspace.js',
     'reaction-mcp.js',
     'run-due-cli.js',
@@ -62,7 +61,7 @@ test('bundleStagedChatExtension deduplicates lib modules into a shared bundle, b
       if (entry.isDirectory()) walkTs(full);
       else if (entry.name.endsWith('.ts') && !entry.name.endsWith('.d.ts')) {
         const rel = path.relative(staged, full).split(path.sep).join('/');
-        if (rel !== 'lib/cloud-warmup-plan.ts') remainingTs.push(rel);
+        remainingTs.push(rel);
       }
     }
   };
