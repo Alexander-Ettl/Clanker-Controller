@@ -34,6 +34,7 @@ pub const METHOD_NODES_REMOVE: &str = "clanker/nodes.remove";
 pub const METHOD_NODES_OPEN: &str = "clanker/nodes.open";
 pub const METHOD_NODES_CHECK: &str = "clanker/nodes.check";
 pub const METHOD_NODES_INSTALL: &str = "clanker/nodes.install";
+pub const METHOD_HUB_CLOUD: &str = "clanker/hub.cloud";
 pub const METHOD_NODES_SEND_CODE: &str = "clanker/nodes.sendCode";
 pub const METHOD_NODES_FETCH_CODE: &str = "clanker/nodes.fetchCode";
 pub const METHOD_NODES_DIFF_CODE: &str = "clanker/nodes.diffCode";
@@ -247,6 +248,7 @@ impl RemoteServices {
                 to_value(&autostart(code.home(), on)?)
             }
             METHOD_HUB_WEB => web.handle(params),
+            METHOD_HUB_CLOUD => chats.cloud(parse(params)?),
             METHOD_HUB_DECIDE => chats.decide(parse(params)?),
             METHOD_CODE_KNOWN => to_value(&code.known(parse(params)?)?),
             METHOD_CODE_PUT => code.put(parse(params)?),

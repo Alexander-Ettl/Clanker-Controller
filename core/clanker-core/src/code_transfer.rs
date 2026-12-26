@@ -592,6 +592,158 @@ pub fn public_remote(url: &str) -> Option<String> {
         .then(|| url.to_owned())
 }
 
+/// `owner/name` when `url` is a repository on GitHub.
+pub fn github_repo(url: &str) -> Option<String> {
+    let rest = url
+        .split_once("github.com")
+        .filter(|(before, _)| before.is_empty() || before.ends_with(['/', '@', '.']))?
+        .1;
+    let path = rest.strip_prefix([':', '/'])?.trim_end_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    let (owner, name) = path.split_once('/')?;
+    let plain = |s: &str| {
+        !s.is_empty()
+            && !s.starts_with('-')
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    };
+    (plain(owner) && plain(name)).then(|| format!("{owner}/{name}"))
+}
+
+/// Asks `origin` which commit a branch, or `HEAD`, is at. `None` when there is no such branch.
+pub fn remote_tip(repo: &Path, branch: Option<&str>) -> Result<Option<String>> {
+    let name = branch.map_or_else(|| "HEAD".to_owned(), |b| format!("refs/heads/{b}"));
+    let text = git_with(repo, &["ls-remote", "origin", &name], &QUIET, None)?;
+    Ok(text
+        .split_whitespace()
+        .next()
+        .filter(|id| is_commit_id(id))
+        .map(str::to_owned))
+}
+
+/// Never opens a window to ask for a password.
+const QUIET: [(&str, &str); 2] = [
+    ("SSH_ASKPASS_REQUIRE", "never"),
+    ("GCM_INTERACTIVE", "never"),
+];
+
+/// Branches on `origin` that are exactly at `commit`.
+pub fn remote_branches_at(repo: &Path, commit: &str) -> Result<Vec<String>> {
+    check_commit(commit)?;
+    let text = git_with(repo, &["ls-remote", "--heads", "origin"], &QUIET, None)?;
+    Ok(text
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .filter(|(id, _)| *id == commit)
+        .filter_map(|(_, name)| name.strip_prefix("refs/heads/"))
+        .map(str::to_owned)
+        .collect())
+}
+
+/// Gets one branch, or `HEAD`, from `origin` into `ref_name` and returns its commit.
+pub fn fetch_tip(repo: &Path, branch: Option<&str>, ref_name: &str) -> Result<String> {
+    check_ref(ref_name)?;
+    let from = match branch {
+        Some(branch) if git_ok(repo, &["check-ref-format", "--branch", branch]) => {
+            format!("refs/heads/{branch}")
+        }
+        Some(_) => return fail("That is not a valid branch name."),
+        None => "HEAD".to_owned(),
+    };
+    git_with(
+        repo,
+        &[
+            "fetch",
+            "-q",
+            "--no-tags",
+            "--no-recurse-submodules",
+            "--no-write-fetch-head",
+            "origin",
+            &format!("+{from}:{ref_name}"),
+        ],
+        &QUIET,
+        None,
+    )?;
+    resolve_ref(repo, ref_name)
+}
+
+pub fn commit_message(repo: &Path, commit: &str) -> Result<String> {
+    check_commit(commit)?;
+    git(repo, &["show", "-s", "--format=%B", commit])
+}
+
+/// Where two lines of work parted.
+pub fn merge_base(repo: &Path, a: &str, b: &str) -> Option<String> {
+    (is_commit_id(a) && is_commit_id(b))
+        .then(|| git(repo, &["merge-base", a, b]).ok())
+        .flatten()
+        .filter(|id| is_commit_id(id))
+}
+
+pub fn first_parent(repo: &Path, commit: &str) -> Option<String> {
+    is_commit_id(commit)
+        .then(|| {
+            git(
+                repo,
+                &["rev-parse", "--verify", "-q", &format!("{commit}^1")],
+            )
+            .ok()
+        })
+        .flatten()
+        .filter(|id| is_commit_id(id))
+}
+
+/// The options that make a patch prove itself, see [`commit_from_patch`].
+pub const PATCH_OPTIONS: &str =
+    "--no-color --no-ext-diff --no-textconv --no-renames --src-prefix=a/ --dst-prefix=b/ --full-index";
+
+/// Turns a patch that somebody passed on as text into a commit on `base`.
+///
+/// Every file header in the patch carries the full hashes of the file before and after. They have to come out
+/// the same here, so a patch with even one wrong or missing character is refused.
+pub fn commit_from_patch(repo: &Path, base: &str, patch: &str) -> Result<String> {
+    check_commit(base)?;
+    let index = TempIndex(temp_file("index"));
+    let index_path = index.path();
+    let env = [("GIT_INDEX_FILE", index_path.as_str())];
+    git_with(repo, &["read-tree", base], &env, None)?;
+    let mut patch = patch.trim_matches(['\r', '\n']).to_owned();
+    patch.push('\n');
+    git_with(
+        repo,
+        &["apply", "--cached", "--whitespace=nowarn", "-"],
+        &env,
+        Some(patch.as_bytes()),
+    )?;
+    let tree = git_with(repo, &["write-tree"], &env, None)?
+        .trim()
+        .to_owned();
+    let mut args = vec!["diff"];
+    args.extend(PATCH_OPTIONS.split(' '));
+    args.extend([base, &tree]);
+    let made = git_with(repo, &args, &[], None)?;
+    if patch_heads(&made) != patch_heads(&patch) {
+        return fail("The changes did not arrive intact.");
+    }
+    loose_commit(repo, &tree, "Clanker: changes from the cloud", Some(base))
+}
+
+/// The files of a patch with their hashes before and after.
+fn patch_heads(patch: &str) -> BTreeSet<String> {
+    let mut heads = BTreeSet::new();
+    let mut file = "";
+    for line in patch.lines() {
+        if line.starts_with("diff --git ") {
+            file = line;
+            heads.insert(line.to_owned());
+        } else if let Some(hashes) = line.strip_prefix("index ") {
+            // The file mode after the hashes is left out by some versions of Git.
+            heads.insert(format!("{file} {}", hashes.split(' ').next().unwrap_or("")));
+        }
+    }
+    heads
+}
+
 pub struct RepoIdentity {
     pub name: Option<String>,
     pub email: Option<String>,
@@ -971,6 +1123,56 @@ mod tests {
     impl Drop for Dir {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_patch_passed_on_as_text_has_to_prove_itself() {
+        let dir = laptop();
+        let repo = &dir.0;
+        let base = git(repo, &["rev-parse", "HEAD"]).unwrap();
+        dir.write("new.txt", "one\ntwo  \nüber\n");
+        git(repo, &["add", "-A"]).unwrap();
+        let mut args = vec!["diff"];
+        args.extend(PATCH_OPTIONS.split(' '));
+        args.push(&base);
+        let patch = git_with(repo, &args, &[], None).unwrap();
+        let commit = commit_from_patch(repo, &base, &patch).unwrap();
+        assert_eq!(
+            git(repo, &["show", &format!("{commit}:new.txt")]).unwrap(),
+            "one\ntwo  \nüber"
+        );
+        let trimmed = patch.replace("two  ", "two");
+        assert!(
+            commit_from_patch(repo, &base, &trimmed).is_err(),
+            "lost spaces"
+        );
+        let other = patch.replace("über", "ueber");
+        assert!(
+            commit_from_patch(repo, &base, &other).is_err(),
+            "changed words"
+        );
+        assert!(commit_from_patch(repo, &base, "Sure, here is the patch").is_err());
+    }
+
+    #[test]
+    fn github_addresses_are_recognised() {
+        for url in [
+            "https://github.com/owner/repo.git",
+            "git@github.com:owner/repo.git",
+            "ssh://git@github.com/owner/repo",
+            "https://github.com/owner/repo/",
+        ] {
+            assert_eq!(github_repo(url).as_deref(), Some("owner/repo"), "{url}");
+        }
+        for url in [
+            "https://gitlab.com/owner/repo",
+            "https://notgithub.com/owner/repo",
+            "https://github.com/owner",
+            "https://github.com/owner/re po",
+            "git@github.com:-x/repo",
+        ] {
+            assert_eq!(github_repo(url), None, "{url}");
         }
     }
 

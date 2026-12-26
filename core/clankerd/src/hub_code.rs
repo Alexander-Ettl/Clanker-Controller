@@ -459,6 +459,27 @@ impl HubCode {
         Ok(info)
     }
 
+    /// Merges what a provider's cloud did between `from` and `to` into the chat's worktree. Files that were also
+    /// changed here get both versions with conflict marks: the work must not get lost. Returns their names.
+    pub fn take_in(&self, chat_id: &str, from: &str, to: &str) -> Result<Vec<String>, RpcError> {
+        let place = self
+            .place(chat_id)
+            .ok_or_else(|| RpcError::new(ERR_CODE, "This chat has no code on this computer."))?;
+        let guard = self.project_lock(&place.project);
+        let _guard = lock(&guard);
+        let undo = format!("refs/clanker/{chat_id}/undo");
+        let done =
+            code::apply_result(Path::new(&place.dir), from, to, &undo, true).map_err(code_err)?;
+        if done.applied {
+            Ok(done.conflicts)
+        } else {
+            Err(code_err(format!(
+                "These files are in the way: {}",
+                done.conflicts.join(", ")
+            )))
+        }
+    }
+
     pub fn get(&self, params: GetParams) -> Result<Value, RpcError> {
         let path = self.upload_path(&params.download)?;
         let mut file = fs::File::open(&path).map_err(|_| bad("unknown download"))?;

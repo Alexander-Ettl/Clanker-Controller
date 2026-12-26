@@ -25,6 +25,7 @@ pub mod agent_bridge_oauth;
 pub mod agent_bridge_work;
 pub mod auth;
 pub mod autostart;
+pub mod cloud;
 pub mod code_sync;
 pub mod config;
 pub mod ctl_server;

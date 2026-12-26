@@ -15,6 +15,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use clanker_core::chat_store::{is_valid_chat_id, write_json_atomic};
+use clanker_core::code_transfer as code_git;
 use clanker_core::is_limit_notice;
 use clanker_core::process::locate;
 use clanker_protocol::{
@@ -24,6 +25,7 @@ use clanker_protocol::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
+use crate::cloud::{self, Cloud, CloudTask};
 use crate::frames::ERR_INVALID_PARAMS;
 use crate::hub::{lock, ApprovalDisposition, Hub};
 use crate::hub_code::HubCode;
@@ -41,6 +43,11 @@ const LOADED_CHATS: usize = 48;
 const BRIEFING_CHARS: usize = 60_000;
 const MAX_QUEUE: usize = 200;
 const WATCH_BACKLOG: usize = 2048;
+/// How often a cloud is asked for its answer at first, and for how long at all.
+const LOOK_SOON: Duration = Duration::from_secs(20);
+const LOOK_LIMIT: Duration = Duration::from_secs(48 * 3600);
+/// Tests shorten the pause between two looks with this.
+const LOOK_ENV: &str = "CLANKER_CLOUD_LOOK_MS";
 
 /// One message to an agent, and how to run it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -94,6 +101,22 @@ pub struct SendParams {
     /// Pause the queue when this message's turn comes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pause_before: bool,
+    /// Work in this provider's own cloud. Stays that way for the messages after it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloud: Option<Cloud>,
+}
+
+/// `join`: go on in a session that was started in a terminal. `look`: see now whether an answer has arrived.
+/// `fetch`: get the changes from a cloud that keeps them.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudParams {
+    pub chat_id: String,
+    pub action: String,
+    #[serde(default)]
+    pub provider: Option<Cloud>,
+    #[serde(default)]
+    pub session: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -256,6 +279,7 @@ struct Turn {
     started_at: u64,
     acc: TurnAccumulator,
     questions: BTreeMap<String, Value>,
+    cloud: Option<Cloud>,
 }
 
 struct Loaded {
@@ -291,6 +315,9 @@ pub struct HubChats {
     watchers: Mutex<Vec<SyncSender<Watched>>>,
     jobs: Mutex<Sender<Job>>,
     seq: AtomicU64,
+    me: Weak<HubChats>,
+    /// When to look next for the answer of a cloud, by chat.
+    looks: Mutex<HashMap<String, Instant>>,
 }
 
 fn bad(message: &str) -> RpcError {
@@ -447,7 +474,7 @@ fn write_snapshot(message: &mut Map<String, Value>, snapshot: &TurnSnapshot) {
 impl HubChats {
     pub fn start(code: Arc<HubCode>, hub: &Arc<Hub>) -> Arc<Self> {
         let (tx, rx) = mpsc::channel();
-        let this = Arc::new(Self {
+        let this = Arc::new_cyclic(|me| Self {
             dir: code.home().chats(),
             code,
             hub: Arc::downgrade(hub),
@@ -458,7 +485,10 @@ impl HubChats {
             watchers: Mutex::new(Vec::new()),
             jobs: Mutex::new(tx),
             seq: AtomicU64::new(1),
+            me: me.clone(),
+            looks: Mutex::new(HashMap::new()),
         });
+        this.watch_clouds();
         let weak = Arc::downgrade(&this);
         let _ = thread::Builder::new()
             .name("clankerd-hub-chats".into())
@@ -967,12 +997,26 @@ impl HubChats {
             .upgrade()
             .ok_or_else(|| io_err("the hub is shutting down"))?;
         let chat_id = params.chat_id.clone();
+        let mut task = task_of(doc);
+        if let Some(cloud) = params.cloud {
+            if task.as_ref().is_none_or(|t| t.provider != cloud) {
+                task = Some(CloudTask::new(cloud));
+            }
+        }
         let agent = params
             .agent
             .clone()
+            .or_else(|| task.as_ref().map(|t| t.provider.agent().to_owned()))
             .or_else(|| text_of(doc, "agent").map(str::to_owned))
             .ok_or_else(|| bad("Choose an agent for this chat first."))?;
-        let binary = locate::locate(&agent).ok_or_else(|| {
+        if let Some(task) = &task {
+            self.check_cloud(&chat_id, task, &agent, &params)?;
+        }
+        let binary = match &task {
+            Some(task) if task.provider.answers_later() => Some(PathBuf::new()), // `cloud` finds its own
+            _ => locate::locate(&agent),
+        }
+        .ok_or_else(|| {
             RpcError::new(
                 ERR_TOOL_MISSING,
                 format!(
@@ -1012,12 +1056,16 @@ impl HubChats {
                 }
             },
         };
-        let resume = doc
-            .get("sessions")
-            .and_then(|s| s.get(&agent))
-            .and_then(|s| s.get("id"))
-            .and_then(Value::as_str)
-            .map(str::to_owned);
+        let resume = match &task {
+            // A Claude session exists before the first message, but knows nothing of the chat yet.
+            Some(task) => task.id.clone().filter(|_| task.since > 0),
+            None => doc
+                .get("sessions")
+                .and_then(|s| s.get(&agent))
+                .and_then(|s| s.get("id"))
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        };
         let prompt = params.prompt.clone().unwrap_or_else(|| params.text.clone());
         let briefed = briefing(list(doc, "messages"), &prompt);
         let fresh = params.fresh_prompt.clone().or(briefed);
@@ -1031,7 +1079,7 @@ impl HubChats {
         let started_at = now_unix_ms();
         let turn_id = format!("turn-{started_at}-{seq}");
         let mut command = json!({
-            "agent": agent,
+            "agent": if task.is_some() { "codex-cloud" } else { agent.as_str() },
             "prompt": prompt,
             "cwd": cwd,
             "workspaceRoots": [cwd],
@@ -1046,7 +1094,8 @@ impl HubChats {
             ("model", &model),
             ("effort", &effort),
             ("resume", &resume),
-            ("freshPrompt", &fresh_prompt),
+            // A thread in the cloud is not started again by itself: that would do the work twice.
+            ("freshPrompt", &fresh_prompt.filter(|_| task.is_none())),
         ] {
             if let Some(value) = value {
                 command[key] = json!(value);
@@ -1102,6 +1151,12 @@ impl HubChats {
                 None => doc.remove(key),
             };
         }
+        if let Some(task) = &mut task {
+            task.since = now_unix_ms();
+            task.note = None;
+            task.waiting = false;
+            doc.insert("cloud".into(), json!(task));
+        }
         self.write(&chat_id, doc)?;
 
         let mut acc = TurnAccumulator::default();
@@ -1114,8 +1169,13 @@ impl HubChats {
                 started_at,
                 acc,
                 questions: BTreeMap::new(),
+                cloud: task.as_ref().map(|t| t.provider),
             },
         );
+        if let Some(task) = task.filter(|t| t.provider.answers_later()) {
+            self.hand_over(chat_id, start.prompt, task);
+            return Ok(turn_id);
+        }
         let cmd_id = format!("{CMD_ID_PREFIX}{seq}");
         lock(&self.pending).insert(
             cmd_id.clone(),
@@ -1460,6 +1520,378 @@ impl HubChats {
         }
     }
 
+    // --- Providers' clouds ---------------------------------------------------------------------
+
+    fn check_cloud(
+        &self,
+        chat_id: &str,
+        task: &CloudTask,
+        agent: &str,
+        params: &SendParams,
+    ) -> Result<(), RpcError> {
+        let name = task.provider.name();
+        if agent != task.provider.agent() {
+            return Err(cloud::fail(format!(
+                "This chat works in {name}’s cloud. Choose a model of {name}, or move the chat."
+            )));
+        }
+        if let Some(busy) = &task.busy {
+            return Err(cloud::fail(format!("{busy} Send the message after that.")));
+        }
+        let picture = |file: &String| {
+            let file = file.to_ascii_lowercase();
+            [".png", ".jpg", ".jpeg", ".gif", ".webp"]
+                .iter()
+                .any(|end| file.ends_with(end))
+        };
+        if task.provider != Cloud::Codex && !params.attachments.is_empty() {
+            return Err(cloud::fail(format!("Files cannot be sent to {name}’s cloud from here. Put them in the repository, or add them on the provider’s page.")));
+        }
+        if !params.attachments.iter().all(picture) {
+            return Err(cloud::fail(
+                "Only pictures can be sent to Codex’s cloud. Put other files in the repository.",
+            ));
+        }
+        if let (Cloud::Copilot, Some(url)) = (task.provider, &task.url) {
+            return Err(cloud::fail(format!("Copilot’s cloud takes one task per chat. Write further wishes as a comment in the pull request: {url}")));
+        }
+        if task.provider == Cloud::Claude && task.id.is_none() {
+            return Err(RpcError::new(
+                cloud::ERR_CLOUD_START,
+                "Start the session with Claude first.",
+            ));
+        }
+        self.cloud_dir(chat_id).map(|_| ())
+    }
+
+    /// The chat's worktree, with the commit the person's branch is at.
+    fn cloud_dir(&self, chat_id: &str) -> Result<(PathBuf, Option<String>), RpcError> {
+        let place = self.code.place(chat_id).ok_or_else(|| {
+            cloud::fail(
+                "A provider’s cloud works on a Git project from GitHub. This chat has no project.",
+            )
+        })?;
+        let dir = PathBuf::from(place.dir);
+        cloud::github_of(&dir)?;
+        Ok((dir, place.head))
+    }
+
+    /// Gives a message to a cloud that answers later. The turn here ends as soon as the provider has it.
+    fn hand_over(&self, chat_id: String, prompt: String, task: CloudTask) {
+        let weak = self.me.clone();
+        thread::spawn(move || {
+            let Some(this) = weak.upgrade() else { return };
+            let agent = task.provider.agent().to_owned();
+            let said = this.cloud_dir(&chat_id).and_then(|(dir, head)| {
+                cloud::say(&task, &chat_id, &dir, head.as_deref(), &prompt)
+            });
+            let event = match said {
+                Ok(said) => {
+                    this.change_task(&chat_id, |task| {
+                        task.id = said.id.or(task.id.take());
+                        task.url = said.url;
+                        task.waiting = true;
+                    });
+                    lock(&this.looks).insert(chat_id.clone(), Instant::now() + look_soon());
+                    clanker_core::stream_events::delta(&agent, &said.text)
+                }
+                Err(e) => StreamEvent::Error {
+                    code: None,
+                    fatal: None,
+                    message: e.message,
+                    agent: Some(agent.clone()),
+                    extra: BTreeMap::new(),
+                },
+            };
+            this.observe(&chat_id, &event);
+            this.observe(
+                &chat_id,
+                &clanker_core::stream_events::turn_complete(&agent),
+            );
+        });
+    }
+
+    /// Changes what the chat remembers about its cloud, and tells everybody.
+    fn change_task(&self, chat_id: &str, change: impl FnOnce(&mut CloudTask)) {
+        let mut chats = lock(&self.chats);
+        let Ok(doc) = self.need(&mut chats, chat_id) else {
+            return;
+        };
+        let Some(mut task) = task_of(doc) else { return };
+        change(&mut task);
+        doc.insert("cloud".into(), json!(task));
+        let rev = self.write(chat_id, doc);
+        drop(chats);
+        match rev {
+            Ok(rev) => self.changed(chat_id, rev),
+            Err(e) => clanker_core::log_line!("clankerd: {}", e.message),
+        }
+    }
+
+    pub fn cloud(&self, params: CloudParams) -> Result<Value, RpcError> {
+        let id = &params.chat_id;
+        let task = {
+            let mut chats = lock(&self.chats);
+            task_of(self.need(&mut chats, id)?)
+        };
+        match params.action.as_str() {
+            "join" => {
+                let session = params
+                    .session
+                    .as_deref()
+                    .and_then(cloud::claude_session)
+                    .ok_or_else(|| cloud::bad("That is not the address of a Claude session."))?;
+                let mut chats = lock(&self.chats);
+                let doc = self.need(&mut chats, id)?;
+                let mut task = CloudTask::new(Cloud::Claude);
+                task.url = Some(cloud::claude_url(&session));
+                task.id = Some(session);
+                doc.insert("cloud".into(), json!(task));
+                let rev = self.write(id, doc)?;
+                drop(chats);
+                self.changed(id, rev);
+                Ok(json!({ "cloud": task }))
+            }
+            "look" => {
+                if task.is_some_and(|t| t.provider.answers_later()) {
+                    self.look_at_cloud(id, true);
+                }
+                Ok(json!({}))
+            }
+            "fetch" => {
+                let task = task.ok_or_else(|| cloud::bad("This chat is not in a cloud."))?;
+                if task.provider != Cloud::Codex || task.id.is_none() {
+                    return Err(cloud::bad("There is nothing to get yet."));
+                }
+                if self.is_running(id) || task.busy.is_some() {
+                    return Err(cloud::fail("Wait until the running step has ended."));
+                }
+                let (dir, head) = self.cloud_dir(id)?;
+                self.change_task(id, |task| {
+                    task.busy = Some("Getting the changes from Codex’s cloud…".to_owned());
+                    task.note = None;
+                });
+                let (weak, id) = (self.me.clone(), id.clone());
+                thread::spawn(move || {
+                    let Some(this) = weak.upgrade() else { return };
+                    let got = cloud::codex_patch(&task, &id, &dir, head.as_deref())
+                        .and_then(|commit| this.take_in(&id, &task, commit.as_deref(), &dir));
+                    this.change_task(&id, |task| {
+                        task.busy = None;
+                        match got {
+                            Ok((seen, base, conflicts)) => {
+                                task.seen = seen.or(task.seen.take());
+                                task.base = base.or(task.base.take());
+                                task.note = conflicts;
+                            }
+                            Err(e) => task.note = Some(e.message),
+                        }
+                    });
+                });
+                Ok(json!({ "started": true }))
+            }
+            _ => Err(cloud::bad("unknown action")),
+        }
+    }
+
+    /// Merges a new state of the cloud into the chat's worktree: the state, where the cloud began, and a note.
+    #[allow(clippy::type_complexity)]
+    fn take_in(
+        &self,
+        chat_id: &str,
+        task: &CloudTask,
+        commit: Option<&str>,
+        dir: &Path,
+    ) -> Result<(Option<String>, Option<String>, Option<String>), RpcError> {
+        let Some(commit) = commit else {
+            let note = "Nothing was changed in the cloud.".to_owned();
+            return Ok((None, None, Some(note)));
+        };
+        let base = match &task.base {
+            Some(base) => base.clone(),
+            None if task.provider == Cloud::Codex => code_git::first_parent(dir, commit)
+                .ok_or_else(|| cloud::fail("The changes have no starting point."))?,
+            None => {
+                let head = self.code.place(chat_id).and_then(|p| p.head);
+                head.and_then(|head| code_git::merge_base(dir, commit, &head))
+                    .ok_or_else(|| {
+                        cloud::fail(
+                            "The work in the cloud and this project have no common history.",
+                        )
+                    })?
+            }
+        };
+        // Only what is new since the last time; the rest is in the worktree already.
+        let from = task.seen.as_deref().unwrap_or(&base);
+        let conflicts = self.code.take_in(chat_id, from, commit)?;
+        let note = (!conflicts.is_empty()).then(|| {
+            format!(
+                "Changed both here and in the cloud, so both versions are marked in the file: {}",
+                conflicts.join(", ")
+            )
+        });
+        Ok((Some(commit.to_owned()), Some(base), note))
+    }
+
+    /// Looks for answers now and then, less often the longer it takes.
+    fn watch_clouds(&self) {
+        let weak = self.me.clone();
+        let _ = thread::Builder::new()
+            .name("clankerd-clouds".into())
+            .spawn(move || {
+                if let Some(this) = weak.upgrade() {
+                    this.find_open_tasks();
+                }
+                loop {
+                    thread::sleep(look_soon().min(Duration::from_secs(2)));
+                    let Some(this) = weak.upgrade() else { break };
+                    let now = Instant::now();
+                    let due: Vec<String> = lock(&this.looks)
+                        .iter()
+                        .filter(|(_, at)| **at <= now)
+                        .map(|(id, _)| id.clone())
+                        .collect();
+                    for chat_id in due {
+                        this.look_at_cloud(&chat_id, false);
+                    }
+                }
+            });
+    }
+
+    /// After a restart: which chats still expect an answer.
+    fn find_open_tasks(&self) {
+        let Ok(files) = fs::read_dir(&self.dir) else {
+            return;
+        };
+        for file in files.flatten() {
+            let Ok(raw) = fs::read(file.path()) else {
+                continue;
+            };
+            // Most chats never were in a cloud; this saves reading them as JSON.
+            if !raw.windows(8).any(|w| w == b"\"cloud\":") {
+                continue;
+            }
+            let Ok(Value::Object(doc)) = serde_json::from_slice::<Value>(&raw) else {
+                continue;
+            };
+            if let (Some(id), Some(task)) = (text_of(&doc, "id"), task_of(&doc)) {
+                if task.waiting || task.busy.is_some() {
+                    lock(&self.looks).insert(id.to_owned(), Instant::now());
+                }
+            }
+        }
+    }
+
+    fn look_at_cloud(&self, chat_id: &str, asked: bool) {
+        let task = {
+            let mut chats = lock(&self.chats);
+            match self.need(&mut chats, chat_id) {
+                Ok(doc) => task_of(doc),
+                Err(_) => None,
+            }
+        };
+        let age = |t: &CloudTask| Duration::from_millis(now_unix_ms().saturating_sub(t.since));
+        let Some(task) = task.filter(|t| {
+            t.provider.answers_later() && t.since > 0 && (asked || age(t) < LOOK_LIMIT)
+        }) else {
+            lock(&self.looks).remove(chat_id);
+            // Nobody finishes what a hub that was switched off had begun.
+            self.change_busy_task(chat_id);
+            return;
+        };
+        let pause = match (task.waiting, age(&task).as_secs()) {
+            (true, 0..=600) => look_soon(),
+            (true, 601..=3600) => look_soon() * 4,
+            _ => look_soon() * 20,
+        };
+        lock(&self.looks).insert(chat_id.to_owned(), Instant::now() + pause);
+        if self.is_running(chat_id) {
+            return;
+        }
+        let found = self
+            .cloud_dir(chat_id)
+            .and_then(|(dir, _)| Ok((cloud::look(&task, chat_id, &dir)?, dir)));
+        match found {
+            Ok((Some(answer), dir)) => self.answer_arrived(chat_id, &task, answer, &dir),
+            Ok((None, _)) if asked => {
+                let note = format!("{} has not answered yet.", task.provider.name());
+                self.change_task(chat_id, |task| task.note = Some(note));
+            }
+            Ok((None, _)) => {}
+            // No connection for a while is normal on a laptop. Only a person who asked hears of it.
+            Err(e) if asked => self.change_task(chat_id, |task| task.note = Some(e.message)),
+            Err(e) => clanker_core::log_line!("clankerd: looking for an answer: {}", e.message),
+        }
+    }
+
+    fn change_busy_task(&self, chat_id: &str) {
+        let busy = {
+            let mut chats = lock(&self.chats);
+            self.need(&mut chats, chat_id)
+                .ok()
+                .and_then(|doc| task_of(doc))
+                .is_some_and(|t| t.busy.is_some())
+        };
+        if busy {
+            self.change_task(chat_id, |task| {
+                task.busy = None;
+                task.note = Some("Getting the changes was interrupted. Try again.".to_owned());
+            });
+        }
+    }
+
+    fn answer_arrived(&self, chat_id: &str, task: &CloudTask, answer: cloud::Answer, dir: &Path) {
+        let taken = match &answer.commit {
+            Some(commit) => self.take_in(chat_id, task, Some(commit), dir),
+            None => Ok((None, None, None)),
+        };
+        let mut chats = lock(&self.chats);
+        let Ok(doc) = self.need(&mut chats, chat_id) else {
+            return;
+        };
+        // A message that went out meanwhile is still to be answered.
+        let Some(mut now) = task_of(doc).filter(|now| now.provider == task.provider) else {
+            return;
+        };
+        let part = answer.commit.as_deref().or(task.id.as_deref());
+        let id = format!("cloud-{}", part.map_or("end", |c| &c[..c.len().min(16)]));
+        if !list(doc, "messages").iter().any(|m| id_is(m, &id)) {
+            let mut reply = json!({
+                "id": id, "role": "assistant", "text": answer.text, "agent": task.provider.agent(),
+                "at": now_iso_utc(), "fromCloud": true,
+            });
+            for key in ["modelId", "modelLabel"] {
+                if let Some(value) = text_of(doc, key) {
+                    reply[key] = json!(value);
+                }
+            }
+            list_mut(doc, "messages").push(reply);
+        }
+        now.waiting = now.since > task.since;
+        now.branch = answer.branch.or(now.branch);
+        match taken {
+            Ok((seen, base, note)) => {
+                now.seen = seen.or(now.seen);
+                now.base = base.or(now.base);
+                now.note = note;
+            }
+            Err(e) => {
+                // Said once. The branch on GitHub still has the work.
+                now.seen = answer.commit.or(now.seen);
+                now.note = Some(format!(
+                    "The answer is here, its changes are not: {}",
+                    e.message
+                ));
+            }
+        }
+        doc.insert("cloud".into(), json!(now));
+        let rev = self.write(chat_id, doc);
+        drop(chats);
+        if let Ok(rev) = rev {
+            self.changed(chat_id, rev);
+        }
+    }
+
     // --- What the agents do --------------------------------------------------------------------
 
     /// Called for every event of every agent, in order.
@@ -1589,7 +2021,12 @@ impl HubChats {
                 message.insert("interrupted".into(), json!(true));
             }
         }
-        if let Some(session) = &snapshot.session_id {
+        if turn.cloud.is_some() {
+            if let (Some(session), Some(mut task)) = (&snapshot.session_id, task_of(doc)) {
+                task.id = Some(session.clone());
+                doc.insert("cloud".into(), json!(task));
+            }
+        } else if let Some(session) = &snapshot.session_id {
             let sessions = doc.entry("sessions").or_insert_with(|| json!({}));
             if !sessions.is_object() {
                 *sessions = json!({});
@@ -1688,6 +2125,18 @@ impl HubChats {
     pub fn flush(&self) {
         self.checkpoint();
     }
+}
+
+fn look_soon() -> Duration {
+    std::env::var(LOOK_ENV)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .map_or(LOOK_SOON, Duration::from_millis)
+}
+
+fn task_of(doc: &Map<String, Value>) -> Option<CloudTask> {
+    doc.get("cloud")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
 }
 
 fn new_doc(chat_id: &str) -> Map<String, Value> {

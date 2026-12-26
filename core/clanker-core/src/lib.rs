@@ -46,3 +46,6 @@ pub enum CoreError {
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
 }
+
+/// The events a daemon makes itself, when no driver does.
+pub use clanker_stream::common::events as stream_events;

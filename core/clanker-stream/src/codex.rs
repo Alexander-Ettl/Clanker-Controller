@@ -38,6 +38,7 @@ struct CodexDriverState {
 #[derive(Debug, Default)]
 pub struct CodexDriver {
     state: Option<Box<CodexDriverState>>,
+    cloud: bool,
 }
 
 /// Value-namespace unit constructor retained for Phase 1 stub compatibility (`Box::new(CodexDriver)`).
@@ -46,12 +47,54 @@ pub const CodexDriver: CodexDriver = CodexDriver::const_default();
 
 impl CodexDriver {
     pub const fn const_default() -> Self {
-        Self { state: None }
+        Self {
+            state: None,
+            cloud: false,
+        }
     }
 
     pub fn new() -> Self {
         Self {
             state: Some(Box::new(CodexDriverState::default())),
+            cloud: false,
+        }
+    }
+
+    /// Codex Cloud, through the same command: the thread runs at OpenAI with the sign-in of this computer.
+    pub fn cloud() -> Self {
+        Self {
+            cloud: true,
+            ..Self::new()
+        }
+    }
+
+    /// `codex exec --cloud`. The project follows from the GitHub `origin` of the folder; sandbox and approval
+    /// settings are for local runs only.
+    fn cloud_spawn_spec(req: &DriverTurnRequest) -> SpawnSpec {
+        let cmd = &req.cmd;
+        let given = |value: &Option<String>| value.clone().filter(|s| !s.is_empty());
+        let mut args = vec!["exec".to_owned()];
+        if let Some(id) = given(&cmd.resume) {
+            args.extend(["resume".to_owned(), id]);
+        }
+        for file in &cmd.attachments {
+            args.extend(["-i".to_owned(), file.clone()]);
+        }
+        args.extend(["--cloud".to_owned(), "--json".to_owned()]);
+        if let Some(model) = given(&cmd.model) {
+            args.extend(["-m".to_owned(), model]);
+        }
+        if let Some(effort) = given(&cmd.effort) {
+            args.extend(["--effort".to_owned(), effort]);
+        }
+        args.push("-".to_owned());
+        SpawnSpec {
+            command: given(&cmd.binary_path).unwrap_or_else(|| "codex".to_owned()),
+            args,
+            input: format!("{}\n", cmd.prompt),
+            keep_stdin_open: false,
+            cwd: cmd.cwd.clone(),
+            env: cmd.env.clone(),
         }
     }
 
@@ -174,7 +217,11 @@ impl ProviderDriver for CodexDriver {
         state.turn_completed = false;
         state.last_diagnostic.clear();
         state.sign_in_diagnostic.clear();
-        Ok(vec![DriverAction::Spawn(Self::spawn_spec(req))])
+        Ok(vec![DriverAction::Spawn(if self.cloud {
+            Self::cloud_spawn_spec(req)
+        } else {
+            Self::spawn_spec(req)
+        })])
     }
 
     fn feed_stdout(&mut self, line: &str) -> Vec<DriverAction> {
@@ -808,6 +855,13 @@ mod tests {
             .args
             .contains(&"approvals_reviewer=\"auto_review\"".to_owned()));
         assert_eq!(spec.input, "hi\n");
+
+        let cloud = CodexDriver::cloud_spawn_spec(&req);
+        assert_eq!(
+            cloud.args.join(" "),
+            "exec --cloud --json -m gpt-6.1-sol --effort high -"
+        );
+        assert_eq!(cloud.input, "hi\n");
     }
 
     #[test]

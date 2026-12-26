@@ -68,11 +68,42 @@ pub struct NodeRecord {
     pub created_at: u64,
 }
 
+/// This computer's own hub, for chats that work in a provider's cloud with the sign-in that is here.
+pub const LOCAL_NODE: &str = "local";
+
 fn invalid(message: &str) -> RpcError {
     RpcError::new(ERR_NODE_INVALID, message)
 }
 
 impl NodeRecord {
+    fn this_computer() -> Self {
+        Self {
+            id: LOCAL_NODE.to_owned(),
+            label: "This computer".to_owned(),
+            host: "this-computer".to_owned(),
+            ..Self::default()
+        }
+    }
+
+    /// The program that joins our channel to the hub of that computer.
+    fn link_command(&self) -> std::io::Result<Command> {
+        if self.id != LOCAL_NODE {
+            let mut cmd = self.ssh();
+            cmd.arg(format!("{} link", self.remote_command()));
+            return Ok(cmd);
+        }
+        let mut cmd = Command::new(std::env::current_exe()?);
+        // The hub has its own token; the editor's stays with the editor's daemon.
+        cmd.arg("link").env_remove("CLANKERD_TOKEN");
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        Ok(cmd)
+    }
+
     /// The host and the command end up on a command line, so only harmless characters pass.
     pub fn validate(&self) -> Result<(), RpcError> {
         let label = self.label.trim();
@@ -268,9 +299,10 @@ pub struct NodeLink {
 impl NodeLink {
     pub fn open(node: &NodeRecord) -> Result<Self, RpcError> {
         node.validate()?;
-        let mut cmd = node.ssh();
-        cmd.arg(format!("{} link", node.remote_command()))
-            .stdin(Stdio::piped())
+        let mut cmd = node
+            .link_command()
+            .map_err(|e| RpcError::new(ERR_LINK, e.to_string()))?;
+        cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let mut child = cmd.spawn().map_err(|e| {
@@ -573,6 +605,9 @@ impl NodeBroker {
     }
 
     pub fn get(&self, id: &str) -> Result<NodeRecord, RpcError> {
+        if id == LOCAL_NODE {
+            return Ok(NodeRecord::this_computer());
+        }
         self.list()?
             .into_iter()
             .find(|n| n.id == id)
@@ -593,6 +628,9 @@ impl NodeBroker {
         node.label = node.label.trim().to_owned();
         node.host = node.host.trim().to_owned();
         node.validate()?;
+        if node.id == LOCAL_NODE {
+            return Err(invalid("This computer needs no entry in the list."));
+        }
         let _guard = lock(&self.write);
         let mut nodes = self.list()?;
         if node.id.is_empty() {
