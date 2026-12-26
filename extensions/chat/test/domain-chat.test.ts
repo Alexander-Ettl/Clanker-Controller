@@ -617,6 +617,41 @@ test('ChatStore.trimMemory keeps scheduleStates and preserves settled heads on s
   assert.equal(meta.held, true);
 });
 
+test('ChatStore streaming checkpoint skips sync copyFileSync and scales writeCost for large chats', async (t) => {
+  const { ChatStore } = require('../lib/chat-store.ts');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-chat-large-ckpt-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  const store = new ChatStore(root);
+  const chat = store.create();
+  // Create a >4 MiB payload to trigger the large-chat checkpoint throttle path.
+  const bigChunk = 'x'.repeat(256 * 1024);
+  chat.messages = Array.from({ length: 18 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', text: `${i}:${bigChunk}` }));
+  store.save(chat);
+
+  // Age the .bak file beyond the 60s large-chat backup window so the next async checkpoint refreshes it.
+  const file = store.fileFor(chat.id);
+  fs.writeFileSync(`${file}.bak`, fs.readFileSync(file));
+  const stale = new Date(Date.now() - 120_000);
+  fs.utimesSync(`${file}.bak`, stale, stale);
+
+  let syncCopies = 0;
+  const origCopySync = fs.copyFileSync;
+  t.mock.method(fs, 'copyFileSync', (...args) => {
+    if (args[0] === file) syncCopies += 1;
+    return origCopySync(...args);
+  });
+
+  chat.messages.push({ role: 'assistant', text: 'streamed delta', inProgress: true });
+  store.checkpoint(chat, { settled: chat.messages.length - 1, delay: 0 });
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  await store.writes.get(chat.id)?.promise;
+
+  assert.equal(syncCopies, 0, 'async checkpoint stages .bak off-thread instead of calling copyFileSync');
+  assert.ok((store.writeCost.get(chat.id) || 0) >= 800, 'large chat writeCost scales with payload size');
+  assert.equal(fs.readdirSync(root).filter((n) => n.endsWith('.tmp')).length, 0, 'no temporary backup or write files remain');
+});
+
 })();
 
 (() => {

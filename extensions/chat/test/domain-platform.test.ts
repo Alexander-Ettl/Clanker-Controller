@@ -2359,6 +2359,15 @@ test('storage sweep streams large chat snapshots across chunk boundaries without
   const removedSync = sweepStorage(root, { now, chunkBytes: 256 });
   assert.deepEqual(fs.readdirSync(path.join(root, 'attachments')).sort(), ['boundary_hit.png']);
   assert.equal(removedSync.attachments, 1);
+
+  // Stale atomic-write `.tmp` files from past crashes are removed while fresh in-flight `.tmp` files stay.
+  put('chats/1_big.json.079e807b-22c2-46d5-bdf3-2f83a2c328c8.tmp', 'stale', new Date(now - 2 * 60 * 60 * 1000));
+  put('chats/1_big.json.11111111-2222-4333-8444-555555555555.tmp', 'fresh', new Date(now - 5_000));
+  await sweepStorageAsync(root, { now });
+  assert.deepEqual(
+    fs.readdirSync(path.join(root, 'chats')).sort(),
+    ['1_big.json', '1_big.json.11111111-2222-4333-8444-555555555555.tmp'],
+  );
   fs.rmSync(root, { recursive: true, force: true });
 });
 

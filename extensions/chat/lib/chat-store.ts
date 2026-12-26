@@ -76,6 +76,8 @@ const { normalize } = require('./chat-find.ts') as {
 interface CommitOptions {
   trusted?: string | null;
   recovery?: ChatRecovery;
+  backupEveryMs?: number;
+  stagedBackup?: string | null;
 }
 
 interface PendingCheckpoint {
@@ -207,6 +209,10 @@ function validateChat(file: string): (bytes: Buffer) => Chat {
 // on the files after its own last commit: while it still matches nobody else has written, so the parse is skipped, and the
 // backup (only a few hundred milliseconds older than the file itself) is refreshed at most every BACKUP_EVERY_MS.
 const BACKUP_EVERY_MS = 15000;
+const LARGE_CHECKPOINT_BYTES = 4 * 1024 * 1024;
+const LARGE_BACKUP_EVERY_MS = 60000;
+const MAX_SMALL_WRITE_COST_MS = 2000;
+const MAX_LARGE_WRITE_COST_MS = 15000;
 const CHECKPOINT_MS = 250;
 const HEAD_MAX_AGE_MS = 60000;
 const HEAD_MAX_ENTRIES = 2; // bound in-memory serialised head buffers so multi-chat usage never hoards RAM
@@ -224,7 +230,31 @@ const SEARCH_SNIPPET_MAX = 140;
 const INDEX_WRITE_DELAY_MS = 2000;
 const MESSAGES_TOKEN = `__clanker_messages_${crypto.randomUUID()}__`;
 
-function commitChat(file: string, temporary: string, { trusted = null, recovery }: CommitOptions = {}): void {
+function payloadByteLength(payload: unknown): number {
+  if (Array.isArray(payload)) return payload.reduce((sum, part) => sum + (Buffer.isBuffer(part) ? part.length : Buffer.byteLength(String(part))), 0);
+  if (Buffer.isBuffer(payload)) return payload.length;
+  return typeof payload === 'string' ? Buffer.byteLength(payload) : 0;
+}
+
+function checkpointWriteCost(elapsedMs: number, payloadBytes: number): number {
+  if (payloadBytes >= LARGE_CHECKPOINT_BYTES) {
+    return Math.min(MAX_LARGE_WRITE_COST_MS, Math.max(Math.round(elapsedMs * 2), Math.round((payloadBytes / (1024 * 1024)) * 180)));
+  }
+  return Math.min(MAX_SMALL_WRITE_COST_MS, Math.round(elapsedMs * 1.5));
+}
+
+function primaryFileStamp(file: string): string | null {
+  try {
+    const stat = fs.statSync(file);
+    return `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+  } catch { return null; }
+}
+
+function isBackupFresh(file: string, intervalMs: number): boolean {
+  try { return Date.now() - fs.statSync(file + '.bak').mtimeMs < intervalMs; } catch { return false; }
+}
+
+function commitChat(file: string, temporary: string, { trusted = null, recovery, backupEveryMs = BACKUP_EVERY_MS, stagedBackup = null }: CommitOptions = {}): void {
   if (recovery?.deleted(file)) throw new Error('This chat was deleted in another IDE window.');
   let previous: Chat | undefined;
   let exists = false;
@@ -238,9 +268,11 @@ function commitChat(file: string, temporary: string, { trusted = null, recovery 
   }
   // Never overwrite a good backup with a damaged primary snapshot.
   if (exists) {
-    let fresh = false;
-    if (trusted) try { fresh = Date.now() - fs.statSync(file + '.bak').mtimeMs < BACKUP_EVERY_MS; } catch {   }
-    if (!fresh) fs.copyFileSync(file, file + '.bak');
+    const fresh = Boolean(trusted) && isBackupFresh(file, backupEveryMs);
+    if (!fresh) {
+      if (stagedBackup && fs.existsSync(stagedBackup)) fs.renameSync(stagedBackup, file + '.bak');
+      else fs.copyFileSync(file, file + '.bak');
+    }
   }
   try {
     fs.renameSync(temporary, file);
@@ -295,6 +327,7 @@ async function writeChatAsync(
     ? await options.recovery.signCheckpoint(payload)
     : (Array.isArray(payload) ? payload : [payload]);
   const temporary = `${file}.${crypto.randomUUID()}.tmp`;
+  let backupTmp: string | null = null;
   let committed = false;
   try {
     const fd = await fs.promises.open(temporary, 'wx');
@@ -302,13 +335,29 @@ async function writeChatAsync(
       for (const part of parts) await fd.writeFile(part, 'utf8');
       await fd.sync();
     } finally { await fd.close(); }
+    // Stage `.bak` asynchronously off the extension-host thread so multi-MB chats never stall on `copyFileSync`.
+    const backupEveryMs = options?.backupEveryMs ?? BACKUP_EVERY_MS;
+    const primaryBefore = primaryFileStamp(file);
+    if (primaryBefore && (!options?.trusted || !isBackupFresh(file, backupEveryMs))) {
+      const candidate = `${file}.bak.${crypto.randomUUID()}.tmp`;
+      try {
+        await fs.promises.copyFile(file, candidate);
+        backupTmp = candidate;
+      } catch {
+        await fs.promises.unlink(candidate).catch(() => {});
+      }
+    }
     // The commit is synchronous and guarded: an intervening final save, delete or
     // shutdown flush invalidates this checkpoint before it can replace newer data.
     if (!isCurrent()) return false;
-    commitChat(file, temporary, options);
+    const backupStillValid = Boolean(backupTmp && primaryBefore && primaryFileStamp(file) === primaryBefore);
+    commitChat(file, temporary, { ...options, stagedBackup: backupStillValid ? backupTmp : null });
     committed = true;
     return true;
-  } finally { if (!committed) await fs.promises.unlink(temporary).catch(error => { if (codeOf(error) !== 'ENOENT') throw error; }); }
+  } finally {
+    if (!committed) await fs.promises.unlink(temporary).catch(error => { if (codeOf(error) !== 'ENOENT') throw error; });
+    if (backupTmp) await fs.promises.unlink(backupTmp).catch(() => {});
+  }
 }
 
 function deriveFallbackTitle(messages: ChatMessage[] | undefined): string {
@@ -759,14 +808,17 @@ class ChatStore {
       const file = this.cachedFile(id);
       const trusted = this.stamps.get(file) || null;
       const text = this.serialise(clean, settled);
-      if (await writeChatAsync(file, text, () => this.writes.get(id) === write, { trusted, recovery: this.recovery })) {
+      const payloadBytes = payloadByteLength(text);
+      const backupEveryMs = payloadBytes >= LARGE_CHECKPOINT_BYTES ? LARGE_BACKUP_EVERY_MS : BACKUP_EVERY_MS;
+      if (await writeChatAsync(file, text, () => this.writes.get(id) === write, { trusted, recovery: this.recovery, backupEveryMs })) {
         const nextStamp = snapshotStamp(file);
         if (ownedByAnotherHost(clean)) this.stamps.delete(file);
         else this.stamps.set(file, nextStamp);
         if (!skipRecovery) this.recovery?.enqueue(file, validateChat(file), { checkpoint: true, chat: clean });
         this.outputs.release(clean);
-        this.cacheSummary(file, clean, nextStamp);
-        this.writeCost.set(id, Math.min(2000, Math.round((Date.now() - started) * 1.5)));
+        // Streaming checkpoints skip full search-index re-tokenization; final save() at turn completion updates it.
+        this.cacheSummary(file, clean, nextStamp, { indexSearch: false });
+        this.writeCost.set(id, checkpointWriteCost(Date.now() - started, payloadBytes));
       }
     })().catch(error => {
       require('./log.ts').error('chat store', 'Could not checkpoint chat:', error);

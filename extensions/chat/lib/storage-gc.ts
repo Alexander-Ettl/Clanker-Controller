@@ -12,6 +12,8 @@ const path = require('node:path');
 const { StringDecoder } = require('node:string_decoder');
 
 const GRACE_MS = 14 * 24 * 60 * 60 * 1000;
+const TMP_GRACE_MS = 60 * 60 * 1000; // Orphaned atomic-write `.tmp` files from past crashes older than 1 hour
+const ORPHAN_TMP_RE = /\.json(?:\.bak)?\.[0-9a-f-]{8,}\.tmp$/i;
 const CHUNK_BYTES = 1024 * 1024; // 1 MiB reusable buffer so gigabytes of chats never blow V8's heap or string limit
 const SIDECAR = require('./markup.ts').SUFFIX;
 const FINISHED = new Set(['done', 'cancelled']); // failed and interrupted tasks can be rescheduled, so they keep their files
@@ -39,8 +41,27 @@ const readText = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch
 
 function listFiles(dir) {
   try {
-    return fs.readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => path.join(dir, entry.name));
+    return fs.readdirSync(dir, { withFileTypes: true })
+      .filter((entry) => entry.isFile() && !entry.name.endsWith('.tmp'))
+      .map((entry) => path.join(dir, entry.name));
   } catch { return []; }
+}
+
+/** Removes abandoned atomic-write `.tmp` snapshots left behind by crashed extension hosts. */
+function sweepOrphanTmpFiles(sessionDir, now, tmpGraceMs = TMP_GRACE_MS) {
+  const chatsDir = path.join(sessionDir, 'chats');
+  for (const dir of [chatsDir, path.join(chatsDir, 'trash')]) {
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+    for (const entry of entries) {
+      if (!entry.isFile() || !ORPHAN_TMP_RE.test(entry.name)) continue;
+      const file = path.join(dir, entry.name);
+      try {
+        const stat = fs.statSync(file);
+        if (now - stat.mtimeMs >= tmpGraceMs) fs.unlinkSync(file);
+      } catch { /* vanished or in use */ }
+    }
+  }
 }
 
 function sourceFilesOf(sessionDir) {
@@ -184,9 +205,10 @@ function sweepStaging(sessionDir, now, graceMs, removed) {
 }
 
 /** Runs both sweeps; returns what it removed. Never throws: housekeeping must not get in the way of the panel. */
-function sweepStorage(sessionDir, { now = Date.now(), graceMs = GRACE_MS, chunkBytes = CHUNK_BYTES } = {}) {
+function sweepStorage(sessionDir, { now = Date.now(), graceMs = GRACE_MS, chunkBytes = CHUNK_BYTES, tmpGraceMs = TMP_GRACE_MS } = {}) {
   const removed = { attachments: 0, staging: 0, bytes: 0 };
   try {
+    sweepOrphanTmpFiles(sessionDir, now, tmpGraceMs);
     const attachmentsDir = path.join(sessionDir, 'attachments');
     const files = collectAttachments(attachmentsDir);
     const oldFiles = files.filter((file) => now - file.mtimeMs >= graceMs);
@@ -201,9 +223,10 @@ function sweepStorage(sessionDir, { now = Date.now(), graceMs = GRACE_MS, chunkB
 }
 
 /** Async non-blocking sweep for the live extension host: streams chat snapshots in 1 MiB chunks without blocking or blowing V8 memory. */
-async function sweepStorageAsync(sessionDir, { now = Date.now(), graceMs = GRACE_MS, chunkBytes = CHUNK_BYTES } = {}) {
+async function sweepStorageAsync(sessionDir, { now = Date.now(), graceMs = GRACE_MS, chunkBytes = CHUNK_BYTES, tmpGraceMs = TMP_GRACE_MS } = {}) {
   const removed = { attachments: 0, staging: 0, bytes: 0 };
   try {
+    sweepOrphanTmpFiles(sessionDir, now, tmpGraceMs);
     const attachmentsDir = path.join(sessionDir, 'attachments');
     const files = collectAttachments(attachmentsDir);
     const oldFiles = files.filter((file) => now - file.mtimeMs >= graceMs);
@@ -217,4 +240,4 @@ async function sweepStorageAsync(sessionDir, { now = Date.now(), graceMs = GRACE
   return removed;
 }
 
-module.exports = { sweepStorage, sweepStorageAsync, selectOrphans, selectStaleStaging, GRACE_MS };
+module.exports = { sweepStorage, sweepStorageAsync, selectOrphans, selectStaleStaging, GRACE_MS, TMP_GRACE_MS };
