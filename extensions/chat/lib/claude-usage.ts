@@ -17,28 +17,28 @@ const { cliTelemetry } = require('./cli-telemetry.ts');
 const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
 
 function parseResetTime(text, now = new Date()) {
-  const m = /^(?:([A-Za-z]{3})[a-z]*\s+(\d{1,2}),?\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(String(text).trim());
+  const m = /^(?:([A-Za-z]{3})[a-z]*\s+(\d{1,2}),?\s+(?:(\d{4}),?\s+)?)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(String(text).trim());
   if (!m) return null;
-  const is12Hour = Boolean(m[5]);
-  let hour = Number(m[3]);
+  const is12Hour = Boolean(m[6]);
+  let hour = Number(m[4]);
   if (is12Hour) {
-    hour = (hour % 12) + (m[5].toLowerCase() === 'pm' ? 12 : 0);
+    hour = (hour % 12) + (m[6].toLowerCase() === 'pm' ? 12 : 0);
   } else if (hour > 23) {
     return null;
   }
-  const min = Number(m[4] || 0);
+  const min = Number(m[5] || 0);
   if (min > 59) return null;
   const month = m[1] ? MONTHS[m[1].toLowerCase()] : now.getMonth();
   const day = m[2] ? Number(m[2]) : now.getDate();
   if (month === undefined) return null;
-  const at = new Date(now.getFullYear(), month, day, hour, min);
+  const at = new Date(m[3] ? Number(m[3]) : now.getFullYear(), month, day, hour, min);
   if (!m[1] && !m[2] && at.getTime() < now.getTime() - 60000) at.setDate(at.getDate() + 1);
-  if (at.getTime() < now.getTime() - 183 * 86400000) at.setFullYear(at.getFullYear() + 1);
+  if (!m[3] && at.getTime() < now.getTime() - 183 * 86400000) at.setFullYear(at.getFullYear() + 1);
   return Math.floor(at.getTime() / 1000);
 }
 
 function parseUsageText(text, now = new Date()) {
-  const line = (label) => new RegExp(`${label}[^:\\n]*:\\s*(\\d{1,3})%\\s*used(?:\\s*·\\s*resets\\s+([^(\\n]+?)\\s*(?:\\(|$))?`, 'im').exec(String(text));
+  const line = (label) => new RegExp(`${label}[^:\\n]*:\\s*(\\d{1,3})%\\s*used(?:(?:\\s*·[^·\\n]*)??\\s*·\\s*resets\\s+([^(\\n]+?)\\s*(?:\\(|$))?`, 'im').exec(String(text));
   const session = line('Current session');
   const week = line('Current week \\(all models\\)') || line('Current week');
   const window = (m) => m && { used: Number(m[1]), resetsAt: m[2] ? parseResetTime(m[2], now) : null };
