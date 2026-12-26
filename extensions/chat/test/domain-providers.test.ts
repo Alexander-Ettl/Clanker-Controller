@@ -2874,7 +2874,7 @@ function createFakeEngine(t, script, extra = {}) {
     // Also the ones that were replaced: on Windows a process that is still ending keeps its folder from being deleted.
     const closed = Promise.all(children.filter((child) => child.exitCode === null && child.signalCode === null).map((child) => new Promise((resolve) => child.once('close', resolve))));
     engine.dispose();
-    await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, 1000))]);
+    await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, 15_000).unref())]); // a busy Windows needs seconds
     if (!extra.cwd) fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
   return { engine, spawns, cwd };
