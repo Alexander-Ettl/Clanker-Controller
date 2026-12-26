@@ -2209,6 +2209,19 @@ async function planTurn(run, message, deps) {
 }
 
 const continueAfterCrash = () => vscode.workspace.getConfiguration('aiChatPanel').get('continueAfterCrash', true);
+function enqueueRestartRecoveryContinue(chat: ExtensionChat, reply: AnyRecord) {
+  const modelId = reply.modelId || (reply.agent && chatModelFor(chat, reply.agent)?.id);
+  if (modelId && modelId !== 'auto') {
+    const id = crypto.randomUUID();
+    const user = chat.messages.findLast(message => message.role === 'user');
+    const queue = chat.turnQueue ||= {};
+    queue.turns = [{ id, text: 'continue', modelId, attachments: [], restartRecovery: true,
+      ...(user?.planMode ? { planMode: true } : {}), ...(user?.verify ? { verify: true } : {}) }, ...(queue.turns || [])];
+    queue.order = [`turn:${id}`, ...(queue.order || [])];
+  } else if (chat.turnQueue?.turns?.length) {
+    chat.turnQueue.paused = true;
+  }
+}
 const CONNECTION_RETRY_IMMEDIATE_MS = [1500, 2500, 4000, 6000, 10000]; // 5 quick retries for brief drops
 const CONNECTION_RETRY_POLL_MS = 5 * 60 * 1000; // then retry every 5 minutes overnight until back online
 function formatRetryDelay(ms) {
@@ -2329,6 +2342,7 @@ class ChatRun {
   hookLimitsNoted?: Set<string>;
   _reattachReconciling?: boolean;
   _reattachedDaemon?: AnyRecord | null;
+  _deferredCrashRecovery?: boolean;
   _daemonQueueSyncTimer?: ReturnType<typeof setTimeout> | null;
   _daemonQueueReadyClient?: any;
   reattachPromise?: Promise<AnyRecord> | null;
@@ -2342,21 +2356,13 @@ class ChatRun {
     const reply = chat.messages.findLast(message => message.role === 'assistant' || message.role === 'user');
     const interrupted = reply?.role === 'assistant' && reply.inProgress === true;
     const daemonSession = deps.activeDaemonSession || null;
-    // A turn on another computer did not stop because this window closed.
-    const skipRecovery = Boolean((daemonSession || chat.place) && interrupted);
+    const deferCrashRecovery = Boolean(deps.deferCrashRecovery && interrupted && !daemonSession && !chat.place);
+    // A turn on another computer, or one that may still be live in clankerd while boot discovery is in flight,
+    // must not be marked crashed or given a synthetic "continue" before discovery finishes.
+    const skipRecovery = Boolean((daemonSession || chat.place || deferCrashRecovery) && interrupted);
     const recovered = skipRecovery ? false : recoverInterruptedChat(chat);
     if (recovered && interrupted && !reply.compact && continueAfterCrash()) {
-      const modelId = reply.modelId || (reply.agent && chatModelFor(chat, reply.agent)?.id);
-      if (modelId && modelId !== 'auto') {
-        const id = crypto.randomUUID();
-        const user = chat.messages.findLast(message => message.role === 'user');
-        const queue = chat.turnQueue ||= {};
-        queue.turns = [{ id, text: 'continue', modelId, attachments: [], restartRecovery: true,
-          ...(user?.planMode ? { planMode: true } : {}), ...(user?.verify ? { verify: true } : {}) }, ...(queue.turns || [])];
-        queue.order = [`turn:${id}`, ...(queue.order || [])];
-      } else if (chat.turnQueue?.turns?.length) {
-        chat.turnQueue.paused = true;
-      }
+      enqueueRestartRecoveryContinue(chat, reply);
     }
     if (recovered || repaired) chat = deps.chatStore.save(chat);
     // Codex's number is kept as recorded: its app-server reports each request's real context
@@ -2364,6 +2370,7 @@ class ChatRun {
     // an estimate of the handoff briefing, which leaves out Codex's own turns, so a mostly-Codex
     // chat read ~1k tokens however long it ran.
     this.chat = chat;
+    this._deferredCrashRecovery = deferCrashRecovery;
     this.deps = deps; // { chatStore, workspaceDir, getModels, getPermissionMode, notify, notifyHistory, chatWindowManager }
     // Every window showing this chat (the sidebar's and any editor tabs). The run is the one source of truth;
     // a window only draws it, so they all stay in step. The last one is the window used most recently.
@@ -2429,12 +2436,35 @@ class ChatRun {
     }
   }
 
+  /** Runs crash recovery that was deferred while clankerd boot discovery checked whether the turn survived. */
+  completeDeferredCrashRecovery(): boolean {
+    if (!this._deferredCrashRecovery) return false;
+    this._deferredCrashRecovery = false;
+    if (this._reattachedDaemon || this.turn) return false;
+    const reply = this.chat.messages.findLast(message => message.role === 'assistant' || message.role === 'user');
+    const interrupted = reply?.role === 'assistant' && reply.inProgress === true;
+    const recovered = recoverInterruptedChat(this.chat);
+    if (recovered && interrupted && !reply.compact && continueAfterCrash()) {
+      enqueueRestartRecoveryContinue(this.chat, reply);
+      this.queue = Array.isArray(this.chat.turnQueue?.turns) ? this.chat.turnQueue.turns.map((turn) => ({ ...turn, queued: true, editing: false, scheduling: false })) : [];
+      this.queuePaused = this.chat.turnQueue?.paused === true;
+      this.queueOrder = cleanQueueOrder(this.chat.turnQueue?.order);
+    }
+    if (recovered) {
+      this.chat = this.deps.chatStore.save(this.chat);
+      this.notifyQueueChanged();
+      for (const host of this.hosts) host.replay();
+    }
+    return recovered;
+  }
+
   /**
    * Reattaches this ChatRun to a live `clankerd` session (primary or draining) after an editor reload.
    * Preserves `inProgress: true`, deduplicates replayed deltas/tools against the disk checkpoint,
    * restores pending approvals, and falls back to normal crash recovery if attach fails.
    */
   reattachDaemonSession(daemonSession: AnyRecord) {
+    this._deferredCrashRecovery = false;
     if (!daemonSession?.daemon?.endpoint) return Promise.resolve({ attached: false, active: false });
     let reply = this.chat.messages.findLast((m) => m.role === 'assistant' && m.inProgress === true) || null;
     if (!reply) {
@@ -2505,7 +2535,7 @@ class ChatRun {
         const activeQueueId = (typeof res?.activeQueueId === 'string' && res.activeQueueId)
           || (typeof daemonSession.session?.activeQueueId === 'string' && daemonSession.session.activeQueueId)
           || null;
-        this.reconcileDaemonQueueState(daemonQueueState, { activeQueueId });
+        this.reconcileDaemonQueueState(daemonQueueState, { activeQueueId, dropRestartRecovery: Boolean(res?.attached) });
         this._reattachReconciling = false;
 
         if (!res || !res.attached) {
@@ -2538,7 +2568,7 @@ class ChatRun {
    * after reattaching, removing any turns already dispatched or currently running on the daemon
    * and adopting `paused: true` if the daemon paused due to an error or `pauseBefore` barrier.
    */
-  reconcileDaemonQueueState(queueState: AnyRecord | null, { activeQueueId = null }: { activeQueueId?: string | null } = {}) {
+  reconcileDaemonQueueState(queueState: AnyRecord | null, { activeQueueId = null, dropRestartRecovery = false }: { activeQueueId?: string | null; dropRestartRecovery?: boolean } = {}) {
     const removedIds = new Set<string>();
     if (Array.isArray(queueState?.dispatchedIds)) {
       for (const id of queueState.dispatchedIds) {
@@ -2550,6 +2580,12 @@ class ChatRun {
     }
     if (typeof activeQueueId === 'string' && activeQueueId) {
       removedIds.add(activeQueueId);
+    }
+    if (dropRestartRecovery) {
+      // A live daemon session survived the editor restart, so any synthetic "continue" queued before discovery is stale.
+      for (const item of this.queue) {
+        if (item?.restartRecovery === true && typeof item.id === 'string' && item.id) removedIds.add(item.id);
+      }
     }
 
     let changed = false;
@@ -12220,6 +12256,7 @@ class ChatWindowManager {
   supervisor?: any;
   activeDaemonSessions: Map<string, AnyRecord>;
   daemonDiscoveryPromise: Promise<AnyRecord> | null;
+  daemonDiscoveryDone: boolean;
   daemonServiceClient: any;
   bridgeRestoredFor: any = null;
   daemonRoutinesReconciled: boolean;
@@ -12241,6 +12278,7 @@ class ChatWindowManager {
     this.vscodeCmdAudit = require('./lib/vscode-command-bridge.ts').createAuditStore();
     this.activeDaemonSessions = new Map();
     this.daemonDiscoveryPromise = null;
+    this.daemonDiscoveryDone = false;
     this.daemonServiceClient = null;
     this.daemonRoutinesReconciled = false;
   }
@@ -13414,7 +13452,8 @@ class ChatWindowManager {
       }
     }
     const Run: typeof ChatRun = chat.place && this.deps.remoteNodes ? remoteChatRun() : ChatRun;
-    const run = new Run(chat, { ...this.deps, ...scoped, chatWindowManager: this, activeDaemonSession: daemonSession });
+    const deferCrashRecovery = Boolean(!daemonSession && this.daemonDiscoveryPromise && !this.daemonDiscoveryDone);
+    const run = new Run(chat, { ...this.deps, ...scoped, chatWindowManager: this, activeDaemonSession: daemonSession, deferCrashRecovery });
     this.runs.set(chat.id, run);
     if (daemonSession) {
       this.activeDaemonSessions?.delete(chat.id);
@@ -13465,6 +13504,7 @@ class ChatWindowManager {
   }
 
   recoverCrashedChats(activeDaemonSessions: Map<string, AnyRecord> | null = null) {
+    this.daemonDiscoveryDone = true;
     const activeMap = activeDaemonSessions instanceof Map
       ? activeDaemonSessions
       : (this.activeDaemonSessions instanceof Map ? this.activeDaemonSessions : new Map());
@@ -13483,6 +13523,8 @@ class ChatWindowManager {
         } else if (daemonSession && !run._reattachedDaemon && !run.turn) {
           this.activeDaemonSessions?.delete(id);
           void run.reattachDaemonSession(daemonSession);
+        } else if (!daemonSession && run._deferredCrashRecovery) {
+          run.completeDeferredCrashRecovery();
         }
         if (daemonSession) continue;
         if (run && run.queue.length) void run.drain();

@@ -696,9 +696,11 @@ test('Boot recovery skips recoverInterruptedChat for live clankerd sessions and 
   });
 
   const origLoad = Module._load;
+  const testConfig = { continueAfterCrash: false, experimentalRustCore: true, experimentalClankerd: true };
+  (globalThis as any).__clankerReloadTestConfig = testConfig;
   const vscodeStub = {
     env: { language: 'en', appName: 'VS Code' },
-    workspace: { getConfiguration: () => ({ get: (key, fallback) => ({ continueAfterCrash: false, experimentalRustCore: true, experimentalClankerd: true })[key] ?? fallback }) },
+    workspace: { getConfiguration: () => ({ get: (key, fallback) => testConfig[key] ?? fallback }) },
     window: { showInformationMessage: () => {} },
     Uri: {
       file: (file) => ({ scheme: 'file', fsPath: file, toString: () => file }),
@@ -805,6 +807,137 @@ test('Boot recovery skips recoverInterruptedChat for live clankerd sessions and 
   assert.equal(liveFinal.messages[1].inProgress, undefined);
   assert.equal(liveFinal.messages[1].interrupted, undefined);
   assert.equal(liveFinal.messages[1].text, 'Hello world!');
+});
+
+test('Opening a live chat before clankerd boot discovery finishes does not queue a spurious continueAfterCrash turn', async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-reload-race-'));
+  const sessionDir = path.join(tmp, 'session');
+  const workspaceDir = path.join(tmp, 'ws');
+  fs.mkdirSync(sessionDir, { recursive: true });
+  fs.mkdirSync(workspaceDir, { recursive: true });
+
+  const daemon = await startFakeSharedDaemon({
+    sessions: [{ chatId: 'chat-race-live', active: true, turnId: 'turn-race-1', agent: 'claude', model: 'claude-sonnet-5-5' }],
+    attachPayloads: {
+      'chat-race-live': {
+        chatId: 'chat-race-live',
+        active: true,
+        turnId: 'turn-race-1',
+        agent: 'claude',
+        model: 'claude-sonnet-5-5',
+        replayed: [
+          { v: 1, kind: 'event', chatId: 'chat-race-live', turnId: 'turn-race-1', event: { type: 'delta', text: 'Still working', agent: 'claude' } },
+        ],
+        pendingApprovals: [],
+      },
+    },
+  });
+
+  const testConfig = (globalThis as any).__clankerReloadTestConfig;
+  const prevContinue = testConfig.continueAfterCrash;
+  testConfig.continueAfterCrash = true;
+
+  const { ChatWindowManager, setStreamEngineForTests } = require('../extension.ts');
+  class TestRustStreamEngine extends RustStreamEngine {
+    constructor(opts) {
+      super({
+        ...opts,
+        clankerd: { endpoint: daemon.endpoint, token: daemon.token, ownsDaemon: false },
+      });
+    }
+  }
+  setStreamEngineForTests(TestRustStreamEngine);
+
+  const store = new ChatStore(sessionDir);
+  const now = new Date().toISOString();
+  store.save({
+    id: 'chat-race-live',
+    createdAt: now,
+    updatedAt: now,
+    title: 'Race live chat',
+    modelId: 'claude-sonnet-5-5',
+    messages: [
+      { role: 'user', text: 'fix crash', agent: 'claude', at: now },
+      { role: 'assistant', text: 'Still ', agent: 'claude', modelId: 'claude-sonnet-5-5', inProgress: true },
+    ],
+  });
+  store.save({
+    id: 'chat-race-dead',
+    createdAt: now,
+    updatedAt: now,
+    title: 'Race dead chat',
+    modelId: 'claude-sonnet-5-5',
+    messages: [
+      { role: 'user', text: 'lost work', agent: 'claude', at: now },
+      { role: 'assistant', text: 'Partial', agent: 'claude', modelId: 'claude-sonnet-5-5', inProgress: true },
+    ],
+  });
+
+  const manager = new ChatWindowManager('/panel', {
+    chatStore: store,
+    workspaceDir,
+    sessionDir,
+    attachmentsDir: path.join(sessionDir, 'attachments'),
+    getModels: () => ({ claude: 'claude-sonnet-5-5' }),
+    getPermissionMode: () => 'fullAccess',
+    notifyHistory: () => {},
+    onActivityChanged: () => {},
+  });
+
+  t.after(async () => {
+    testConfig.continueAfterCrash = prevContinue;
+    setStreamEngineForTests(null);
+    manager.dispose();
+    await disconnectLocalDaemon();
+    shutdownSharedDaemons({ shutdownDaemon: false });
+    await daemon.close();
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
+  });
+
+  // Simulate startup where bootProbe is still in flight when the sidebar opens both chats.
+  let resolveProbe: () => void = () => {};
+  manager.daemonDiscoveryPromise = new Promise((resolve) => { resolveProbe = () => resolve({ sessions: new Map() }); });
+
+  const liveRun = manager.runFor('chat-race-live');
+  const deadRun = manager.runFor('chat-race-dead');
+  assert.equal(liveRun.queue.length, 0, 'must not enqueue continue while daemon discovery is still pending');
+  assert.equal(deadRun.queue.length, 0, 'must wait for daemon discovery before declaring chat crashed');
+  assert.equal(liveRun._deferredCrashRecovery, true);
+  assert.equal(deadRun._deferredCrashRecovery, true);
+
+  // Prevent deadRun.drain() from actually spawning a turn while still letting deferred recovery enqueue the continue turn.
+  deadRun.drain = async () => {};
+
+  // Now boot discovery resolves: chat-race-live is active in clankerd, chat-race-dead is not.
+  const activeMap = new Map([
+    ['chat-race-live', {
+      chatId: 'chat-race-live',
+      daemon: { endpoint: daemon.endpoint, token: daemon.token, pid: daemon.pid, draining: false },
+      session: { chatId: 'chat-race-live', active: true, turnId: 'turn-race-1', agent: 'claude', model: 'claude-sonnet-5-5' },
+    }],
+  ]);
+  resolveProbe();
+  manager.recoverCrashedChats(activeMap);
+  await liveRun.reattachPromise;
+
+  assert.equal(liveRun.queue.length, 0, 'live daemon chat must not have a synthetic continue queued after reattach');
+  assert.equal(liveRun.activeAssistantMessage.inProgress, true);
+  assert.equal(liveRun.activeAssistantMessage.text, 'Still working');
+
+  // Finishing the live daemon turn must NOT trigger a phantom continue turn.
+  daemon.broadcast({ v: 1, kind: 'event', chatId: 'chat-race-live', turnId: 'turn-race-1', event: { type: 'turn_complete', agent: 'claude' } });
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(liveRun.queue.length, 0);
+  const liveFinal = store.load('chat-race-live');
+  assert.equal(liveFinal.messages.filter((m) => m.role === 'user').length, 1, 'no synthetic continue user message created');
+
+  // Meanwhile the genuinely crashed chat must have completed deferred crash recovery and queued continue.
+  const deadAfter = store.load('chat-race-dead');
+  assert.equal(deadAfter.messages[1].interrupted, true);
+  assert.equal(deadAfter.messages[1].interruptionReason, 'host_shutdown');
+  assert.equal(deadRun.queue.length, 1, 'genuinely dead chat still queues restartRecovery continue once discovery confirms no live session');
+  assert.equal(deadRun.queue[0].text, 'continue');
+  assert.equal(deadRun.queue[0].restartRecovery, true);
 });
 
 test('Real clankerd binary survives disconnectLocalDaemon in shared mode and prunes dead draining entries', async (t) => {
