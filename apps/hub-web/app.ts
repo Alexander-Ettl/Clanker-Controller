@@ -1,0 +1,552 @@
+// The hub's page for a phone or any browser. Everything shown comes from the hub, and every tap is a request to it.
+import { ago, h, icon, newId } from './dom.ts';
+import { agentName, approval, button, cardView, diff, iconButton, mark, messageView, questions, type Ask, type Card, type Chat, type Folds, type Message, type Tool } from './view.ts';
+
+interface Me { device: { id: string; name: string; role: 'owner' | 'viewer' | 'guest' }; host: string; version: string }
+interface Choice { agent: string; model?: string; modelId?: string; modelLabel?: string; effort?: string }
+interface Start { projects: { project: string; name: string; updatedAt: number }[]; tools: { agent: string; signedIn?: boolean; models: string[] }[]; used: Choice[] }
+interface Live { turnId: string; agent: string; fresh?: boolean; text?: string; append?: string; tools?: [number, Tool][]; thought?: string | null; waiting?: Ask[]; error?: string | null }
+interface Outgoing { id: string; text: string; files: string[]; names: string[]; failed: string }
+
+class Failure extends Error {
+  code: string;
+  constructor(code: string, text: string) { super(text); this.code = code; }
+}
+
+const app = document.getElementById('app') as HTMLElement;
+const store = {
+  get(key: string): string { try { return localStorage.getItem(`clanker.${key}`) || ''; } catch { return ''; } },
+  set(key: string, value: string): void { try { if (value) localStorage.setItem(`clanker.${key}`, value); else localStorage.removeItem(`clanker.${key}`); } catch { /* private window */ } },
+};
+
+let me: Me | null = null;
+let cards: Card[] | null = null;
+let chat: Chat | null = null;
+let chatId = '';
+let missing = false;
+let live: Live | null = null;
+let liveMessage: Message | null = null;
+let waiting: Ask[] = [];
+let showOld = false;
+let source: EventSource | null = null;
+let heard = 0;
+let offline = false;
+const folds: Folds = new Set();
+const outgoing = new Map<string, Outgoing[]>();
+const attached = new Map<string, { path: string; name: string }[]>();
+
+async function call<T>(path: string, body?: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`/api/${path}`, body === undefined ? { headers: { 'X-Clanker': '1' } } : {
+      method: 'POST', headers: { 'X-Clanker': '1', ...(body instanceof Blob ? {} : { 'Content-Type': 'application/json' }) }, body: body instanceof Blob ? body : JSON.stringify(body),
+    });
+  } catch { throw new Failure('OFFLINE', 'The hub cannot be reached right now.'); }
+  const data = await res.json().catch(() => ({})) as { error?: { code: string; text: string } };
+  if (res.ok) return data as T;
+  if (res.status === 401 && path !== 'pair') signedOut();
+  throw new Failure(data.error?.code || 'ERROR', data.error?.text || 'That did not work.');
+}
+
+let toastTimer = 0;
+function toast(text: string): void {
+  document.querySelector('.toast')?.remove();
+  document.body.append(h('div', { class: 'toast', role: 'status' }, text));
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => document.querySelector('.toast')?.remove(), 5000);
+}
+const say = (error: unknown): void => toast((error as Error).message);
+
+// --- Pairing ---------------------------------------------------------------------------------------
+
+function deviceName(): string {
+  const ua = navigator.userAgent;
+  const kind = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? (/Mobile/.test(ua) ? 'Android phone' : 'Android tablet') : /Mac/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows PC' : /Linux/.test(ua) ? 'Linux PC' : 'Browser';
+  return kind;
+}
+
+function signedOut(): void {
+  source?.close();
+  source = null;
+  me = null; cards = null; chat = null; live = null; liveMessage = null; waiting = [];
+  drawPairing('');
+}
+
+function drawPairing(code: string, problem = ''): void {
+  document.title = 'Clanker';
+  const codeField = h('input', { type: 'text', value: code, autocomplete: 'one-time-code', autocapitalize: 'characters', placeholder: 'XXXXX-XXXXX', required: true });
+  const nameField = h('input', { type: 'text', value: deviceName(), maxLength: 40, autocomplete: 'off' });
+  const submit = h('button', { type: 'submit', class: 'btn primary' }, 'Connect');
+  const note = h('p', { class: 'problem', role: 'alert' }, problem);
+  const form = h('form', { class: 'pair', onsubmit: async (event: Event) => {
+    event.preventDefault();
+    submit.disabled = true;
+    note.textContent = '';
+    try {
+      me = await call<Me>('pair', { code: codeField.value, name: nameField.value });
+      history.replaceState(null, '', '#/');
+      begin();
+    } catch (error) { note.textContent = (error as Error).message; submit.disabled = false; }
+  } },
+  h('img', { src: '/icon.svg', alt: '', width: 56, height: 44 }),
+  h('h1', null, 'Connect this device'),
+  h('p', null, 'In the editor, open Clanker’s Settings, go to Remote, and choose “Add a phone or browser” under this computer. Scan the code there or type it here.'),
+  h('label', null, 'Code', codeField), h('label', null, 'Name of this device', nameField), note, submit);
+  app.replaceChildren(form);
+  if (!code) codeField.focus();
+}
+
+// --- The event stream --------------------------------------------------------------------------------
+
+function connect(): void {
+  source?.close();
+  const at = source = new EventSource(`/api/events${chatId ? `?chat=${encodeURIComponent(chatId)}` : ''}`);
+  const on = <T>(name: string, use: (data: T) => void): void => at.addEventListener(name, (event) => {
+    if (source !== at) return;
+    heard = Date.now();
+    setOffline(false);
+    use(JSON.parse((event as MessageEvent<string>).data) as T);
+  });
+  on<{ chats: Card[] }>('chats', (data) => { cards = data.chats; drawList(); drawHead(); });
+  on<Chat>('chat', (data) => { chat = data; missing = false; live = null; liveMessage = null; if (!data.running) waiting = []; settleOutgoing(); drawChat(); });
+  on<Live>('live', applyLive);
+  on<{ chatId: string }>('gone', () => { chat = null; missing = true; drawChat(); });
+  on('signedout', signedOut);
+  at.onopen = () => { heard = Date.now(); setOffline(false); };
+  at.onerror = () => {
+    if (source !== at) return;
+    window.setTimeout(() => { if (source === at && at.readyState !== EventSource.OPEN) setOffline(true); }, 2500);
+    // The browser gives up after an answer that is not a stream, such as "not paired" or a restarting proxy.
+    if (at.readyState === EventSource.CLOSED) window.setTimeout(() => { if (source === at) { call<Me>('me').then(connect, () => { if (me && source === at) connect(); }); } }, 3000);
+  };
+}
+
+/** Phones cut connections of pages in the background without saying so. */
+document.addEventListener('visibilitychange', () => { if (!document.hidden && me && (source?.readyState !== EventSource.OPEN || Date.now() - heard > 45_000)) connect(); });
+window.addEventListener('online', () => { if (me) connect(); });
+
+function setOffline(now: boolean): void {
+  if (offline === now) return;
+  offline = now;
+  document.documentElement.toggleAttribute('data-offline', now);
+}
+
+function applyLive(news: Live): void {
+  if (!chat) return;
+  const current = chat.messages.find((m) => m.id === news.turnId);
+  if (!current) return;
+  if (news.fresh || !live || !liveMessage) {
+    live = news;
+    liveMessage = { ...current, inProgress: true, text: '', tools: [] };
+  }
+  if (news.text !== undefined) liveMessage.text = news.text;
+  if (news.append !== undefined) liveMessage.text += news.append;
+  for (const [at, tool] of news.tools || []) (liveMessage.tools ||= [])[at] = tool;
+  if (news.thought !== undefined) liveMessage.thought = news.thought || '';
+  if (news.error !== undefined) liveMessage.error = news.error || undefined;
+  if (news.waiting !== undefined) { waiting = news.waiting; drawAsks(); }
+  requestLive();
+}
+
+let liveFrame = 0;
+function requestLive(): void {
+  if (liveFrame) return;
+  liveFrame = requestAnimationFrame(() => {
+    liveFrame = 0;
+    if (!liveMessage || !page) return;
+    // A thought is of interest only until the answer starts.
+    const shown = liveMessage.text || liveMessage.tools?.length ? { ...liveMessage, thought: '' } : liveMessage;
+    keepBottom(() => place(page!.messages, liveMessage!.id, messageView(shown, folds, me?.device.name || '')));
+  });
+}
+
+// --- List ----------------------------------------------------------------------------------------------
+
+const isOwner = (): boolean => me?.device.role === 'owner';
+let listBox: HTMLElement | null = null;
+let drawnList = '';
+
+function drawFrame(): void {
+  listBox = h('div', { class: 'cards' });
+  drawnList = '';
+  const list = h('section', { class: 'list' },
+    h('header', { class: 'bar' }, h('h1', null, me?.host || 'Shared chats'), iconButton('more', 'This device', deviceMenu), isOwner() ? iconButton('plus', 'New chat', () => { location.hash = '#/new'; }, 'primary') : null),
+    listBox);
+  app.replaceChildren(list, h('main', { class: 'main' }), h('div', { class: 'offline', role: 'status' }, 'Reconnecting…'));
+  page = null;
+}
+
+function drawList(): void {
+  if (!listBox) return;
+  const now = JSON.stringify([cards, chatId, showOld, Math.floor(Date.now() / 60_000)]);
+  if (now === drawnList) return;
+  drawnList = now;
+  if (!cards) { listBox.replaceChildren(h('p', { class: 'empty' }, 'Loading…')); return; }
+  const shown = cards.filter((c) => !c.archived);
+  const old = cards.filter((c) => c.archived);
+  const group = (title: string, some: Card[]): Node[] => (some.length ? [h('h2', null, title), ...some.map((c) => cardView(c, c.id === chatId))] : []);
+  listBox.replaceChildren(
+    ...group('Needs you', shown.filter((c) => c.state === 'waiting' || (isOwner() && c.suggestions > 0))),
+    ...group('Working', shown.filter((c) => c.state === 'running' && !(isOwner() && c.suggestions > 0))),
+    ...group('Recent', shown.filter((c) => c.state === 'idle' && !(isOwner() && c.suggestions > 0))),
+    ...(old.length ? [button(showOld ? 'Hide archived' : `Archived (${old.length})`, () => { showOld = !showOld; drawList(); }, 'quiet')] : []),
+    ...(showOld ? old.map((c) => cardView(c, c.id === chatId)) : []),
+    ...(cards.length ? [] : [h('p', { class: 'empty' }, isOwner() ? 'No chats on this computer yet. Start one with +, or move a chat here in the editor.' : 'Nothing has been shared with you yet.')]));
+}
+
+function deviceMenu(): void {
+  sheet('This device', () => [
+    h('p', null, `${me?.device.name} · ${{ owner: 'can do everything', viewer: 'can read', guest: 'can read and suggest' }[me?.device.role || 'viewer']}`),
+    h('p', { class: 'note' }, `Clanker ${me?.version}`),
+    h('div', { class: 'row' }, button('Disconnect this device', async () => {
+      try { await call('signout', {}); } catch (error) { say(error); return; }
+      closeSheet();
+      signedOut();
+    }, 'danger'))]);
+}
+
+// --- Sheets --------------------------------------------------------------------------------------------
+
+let closeSheet = (): void => {};
+function sheet(title: string, body: () => Node[]): void {
+  closeSheet();
+  const before = document.activeElement as HTMLElement | null;
+  const box = h('dialog', { class: 'sheet' }, h('header', { class: 'bar' }, h('h1', null, title), iconButton('close', 'Close', () => closeSheet())), h('div', { class: 'sheet-body' }, body()));
+  closeSheet = () => { closeSheet = () => {}; box.close(); box.remove(); before?.focus?.(); };
+  box.addEventListener('cancel', (event) => { event.preventDefault(); closeSheet(); });
+  box.addEventListener('click', (event) => { if (event.target === box) closeSheet(); });
+  document.body.append(box);
+  box.showModal();
+}
+
+// --- One chat --------------------------------------------------------------------------------------------
+
+interface Page { id: string; head: HTMLElement; scroll: HTMLElement; messages: HTMLElement; asks: HTMLElement; extra: HTMLElement; field: HTMLTextAreaElement | null; send: HTMLButtonElement | null; stop: HTMLButtonElement | null; files: HTMLElement; jump: HTMLButtonElement }
+let page: Page | null = null;
+const drawn = new WeakMap<Element, string>();
+
+/** Puts a node into a list under its id; the old one is only replaced when it changed. */
+function place(box: HTMLElement, id: string, node: HTMLElement): void {
+  node.dataset.id = id;
+  const old = box.querySelector(`:scope > [data-id="${CSS.escape(id)}"]`);
+  if (old) old.replaceWith(node); else box.append(node);
+}
+
+function keepBottom(change: () => void): void {
+  if (!page) return;
+  const { scroll } = page;
+  const near = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 90;
+  change();
+  if (near) scroll.scrollTop = scroll.scrollHeight;
+  page.jump.hidden = near;
+}
+
+function composer(id: string): { box: HTMLElement; field: HTMLTextAreaElement | null; send: HTMLButtonElement | null; stop: HTMLButtonElement | null; files: HTMLElement } {
+  const files = h('div', { class: 'files' });
+  if (me?.device.role === 'viewer') return { box: h('p', { class: 'note readonly' }, 'This device can only read.'), field: null, send: null, stop: null, files };
+  const guest = me?.device.role === 'guest';
+  const field = h('textarea', { rows: 1, placeholder: guest ? 'Suggest a message to the owner' : 'Message', 'aria-label': guest ? 'Suggestion' : 'Message', value: store.get(`draft.${id}`), oninput: () => { store.set(`draft.${id}`, field.value); size(); check(); } });
+  const size = (): void => { field.style.height = 'auto'; field.style.height = `${Math.min(field.scrollHeight, 180)}px`; };
+  const send = iconButton('send', guest ? 'Send suggestion' : 'Send', () => (guest ? suggest() : submit()), 'primary send');
+  const stop = iconButton('stop', 'Stop', () => { call(`chats/${id}/stop`, {}).catch(say); }, 'stop');
+  const check = (): void => { send.disabled = !field.value.trim() && !(attached.get(id) || []).length; };
+  const clear = (): void => { field.value = ''; store.set(`draft.${id}`, ''); size(); check(); };
+  const submit = (): void => {
+    const some = attached.get(id) || [];
+    const text = field.value.trim();
+    if (!text && !some.length) return;
+    attached.delete(id);
+    clear();
+    drawFiles();
+    dispatch(id, { id: newId(), text: text || 'Look at the attached file.', files: some.map((f) => f.path), names: some.map((f) => f.name), failed: '' });
+  };
+  const suggest = async (): Promise<void> => {
+    const text = field.value.trim();
+    if (!text) return;
+    send.disabled = true;
+    try { await call(`chats/${id}/suggest`, { text }); clear(); toast('Sent to the owner. It goes out when they accept it.'); } catch (error) { say(error); check(); }
+  };
+  const drawFiles = (): void => {
+    files.replaceChildren(...(attached.get(id) || []).map((f) => h('button', { type: 'button', class: 'chip', 'aria-label': `Remove ${f.name}`, onclick: () => { attached.set(id, (attached.get(id) || []).filter((x) => x !== f)); drawFiles(); check(); } }, icon('clip'), f.name, icon('close'))));
+  };
+  const pick = h('input', { type: 'file', multiple: true, hidden: true, onchange: async () => {
+    const chosen = [...(pick.files || [])];
+    pick.value = '';
+    for (const file of chosen) {
+      if (file.size > 25 * 1024 * 1024) { toast(`${file.name} is larger than 25 MB.`); continue; }
+      const wait = h('span', { class: 'chip busy' }, file.name);
+      files.append(wait);
+      try {
+        const { path } = await call<{ path: string }>(`chats/${id}/files?name=${encodeURIComponent(file.name)}`, file);
+        attached.set(id, [...(attached.get(id) || []), { path, name: file.name }]);
+      } catch (error) { say(error); }
+      wait.remove();
+      drawFiles();
+      check();
+    }
+  } });
+  // On a keyboard Enter sends; on a phone it makes a new line, like in every messenger.
+  field.addEventListener('keydown', (event) => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && matchMedia('(hover: hover)').matches) { event.preventDefault(); send.click(); } });
+  drawFiles();
+  check();
+  requestAnimationFrame(size);
+  return { box: h('div', { class: 'composer' }, files, h('div', { class: 'line' }, guest ? null : iconButton('clip', 'Attach a file', () => pick.click()), pick, field, guest ? null : stop, send)), field, send, stop: guest ? null : stop, files };
+}
+
+function openPage(id: string): void {
+  const main = app.querySelector<HTMLElement>('.main');
+  if (!main) return;
+  const head = h('header', { class: 'bar' });
+  const messages = h('div', { class: 'messages' });
+  const extra = h('div', { class: 'extra' });
+  const asks = h('div', { class: 'asks' });
+  const jump = iconButton('down', 'Go to the newest message', () => { scroll.scrollTo({ top: scroll.scrollHeight, behavior: 'smooth' }); }, 'jump');
+  jump.hidden = true;
+  const scroll = h('div', { class: 'scroll', onscroll: () => { jump.hidden = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 90; } }, messages, extra);
+  const { box, field, send, stop, files } = composer(id);
+  main.replaceChildren(head, scroll, h('footer', null, jump, asks, box));
+  page = { id, head, scroll, messages, asks, extra, field, send, stop, files, jump };
+}
+
+function drawHead(): void {
+  if (!page) return;
+  const card = cards?.find((c) => c.id === chatId);
+  const title = chat?.title || card?.title || 'Chat';
+  document.title = title;
+  const running = Boolean(chat?.running);
+  const sub = [chat?.project, chat?.modelLabel || (chat?.agent ? agentName(chat.agent) : '')].filter(Boolean).join(' · ');
+  const now = JSON.stringify([title, sub, running, chat?.hasCode, Boolean(chat)]);
+  if (page.stop) page.stop.hidden = !running;
+  if (drawn.get(page.head) === now) return;
+  drawn.set(page.head, now);
+  page.head.replaceChildren(iconButton('back', 'All chats', () => { location.hash = '#/'; }, 'back'),
+    h('div', { class: 'title' }, h('h1', null, title), sub ? h('p', null, mark(chat?.agent), sub) : null),
+    ...(chat?.hasCode ? [iconButton('code', 'Changed files', changes)] : []),
+    ...(chat && isOwner() ? [iconButton('more', 'More', chatMenu)] : []));
+}
+
+function drawChat(): void {
+  if (!chatId || !page) return;
+  drawHead();
+  if (!chat) {
+    page.messages.replaceChildren(h('p', { class: 'empty' }, missing ? 'This chat is not on this computer, or it is not shared with you.' : 'Loading…'));
+    page.asks.replaceChildren();
+    page.extra.replaceChildren();
+    return;
+  }
+  const { messages, total, running } = chat;
+  const first = drawn.get(page.messages) !== chat.id;
+  drawn.set(page.messages, chat.id);
+  keepBottom(() => {
+    const box = page!.messages;
+    box.querySelector(':scope > .empty')?.remove();
+    const wanted = new Set(messages.map((m) => m.id));
+    for (const node of [...box.children] as HTMLElement[]) if (!wanted.has(node.dataset.id || '')) node.remove();
+    messages.forEach((message, n) => {
+      const text = JSON.stringify(message);
+      let node = box.querySelector<HTMLElement>(`:scope > [data-id="${CSS.escape(message.id)}"]`);
+      const isLive = message.id === running?.turnId;
+      if (!node || (drawn.get(node) !== text && !(isLive && node.classList.contains('live')))) {
+        const next = messageView(message, folds, me?.device.name || '');
+        next.dataset.id = message.id;
+        drawn.set(next, text);
+        node?.remove();
+        node = next;
+      }
+      if (box.children[n] !== node) box.insertBefore(node, box.children[n] || null);
+    });
+    if (total > messages.length) box.prepend(h('div', { class: 'older' }, button(`Show earlier messages (${total - messages.length})`, older, 'quiet')));
+    drawExtra();
+  });
+  if (first) { page.scroll.scrollTop = page.scroll.scrollHeight; page.jump.hidden = true; }
+  drawAsks();
+}
+
+async function older(): Promise<void> {
+  if (!chat || !page) return;
+  const id = chat.id;
+  try {
+    const all = await call<Chat>(`chats/${id}?last=100000`);
+    if (chat?.id !== id || !page) return;
+    const { scroll } = page;
+    const from = scroll.scrollHeight - scroll.scrollTop;
+    chat = { ...all, messages: all.messages };
+    drawChat();
+    scroll.scrollTop = scroll.scrollHeight - from;
+  } catch (error) { say(error); }
+}
+
+function drawExtra(): void {
+  if (!page || !chat) return;
+  const { queue = [], suggestions = [], queuePaused } = chat;
+  const id = chat.id;
+  const parts: Node[] = [];
+  for (const out of outgoing.get(id) || []) {
+    parts.push(h('article', { class: `msg user ${out.failed ? 'failed' : 'sending'}` }, h('div', { class: 'bubble' }, h('p', null, out.text), out.names.length ? h('div', { class: 'files' }, out.names.map((n) => h('span', { class: 'chip' }, icon('clip'), n))) : null),
+      out.failed ? h('p', { class: 'problem' }, out.failed, ' ', button('Try again', () => dispatch(id, out), 'quiet'), button('Discard', () => { drop(id, out.id); drawChat(); }, 'quiet')) : h('p', { class: 'note' }, 'Sending…')));
+  }
+  if (queue.length) {
+    parts.push(h('section', { class: 'queue' }, h('h2', null, queuePaused ? 'Paused' : 'Next', queuePaused ? button('Continue', () => { call(`chats/${id}/update`, { paused: false }).catch(say); }, 'quiet') : null),
+      queue.map((q) => h('div', { class: 'queued' }, h('p', null, q.text), q.hold ? h('span', { class: 'note' }, 'being edited') : null, isOwner() ? iconButton('close', 'Remove from the queue', () => { call(`chats/${id}/update`, { remove: [q.id] }).catch(say); }) : null))));
+  }
+  for (const idea of suggestions) {
+    const own = !isOwner();
+    const field = h('textarea', { rows: 1, value: idea.text, 'aria-label': 'Suggested message', oninput: () => { field.style.height = 'auto'; field.style.height = `${field.scrollHeight}px`; } });
+    const decide = (accept: boolean): void => { call(`chats/${id}/decide`, { id: idea.id, accept, ...(accept ? { text: field.value } : {}) }).catch(say); };
+    parts.push(h('section', { class: 'idea' }, h('h2', null, icon('bulb'), idea.from ? `${idea.from} suggests` : 'Suggested', h('time', null, ago(idea.at || ''))),
+      own ? h('p', null, idea.text) : field,
+      own ? h('p', { class: 'note' }, 'Waiting for the owner.') : h('div', { class: 'row' }, button('Dismiss', () => decide(false)), button('Send as my message', () => decide(true), 'primary'))));
+    if (!own) requestAnimationFrame(() => { field.style.height = `${field.scrollHeight}px`; });
+  }
+  // Typing in a suggestion must survive a redraw that has nothing to do with it.
+  const now = JSON.stringify([queue, suggestions, queuePaused, outgoing.get(id)]);
+  if (drawn.get(page.extra) === now) return;
+  drawn.set(page.extra, now);
+  page.extra.replaceChildren(...parts);
+}
+
+function drawAsks(): void {
+  if (!page) return;
+  const now = JSON.stringify(waiting);
+  if (drawn.get(page.asks) === now) return;
+  drawn.set(page.asks, now);
+  const id = chatId;
+  const agent = chat?.running?.agent || chat?.agent || '';
+  page.asks.replaceChildren(...waiting.map((ask) => {
+    const isQuestion = ask.type === 'question_required';
+    const answer = (body: Record<string, unknown>): void => {
+      box.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+      call(`chats/${id}/${isQuestion ? 'answer' : 'approve'}`, body).catch((error) => { say(error); box.querySelectorAll('button').forEach((b) => { b.disabled = false; }); });
+    };
+    const box = (isQuestion ? questions : approval)(ask, agent, answer);
+    if (!isOwner()) box.querySelector('.row')?.replaceChildren(h('p', { class: 'note' }, 'Waiting for the owner.'));
+    return box;
+  }));
+}
+
+function drop(id: string, message: string): void { outgoing.set(id, (outgoing.get(id) || []).filter((o) => o.id !== message)); }
+
+/** Takes away what the hub has by now. */
+function settleOutgoing(): void {
+  if (!chat) return;
+  const there = new Set([...chat.messages.map((m) => m.id), ...(chat.queue || []).map((q) => q.id)]);
+  outgoing.set(chat.id, (outgoing.get(chat.id) || []).filter((o) => !there.has(o.id)));
+}
+
+/** Sending the same id twice is harmless, so a lost answer can simply be tried again. */
+async function dispatch(id: string, out: Outgoing): Promise<void> {
+  out.failed = '';
+  if (!(outgoing.get(id) || []).includes(out)) outgoing.set(id, [...(outgoing.get(id) || []), out]);
+  drawChat();
+  if (page) page.scroll.scrollTop = page.scroll.scrollHeight;
+  for (let attempt = 0; ; attempt++) {
+    try { await call(`chats/${id}/send`, { id: out.id, text: out.text, files: out.files }); return; } catch (error) {
+      if ((error as Failure).code === 'OFFLINE' && attempt < 3) { await new Promise((r) => { setTimeout(r, 1500 * (attempt + 1)); }); continue; }
+      out.failed = (error as Error).message;
+      if (chatId === id) drawChat();
+      return;
+    }
+  }
+}
+
+function chatMenu(): void {
+  if (!chat) return;
+  const { id, archived } = chat;
+  const title = h('input', { type: 'text', value: chat.title || '', maxLength: 70, 'aria-label': 'Title' });
+  const update = async (body: unknown): Promise<void> => { try { await call(`chats/${id}/update`, body); closeSheet(); } catch (error) { say(error); } };
+  sheet('Chat', () => [
+    h('label', null, 'Title', title),
+    h('div', { class: 'row' }, button(archived ? 'Move back to the list' : 'Archive', () => { void update({ archived: !archived }).then(() => { if (!archived) location.hash = '#/'; }); }), button('Save', () => { void update({ title: title.value }); }, 'primary'))]);
+}
+
+async function changes(): Promise<void> {
+  const box = h('div', null, h('p', { class: 'empty' }, 'Comparing…'));
+  sheet('Changed files', () => [box]);
+  try {
+    const got = await call<{ changes: { path: string; status?: string; added?: number; removed?: number }[]; diff: string; truncated: boolean }>(`chats/${chatId}/changes`);
+    if (!got.changes.length) { box.replaceChildren(h('p', { class: 'empty' }, 'Nothing changed yet.')); return; }
+    const parts = got.diff.split(/^(?=diff --git )/m).filter((p) => p.startsWith('diff --git '));
+    box.replaceChildren(...got.changes.map((c) => {
+      const part = parts.find((p) => p.split('\n').some((l) => l === `+++ b/${c.path}` || l === `--- a/${c.path}`));
+      const text = part ? part.slice(Math.max(part.indexOf('\n@@') + 1, 0)) : '';
+      const name = [h('span', { class: 'step-name' }, c.path), h('span', { class: 'count' }, c.added ? h('b', { class: 'add' }, `+${c.added}`) : null, c.removed ? h('b', { class: 'del' }, `−${c.removed}`) : null)];
+      return text.startsWith('@@') ? h('details', { class: 'fold', open: got.changes.length === 1 }, h('summary', null, name, icon('chevron')), h('div', { class: 'fold-body' }, diff(text))) : h('div', { class: 'step' }, name);
+    }), ...(got.truncated ? [h('p', { class: 'note' }, 'The comparison is long and was cut here.')] : []), h('p', { class: 'note' }, 'Bring these changes into your own folder in the editor.'));
+  } catch (error) { box.replaceChildren(h('p', { class: 'problem' }, (error as Error).message)); }
+}
+
+// --- New chat --------------------------------------------------------------------------------------------
+
+async function newChat(): Promise<void> {
+  const main = app.querySelector<HTMLElement>('.main');
+  if (!main) return;
+  page = null;
+  document.title = 'New chat';
+  const body = h('div', { class: 'scroll' }, h('p', { class: 'empty' }, 'Loading…'));
+  main.replaceChildren(h('header', { class: 'bar' }, iconButton('back', 'All chats', () => { location.hash = '#/'; }, 'back'), h('div', { class: 'title' }, h('h1', null, 'New chat'))), body);
+  let start: Start;
+  try { start = await call<Start>('new'); } catch (error) { body.replaceChildren(h('p', { class: 'problem' }, (error as Error).message)); return; }
+  if (location.hash !== '#/new') return;
+  const ready = start.tools.filter((t) => t.signedIn !== false);
+  const known = (c: Choice): boolean => ready.some((t) => t.agent === c.agent && (!c.model || !t.models.length || t.models.includes(c.model)));
+  const choices = [...start.used.filter(known), ...ready.map((t): Choice => ({ agent: t.agent })).filter((c) => !start.used.some((u) => u.agent === c.agent))];
+  if (!choices.length) { body.replaceChildren(h('p', { class: 'empty' }, 'No agent is signed in on this computer. Sign in from the editor, under Settings, Remote.')); return; }
+  const agent = h('select', null, choices.map((c, n) => h('option', { value: String(n) }, c.modelLabel || (c.model ? `${agentName(c.agent)} · ${c.model}` : `${agentName(c.agent)}, its own default model`))));
+  const project = h('select', null, start.projects.map((p) => h('option', { value: p.project }, `${p.name || 'Project'} · code from ${ago(p.updatedAt) === 'now' ? 'just now' : `${ago(p.updatedAt)} ago`}`)), h('option', { value: '' }, 'No project'));
+  const mode = h('select', null, h('option', { value: 'ask' }, 'Ask before risky actions'), h('option', { value: 'auto' }, 'Auto: a safety check approves routine actions'));
+  mode.value = store.get('mode') || 'ask';
+  const field = h('textarea', { rows: 5, placeholder: 'What should be done?', 'aria-label': 'Message', value: store.get('draft.new'), oninput: () => { store.set('draft.new', field.value); submit.disabled = !field.value.trim(); } });
+  const submit = h('button', { type: 'submit', class: 'btn primary', disabled: !field.value.trim() }, 'Start');
+  const note = h('p', { class: 'problem', role: 'alert' });
+  // One id for the whole form: a second try after a lost answer does not start a second chat.
+  const ids = { chatId: newId(), id: newId() };
+  body.replaceChildren(h('form', { class: 'new', onsubmit: async (event: Event) => {
+    event.preventDefault();
+    submit.disabled = true;
+    note.textContent = '';
+    try {
+      store.set('mode', mode.value);
+      const done = await call<{ chatId: string }>('chats', { ...ids, text: field.value.trim(), project: project.value || null, choice: choices[Number(agent.value)], permissionMode: mode.value });
+      store.set('draft.new', '');
+      location.hash = `#/c/${encodeURIComponent(done.chatId)}`;
+    } catch (error) { note.textContent = (error as Error).message; submit.disabled = false; }
+  } }, field, h('label', null, 'Project', project), h('label', null, 'Agent', agent), h('label', null, 'Permissions', mode),
+  h('p', { class: 'note' }, 'The agent starts from the code this computer got last. Newer work on your other computers is not in it.'), note, submit));
+  if (matchMedia('(hover: hover)').matches) field.focus();
+}
+
+// --- Start ------------------------------------------------------------------------------------------------
+
+function route(): void {
+  const invite = /^#pair=([\w-]+)$/.exec(location.hash);
+  if (invite) { drawPairing(invite[1]); return; }
+  if (!me) return;
+  if (!app.querySelector('.main')) drawFrame();
+  closeSheet();
+  const open = /^#\/c\/([^/]+)$/.exec(location.hash);
+  const next = open ? decodeURIComponent(open[1]) : '';
+  const isNew = location.hash === '#/new' && isOwner();
+  document.documentElement.dataset.view = next || isNew ? 'chat' : 'list';
+  if (next !== chatId || !source) {
+    chatId = next;
+    chat = null; live = null; liveMessage = null; waiting = []; missing = false;
+    connect();
+  }
+  if (isNew) void newChat();
+  else if (next) { if (page?.id !== next) openPage(next); drawChat(); } else {
+    page = null;
+    document.title = me.host || 'Clanker';
+    app.querySelector('.main')?.replaceChildren(h('p', { class: 'empty' }, 'Choose a chat.'));
+  }
+  drawList();
+}
+
+function begin(): void { app.replaceChildren(); route(); }
+
+window.addEventListener('hashchange', route);
+window.setInterval(() => { if (!document.hidden) drawList(); }, 60_000);
+if (/^#pair=/.test(location.hash)) route();
+else call<Me>('me').then((got) => { me = got; begin(); }, (error: Failure) => {
+  if (error.code !== 'OFFLINE') return;
+  app.replaceChildren(h('div', { class: 'pair' }, h('h1', null, 'The hub cannot be reached'), h('p', null, 'Is Tailscale on, and is the computer running?'), button('Try again', () => location.reload(), 'primary')));
+});

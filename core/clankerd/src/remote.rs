@@ -14,6 +14,7 @@ use clanker_protocol::{Envelope, RpcError};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::autostart::autostart;
 use crate::code_sync::{
     self, SyncParams, METHOD_CODE_ATTACH, METHOD_CODE_GET, METHOD_CODE_KNOWN, METHOD_CODE_PREPARE,
     METHOD_CODE_PUT, METHOD_CODE_RESULT,
@@ -22,6 +23,7 @@ use crate::hub::Hub;
 use crate::hub_chats::HubChats;
 use crate::hub_code::{parse, to_value, ChatParams, HubCode, PrepareParams};
 use crate::hub_home::HubHome;
+use crate::hub_web::{HubWeb, METHOD_HUB_WEB};
 use crate::node_info::{hub_info, ToolCache};
 use crate::node_setup;
 use crate::nodes::{NodeBroker, NodeRecord};
@@ -50,6 +52,7 @@ pub const METHOD_HUB_APPROVE: &str = "clanker/hub.approve";
 pub const METHOD_HUB_ANSWER: &str = "clanker/hub.answer";
 pub const METHOD_HUB_SUGGEST: &str = "clanker/hub.suggest";
 pub const METHOD_HUB_DECIDE: &str = "clanker/hub.decide";
+pub const METHOD_HUB_AUTOSTART: &str = "clanker/hub.autostart";
 pub const METHOD_CODE_DIFF: &str = "clanker/code.diff";
 pub const METHOD_CODE_REMOVE: &str = "clanker/code.remove";
 
@@ -95,7 +98,7 @@ struct InfoParams {
 pub struct RemoteServices {
     broker: OnceLock<NodeBroker>,
     hub: Option<HubSide>,
-    tools: ToolCache,
+    tools: Arc<ToolCache>,
     calls: AtomicUsize,
 }
 
@@ -103,6 +106,7 @@ pub struct RemoteServices {
 pub struct HubSide {
     pub code: Arc<HubCode>,
     pub chats: Arc<HubChats>,
+    pub web: Arc<HubWeb>,
 }
 
 struct Running<'a>(&'a AtomicUsize);
@@ -115,15 +119,18 @@ impl Drop for Running<'_> {
 
 impl RemoteServices {
     pub fn new(home: Option<HubHome>, hub: &Arc<Hub>) -> Self {
+        let tools = Arc::new(ToolCache::default());
         Self {
             broker: OnceLock::new(),
             hub: home.map(|home| {
                 let code = Arc::new(HubCode::new(home));
                 let chats = HubChats::start(Arc::clone(&code), hub);
                 hub.set_hub_chats(Arc::downgrade(&chats));
-                HubSide { code, chats }
+                let web = HubWeb::new(Arc::clone(&code), Arc::clone(&chats), Arc::clone(&tools));
+                web.resume();
+                HubSide { code, chats, web }
             }),
-            tools: ToolCache::default(),
+            tools,
             calls: AtomicUsize::new(0),
         }
     }
@@ -147,6 +154,7 @@ impl RemoteServices {
             broker.close_all();
         }
         if let Some(hub) = &self.hub {
+            hub.web.stop();
             hub.chats.flush();
         }
     }
@@ -196,7 +204,7 @@ impl RemoteServices {
         if method.starts_with("clanker/nodes.") {
             return self.on_this_computer(method, params);
         }
-        let HubSide { code, chats } = self.hub.as_ref().ok_or_else(|| {
+        let HubSide { code, chats, web } = self.hub.as_ref().ok_or_else(|| {
             RpcError::new(
                 ERR_NOT_A_HUB,
                 "This only works on a computer that runs a hub.",
@@ -233,6 +241,11 @@ impl RemoteServices {
             METHOD_HUB_APPROVE => chats.approve(parse(params)?),
             METHOD_HUB_ANSWER => chats.answer(parse(params)?),
             METHOD_HUB_SUGGEST => chats.suggest(parse(params)?),
+            METHOD_HUB_AUTOSTART => {
+                let on = params.get("on").and_then(Value::as_bool);
+                to_value(&autostart(code.home(), on)?)
+            }
+            METHOD_HUB_WEB => web.handle(params),
             METHOD_HUB_DECIDE => chats.decide(parse(params)?),
             METHOD_CODE_KNOWN => to_value(&code.known(parse(params)?)?),
             METHOD_CODE_PUT => code.put(parse(params)?),

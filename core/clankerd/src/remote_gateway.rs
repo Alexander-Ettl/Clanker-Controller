@@ -240,7 +240,7 @@ fn token_matches(expected: &str, supplied: &str) -> bool {
     a.len() == b.len() && bool::from(a.ct_eq(b))
 }
 
-fn percent_decode(input: &str, plus_as_space: bool) -> String {
+pub(crate) fn percent_decode(input: &str, plus_as_space: bool) -> String {
     let bytes = input.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -265,7 +265,7 @@ fn percent_decode(input: &str, plus_as_space: bool) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn parse_query(query: &str) -> BTreeMap<String, String> {
+pub(crate) fn parse_query(query: &str) -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
     for pair in query.split('&') {
         if pair.is_empty() {
@@ -279,7 +279,7 @@ fn parse_query(query: &str) -> BTreeMap<String, String> {
 
 /// Reads at most `max_bytes` into `out` (returning `InvalidData` if the line exceeds the cap),
 /// preventing unbounded heap allocation from hostile HTTP peers sending lines without `\n`.
-async fn read_line_capped<R: AsyncBufReadExt + Unpin>(
+pub(crate) async fn read_line_capped<R: AsyncBufReadExt + Unpin>(
     reader: &mut R,
     max_bytes: usize,
 ) -> std::io::Result<Option<String>> {

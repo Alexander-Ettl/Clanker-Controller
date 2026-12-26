@@ -45,7 +45,7 @@ fn run_core_stdio(args: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// `clankerd link` and `clankerd hub [run|start|status|stop]`.
+/// `clankerd link` and `clankerd hub [run|start|status|stop|autostart]`.
 fn run_hub_command(command: &str, args: &[String]) -> ExitCode {
     // SSH and services start without the shell profile. Done before any thread exists.
     std::env::set_var("PATH", clanker_core::process::locate::full_path());
@@ -58,6 +58,14 @@ fn run_hub_command(command: &str, args: &[String]) -> ExitCode {
     }
     match args.first().map(String::as_str) {
         None | Some("run") => {
+            // A service that finds the hub already started by a link has nothing to do.
+            if home
+                .read_state()
+                .is_some_and(|state| clankerd::link::connect(&state).is_ok())
+            {
+                clanker_core::log_line!("clankerd: the hub is already running");
+                return ExitCode::SUCCESS;
+            }
             let started = home
                 .create()
                 .and_then(|()| home.config())
@@ -100,6 +108,27 @@ fn run_hub_command(command: &str, args: &[String]) -> ExitCode {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::from(3)
+            }
+        }
+        Some("autostart") => {
+            let on = match args.get(1).map(String::as_str) {
+                Some("on") => Some(true),
+                Some("off") => Some(false),
+                None | Some("status") => None,
+                Some(other) => {
+                    eprintln!("clankerd: `{other}` is not on, off or status");
+                    return ExitCode::from(2);
+                }
+            };
+            match clankerd::autostart::autostart(&home, on) {
+                Ok(state) => {
+                    println!("{}", serde_json::json!(state));
+                    ExitCode::SUCCESS
+                }
+                Err(err) => {
+                    eprintln!("clankerd: {}", err.message);
+                    ExitCode::FAILURE
+                }
             }
         }
         Some("stop") => match clankerd::link::drain(&home) {
@@ -163,6 +192,7 @@ fn main() -> ExitCode {
                     "protocolVersion": clanker_protocol::PROTOCOL_VERSION,
                     "transport": transport::TRANSPORT,
                     "authMethod": AUTH_METHOD,
+                    "web": clankerd::hub_web_http::PAGE_BUILT,
                 })
             );
             return ExitCode::SUCCESS;

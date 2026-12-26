@@ -60,7 +60,7 @@ pub fn platform() -> String {
     format!("{os}-{arch}")
 }
 
-fn host_name() -> String {
+pub fn host_name() -> String {
     #[cfg(unix)]
     {
         let mut buf = [0u8; 256];

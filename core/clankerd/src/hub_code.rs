@@ -208,6 +208,37 @@ impl HubCode {
         serde_json::from_slice(&fs::read(self.place_file(chat_id)).ok()?).ok()
     }
 
+    /// The newest known state of every project that was ever sent here.
+    pub fn projects(&self) -> Vec<Place> {
+        let mut newest: HashMap<String, Place> = HashMap::new();
+        for entry in fs::read_dir(self.home.places())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let Some(place) = fs::read(entry.path())
+                .ok()
+                .and_then(|raw| serde_json::from_slice::<Place>(&raw).ok())
+            else {
+                continue;
+            };
+            let known = newest.get(&place.project);
+            if known.is_none_or(|k| k.updated_at < place.updated_at) {
+                newest.insert(place.project.clone(), place);
+            }
+        }
+        let mut all: Vec<Place> = newest.into_values().collect();
+        all.sort_by_key(|p| std::cmp::Reverse(p.updated_at));
+        all
+    }
+
+    /// Keeps a file that came in one piece; its id goes to `attach`.
+    pub fn store(&self, bytes: &[u8]) -> Result<String, RpcError> {
+        let (id, path) = self.new_upload()?;
+        fs::write(path, bytes).map_err(code_err)?;
+        Ok(id)
+    }
+
     fn save_place(&self, place: &Place) -> Result<(), RpcError> {
         let bytes = serde_json::to_vec_pretty(place).map_err(code_err)?;
         write_atomic(&self.place_file(&place.chat_id), &bytes).map_err(code_err)

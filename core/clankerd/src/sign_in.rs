@@ -42,6 +42,8 @@ fn has_login(program: &std::path::Path) -> bool {
         })
 }
 
+// Runs in a terminal in front of a person, not in the daemon.
+#[allow(clippy::print_stderr)]
 pub fn run(agent: &str) -> i32 {
     if agent != "gh" && locate::command_name(agent).is_none() {
         eprintln!("clankerd: unknown tool `{agent}`");

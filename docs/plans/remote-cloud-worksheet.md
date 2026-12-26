@@ -24,10 +24,10 @@ Status: ☐ open · ◐ in progress · ☑ built and tested · ★ also proven o
 - ★ **1. Link.** `clankerd link`, machine list, local endpoint per machine, reconnect
 - ★ **2. Hub.** `clankerd hub` that stays up; reports system, tools and sign-in state; finds its own tools
 - ★ **3. Code transfer.** Send a snapshot, prepare a worktree, bring the result back
-- ◐ **4. A chat turn on another machine.** From the editor; survives a closed laptop; approvals; stop
+- ★ **4. A chat turn on another machine.** From the editor; survives a closed laptop; approvals; stop. Codex and Gemini on Windows and Linux, Claude on Linux
 - ☑ **5. One writer per chat.** The hub writes, devices ask; session id and text kept after a turn that ended without an editor
-- ☐ **6. Editor UI.** Machines in Settings, "Run on" in the composer, result card
-- ☐ **7. Phone and browser.** Pairing, devices, roles, live chat, approvals, new prompt
+- ★ **6. Editor UI.** Machines in Settings, "Run on" in the composer, result strip with apply, undo and conflicts
+- ☑ **7. Phone and browser.** Pairing, devices, roles, live chat, approvals, questions, queue, files, new chat; starts again after a reboot
 - ☐ **8. Guests.** Suggest only; the owner sends
 - ☐ **9. Provider clouds.** Codex, Claude, Copilot through their official commands
 - ☐ **10. Handoff** between places with a briefing and the code
@@ -46,6 +46,11 @@ Status: ☐ open · ◐ in progress · ☑ built and tested · ★ also proven o
 - 2026-12-25 · Tool offsets in the daemon's snapshot counted bytes, the editor counts UTF-16 units. After an umlaut a restored step sat in the wrong place. Fixed.
 - 2026-12-25 · Windows: a program started over SSH can't read sign-ins stored in the Credential Manager. The hub is therefore started through a scheduled task inside your desktop session. Without a desktop session it starts detached, and tools that keep their login there report "not signed in".
 - 2026-12-25 · Real turns: Claude and Codex on the hub (approval asked and answered), Codex on Windows. Uncommitted work arrived, `.env` stayed home, and the result was applied locally.
+- 2026-12-26 · Bug: undoing an applied result put the old files back and lost edits made since. Undo is now a three-way merge that takes out only what was applied.
+- 2026-12-26 · `agy` has no sign-in status, but `agy models` lists the models only when signed in. The hub uses that for both.
+- 2026-12-26 · A spent limit or a lost sign-in arrives as an ordinary reply. The hub's queue now pauses on it, so waiting messages don't hammer an account that was told to stop.
+- 2026-12-26 · Existing behaviour, not changed: when Claude's process crashes after its first words, the reply ends without a note (`core/clanker-stream/src/claude.rs`).
+- 2026-12-26 · Browsers send cookies to every port of a computer. The page's cookie therefore carries the hub's own name, so two hubs on one computer don't sign each other out.
 
 ## Not done
 

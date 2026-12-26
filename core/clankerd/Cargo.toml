@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+build = "build.rs"
 
 [lib]
 path = "src/lib.rs"
@@ -40,6 +41,9 @@ windows-sys = { workspace = true, features = [
     "Win32_System_RemoteDesktop",
     "Win32_System_Threading",
 ] }
+
+[build-dependencies]
+sha2.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

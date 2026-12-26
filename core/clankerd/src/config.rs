@@ -36,6 +36,7 @@ Commands:
   clankerd hub start        Start the hub in the background
   clankerd hub status       Say whether the hub is running
   clankerd hub stop         Stop the hub once its running turns are finished
+  clankerd hub autostart    Say whether it starts with this computer; `on` and `off` change that
   clankerd link             Used by other computers over SSH; joins them to the hub
   clankerd sign-in <TOOL>   Start the sign-in of claude, codex, copilot, grok or gh on this computer
 

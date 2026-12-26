@@ -89,3 +89,39 @@ test('addresses are offered from the SSH config without patterns and code hosts'
   assert.deepEqual(sshHosts(file), ['server', 'office-pc']);
   assert.deepEqual(sshHosts(path.join(file, 'missing')), []);
 });
+
+test('a phone is invited with a code that disappears once it was used', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const nodes = fakeNodes({ check: () => INFO });
+  nodes.known = [{ id: 'n1', label: 'Home', host: 'home' }];
+  const web = { enabled: true, running: true, devices: [], invites: [] };
+  const asked = [];
+  nodes.link = () => ({ call: async (method, params) => {
+    asked.push([method, params]);
+    if (method === 'clanker/hub.autostart') return { on: false, possible: true, note: '' };
+    if (params.action !== 'invite') return structuredClone(web);
+    web.invites.push({ id: 'i1' });
+    return { id: 'i1', code: 'AAAAA-BBBBB', url: 'http://100.64.0.7:8377/#pair=AAAAABBBBB', expiresAt: 1 };
+  } });
+  const { panel } = panelOf(nodes);
+  const phone = () => panel.view().nodes[0].phone;
+  await panel.act({ action: 'phone', nodeId: 'n1' });
+  assert.equal(phone().web.running, true);
+  await panel.act({ action: 'phoneSet', nodeId: 'n1', change: { reach: 'lan', devices: ['made up'] } });
+  assert.deepEqual(asked.at(-1), ['clanker/hub.web', { action: 'set', reach: 'lan' }]);
+  await panel.act({ action: 'phoneInvite', nodeId: 'n1', role: 'guest' });
+  assert.equal(asked.find(([, params]) => params?.action === 'invite')[1].role, 'owner', 'guests are only invited from a chat');
+  assert.match(phone().invite.qr, /^data:image\/svg\+xml,/);
+  t.mock.timers.tick(2500);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(phone().invite, 'still waiting');
+  web.invites = [];
+  web.devices.push({ id: 'd1', name: 'Phone' });
+  t.mock.timers.tick(2500);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(phone().invite, null);
+  assert.equal(phone().web.devices.length, 1);
+  nodes.link = () => ({ call: async () => { throw fail('UNKNOWN_METHOD', 'unknown'); } });
+  await panel.act({ action: 'phone', nodeId: 'n1' });
+  assert.match(phone().error, /too old/);
+});

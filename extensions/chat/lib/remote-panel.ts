@@ -9,6 +9,7 @@ const os = require('node:os') as typeof import('node:os');
 const path = require('node:path') as typeof import('node:path');
 const { EventEmitter } = require('node:events') as typeof import('node:events');
 const { downloadUrl } = require('./vendor-asset-cache.ts');
+const { renderQrSvg } = require('./qr-svg.ts') as { renderQrSvg: (text: string, options?: Json) => string };
 
 type Json = Record<string, any>;
 
@@ -18,9 +19,14 @@ interface NodeStatus {
   problem: { code: string; text: string } | null;
   info: Json | null;
   checkedAt: number;
+  phone: Phone;
 }
 
+/** The page of that computer for phones and browsers. `web` is what the hub says about it. */
+interface Phone { web: Json | null; autostart: Json | null; invite: Json | null; busy: boolean; error: string }
+
 const RELEASES = 'https://github.com/Alexander-Ettl/Clanker-Controller/releases/download';
+const INVITE_POLL_MS = 2500;
 const AGENT_RE = /^(claude|codex|gemini|copilot|grok|gh)$/;
 const codeOf = (error: unknown): string => String((error as { code?: unknown } | null)?.code || '');
 const textOf = (error: unknown): string => String((error as Error)?.message || error).split('\n')[0];
@@ -84,7 +90,7 @@ class RemotePanel extends EventEmitter {
 
   statusOf(id: string): NodeStatus {
     let status = this.status.get(id);
-    if (!status) this.status.set(id, status = { busy: '', problem: null, info: null, checkedAt: 0 });
+    if (!status) this.status.set(id, status = { busy: '', problem: null, info: null, checkedAt: 0, phone: { web: null, autostart: null, invite: null, busy: false, error: '' } });
     return status;
   }
 
@@ -100,12 +106,12 @@ class RemotePanel extends EventEmitter {
       error: this.error,
       sshHosts: sshHosts(),
       nodes: this.nodes.known.map((node: Json) => {
-        const { busy, problem, info, checkedAt } = this.statusOf(node.id);
+        const { busy, problem, info, checkedAt, phone } = this.statusOf(node.id);
         const link = this.nodes.links.get(node.id);
         return {
           id: node.id, label: node.label, host: node.host, port: node.port || null, identityFile: node.identityFile || '', platform: info?.platform || node.platform || '',
           busy, checkedAt, state: link?.state || 'offline', problem: problem || (link?.error && link.state === 'offline' ? { code: codeOf(link.error), text: textOf(link.error) } : null),
-          tools: info?.tools || null, version: info?.version || '', update: Boolean(info?.version && this.nodes.version && info.version !== this.nodes.version),
+          phone, tools: info?.tools || null, version: info?.version || '', update: Boolean(info?.version && this.nodes.version && info.version !== this.nodes.version),
         };
       }),
     };
@@ -177,6 +183,73 @@ class RemotePanel extends EventEmitter {
     this.emit('changed');
   }
 
+  // --- Phones and browsers ---
+
+  async phone(id: string, work: (link: any, phone: Phone) => Promise<void>): Promise<void> {
+    const { phone } = this.statusOf(id);
+    if (phone.busy || !this.nodes.get(id)) return;
+    Object.assign(phone, { busy: true, error: '' });
+    this.emit('changed');
+    try { await work(this.nodes.link(id), phone); } catch (error) {
+      phone.error = codeOf(error) === 'UNKNOWN_METHOD' ? 'The version of Clanker on that computer is too old for this. Update it first.' : textOf(error);
+    }
+    phone.busy = false;
+    this.emit('changed');
+  }
+
+  async loadPhone(id: string): Promise<void> {
+    await this.phone(id, async (link, phone) => {
+      phone.web = await link.call('clanker/hub.web', { action: 'status' });
+      phone.autostart = await link.call('clanker/hub.autostart');
+    });
+  }
+
+  /** `reach`, `port`, `publicUrl` and `enabled` as the hub knows them. */
+  async setPhone(id: string, change: Json): Promise<void> {
+    const wanted = Object.fromEntries(['enabled', 'reach', 'port', 'publicUrl'].filter((key) => change[key] !== undefined).map((key) => [key, change[key]]));
+    await this.phone(id, async (link, phone) => {
+      phone.web = await link.call('clanker/hub.web', { action: 'set', ...wanted });
+      phone.invite = null;
+    });
+  }
+
+  /** A code for one device. It is shown until it was used, ran out or was put away. */
+  async invite(id: string, { role, name = '', chats }: { role: string; name?: string; chats?: string[] }): Promise<Json | null> {
+    let made: Json | null = null;
+    await this.phone(id, async (link, phone) => {
+      made = await link.call('clanker/hub.web', { action: 'invite', role, name, ...(chats ? { chats } : {}) }) as Json;
+      if (made.url) made.qr = `data:image/svg+xml,${encodeURIComponent(renderQrSvg(made.url, { size: 220, quietZone: 2 }))}`;
+      made.role = role;
+      phone.web = await link.call('clanker/hub.web', { action: 'status' });
+      if (!chats) { phone.invite = made; this.watchInvite(id, made.id); }
+    });
+    return made;
+  }
+
+  /** Asks every few seconds whether the code was used, only while it is on the screen. */
+  watchInvite(id: string, invite: string): void {
+    const { phone } = this.statusOf(id);
+    const timer = setInterval(() => {
+      if (phone.invite?.id !== invite) { clearInterval(timer); return; }
+      if (phone.busy) return;
+      Promise.resolve(this.nodes.link(id).call('clanker/hub.web', { action: 'status' })).then((web: Json) => {
+        if (phone.invite?.id !== invite) return;
+        phone.web = web;
+        if (!web.invites.some((entry: Json) => entry.id === invite)) phone.invite = null;
+        this.emit('changed');
+      }, () => { /* the next try, or the code runs out */ });
+    }, INVITE_POLL_MS);
+    timer.unref?.();
+  }
+
+  async closeInvite(id: string): Promise<void> {
+    const { phone } = this.statusOf(id);
+    const open = phone.invite;
+    phone.invite = null;
+    this.emit('changed');
+    if (open) await this.phone(id, async (link) => { phone.web = await link.call('clanker/hub.web', { action: 'remove', id: open.id }); });
+  }
+
   /** A terminal over there: to confirm the computer's fingerprint once, or for a tool's own sign-in. */
   terminal(id: string, agent = ''): void {
     const node = this.nodes.get(id);
@@ -196,6 +269,12 @@ class RemotePanel extends EventEmitter {
         case 'check': await this.check(id, { install: true }); break;
         case 'update': await this.update(id); break;
         case 'remove': await this.remove(id); break;
+        case 'phone': await this.loadPhone(id); break;
+        case 'phoneSet': await this.setPhone(id, message.change || {}); break;
+        case 'phoneInvite': await this.invite(id, { role: message.role === 'viewer' ? 'viewer' : 'owner' }); break;
+        case 'phoneInviteClose': await this.closeInvite(id); break;
+        case 'phoneRemove': await this.phone(id, async (link, phone) => { phone.web = await link.call('clanker/hub.web', { action: 'remove', id: String(message.device || '') }); }); break;
+        case 'phoneAutostart': await this.phone(id, async (link, phone) => { phone.autostart = await link.call('clanker/hub.autostart', { on: message.on === true }); }); break;
         case 'terminal': this.terminal(id); break;
         case 'signIn': this.terminal(id, String(message.agent || '')); break;
       }

@@ -2,6 +2,7 @@
 // Settings > Remote > Computers. node extensions/chat/test/remote-place-ui.mts
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { chromium } from 'playwright';
 import { openChat } from './ui-tester/boot.mts';
@@ -23,7 +24,8 @@ const computers = {
 
 async function lightTheme(page: any) {
   await page.evaluate(() => {
-    document.body.classList.replace('vscode-dark', 'vscode-light');
+    document.body.classList.remove('vscode-dark');
+    document.body.classList.add('vscode-light');
     for (const [name, value] of [['editor-background', '#f2f1ed'], ['sideBar-background', '#f2f1ed'], ['editor-foreground', '#1f1f1f'], ['foreground', '#1f1f1f'], ['descriptionForeground', '#666666']]) document.documentElement.style.setProperty(`--vscode-${name}`, value);
   });
 }
@@ -108,6 +110,27 @@ async function scene(theme: 'dark' | 'light', width: number, sidebar: boolean) {
   await card.locator('form button[type="submit"]').click();
   const saved = await last('remoteNodeAction');
   assert.deepEqual([saved.action, saved.node.host, saved.node.label], ['save', 'me@new-box', 'new-box']);
+  // Phones and browsers of that computer.
+  const phone = card.locator('[data-computer="n1"] .cs-phone');
+  await phone.locator('summary').click();
+  await phone.getByText('Connecting…').waitFor();
+  assert.deepEqual(await last('remoteNodeAction'), { type: 'remoteNodeAction', action: 'phone', nodeId: 'n1' });
+  const web = { enabled: false, reach: 'tailscale', port: 8377, publicUrl: null, running: false, problem: null, url: null, tailscale: '100.64.0.7', devices: [] as any[], invites: [] };
+  const part = { web, autostart: { on: false, possible: true, note: '' }, invite: null as any, busy: false, error: '' };
+  const show = async (change: any) => { Object.assign(part, change); await send({ type: 'remoteNodes', ...computers, nodes: [{ ...computers.nodes[0], phone: part }, computers.nodes[1]] }); await page.clock.runFor(100); };
+  await show({});
+  await phone.getByRole('switch', { name: /on a phone/ }).click();
+  assert.deepEqual((await last('remoteNodeAction')).change, { enabled: true });
+  await show({ web: { ...web, enabled: true, running: true, url: 'http://100.64.0.7:8377', devices: [{ id: 'd1', name: 'Alex’s phone', role: 'owner', lastSeen: Date.now() }, { id: 'd2', name: 'Kitchen tablet', role: 'viewer', lastSeen: Date.now() - 8_000_000 }] } });
+  await phone.getByRole('button', { name: 'Add a phone or browser' }).click();
+  assert.deepEqual(await last('remoteNodeAction'), { type: 'remoteNodeAction', action: 'phoneInvite', nodeId: 'n1', role: 'owner' });
+  const { renderQrSvg } = createRequire(import.meta.url)('../lib/qr-svg.ts');
+  await show({ invite: { id: 'i1', code: 'K7QRM-3XW9A', url: 'http://100.64.0.7:8377/#pair=K7QRM3XW9A', role: 'owner', expiresAt: Date.now() + 600_000, qr: `data:image/svg+xml,${encodeURIComponent(renderQrSvg('http://100.64.0.7:8377/#pair=K7QRM3XW9A', { size: 220, quietZone: 2 }))}` } });
+  await phone.locator('img').evaluate((img: HTMLImageElement) => img.decode());
+  await phone.scrollIntoViewIfNeeded();
+  await shoot(page, `phone-${name}`, [phone]);
+  await phone.locator('[data-device="d2"]').getByRole('button', { name: 'Remove' }).click();
+  assert.deepEqual(await last('remoteNodeAction'), { type: 'remoteNodeAction', action: 'phoneRemove', nodeId: 'n1', device: 'd2' });
   const wide = await page.evaluate(() => document.querySelector('[data-role="computersCard"]')!.scrollWidth - document.querySelector('[data-role="computersCard"]')!.clientWidth);
   assert.ok(wide <= 1, `the card fits its width (${wide}px too wide)`);
   assert.deepEqual(problems, []);

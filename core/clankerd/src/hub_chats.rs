@@ -221,6 +221,9 @@ pub struct ChatCard {
     pub queued: usize,
     pub suggestions: usize,
     pub archived: bool,
+    /// How its last message was run, for starting another chat the same way.
+    #[serde(skip)]
+    pub choice: Option<Value>,
 }
 
 /// What a live viewer gets.
@@ -235,6 +238,16 @@ pub enum Watched {
         chat_id: String,
         rev: u64,
     },
+}
+
+/// The running reply as it is now.
+pub struct Live {
+    pub turn_id: String,
+    pub agent: String,
+    pub started_at: u64,
+    pub reply: Value,
+    /// Requests for an approval and questions that wait for an answer.
+    pub waiting: Vec<Value>,
 }
 
 struct Turn {
@@ -273,6 +286,8 @@ pub struct HubChats {
     /// Never held during file access: the thread that reads all agents' output needs it.
     turns: Mutex<HashMap<String, Turn>>,
     pending: Mutex<HashMap<String, Pending>>,
+    /// The list entries of chats as last saved, so that showing the list does not read every file.
+    cards: Mutex<HashMap<String, ChatCard>>,
     watchers: Mutex<Vec<SyncSender<Watched>>>,
     jobs: Mutex<Sender<Job>>,
     seq: AtomicU64,
@@ -439,6 +454,7 @@ impl HubChats {
             chats: Mutex::new(HashMap::new()),
             turns: Mutex::new(HashMap::new()),
             pending: Mutex::new(HashMap::new()),
+            cards: Mutex::new(HashMap::new()),
             watchers: Mutex::new(Vec::new()),
             jobs: Mutex::new(tx),
             seq: AtomicU64::new(1),
@@ -548,6 +564,9 @@ impl HubChats {
         doc.insert("rev".into(), json!(rev));
         doc.insert("updatedAt".into(), json!(now_iso_utc()));
         write_json_atomic(&self.path(chat_id), &Value::Object(doc.clone())).map_err(io_err)?;
+        if let Some(card) = self.card(doc) {
+            lock(&self.cards).insert(chat_id.to_owned(), card);
+        }
         Ok(rev)
     }
 
@@ -616,6 +635,15 @@ impl HubChats {
             queued: list(doc, "queue").len(),
             suggestions: list(doc, "suggestions").len(),
             archived: doc.get("archived").and_then(Value::as_bool) == Some(true),
+            choice: text_of(doc, "agent").map(|agent| {
+                let mut choice = json!({ "agent": agent });
+                for key in ["model", "modelId", "modelLabel", "effort"] {
+                    if let Some(value) = text_of(doc, key) {
+                        choice[key] = json!(value);
+                    }
+                }
+                choice
+            }),
             id,
         })
     }
@@ -632,10 +660,22 @@ impl HubChats {
             let Some(id) = name.strip_suffix(".json").filter(|id| is_valid_chat_id(id)) else {
                 continue;
             };
-            let loaded = lock(&self.chats).get(id).and_then(|c| self.card(&c.doc));
-            let card = match loaded {
-                Some(card) => Some(card),
-                None => self.read(id).ok().flatten().and_then(|doc| self.card(&doc)),
+            let known = lock(&self.cards).get(id).cloned();
+            let card = match known {
+                Some(mut card) => {
+                    self.state_of(id).clone_into(&mut card.state);
+                    Some(card)
+                }
+                None => {
+                    let card = self.read(id).ok().flatten().and_then(|doc| self.card(&doc));
+                    if let Some(card) = &card {
+                        // Saved in between: that entry is newer.
+                        lock(&self.cards)
+                            .entry(id.to_owned())
+                            .or_insert_with(|| card.clone());
+                    }
+                    card
+                }
             };
             cards.extend(card);
         }
@@ -645,6 +685,18 @@ impl HubChats {
                 .then_with(|| a.id.cmp(&b.id))
         });
         Ok(cards)
+    }
+
+    /// Agents and models of earlier chats, the latest first, each once.
+    pub fn used_models(&self) -> Result<Vec<Value>, RpcError> {
+        let mut used: Vec<Value> = Vec::new();
+        for card in self.list()?.into_iter().take(100) {
+            if let Some(choice) = card.choice.filter(|c| !used.contains(c)) {
+                used.push(choice);
+            }
+        }
+        used.truncate(12);
+        Ok(used)
     }
 
     pub fn get(&self, params: &GetParams) -> Result<Value, RpcError> {
@@ -695,6 +747,25 @@ impl HubChats {
             "waiting": waiting,
             "place": self.code.place(&params.chat_id),
         }))
+    }
+
+    /// The running reply without reading the whole chat, for viewers that follow along.
+    pub fn live(&self, chat_id: &str) -> Option<Live> {
+        let mut live = lock(&self.turns).get(chat_id).map(|t| {
+            let mut reply = Map::new();
+            write_snapshot(&mut reply, &t.acc.snapshot());
+            Live {
+                turn_id: t.id.clone(),
+                agent: t.agent.clone(),
+                started_at: t.started_at,
+                reply: Value::Object(reply),
+                waiting: t.questions.values().cloned().collect(),
+            }
+        })?;
+        if let Some(hub) = self.hub.upgrade() {
+            live.waiting.extend(hub.pending_approvals(chat_id));
+        }
+        Some(live)
     }
 
     pub fn open(&self, params: OpenParams) -> Result<Value, RpcError> {
@@ -1198,6 +1269,7 @@ impl HubChats {
         self.need(&mut chats, chat_id)?;
         chats.remove(chat_id);
         fs::remove_file(self.path(chat_id)).map_err(io_err)?;
+        lock(&self.cards).remove(chat_id);
         drop(chats);
         if let Some(hub) = self.hub.upgrade() {
             hub.send_hub_command(

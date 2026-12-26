@@ -33,7 +33,7 @@ impl HubHome {
             .map_or_else(Self::standard, |dir| Self(dir.into()))
     }
 
-    fn standard() -> Self {
+    pub fn standard() -> Self {
         Self(locate::home().join(".clanker").join("hub"))
     }
 
@@ -60,6 +60,9 @@ impl HubHome {
     }
     pub fn attachments(&self) -> PathBuf {
         self.0.join("attachments")
+    }
+    pub fn web_file(&self) -> PathBuf {
+        self.0.join("web.json")
     }
     pub fn log_file(&self) -> PathBuf {
         self.0.join("hub.log")
