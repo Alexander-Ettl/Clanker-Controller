@@ -36,10 +36,10 @@ Status: ☐ open · ◐ in progress · ☑ built and tested · ★ also proven o
 - ★ **9. Provider clouds.** Codex (proven end to end), Claude (start in a terminal and messages proven; the answer through a branch tested with a stand-in), Copilot (tested with a stand-in)
 - ☑ **10. Handoff.** Any place to any other with the conversation and the code; a chat started on the phone opens in the editor; deleting or moving a chat tidies up over there
 - ☑ **11. Slack and Teams.** News when a chat is done or waits; a mention becomes a draft that only the owner starts; tested with stand-ins for both services
-- ◐ **12. Release check** on several computers with one command: code, tests, hub and VS Code pass on two Linux computers; Windows still open
+- ★ **12. Release check** on several computers with one command: code, tests and hub pass on Windows and two Linux computers, VS Code on Windows and Kubuntu. The server has no hidden display, so VS Code is skipped there
 - ☑ **13. Account safety.** A test for each rule of the plan; the Google Cloud warm-up, which stored a Codex sign-in in a bucket, can no longer be set up or prolonged, only paused and removed
 - ★ **13b. Skills and instructions.** A switch per computer: personal skills, `CLAUDE.md` and `AGENTS.md` go there and stay current. Nothing written over there is overwritten; off takes back only what was placed
-- ☐ **14. Review and docs.** Council on the security design, full suites on three systems
+- ★ **14. Review and docs.** Two review rounds by Astra and Neon on the code, full suites on three systems, [guide](../remote-and-cloud.md) and support matrix
 
 ## Findings
 
