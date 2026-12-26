@@ -418,17 +418,24 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
     }
 
     async uploads(list: string[]): Promise<string[]> {
-      const there: string[] = [];
-      for (const file of list) {
+      if (!list.length) return [];
+      const pending = new Map<string, Promise<string>>();
+      return Promise.all(list.map((file): Promise<string> => {
         const stat = fs.statSync(file);
         const key = `${file}:${stat.size}:${stat.mtimeMs}`;
-        if (!this.files.has(key)) this.files.set(key, (await this.deps.remoteNodes.call('clanker/nodes.sendFile', { nodeId: this.place.nodeId, chatId: this.chat.id, path: file })).path);
-        there.push(this.files.get(key)!);
-      }
-      return there;
+        const cached = this.files.get(key);
+        if (cached) return Promise.resolve(cached);
+        const existing = pending.get(key);
+        if (existing) return existing;
+        const req: Promise<string> = this.deps.remoteNodes
+          .call('clanker/nodes.sendFile', { nodeId: this.place.nodeId, chatId: this.chat.id, path: file })
+          .then((res: Json) => { const remotePath = String(res.path); this.files.set(key, remotePath); return remotePath; });
+        pending.set(key, req);
+        return req;
+      }));
     }
 
-    async paramsFor(message: Json, option: Json): Promise<Json> {
+    async paramsFor(message: Json, option: Json, uploaded?: string[]): Promise<Json> {
       return {
         chatId: this.chat.id, id: message.id, text: message.text,
         prompt: h.promptFor(this, message.text, option, message),
@@ -438,7 +445,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
         permissionMode: h.permissionFor(this, option),
         planMode: Boolean(message.planMode),
         ...(this.place.cwd ? { cwd: this.place.cwd } : {}),
-        attachments: await this.uploads(h.attachments(this, message.attachments)),
+        attachments: uploaded ?? await this.uploads(h.attachments(this, message.attachments)),
       };
     }
 
@@ -512,10 +519,14 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
         const paused = this.queuePaused;
         if (this.turn) await this.gate('remote', `Stopping the running turn on ${this.label}…`, this.stopAndWait());
         const option = await this.gate('remote', reach, this.modelThere(message.modelId || this.host?.activeModelId || this.chat.modelId || 'auto'));
-        await this.gate('remote', `Sending your files to ${this.label}…`, this.sendCode());
-        await this.openThere();
+        const attachmentList = h.attachments(this, message.attachments);
+        const [, , uploaded] = await this.gate(
+          'remote',
+          `Sending your files to ${this.label}…`,
+          Promise.all([this.sendCode(), this.openThere(), this.uploads(attachmentList)]),
+        );
         await this.gate('remote', 'Start the session with Claude in the terminal…', this.startInTerminal(text));
-        const params = await this.gate('remote', `Sending your files to ${this.label}…`, this.paramsFor(message, option));
+        const params = await this.paramsFor(message, option, uploaded);
         if (version !== this.startVersion) { this.post({ type: 'turn_complete' }); return false; }
         const sent = await this.link.call('clanker/hub.send', params);
         this.chat.modelId = message.modelId || option.id;
@@ -716,7 +727,8 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
 
     /** `marks`: files that were changed on both sides are written too, with both versions marked in them. */
     async applyResult({ marks = false }: Json = {}): Promise<Json> {
-      const { result, skipped } = await this.fetchResult();
+      const freshMarked = marks && this.place.result && Date.now() - (this.place.result.at || 0) < 5_000;
+      const { result, skipped } = freshMarked ? { result: this.place.result, skipped: [] as string[] } : await this.fetchResult();
       if (skipped.length) this.post({ type: 'notice', text: `Not brought here from ${this.label}, because they are secret, very large or their own repository: ${skipped.slice(0, 6).join(', ')}${skipped.length > 6 ? ` and ${skipped.length - 6} more` : ''}.` });
       if (!result) return { applied: false, conflicts: [], message: `There are no changes on ${this.label} to bring here.` };
       if (result.applied) return { applied: true, conflicts: [] };

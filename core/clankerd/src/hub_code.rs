@@ -3,7 +3,7 @@
 //! `Places` remembers for each chat where its code is. Everything a caller names (project, chat,
 //! upload) is checked against a narrow alphabet before it becomes part of a path.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -25,6 +25,8 @@ use crate::state::now_unix_ms;
 pub const ERR_CODE: &str = "CODE_TRANSFER";
 /// Raw bytes per frame; base64 makes 5.6 MB of it, well under the 16 MiB frame limit.
 pub const CHUNK: usize = 4 * 1024 * 1024;
+/// Bundles up to this size can travel inline in `code.prepare` / `code.result` to avoid an extra RTT.
+pub const INLINE_BUNDLE_MAX: u64 = 2 * 1024 * 1024;
 pub const MAX_UPLOAD: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_ATTACHMENT: u64 = 100 * 1024 * 1024;
 
@@ -121,6 +123,9 @@ pub struct PrepareParams {
     pub chat_id: String,
     #[serde(default)]
     pub upload: Option<String>,
+    /// Inline base64-encoded bundle for small incremental transfers (saves a `code.put` RTT).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle: Option<String>,
     pub commit: String,
     #[serde(default)]
     pub head: Option<String>,
@@ -148,6 +153,9 @@ pub struct ChatParams {
     pub chat_id: String,
     #[serde(default)]
     pub have: Vec<String>,
+    /// Caller accepts small bundles inline in `ResultInfo.bundle` to save a `code.get` RTT.
+    #[serde(default)]
+    pub inline: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -158,9 +166,12 @@ pub struct ResultInfo {
     pub changes: Vec<FileChange>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped: Vec<SkippedFile>,
-    /// `None` when the caller already has every object.
+    /// `None` when the caller already has every object or the bundle is returned inline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub download: Option<String>,
+    /// Base64-encoded bundle when `size <= INLINE_BUNDLE_MAX` and caller requested `inline: true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle: Option<String>,
     #[serde(default)]
     pub size: u64,
 }
@@ -183,6 +194,7 @@ pub struct AttachParams {
 pub struct HubCode {
     home: HubHome,
     locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    bare_ready: Mutex<HashSet<PathBuf>>,
 }
 
 impl HubCode {
@@ -190,7 +202,17 @@ impl HubCode {
         Self {
             home,
             locks: Mutex::new(HashMap::new()),
+            bare_ready: Mutex::new(HashSet::new()),
         }
+    }
+
+    fn ensure_bare(&self, repo: &Path) -> Result<(), RpcError> {
+        if lock(&self.bare_ready).contains(repo) && repo.join("HEAD").is_file() {
+            return Ok(());
+        }
+        code::ensure_bare_repo(repo).map_err(code_err)?;
+        lock(&self.bare_ready).insert(repo.to_path_buf());
+        Ok(())
     }
 
     pub fn home(&self) -> &HubHome {
@@ -376,19 +398,56 @@ impl HubCode {
         let guard = self.project_lock(&params.project);
         let _guard = lock(&guard);
         let repo = self.repo(&params.project);
-        code::ensure_bare_repo(&repo).map_err(code_err)?;
-        let bundle = params
-            .upload
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .map(|id| self.upload_path(id))
-            .transpose()?;
-        let name = format!("refs/clanker/{}/base", params.chat_id);
-        let imported = code::import_bundle(&repo, bundle.as_deref(), &params.commit, &name);
-        if let Some(file) = &bundle {
+        self.ensure_bare(&repo)?;
+        let mut inline_file = None;
+        let bundle = if let Some(encoded) = params.bundle.as_deref().filter(|s| !s.is_empty()) {
+            if encoded.len() > (INLINE_BUNDLE_MAX as usize * 4 / 3) + 16 {
+                return Err(bad("inline bundle is too large"));
+            }
+            let bytes = b64_decode(encoded).ok_or_else(|| bad("invalid bundle"))?;
+            if bytes.len() as u64 > INLINE_BUNDLE_MAX {
+                return Err(bad("inline bundle is too large"));
+            }
+            let path = code::temp_file("inline-bundle");
+            fs::write(&path, &bytes).map_err(code_err)?;
+            inline_file = Some(path.clone());
+            Some(path)
+        } else {
+            params
+                .upload
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map(|id| self.upload_path(id))
+                .transpose()?
+        };
+
+        let existing = self
+            .place(&params.chat_id)
+            .filter(|p| p.project == params.project && Path::new(&p.dir).join(".git").exists());
+
+        let same_base = bundle.is_none()
+            && existing
+                .as_ref()
+                .is_some_and(|p| p.base == params.commit);
+        if !same_base {
+            let name = format!("refs/clanker/{}/base", params.chat_id);
+            let imported = code::import_bundle(&repo, bundle.as_deref(), &params.commit, &name);
+            if let Some(file) = &bundle {
+                let _ = fs::remove_file(file);
+            }
+            imported.map_err(code_err)?;
+        } else if let Some(file) = &inline_file {
             let _ = fs::remove_file(file);
         }
-        imported.map_err(code_err)?;
+
+        let clean_opt = |s: Option<&str>| {
+            s.map(str::trim)
+                .filter(|s| !s.is_empty() && !s.starts_with('-') && !s.contains(['\n', '\r', '\0']))
+                .map(str::to_owned)
+        };
+        let wanted_name = clean_opt(params.user_name.as_deref());
+        let wanted_email = clean_opt(params.user_email.as_deref());
+        let wanted_origin = clean_opt(params.origin.as_deref()).and_then(|v| code::public_remote(&v));
 
         let configure = |dir: &str| {
             code::configure_worktree(
@@ -399,11 +458,20 @@ impl HubCode {
             );
         };
 
-        if let Some(mut place) = self
-            .place(&params.chat_id)
-            .filter(|p| p.project == params.project && Path::new(&p.dir).join(".git").exists())
-        {
-            configure(&place.dir);
+        if let Some(mut place) = existing {
+            let identity_changed = place.user_name != wanted_name
+                || place.user_email != wanted_email
+                || place.origin != wanted_origin;
+            if identity_changed {
+                configure(&place.dir);
+                place.user_name = wanted_name;
+                place.user_email = wanted_email;
+                place.origin = wanted_origin;
+                if place.base == params.commit {
+                    place.updated_at = now_unix_ms();
+                    self.save_place(&place)?;
+                }
+            }
             if place.base == params.commit {
                 return Ok(PrepareResult {
                     place,
@@ -423,9 +491,6 @@ impl HubCode {
             if done.applied {
                 place.base.clone_from(&params.commit);
                 place.head.clone_from(&params.head);
-                place.user_name.clone_from(&params.user_name);
-                place.user_email.clone_from(&params.user_email);
-                place.origin = params.origin.as_deref().and_then(code::public_remote);
                 place.updated_at = now_unix_ms();
                 self.save_place(&place)?;
             }
@@ -457,9 +522,9 @@ impl HubCode {
             base: params.commit.clone(),
             head: params.head.clone(),
             updated_at: now_unix_ms(),
-            user_name: params.user_name.clone(),
-            user_email: params.user_email.clone(),
-            origin: params.origin.as_deref().and_then(code::public_remote),
+            user_name: wanted_name,
+            user_email: wanted_email,
+            origin: wanted_origin,
         };
         code::prepare_worktree(
             &repo,
@@ -482,10 +547,12 @@ impl HubCode {
     fn keep_result(&self, place: &Place) -> Result<code::Snapshot, RpcError> {
         let guard = self.project_lock(&place.project);
         let _guard = lock(&guard);
-        let snap = code::snapshot(Path::new(&place.dir), "Clanker: result").map_err(code_err)?;
+        let snap = code::snapshot_in_root(Path::new(&place.dir), "Clanker: result").map_err(code_err)?;
         let name = format!("refs/clanker/{}/result", place.chat_id);
-        code::import_bundle(&self.repo(&place.project), None, &snap.commit, &name)
-            .map_err(code_err)?;
+        let repo = self.repo(&place.project);
+        if code::resolve_ref(&repo, &name).ok().as_deref() != Some(snap.commit.as_str()) {
+            code::import_bundle(&repo, None, &snap.commit, &name).map_err(code_err)?;
+        }
         Ok(snap)
     }
 
@@ -505,19 +572,28 @@ impl HubCode {
             changes,
             skipped: snap.skipped,
             download: None,
+            bundle: None,
             size: 0,
         };
         // Another computer than the one that sent the code may not have the state it is compared with.
         let wanted = [snap.commit.as_str(), info.place.base.as_str()];
         if let Some(file) = code::create_bundle(&repo, &wanted, &params.have).map_err(code_err)? {
-            let (id, path) = self.new_upload()?;
-            let moved = fs::rename(&file, &path)
-                .or_else(|_| fs::copy(&file, &path).map(|_| ()))
-                .map_err(code_err);
-            let _ = fs::remove_file(&file);
-            moved?;
-            info.size = fs::metadata(&path).map_err(code_err)?.len();
-            info.download = Some(id);
+            let size = fs::metadata(&file).map_err(code_err)?.len();
+            if params.inline && size <= INLINE_BUNDLE_MAX {
+                let bytes = fs::read(&file).map_err(code_err)?;
+                let _ = fs::remove_file(&file);
+                info.size = size;
+                info.bundle = Some(b64_encode(&bytes));
+            } else {
+                let (id, path) = self.new_upload()?;
+                let moved = fs::rename(&file, &path)
+                    .or_else(|_| fs::copy(&file, &path).map(|_| ()))
+                    .map_err(code_err);
+                let _ = fs::remove_file(&file);
+                moved?;
+                info.size = size;
+                info.download = Some(id);
+            }
         }
         Ok(info)
     }

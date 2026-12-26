@@ -872,6 +872,7 @@ fn api(web: &HubWeb, device: &Device, request: &Request, body: Vec<u8>) -> Resul
             return done(web.code.diff(ChatParams {
                 chat_id,
                 have: Vec::new(),
+                inline: false,
             }))
         }
         (true, "suggest") if device.role != Role::Viewer => {
@@ -889,11 +890,13 @@ fn api(web: &HubWeb, device: &Device, request: &Request, body: Vec<u8>) -> Resul
         "send" => {
             let params = read::<SendBody>(&body)?.into_params(&chat_id, device)?;
             // A chat only starts through `/api/chats`; here it has to exist.
-            web.chats.get(&GetParams {
-                chat_id,
-                have: None,
-                last: Some(0),
-            })?;
+            if !web.chats.exists(&chat_id)? {
+                return Err(Reply::error(
+                    404,
+                    "CHAT_UNKNOWN",
+                    "This chat does not exist on this computer.",
+                ));
+            }
             let sent = web.chats.send(params)?;
             Ok(Reply::json(200, &json!({ "state": sent.state })))
         }

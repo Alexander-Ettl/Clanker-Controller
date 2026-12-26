@@ -23,18 +23,22 @@ use serde_json::{json, Value};
 
 use crate::auth::{self, AuthOutcome, Token, ERR_UNAUTHENTICATED};
 use crate::hub::lock;
+use crate::hub_home::HubHome;
 use crate::link::{
-    is_pong, read_raw_line, LinkHello, HELLO_PREFIX, LINK_VERSION, PING_EVERY, PING_LINE,
+    self, is_pong, read_raw_line, LinkHello, HELLO_PREFIX, LINK_VERSION, PING_EVERY, PING_LINE,
     SILENCE_LIMIT,
 };
 use crate::state::now_unix_ms;
 use crate::transport::{private_endpoint, Conn, Listener};
+use clanker_protocol::PROTOCOL_VERSION;
 
 pub const NODES_FILE_ENV: &str = "CLANKER_NODES_FILE";
 /// Tests point this at a stand-in; people can name another SSH program with it.
 pub const SSH_ENV: &str = "CLANKER_SSH";
 const HELLO_TIMEOUT: Duration = Duration::from_secs(40);
 const AUTH_TIMEOUT: Duration = Duration::from_secs(5);
+const POOL_IDLE_TTL: Duration = Duration::from_secs(180);
+const MAX_POOLED_PER_NODE: usize = 2;
 static SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub const ERR_UNKNOWN_NODE: &str = "NODE_UNKNOWN";
@@ -289,19 +293,47 @@ pub fn explain_ssh_failure(stderr: &str, exit: Option<i32>, node: &NodeRecord) -
     )
 }
 
-/// One SSH channel to a machine's hub.
+enum LinkTransport {
+    Child {
+        child: Arc<Mutex<Child>>,
+        stdin: Arc<Mutex<ChildStdin>>,
+        reader: Option<BufReader<ChildStdout>>,
+        last_seen: Arc<Mutex<Instant>>,
+        in_pool: Arc<AtomicBool>,
+        closed: Arc<AtomicBool>,
+    },
+    /// Direct socket/pipe connection to this computer's own hub (avoids spawning `clankerd link`).
+    Direct {
+        reader: Option<BufReader<Conn>>,
+        writer: Conn,
+    },
+}
+
+/// One channel to a machine's hub (SSH for remote computers, direct socket for this computer).
 pub struct NodeLink {
-    child: Arc<Mutex<Child>>,
-    stdin: Arc<Mutex<ChildStdin>>,
-    reader: Option<BufReader<ChildStdout>>,
-    last_seen: Arc<Mutex<Instant>>,
-    closed: Arc<AtomicBool>,
+    transport: LinkTransport,
     pub welcome: Value,
 }
 
 impl NodeLink {
     pub fn open(node: &NodeRecord) -> Result<Self, RpcError> {
         node.validate()?;
+        if node.id == LOCAL_NODE {
+            let (reader, writer, mut welcome) = link::connect_or_start(&HubHome::default_dir())
+                .map_err(|e| RpcError::new(ERR_LINK, format!("Clanker on {} could not start: {e}", node.host)))?;
+            if let Some(map) = welcome.as_object_mut() {
+                map.insert("linkVersion".into(), json!(LINK_VERSION));
+                map.entry("protocolVersion")
+                    .or_insert(json!(PROTOCOL_VERSION));
+            }
+            return Ok(Self {
+                transport: LinkTransport::Direct {
+                    reader: Some(reader),
+                    writer,
+                },
+                welcome,
+            });
+        }
         let mut cmd = node
             .link_command()
             .map_err(|e| RpcError::new(ERR_LINK, e.to_string()))?;
@@ -414,25 +446,65 @@ impl NodeLink {
             ));
         }
         let link = Self {
-            child,
-            stdin: Arc::new(Mutex::new(stdin)),
-            reader: Some(reader),
-            last_seen: Arc::new(Mutex::new(Instant::now())),
-            closed: Arc::new(AtomicBool::new(false)),
+            transport: LinkTransport::Child {
+                child,
+                stdin: Arc::new(Mutex::new(stdin)),
+                reader: Some(reader),
+                last_seen: Arc::new(Mutex::new(Instant::now())),
+                in_pool: Arc::new(AtomicBool::new(false)),
+                closed: Arc::new(AtomicBool::new(false)),
+            },
             welcome: hello.welcome.unwrap_or_else(|| json!({})),
         };
         link.start_heartbeat();
         Ok(link)
     }
 
+    fn set_pooled(&self, pooled: bool) {
+        if let LinkTransport::Child {
+            in_pool, last_seen, ..
+        } = &self.transport
+        {
+            in_pool.store(pooled, Ordering::SeqCst);
+            if !pooled {
+                *lock(last_seen) = Instant::now();
+            }
+        }
+    }
+
+    fn is_alive(&self) -> bool {
+        match &self.transport {
+            LinkTransport::Child { child, closed, .. } => {
+                !closed.load(Ordering::SeqCst)
+                    && matches!(lock(child).try_wait(), Ok(None))
+            }
+            LinkTransport::Direct { .. } => true,
+        }
+    }
+
     fn start_heartbeat(&self) {
-        let (child, stdin) = (Arc::clone(&self.child), Arc::clone(&self.stdin));
-        let (last_seen, closed) = (Arc::clone(&self.last_seen), Arc::clone(&self.closed));
+        let LinkTransport::Child {
+            child,
+            stdin,
+            last_seen,
+            in_pool,
+            closed,
+            ..
+        } = &self.transport
+        else {
+            return;
+        };
+        let (child, stdin) = (Arc::clone(child), Arc::clone(stdin));
+        let (last_seen, in_pool, closed) = (
+            Arc::clone(last_seen),
+            Arc::clone(in_pool),
+            Arc::clone(closed),
+        );
         thread::spawn(move || {
             let mut next_ping = Instant::now() + PING_EVERY;
             while !closed.load(Ordering::SeqCst) {
                 thread::sleep(Duration::from_millis(250));
-                if lock(&last_seen).elapsed() > SILENCE_LIMIT {
+                if !in_pool.load(Ordering::SeqCst) && lock(&last_seen).elapsed() > SILENCE_LIMIT {
                     // Kill first: a writer blocked on a dead connection holds the input lock.
                     let _ = lock(&child).kill();
                     break;
@@ -440,7 +512,11 @@ impl NodeLink {
                 if Instant::now() >= next_ping {
                     next_ping = Instant::now() + PING_EVERY;
                     if let Ok(mut input) = stdin.try_lock() {
-                        let _ = input.write_all(PING_LINE).and_then(|()| input.flush());
+                        if input.write_all(PING_LINE).and_then(|()| input.flush()).is_err() {
+                            closed.store(true, Ordering::SeqCst);
+                            let _ = lock(&child).kill();
+                            break;
+                        }
                     }
                 }
             }
@@ -474,24 +550,59 @@ impl NodeLink {
             .map_err(|e| RpcError::new(ERR_LINK, e.to_string()))?;
         bytes.push(b'\n');
         let lost = || RpcError::new(ERR_UNREACHABLE, "The connection was lost.");
-        Self::send(&self.stdin, &bytes).map_err(|_| lost())?;
-        let reader = self.reader.as_mut().ok_or_else(lost)?;
-        loop {
-            let line = Self::next_line(reader, &self.last_seen).ok_or_else(lost)?;
-            if let Ok(Envelope::Res {
-                id: got,
-                ok,
-                result,
-                error,
+        match &mut self.transport {
+            LinkTransport::Child {
+                stdin,
+                reader,
+                last_seen,
                 ..
-            }) = serde_json::from_slice::<Envelope>(&line)
-            {
-                if got == id {
-                    return if ok {
-                        Ok(result.unwrap_or(Value::Null))
-                    } else {
-                        Err(error.unwrap_or_else(|| RpcError::new(ERR_LINK, "unknown error")))
-                    };
+            } => {
+                Self::send(stdin, &bytes).map_err(|_| lost())?;
+                let reader = reader.as_mut().ok_or_else(lost)?;
+                loop {
+                    let line = Self::next_line(reader, last_seen).ok_or_else(lost)?;
+                    if let Ok(Envelope::Res {
+                        id: got,
+                        ok,
+                        result,
+                        error,
+                        ..
+                    }) = serde_json::from_slice::<Envelope>(&line)
+                    {
+                        if got == id {
+                            return if ok {
+                                Ok(result.unwrap_or(Value::Null))
+                            } else {
+                                Err(error.unwrap_or_else(|| RpcError::new(ERR_LINK, "unknown error")))
+                            };
+                        }
+                    }
+                }
+            }
+            LinkTransport::Direct { reader, writer } => {
+                writer
+                    .write_all(&bytes)
+                    .and_then(|()| writer.flush())
+                    .map_err(|_| lost())?;
+                let reader = reader.as_mut().ok_or_else(lost)?;
+                loop {
+                    let line = read_raw_line(reader).ok().flatten().ok_or_else(lost)?;
+                    if let Ok(Envelope::Res {
+                        id: got,
+                        ok,
+                        result,
+                        error,
+                        ..
+                    }) = serde_json::from_slice::<Envelope>(&line)
+                    {
+                        if got == id {
+                            return if ok {
+                                Ok(result.unwrap_or(Value::Null))
+                            } else {
+                                Err(error.unwrap_or_else(|| RpcError::new(ERR_LINK, "unknown error")))
+                            };
+                        }
+                    }
                 }
             }
         }
@@ -499,40 +610,88 @@ impl NodeLink {
 
     /// Passes frames between a local client and the hub until either side ends.
     fn pump(mut self, client: Conn, mut client_reader: BufReader<Conn>) {
-        let Some(mut reader) = self.reader.take() else {
-            return;
-        };
-        let to_hub = {
-            let stdin = Arc::clone(&self.stdin);
-            let child = Arc::clone(&self.child);
-            thread::spawn(move || {
-                while let Ok(Some(line)) = read_raw_line(&mut client_reader) {
-                    if Self::send(&stdin, &line).is_err() {
-                        break;
+        match &mut self.transport {
+            LinkTransport::Child {
+                child,
+                stdin,
+                reader,
+                last_seen,
+                ..
+            } => {
+                let Some(mut reader) = reader.take() else {
+                    return;
+                };
+                let to_hub = {
+                    let stdin = Arc::clone(stdin);
+                    let child = Arc::clone(child);
+                    thread::spawn(move || {
+                        while let Ok(Some(line)) = read_raw_line(&mut client_reader) {
+                            if Self::send(&stdin, &line).is_err() {
+                                break;
+                            }
+                        }
+                        let _ = lock(&child).kill();
+                    })
+                };
+                if let Ok(mut out) = client.try_clone() {
+                    while let Some(line) = Self::next_line(&mut reader, last_seen) {
+                        if out.write_all(&line).and_then(|()| out.flush()).is_err() {
+                            break;
+                        }
                     }
                 }
-                let _ = lock(&child).kill();
-            })
-        };
-        if let Ok(mut out) = client.try_clone() {
-            while let Some(line) = Self::next_line(&mut reader, &self.last_seen) {
-                if out.write_all(&line).and_then(|()| out.flush()).is_err() {
-                    break;
+                client.shutdown();
+                drop(self);
+                let _ = to_hub.join();
+            }
+            LinkTransport::Direct { reader, writer } => {
+                let Some(mut reader) = reader.take() else {
+                    return;
+                };
+                let Ok(mut hub_writer) = writer.try_clone() else {
+                    client.shutdown();
+                    return;
+                };
+                let to_hub = thread::spawn(move || {
+                    while let Ok(Some(line)) = read_raw_line(&mut client_reader) {
+                        if hub_writer
+                            .write_all(&line)
+                            .and_then(|()| hub_writer.flush())
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    hub_writer.shutdown();
+                });
+                if let Ok(mut out) = client.try_clone() {
+                    while let Ok(Some(line)) = read_raw_line(&mut reader) {
+                        if out.write_all(&line).and_then(|()| out.flush()).is_err() {
+                            break;
+                        }
+                    }
                 }
+                client.shutdown();
+                drop(self);
+                let _ = to_hub.join();
             }
         }
-        client.shutdown();
-        drop(self);
-        let _ = to_hub.join();
     }
 }
 
 impl Drop for NodeLink {
     fn drop(&mut self) {
-        self.closed.store(true, Ordering::SeqCst);
-        let mut child = lock(&self.child);
-        let _ = child.kill();
-        let _ = child.wait();
+        match &mut self.transport {
+            LinkTransport::Child { child, closed, .. } => {
+                closed.store(true, Ordering::SeqCst);
+                let mut child = lock(child);
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            LinkTransport::Direct { writer, .. } => {
+                writer.shutdown();
+            }
+        }
     }
 }
 
@@ -556,10 +715,18 @@ impl Drop for OpenEndpoint {
     }
 }
 
+struct PooledEntry {
+    node: NodeRecord,
+    link: NodeLink,
+    idle_since: Instant,
+}
+
 pub struct NodeBroker {
     file: PathBuf,
     write: Mutex<()>,
     open: Mutex<HashMap<String, OpenEndpoint>>,
+    pool: Mutex<HashMap<String, Vec<PooledEntry>>>,
+    pool_gen: AtomicU64,
     connections: Arc<AtomicUsize>,
 }
 
@@ -588,6 +755,8 @@ impl NodeBroker {
             file,
             write: Mutex::new(()),
             open: Mutex::new(HashMap::new()),
+            pool: Mutex::new(HashMap::new()),
+            pool_gen: AtomicU64::new(0),
             connections: Arc::new(AtomicUsize::new(0)),
         }
     }
@@ -657,6 +826,8 @@ impl NodeBroker {
         if open.get(&node.id).is_some_and(|o| o.node != node) {
             open.remove(&node.id);
         }
+        drop(open);
+        self.drop_pooled(&node.id);
         Ok(node)
     }
 
@@ -684,6 +855,7 @@ impl NodeBroker {
             self.store(nodes)?;
         }
         lock(&self.open).remove(id);
+        self.drop_pooled(id);
         Ok(removed)
     }
 
@@ -745,13 +917,78 @@ impl NodeBroker {
         NodeLink::open(&self.get(id)?)
     }
 
+    pub fn drop_pooled(&self, id: &str) {
+        self.pool_gen.fetch_add(1, Ordering::SeqCst);
+        lock(&self.pool).remove(id);
+    }
+
+    /// Borrows a warm connection to `id` (or opens a new one), returning it to the pool when healthy.
+    /// If a pooled connection died while idle, transparently reconnects once and retries `f`.
+    pub fn with_link<T>(
+        &self,
+        id: &str,
+        mut f: impl FnMut(&mut NodeLink) -> Result<T, RpcError>,
+    ) -> Result<T, RpcError> {
+        let gen = self.pool_gen.load(Ordering::SeqCst);
+        let node = self.get(id)?;
+        let pooled = {
+            let mut pool = lock(&self.pool);
+            // Sweep expired entries across all nodes opportunistically.
+            for entries in pool.values_mut() {
+                entries.retain(|e| e.idle_since.elapsed() < POOL_IDLE_TTL && e.link.is_alive());
+            }
+            pool.get_mut(id).and_then(|entries| {
+                let pos = entries.iter().rposition(|e| e.node == node)?;
+                Some(entries.remove(pos).link)
+            })
+        };
+        let is_transport_err = |e: &RpcError| e.code == ERR_UNREACHABLE || e.code == ERR_LINK;
+        let (link, result) = if let Some(mut link) = pooled {
+            link.set_pooled(false);
+            match f(&mut link) {
+                Err(ref e) if is_transport_err(e) => {
+                    drop(link);
+                    let mut fresh = NodeLink::open(&node)?;
+                    let res = f(&mut fresh);
+                    (fresh, res)
+                }
+                res => (link, res),
+            }
+        } else {
+            let mut fresh = NodeLink::open(&node)?;
+            let res = f(&mut fresh);
+            (fresh, res)
+        };
+        let keep = match &result {
+            Ok(_) => true,
+            Err(e) => !is_transport_err(e),
+        };
+        if keep && link.is_alive() && self.pool_gen.load(Ordering::SeqCst) == gen {
+            link.set_pooled(true);
+            let mut pool = lock(&self.pool);
+            if self.pool_gen.load(Ordering::SeqCst) == gen {
+                let entries = pool.entry(id.to_owned()).or_default();
+                if entries.len() < MAX_POOLED_PER_NODE {
+                    entries.push(PooledEntry {
+                        node,
+                        link,
+                        idle_since: Instant::now(),
+                    });
+                }
+            }
+        }
+        result
+    }
+
     /// Clients that use another machine through this computer right now.
     pub fn connections(&self) -> usize {
         self.connections.load(Ordering::SeqCst)
     }
 
     pub fn close_all(&self) {
+        self.pool_gen.fetch_add(1, Ordering::SeqCst);
         lock(&self.open).clear();
+        lock(&self.pool).clear();
     }
 }
 

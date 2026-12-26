@@ -18,7 +18,7 @@ use crate::agent_bridge_events::{b64_decode, b64_encode};
 use crate::frames::ERR_INVALID_PARAMS;
 use crate::hub_code::{
     code_err, to_value, GetParams, KnownResult, PrepareParams, PrepareResult, PutParams,
-    ResultInfo, CHUNK, ERR_CODE, MAX_UPLOAD,
+    ResultInfo, CHUNK, ERR_CODE, INLINE_BUNDLE_MAX, MAX_UPLOAD,
 };
 use crate::nodes::NodeLink;
 
@@ -144,24 +144,39 @@ pub fn upload(link: &mut NodeLink, file: &Path) -> Result<String, RpcError> {
 pub fn send(link: &mut NodeLink, params: &SyncParams) -> Result<Value, RpcError> {
     let dir = params.check()?;
     let root = code::repo_root(&dir).map_err(no_repo)?;
-    let project = code::project_key(&root).map_err(no_repo)?;
-    let snap = code::snapshot(&root, "Clanker: sent from another computer").map_err(code_err)?;
+    let snap = code::snapshot_committed_in_root(&root, "Clanker: sent from another computer")
+        .map_err(no_repo)?;
+    let project = code::project_key_for_head(&root, snap.head.as_deref()).map_err(no_repo)?;
     let commits = code::recent_commits(&root, &snap.commit, 400).map_err(code_err)?;
     let known: KnownResult = from_value(link.call(
         METHOD_CODE_KNOWN,
         json!({ "project": project, "chatId": params.chat_id, "commits": commits }),
     )?)?;
-    let bundle = code::create_bundle(&root, &[&snap.commit], &known.known).map_err(code_err)?;
+    let bundle = if known.known.iter().any(|k| k == &snap.commit) {
+        None
+    } else {
+        code::create_bundle(&root, &[&snap.commit], &known.known).map_err(code_err)?
+    };
+    let supports_inline = link
+        .welcome
+        .pointer("/hub/codeInline")
+        .and_then(Value::as_bool)
+        == Some(true);
     let mut sent = 0;
-    let upload_id = match &bundle {
-        Some(file) => {
-            sent = fs::metadata(file).map_or(0, |m| m.len());
+    let mut upload_id = None;
+    let mut inline_bundle = None;
+    if let Some(file) = &bundle {
+        sent = fs::metadata(file).map_or(0, |m| m.len());
+        if supports_inline && sent <= INLINE_BUNDLE_MAX {
+            let bytes = fs::read(file);
+            let _ = fs::remove_file(file);
+            inline_bundle = Some(b64_encode(&bytes.map_err(code_err)?));
+        } else {
             let id = upload(link, file);
             let _ = fs::remove_file(file);
-            Some(id?)
+            upload_id = Some(id?);
         }
-        None => None,
-    };
+    }
     let who = code::read_identity(&root);
     let done: PrepareResult = from_value(link.call(
         METHOD_CODE_PREPARE,
@@ -170,6 +185,7 @@ pub fn send(link: &mut NodeLink, params: &SyncParams) -> Result<Value, RpcError>
             name: params.name.clone(),
             chat_id: params.chat_id.clone(),
             upload: upload_id,
+            bundle: inline_bundle,
             commit: snap.commit.clone(),
             head: snap.head.clone(),
             user_name: who.name,
@@ -179,7 +195,7 @@ pub fn send(link: &mut NodeLink, params: &SyncParams) -> Result<Value, RpcError>
     )?)?;
     let before = code::resolve_ref(&root, &params.base_ref()).ok();
     // Keep the sent state here too: the result is compared with it, even after a clean-up.
-    if done.conflicts.is_empty() {
+    if done.conflicts.is_empty() && before.as_deref() != Some(snap.commit.as_str()) {
         code::import_bundle(&root, None, &snap.commit, &params.base_ref()).map_err(code_err)?;
     }
     // The chat may have been opened in a subfolder of the repository.
@@ -201,11 +217,21 @@ pub fn send(link: &mut NodeLink, params: &SyncParams) -> Result<Value, RpcError>
         .chain(sub)
         .collect::<Vec<_>>()
         .join(separator);
-    let mut committed = code::committed_secrets(&root, &snap.commit);
-    if let Some(before) = before.filter(|_| !done.created) {
-        let told = code::committed_secrets(&root, &before);
-        committed.retain(|path| !told.contains(path));
-    }
+    let committed = if done.created {
+        code::committed_secrets(&root, &snap.commit)
+    } else if let Some(before) = &before {
+        if before == &snap.commit {
+            Vec::new()
+        } else {
+            code::committed_secrets_added(&root, before, &snap.commit)
+        }
+    } else {
+        code::committed_secrets(&root, &snap.commit)
+    };
+    let (pushed, on_default) = snap
+        .head
+        .as_deref()
+        .map_or((false, false), |h| code::push_status(&root, h));
     Ok(json!({
         "place": done.place,
         "cwd": cwd,
@@ -215,28 +241,44 @@ pub fn send(link: &mut NodeLink, params: &SyncParams) -> Result<Value, RpcError>
         "skipped": snap.skipped,
         "branch": snap.branch,
         "uncommitted": snap.head.as_deref() != Some(snap.commit.as_str()),
-        "pushed": snap.head.as_deref().is_some_and(|h| code::is_pushed(&root, h, false)),
-        "onDefaultBranch": snap.head.as_deref().is_some_and(|h| code::is_pushed(&root, h, true)),
+        "pushed": pushed,
+        "onDefaultBranch": on_default,
         "bytes": sent,
     }))
 }
 
 pub fn fetch(link: &mut NodeLink, params: &SyncParams) -> Result<Value, RpcError> {
     let root = code::repo_root(&params.check()?).map_err(code_err)?;
-    let here = code::snapshot(&root, "Clanker: view").map_err(code_err)?;
     // Not the state of the folder with its uncommitted work: a computer that named it as the common start
     // could replace that work without a conflict.
-    let have = code::recent_commits(&root, here.head.as_deref().unwrap_or(&here.commit), 400)
-        .map_err(code_err)?;
+    let have = match code::head_commit(&root) {
+        Some(head) => code::recent_commits(&root, &head, 400).map_err(code_err)?,
+        None => Vec::new(),
+    };
     let info: ResultInfo = from_value(link.call(
         METHOD_CODE_RESULT,
-        json!({ "chatId": params.chat_id, "have": have }),
+        json!({ "chatId": params.chat_id, "have": have, "inline": true }),
     )?)?;
     let mut bundle = None;
     if info.size > MAX_UPLOAD {
         return Err(RpcError::new(ERR_CODE, "The result is too large to fetch."));
     }
-    if let Some(id) = &info.download {
+    if let Some(encoded) = &info.bundle {
+        if encoded.len() > (INLINE_BUNDLE_MAX as usize * 4 / 3) + 16 {
+            return Err(RpcError::new(ERR_CODE, "The download is longer than announced."));
+        }
+        let bytes = b64_decode(encoded)
+            .ok_or_else(|| RpcError::new(ERR_CODE, "The download stopped early."))?;
+        if bytes.len() as u64 > INLINE_BUNDLE_MAX || bytes.len() as u64 != info.size {
+            return Err(RpcError::new(ERR_CODE, "The download is longer than announced."));
+        }
+        let path = code::temp_file("download");
+        if let Err(e) = fs::write(&path, &bytes) {
+            let _ = fs::remove_file(&path);
+            return Err(code_err(e));
+        }
+        bundle = Some(path);
+    } else if let Some(id) = &info.download {
         let path = code::temp_file("download");
         let received = download(link, id, info.size, &path);
         if let Err(e) = received {
@@ -245,13 +287,23 @@ pub fn fetch(link: &mut NodeLink, params: &SyncParams) -> Result<Value, RpcError
         }
         bundle = Some(path);
     }
-    let imported =
-        code::import_bundle(&root, bundle.as_deref(), &info.commit, &params.result_ref());
+    let needs_result_ref = bundle.is_some()
+        || code::resolve_ref(&root, &params.result_ref()).ok().as_deref()
+            != Some(info.commit.as_str());
+    let imported = if needs_result_ref {
+        code::import_bundle(&root, bundle.as_deref(), &info.commit, &params.result_ref())
+    } else {
+        Ok(())
+    };
     if let Some(path) = &bundle {
         let _ = fs::remove_file(path);
     }
     imported.map_err(code_err)?;
-    code::import_bundle(&root, None, &info.place.base, &params.base_ref()).map_err(code_err)?;
+    if code::resolve_ref(&root, &params.base_ref()).ok().as_deref()
+        != Some(info.place.base.as_str())
+    {
+        code::import_bundle(&root, None, &info.place.base, &params.base_ref()).map_err(code_err)?;
+    }
     Ok(json!({
         "base": info.place.base,
         "result": info.commit,
@@ -306,14 +358,16 @@ pub fn apply(params: &SyncParams) -> Result<Value, RpcError> {
     let root = code::repo_root(&params.check()?).map_err(code_err)?;
     let (base, result) = stored(&root, params)?;
     let undo = params.undo_ref();
-    to_value(&code::apply_result(&root, &base, &result, &undo, params.marks).map_err(code_err)?)
+    to_value(
+        &code::apply_result_in_root(&root, &base, &result, &undo, params.marks).map_err(code_err)?,
+    )
 }
 
 pub fn undo(params: &SyncParams) -> Result<Value, RpcError> {
     let root = code::repo_root(&params.check()?).map_err(code_err)?;
     let applied = code::resolve_ref(&root, &params.undo_ref())
         .map_err(|_| RpcError::new(ERR_CODE, "There is nothing to undo."))?;
-    let done = code::undo_apply(&root, &applied).map_err(code_err)?;
+    let done = code::undo_apply_in_root(&root, &applied).map_err(code_err)?;
     if done.applied {
         let _ = code::delete_ref(&root, &params.undo_ref());
     }

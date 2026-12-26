@@ -11,6 +11,8 @@ use std::thread;
 use std::time::Duration;
 
 use clanker_protocol::RpcError;
+use flate2::write::GzEncoder;
+use flate2::Compression;
 use serde_json::{json, Value};
 
 use crate::nodes::{explain_ssh_failure, NodeRecord, ERR_LINK, ERR_UNREACHABLE};
@@ -194,6 +196,7 @@ pub fn install(
     let mut installed = node.clone();
     installed.platform = Some(platform.clone());
     installed.command = None;
+    let mut version_stdout = String::new();
     let done = if platform.starts_with("win32") {
         // A running program can be renamed but not replaced.
         let stamp = crate::state::now_unix_ms();
@@ -212,34 +215,58 @@ pub fn install(
         )?
     } else {
         let archive = tar_with(".clanker/bin/clankerd-new", &bytes);
-        ssh_run(
-            node,
-            "sh -c 'umask 077 && mkdir -p .clanker/bin && tar -xf - && chmod 755 .clanker/bin/clankerd-new && mv -f .clanker/bin/clankerd-new .clanker/bin/clankerd'",
-            archive,
-            UPLOAD,
-        )?
+        let plain_cmd = "sh -c 'umask 077 && mkdir -p .clanker/bin && tar -xf - && chmod 755 .clanker/bin/clankerd-new && mv -f .clanker/bin/clankerd-new .clanker/bin/clankerd && .clanker/bin/clankerd --version'";
+        let gz_cmd = "sh -c 'umask 077 && mkdir -p .clanker/bin && tar -xzf - && chmod 755 .clanker/bin/clankerd-new && mv -f .clanker/bin/clankerd-new .clanker/bin/clankerd && .clanker/bin/clankerd --version'";
+        let mut gz = GzEncoder::new(Vec::with_capacity(archive.len() / 2), Compression::fast());
+        let compressed = gz
+            .write_all(&archive)
+            .and_then(|()| gz.finish())
+            .ok();
+        let out = match compressed {
+            Some(gz_bytes) => {
+                let first = ssh_run(node, gz_cmd, gz_bytes, UPLOAD)?;
+                // Minimal containers without `gzip` fail `tar -xzf`; fall back once to plain tar.
+                if !first.ok
+                    && first.code != Some(255)
+                    && first.stderr.to_ascii_lowercase().contains("gzip")
+                {
+                    ssh_run(node, plain_cmd, archive, UPLOAD)?
+                } else {
+                    first
+                }
+            }
+            None => ssh_run(node, plain_cmd, archive, UPLOAD)?,
+        };
+        if out.ok {
+            version_stdout.clone_from(&out.stdout);
+        }
+        out
     };
     if !done.ok {
         return Err(explain_ssh_failure(&done.stderr, done.code, node));
     }
-    let check = ssh_run(
-        &installed,
-        &format!("{} --version", installed.remote_command()),
-        Vec::new(),
-        SHORT,
-    )?;
-    let version = check
-        .stdout
-        .lines()
-        .find_map(|l| serde_json::from_str::<Value>(l).ok())
-        .and_then(|v| v["version"].as_str().map(str::to_owned));
+    let has_version = |text: &str| {
+        text.lines()
+            .find_map(|l| serde_json::from_str::<Value>(l).ok())
+            .and_then(|v| v["version"].as_str().map(str::to_owned))
+    };
+    let version = has_version(&version_stdout).or_else(|| {
+        ssh_run(
+            &installed,
+            &format!("{} --version", installed.remote_command()),
+            Vec::new(),
+            SHORT,
+        )
+        .ok()
+        .and_then(|check| has_version(&check.stdout))
+    });
     if version.is_none() {
         return Err(RpcError::new(
             ERR_LINK,
             format!(
                 "Clanker was copied to {} but does not start there: {}",
                 node.host,
-                check.stderr.trim().chars().take(300).collect::<String>()
+                done.stderr.trim().chars().take(300).collect::<String>()
             ),
         ));
     }

@@ -6,13 +6,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::thread;
 
 use clanker_core::chat_store::write_atomic;
 use clanker_core::code_transfer::{looks_secret, temp_file};
 use clanker_core::process::locate;
 use clanker_protocol::RpcError;
+use flate2::read::GzDecoder;
+use flate2::write::GzEncoder;
+use flate2::Compression;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -102,6 +106,8 @@ enum Request {
         upload: Option<String>,
         #[serde(default)]
         wanted: Vec<String>,
+        #[serde(default)]
+        encoding: Option<String>,
     },
     #[serde(rename_all = "camelCase")]
     Clear {
@@ -122,22 +128,83 @@ fn hash_of(path: &Path) -> Option<String> {
 
 /// Everything on this computer that may go along, and where each file is read from.
 pub fn collect(home: &Path) -> (Vec<Item>, Vec<PathBuf>) {
+    let canon_home = fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+    let allowed_roots: Vec<PathBuf> = ROOTS
+        .iter()
+        .map(|root| {
+            let p = home.join(root);
+            fs::canonicalize(&p).unwrap_or(p)
+        })
+        .collect();
     let mut found = Collected {
-        home: fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf()),
+        home: canon_home,
+        allowed_roots,
         ..Collected::default()
     };
     for root in ROOTS {
         found.add(&home.join(root), root.to_owned(), 0, None);
     }
-    (found.items, found.sources)
+    let candidates = found.candidates;
+    if candidates.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    // Hash collected files in parallel while preserving exact deterministic order.
+    let threads = thread::available_parallelism()
+        .map(|n| n.get().clamp(1, 8))
+        .unwrap_or(4);
+    let chunk_size = candidates.len().div_ceil(threads).max(1);
+    let hashed: Vec<Option<(Item, PathBuf)>> = thread::scope(|scope| {
+        let handles: Vec<_> = candidates
+            .chunks(chunk_size)
+            .map(|slice| {
+                scope.spawn(move || {
+                    slice
+                        .iter()
+                        .map(|(path, source, run)| {
+                            let bytes = fs::read(source).ok()?;
+                            let size = bytes.len() as u64;
+                            if size > MAX_FILE {
+                                return None;
+                            }
+                            let run_flag = *run || is_program_bytes(&bytes);
+                            Some((
+                                Item {
+                                    path: path.clone(),
+                                    sha256: hex(&bytes),
+                                    size,
+                                    run: run_flag,
+                                },
+                                source.clone(),
+                            ))
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().unwrap_or_default())
+            .collect()
+    });
+    let mut items = Vec::with_capacity(hashed.len());
+    let mut sources = Vec::with_capacity(hashed.len());
+    let mut total = 0u64;
+    for entry in hashed.into_iter().flatten() {
+        if total + entry.0.size > MAX_TOTAL {
+            continue;
+        }
+        total += entry.0.size;
+        items.push(entry.0);
+        sources.push(entry.1);
+    }
+    (items, sources)
 }
 
 #[derive(Default)]
 struct Collected {
     home: PathBuf,
-    items: Vec<Item>,
-    /// Where each item is read from; a skill is often a link into another folder.
-    sources: Vec<PathBuf>,
+    allowed_roots: Vec<PathBuf>,
+    candidates: Vec<(String, PathBuf, bool)>,
     total: u64,
 }
 
@@ -149,14 +216,16 @@ impl Collected {
         let Ok(real) = fs::canonicalize(at) else {
             return;
         };
-        if skill.is_some_and(|skill| !real.starts_with(skill)) || is_private(&self.home, &real) {
+        if skill.is_some_and(|skill| !real.starts_with(skill))
+            || is_private_with_roots(&self.home, &real, &self.allowed_roots)
+        {
             return;
         }
         let Ok(meta) = fs::metadata(at) else { return };
         let Some(name) = at.file_name().and_then(|n| n.to_str()) else {
             return;
         };
-        if LEFT_OUT.contains(&name) || depth > MAX_DEPTH || self.items.len() >= MAX_FILES {
+        if LEFT_OUT.contains(&name) || depth > MAX_DEPTH || self.candidates.len() >= MAX_FILES {
             return;
         }
         if meta.is_dir() {
@@ -183,32 +252,48 @@ impl Collected {
         {
             return;
         }
-        let Ok(bytes) = fs::read(at) else { return };
-        self.total += bytes.len() as u64;
-        self.items.push(Item {
-            path,
-            sha256: hex(&bytes),
-            size: bytes.len() as u64,
-            run: is_program(&meta, &bytes),
-        });
-        self.sources.push(at.to_path_buf());
+        self.total += meta.len();
+        self.candidates
+            .push((path, at.to_path_buf(), is_program_meta(&meta)));
     }
 }
 
 #[cfg(unix)]
-fn is_program(meta: &fs::Metadata, _bytes: &[u8]) -> bool {
+fn is_program_meta(meta: &fs::Metadata) -> bool {
     use std::os::unix::fs::PermissionsExt;
     meta.permissions().mode() & 0o100 != 0
 }
 
+#[cfg(not(unix))]
+fn is_program_meta(_meta: &fs::Metadata) -> bool {
+    false
+}
+
+#[cfg(unix)]
+fn is_program_bytes(_bytes: &[u8]) -> bool {
+    false
+}
+
 /// Windows has no such mark, so a script is known by its first line.
 #[cfg(not(unix))]
-fn is_program(_meta: &fs::Metadata, bytes: &[u8]) -> bool {
+fn is_program_bytes(bytes: &[u8]) -> bool {
     bytes.starts_with(b"#!")
 }
 
 /// Folders that hold keys and sign-ins, whatever their files are called. A link can lead there.
+#[cfg(test)]
 fn is_private(home: &Path, real: &Path) -> bool {
+    let roots: Vec<PathBuf> = ROOTS
+        .iter()
+        .map(|root| {
+            let p = home.join(root);
+            fs::canonicalize(&p).unwrap_or(p)
+        })
+        .collect();
+    is_private_with_roots(home, real, &roots)
+}
+
+fn is_private_with_roots(home: &Path, real: &Path, allowed_roots: &[PathBuf]) -> bool {
     if home.starts_with(real) {
         return true; // the home folder itself, or one above it
     }
@@ -236,10 +321,7 @@ fn is_private(home: &Path, real: &Path) -> bool {
     }
     // Next to their skills, the agents keep sign-ins and conversations.
     has(&[".claude", ".codex", ".copilot", ".gemini", ".grok"])
-        && !ROOTS.iter().any(|root| {
-            let root = home.join(root);
-            real.starts_with(fs::canonicalize(&root).unwrap_or(root))
-        })
+        && !allowed_roots.iter().any(|root| real.starts_with(root))
 }
 
 /// Only names below the known folders, written so that they mean the same on every system.
@@ -296,10 +378,22 @@ pub fn handle(code: &HubCode, params: Value) -> Result<Value, RpcError> {
             files,
             upload,
             wanted,
+            encoding,
         } => {
-            let content = match upload {
+            let raw = match upload {
                 Some(id) => code.take_upload(&id, MAX_TOTAL)?,
                 None => Vec::new(),
+            };
+            let content = if encoding.as_deref() == Some("gzip") && !raw.is_empty() {
+                let mut decoder = GzDecoder::new(&raw[..]).take(MAX_TOTAL + 1);
+                let mut out = Vec::new();
+                decoder.read_to_end(&mut out).map_err(code_err)?;
+                if out.len() as u64 > MAX_TOTAL {
+                    return Err(RpcError::new(ERR_INVALID_PARAMS, "the upload is too large"));
+                }
+                out
+            } else {
+                raw
             };
             hub.place(&source, &label, &files, &wanted, &content)
         }
@@ -385,18 +479,65 @@ impl Store {
         ))
     }
 
+    fn states(&self, placed: &Placed, files: &[Item]) -> Vec<State> {
+        if files.is_empty() {
+            return Vec::new();
+        }
+        let threads = thread::available_parallelism()
+            .map(|n| n.get().clamp(1, 8))
+            .unwrap_or(4);
+        let chunk_size = files.len().div_ceil(threads).max(1);
+        thread::scope(|scope| {
+            let handles: Vec<_> = files
+                .chunks(chunk_size)
+                .map(|slice| {
+                    scope.spawn(move || {
+                        slice
+                            .iter()
+                            .map(|item| self.state(placed, item))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .flat_map(|h| h.join().unwrap_or_default())
+                .collect()
+        })
+    }
+
     fn offer(&self, source: &str, take: bool, files: &[Item]) -> Result<Value, RpcError> {
         self.check(files)?;
         let placed = self.read();
         if !take {
             self.owner(&placed, source)?;
         }
-        let wanted: Vec<&str> = files
-            .iter()
-            .filter(|item| matches!(self.state(&placed, item), State::Missing | State::Older))
-            .map(|item| item.path.as_str())
-            .collect();
-        Ok(json!({ "wanted": wanted }))
+        let states = self.states(&placed, files);
+        let mut wanted = Vec::new();
+        let mut kept = Vec::new();
+        for (item, state) in files.iter().zip(states) {
+            match state {
+                State::Missing | State::Older => wanted.push(item.path.as_str()),
+                State::Foreign => kept.push(item.path.as_str()),
+                State::Same => {}
+            }
+        }
+        let by_path: BTreeSet<&str> = files.iter().map(|f| f.path.as_str()).collect();
+        let has_gone = placed
+            .files
+            .keys()
+            .any(|path| !by_path.contains(path.as_str()));
+        if wanted.is_empty() && !has_gone && placed.source == source {
+            let mut done = self.status(&placed);
+            done["wanted"] = json!([]);
+            done["upToDate"] = json!(true);
+            done["gzip"] = json!(true);
+            done["written"] = json!(0);
+            done["there"] = json!(files.len() - kept.len());
+            done["kept"] = json!(kept);
+            return Ok(done);
+        }
+        Ok(json!({ "wanted": wanted, "gzip": true }))
     }
 
     fn place(
@@ -439,6 +580,7 @@ impl Store {
         placed.label = label.chars().filter(|c| !c.is_control()).take(60).collect();
         placed.at = now_unix_ms();
         let mut written = 0;
+        let mut written_paths: BTreeSet<&str> = BTreeSet::new();
         for (item, bytes) in parts {
             if !matches!(self.state(&placed, item), State::Missing | State::Older) {
                 continue;
@@ -450,6 +592,7 @@ impl Store {
             write_atomic(&at, bytes).map_err(code_err)?;
             set_mode(&at, item.run);
             placed.files.insert(item.path.clone(), item.sha256.clone());
+            written_paths.insert(item.path.as_str());
             written += 1;
             // Remembered as we go: after a lost line nothing of ours is taken for somebody else's.
             if written % 200 == 0 {
@@ -457,11 +600,36 @@ impl Store {
             }
         }
         self.write(&placed)?;
-        let kept: Vec<&str> = files
+        let remaining: Vec<&Item> = files
             .iter()
-            .filter(|item| self.state(&placed, item) == State::Foreign)
-            .map(|item| item.path.as_str())
+            .filter(|item| !written_paths.contains(item.path.as_str()))
             .collect();
+        let kept: Vec<&str> = if remaining.is_empty() {
+            Vec::new()
+        } else {
+            let threads = thread::available_parallelism()
+                .map(|n| n.get().clamp(1, 8))
+                .unwrap_or(4);
+            let chunk_size = remaining.len().div_ceil(threads).max(1);
+            thread::scope(|scope| {
+                let handles: Vec<_> = remaining
+                    .chunks(chunk_size)
+                    .map(|slice| {
+                        scope.spawn(|| {
+                            slice
+                                .iter()
+                                .filter(|item| self.state(&placed, item) == State::Foreign)
+                                .map(|item| item.path.as_str())
+                                .collect::<Vec<_>>()
+                        })
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .flat_map(|h| h.join().unwrap_or_default())
+                    .collect()
+            })
+        };
         let mut done = self.status(&placed);
         done["written"] = json!(written);
         done["there"] = json!(files.len() - kept.len());
@@ -539,20 +707,32 @@ pub fn send(link: &mut NodeLink, take: bool) -> Result<Value, RpcError> {
         METHOD_HUB_PERSONAL,
         json!({ "action": "offer", "source": source, "take": take, "files": files }),
     )?;
+    if offer.get("upToDate").and_then(Value::as_bool) == Some(true) {
+        return Ok(offer);
+    }
+    let use_gzip = offer.get("gzip").and_then(Value::as_bool) == Some(true);
     let wanted: BTreeSet<String> =
         serde_json::from_value(offer["wanted"].clone()).map_err(code_err)?;
     let wanted: Vec<String> = wanted.into_iter().collect();
     let mut upload_id = None;
     if !wanted.is_empty() {
         let pack = temp_file("personal");
-        let packed = pack_files(&pack, &files, &sources, &wanted);
+        let packed = pack_files(&pack, &files, &sources, &wanted, use_gzip);
         let sent = packed.and_then(|()| upload(link, &pack));
         let _ = fs::remove_file(&pack);
         upload_id = Some(sent?);
     }
     link.call(
         METHOD_HUB_PERSONAL,
-        json!({ "action": "place", "source": source, "label": label, "files": files, "wanted": wanted, "upload": upload_id }),
+        json!({
+            "action": "place",
+            "source": source,
+            "label": label,
+            "files": files,
+            "wanted": wanted,
+            "upload": upload_id,
+            "encoding": use_gzip.then_some("gzip"),
+        }),
     )
 }
 
@@ -569,6 +749,7 @@ fn pack_files(
     files: &[Item],
     sources: &[PathBuf],
     wanted: &[String],
+    gzip: bool,
 ) -> Result<(), RpcError> {
     let from: BTreeMap<&str, &PathBuf> =
         files.iter().map(|f| f.path.as_str()).zip(sources).collect();
@@ -576,13 +757,26 @@ fn pack_files(
     open.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
-    let mut out = open.open(pack).map_err(code_err)?;
-    for path in wanted {
-        let source = from
-            .get(path.as_str())
-            .ok_or_else(|| RpcError::new(ERR_CODE, "unknown file"))?;
-        let mut file = fs::File::open(source).map_err(code_err)?.take(MAX_FILE);
-        std::io::copy(&mut file, &mut out).map_err(code_err)?;
+    let out = open.open(pack).map_err(code_err)?;
+    if gzip {
+        let mut gz = GzEncoder::new(out, Compression::fast());
+        for path in wanted {
+            let source = from
+                .get(path.as_str())
+                .ok_or_else(|| RpcError::new(ERR_CODE, "unknown file"))?;
+            let mut file = fs::File::open(source).map_err(code_err)?.take(MAX_FILE);
+            std::io::copy(&mut file, &mut gz).map_err(code_err)?;
+        }
+        gz.finish().map_err(code_err)?.flush().map_err(code_err)?;
+    } else {
+        let mut out = out;
+        for path in wanted {
+            let source = from
+                .get(path.as_str())
+                .ok_or_else(|| RpcError::new(ERR_CODE, "unknown file"))?;
+            let mut file = fs::File::open(source).map_err(code_err)?.take(MAX_FILE);
+            std::io::copy(&mut file, &mut out).map_err(code_err)?;
+        }
     }
     Ok(())
 }

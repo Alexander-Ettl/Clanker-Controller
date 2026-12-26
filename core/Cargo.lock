@@ -194,6 +194,7 @@ version = "0.5.7"
 dependencies = [
  "clanker-core",
  "clanker-protocol",
+ "flate2",
  "libc",
  "proptest",
  "regex-lite",

@@ -4,7 +4,7 @@
 //! requests (send, stop, approve, reorder), and the hub changes the chat and tells everybody. So two
 //! devices cannot overwrite each other, and a turn is recorded in full even when nobody is connected.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use clanker_core::chat_store::{is_valid_chat_id, write_json_atomic};
+use clanker_core::chat_store::{is_valid_chat_id, write_json_atomic_ref};
 use clanker_core::code_transfer as code_git;
 use clanker_core::is_limit_notice;
 use clanker_core::process::locate;
@@ -329,6 +329,8 @@ pub struct HubChats {
     me: Weak<HubChats>,
     /// When to look next for the answer of a cloud, by chat.
     looks: Mutex<HashMap<String, Instant>>,
+    /// Cloud chats currently being polled, so concurrent looks never overlap.
+    looking: Mutex<HashSet<String>>,
 }
 
 fn bad(message: &str) -> RpcError {
@@ -499,6 +501,7 @@ impl HubChats {
             seq: AtomicU64::new(1),
             me: me.clone(),
             looks: Mutex::new(HashMap::new()),
+            looking: Mutex::new(HashSet::new()),
         });
         this.watch_clouds();
         let weak = Arc::downgrade(&this);
@@ -605,11 +608,17 @@ impl HubChats {
         let rev = rev_of(doc) + 1;
         doc.insert("rev".into(), json!(rev));
         doc.insert("updatedAt".into(), json!(now_iso_utc()));
-        write_json_atomic(&self.path(chat_id), &Value::Object(doc.clone())).map_err(io_err)?;
+        write_json_atomic_ref(&self.path(chat_id), doc).map_err(io_err)?;
         if let Some(card) = self.card(doc) {
             lock(&self.cards).insert(chat_id.to_owned(), card);
         }
         Ok(rev)
+    }
+
+    /// Cheap existence check without cloning the chat document or reading its `Place`.
+    pub fn exists(&self, chat_id: &str) -> Result<bool, RpcError> {
+        let mut chats = lock(&self.chats);
+        Ok(self.load(&mut chats, chat_id)?.is_some())
     }
 
     fn changed(&self, chat_id: &str, rev: u64) {
@@ -783,9 +792,19 @@ impl HubChats {
         if live.is_none() && params.have == Some(rev) {
             return Ok(json!({ "unchanged": true, "rev": rev }));
         }
-        let mut out = doc.clone();
+        let all_messages = list(doc, "messages");
+        let total = all_messages.len();
+        let start = params.last.map_or(0, |last| total.saturating_sub(last));
+        let mut out = Map::with_capacity(doc.len());
+        for (k, v) in doc.iter() {
+            if k == "sessions" || k == "messages" {
+                continue;
+            }
+            out.insert(k.clone(), v.clone());
+        }
+        let sliced: Vec<Value> = all_messages[start..].to_vec();
+        out.insert("messages".into(), Value::Array(sliced));
         drop(chats);
-        out.remove("sessions");
         let mut running = Value::Null;
         if let Some((turn_id, agent, started_at, snapshot, _)) = &live {
             running = json!({ "turnId": turn_id, "agent": agent, "startedAt": started_at });
@@ -801,11 +820,6 @@ impl HubChats {
         let mut waiting: Vec<Value> = live.map(|l| l.4).unwrap_or_default();
         if let Some(hub) = self.hub.upgrade() {
             waiting.extend(hub.pending_approvals(&params.chat_id));
-        }
-        let messages = list_mut(&mut out, "messages");
-        let total = messages.len();
-        if let Some(last) = params.last {
-            messages.drain(..total.saturating_sub(last));
         }
         Ok(json!({
             "chat": out,
@@ -1846,7 +1860,23 @@ impl HubChats {
                         .map(|(id, _)| id.clone())
                         .collect();
                     for chat_id in due {
-                        this.look_at_cloud(&chat_id, false);
+                        {
+                            let mut looking = lock(&this.looking);
+                            if looking.len() >= 8 || !looking.insert(chat_id.clone()) {
+                                continue;
+                            }
+                        }
+                        let this_clone = Arc::clone(&this);
+                        let id_clone = chat_id.clone();
+                        let spawned = thread::Builder::new()
+                            .name("clankerd-cloud-look".into())
+                            .spawn(move || {
+                                this_clone.look_at_cloud(&id_clone, false);
+                                lock(&this_clone.looking).remove(&id_clone);
+                            });
+                        if spawned.is_err() {
+                            lock(&this.looking).remove(&chat_id);
+                        }
                     }
                 }
             });
@@ -2223,7 +2253,7 @@ impl HubChats {
                 write_snapshot(message, &snapshot);
             }
             // The revision stays: viewers already follow the text live.
-            if let Err(e) = write_json_atomic(&self.path(&chat_id), &Value::Object(doc.clone())) {
+            if let Err(e) = write_json_atomic_ref(&self.path(&chat_id), doc) {
                 clanker_core::log_line!("clankerd: cannot save a running reply: {e}");
             }
         }

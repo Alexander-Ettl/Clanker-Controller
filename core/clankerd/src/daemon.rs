@@ -167,6 +167,7 @@ impl ConnCtx {
                 "home": home.dir().to_string_lossy(),
                 "sessionDir": home.chats().to_string_lossy(),
                 "attachmentsDir": home.attachments().to_string_lossy(),
+                "codeInline": true,
             });
         }
         if let Some(sha) = &self.binary_sha256 {

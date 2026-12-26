@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -206,32 +207,50 @@ fn run(
         });
     }
     let read = |pipe: Option<Box<dyn Read + Send>>| {
+        let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let mut bytes = Vec::new();
             if let Some(pipe) = pipe {
                 let _ = pipe.take(MAX_OUTPUT).read_to_end(&mut bytes);
             }
-            String::from_utf8_lossy(&bytes).into_owned()
-        })
+            let _ = tx.send(String::from_utf8_lossy(&bytes).into_owned());
+        });
+        rx
     };
     let out = read(child.stdout.take().map(|p| Box::new(p) as _));
     let err = read(child.stderr.take().map(|p| Box::new(p) as _));
     let deadline = Instant::now() + limit;
+    let remaining = || deadline.saturating_duration_since(Instant::now());
+    let Ok(out_text) = out.recv_timeout(remaining()) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(fail("It took too long to answer. Try again."));
+    };
+    let Ok(err_text) = err.recv_timeout(remaining()) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(fail("It took too long to answer. Try again."));
+    };
+    let mut pause = Duration::from_millis(1);
     let ok = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status.success(),
-            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(25)),
-            _ => {
+            Ok(None) if Instant::now() < deadline => {
+                thread::sleep(pause);
+                pause = (pause * 2).min(Duration::from_millis(20));
+            }
+            Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(fail("It took too long to answer. Try again."));
             }
+            Err(e) => return Err(fail(format!("{program} stopped unexpectedly: {e}"))),
         }
     };
     Ok(Output {
         ok,
-        out: out.join().unwrap_or_default(),
-        err: err.join().unwrap_or_default(),
+        out: out_text,
+        err: err_text,
     })
 }
 
@@ -414,12 +433,13 @@ pub fn look(task: &CloudTask, chat_id: &str, dir: &Path) -> Result<Option<Answer
                 branch: Some(branch),
             }))
         }
-        Cloud::Copilot => copilot_answer(task, dir, &arrived),
+        Cloud::Copilot => copilot_answer(task, chat_id, dir, &arrived),
     }
 }
 
 fn copilot_answer(
     task: &CloudTask,
+    chat_id: &str,
     dir: &Path,
     arrived: &dyn Fn(&str) -> Result<Option<String>, RpcError>,
 ) -> Result<Option<Answer>, RpcError> {
@@ -477,10 +497,23 @@ fn copilot_answer(
         "--repo",
         &repo,
         "--json",
-        "headRefName,title,body,url",
+        "headRefName,headRefOid,title,body,url",
     ])?;
     let branch = pull["headRefName"].as_str().unwrap_or("").to_owned();
-    let commit = arrived(&branch)?;
+    let head_oid = pull["headRefOid"]
+        .as_str()
+        .filter(|id| code::is_commit_id(id));
+    let commit = match head_oid {
+        Some(oid) if task.seen.as_deref() == Some(oid) => None,
+        Some(_) if !branch.is_empty() => code::fetch_tip(
+            dir,
+            Some(&branch),
+            &format!("refs/clanker/{chat_id}/cloud"),
+        )
+        .map(Some)
+        .or_else(|_| arrived(&branch))?,
+        _ => arrived(&branch)?,
+    };
     let field = |key: &str| pull[key].as_str().unwrap_or("").trim().to_owned();
     let ended = if state == "completed" {
         String::new()

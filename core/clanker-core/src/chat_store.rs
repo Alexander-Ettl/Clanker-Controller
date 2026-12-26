@@ -74,6 +74,14 @@ pub fn write_atomic(target: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 pub fn write_json_atomic(target: &Path, value: &Value) -> io::Result<()> {
+    write_json_atomic_ref(target, value)
+}
+
+/// Serializes `value` directly to JSON bytes and writes atomically without cloning into a `Value`.
+pub fn write_json_atomic_ref<T: serde::Serialize + ?Sized>(
+    target: &Path,
+    value: &T,
+) -> io::Result<()> {
     let bytes = serde_json::to_vec(value)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
     write_atomic(target, &bytes)

@@ -36,12 +36,20 @@ const AGENT_RE = /^(claude|codex|gemini|copilot|grok|gh)$/;
 const codeOf = (error: unknown): string => String((error as { code?: unknown } | null)?.code || '');
 const textOf = (error: unknown): string => String((error as Error)?.message || error).split('\n')[0];
 
+const sshHostsCache = new Map<string, { mtimeMs: number; size: number; hosts: string[] }>();
+
 /** `Host` entries of the user's SSH config, offered as addresses. Patterns and included files are left out. */
 function sshHosts(file: string = path.join(os.homedir(), '.ssh', 'config')): string[] {
+  let stat: import('node:fs').Stats;
+  try { stat = fs.statSync(file); } catch { sshHostsCache.delete(file); return []; }
+  const cached = sshHostsCache.get(file);
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) return cached.hosts;
   let text = '';
   try { text = fs.readFileSync(file, 'utf8'); } catch { return []; }
   const names = text.split(/\r?\n/).flatMap((line) => /^\s*Host\s+(.+)$/i.exec(line)?.[1].trim().split(/\s+/) || []);
-  return [...new Set(names)].filter((name) => /^[\w.@-]+$/.test(name) && !/^(github|gitlab|bitbucket)\b/i.test(name)).slice(0, 50);
+  const hosts = [...new Set(names)].filter((name) => /^[\w.@-]+$/.test(name) && !/^(github|gitlab|bitbucket)\b/i.test(name)).slice(0, 50);
+  sshHostsCache.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, hosts });
+  return hosts;
 }
 
 /**
@@ -228,8 +236,12 @@ class RemotePanel extends EventEmitter {
 
   async loadPhone(id: string): Promise<void> {
     await this.phone(id, async (link, phone) => {
-      phone.web = await link.call('clanker/hub.web', { action: 'status' });
-      phone.autostart = await link.call('clanker/hub.autostart');
+      const [web, autostart] = await Promise.all([
+        link.call('clanker/hub.web', { action: 'status' }),
+        link.call('clanker/hub.autostart'),
+      ]);
+      phone.web = web;
+      phone.autostart = autostart;
     });
   }
 

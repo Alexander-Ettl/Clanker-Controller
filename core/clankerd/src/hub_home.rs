@@ -135,6 +135,8 @@ impl HubHome {
         let mut cmd = Command::new(std::env::current_exe()?);
         cmd.arg("hub")
             .env(HOME_ENV, &self.0)
+            // The hub manages its own bearer token; never inherit an editor daemon's token.
+            .env_remove("CLANKERD_TOKEN")
             .current_dir(&self.0)
             .stdin(Stdio::null())
             .stdout(Stdio::null())

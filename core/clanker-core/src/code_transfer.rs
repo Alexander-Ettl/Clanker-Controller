@@ -5,13 +5,13 @@
 //! ([`import_bundle`]). Branches, the index and the working folder stay as they are on both sides;
 //! only [`apply_result`] writes to the user's files, and it refuses when anything would be lost.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{mpsc, Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -104,48 +104,63 @@ fn run(cwd: &Path, args: &[&str], extra: &[(&str, &str)], stdin: Option<&[u8]>) 
             let _ = pipe.write_all(&bytes);
         })
     });
-    let out = child.stdout.take().map(|mut pipe| {
+    let (out_tx, out_rx) = mpsc::channel();
+    if let Some(mut pipe) = child.stdout.take() {
         thread::spawn(move || {
             let mut buf = Vec::new();
             let _ = pipe.read_to_end(&mut buf);
-            buf
-        })
-    });
-    let err = child.stderr.take().map(|mut pipe| {
+            let _ = out_tx.send(buf);
+        });
+    } else {
+        let _ = out_tx.send(Vec::new());
+    }
+    let (err_tx, err_rx) = mpsc::channel();
+    if let Some(mut pipe) = child.stderr.take() {
         thread::spawn(move || {
             let mut buf = Vec::new();
             let _ = pipe.read_to_end(&mut buf);
-            buf
-        })
-    });
+            let _ = err_tx.send(buf);
+        });
+    } else {
+        let _ = err_tx.send(Vec::new());
+    }
     let deadline = Instant::now() + GIT_TIMEOUT;
+    let remaining = || deadline.saturating_duration_since(Instant::now());
+    let kill_timeout = |child: &mut std::process::Child| -> Result<Output> {
+        let _ = child.kill();
+        let _ = child.wait();
+        fail(format!(
+            "Git took too long: {}",
+            args.first().unwrap_or(&"")
+        ))
+    };
+    let Ok(stdout) = out_rx.recv_timeout(remaining()) else {
+        return kill_timeout(&mut child);
+    };
+    let Ok(stderr_bytes) = err_rx.recv_timeout(remaining()) else {
+        return kill_timeout(&mut child);
+    };
+    // Enforce GIT_TIMEOUT even if a child closes stdout/stderr early without exiting.
+    // In the normal case the child has already exited and the first `try_wait` succeeds with 0ms sleep.
     let mut pause = Duration::from_millis(1);
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < deadline => {
                 thread::sleep(pause);
-                pause = (pause * 2).min(Duration::from_millis(25));
+                pause = (pause * 2).min(Duration::from_millis(20));
             }
-            other => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return fail(match other {
-                    Err(e) => format!("Git stopped unexpectedly: {e}"),
-                    _ => format!("Git took too long: {}", args.first().unwrap_or(&"")),
-                });
-            }
+            Ok(None) => return kill_timeout(&mut child),
+            Err(e) => return fail(format!("Git stopped unexpectedly: {e}")),
         }
     };
     if let Some(handle) = writer {
         let _ = handle.join();
     }
-    let join =
-        |h: Option<thread::JoinHandle<Vec<u8>>>| h.and_then(|h| h.join().ok()).unwrap_or_default();
     Ok(Output {
         code: status.code().unwrap_or(-1),
-        stdout: join(out),
-        stderr: String::from_utf8_lossy(&join(err)).trim().to_owned(),
+        stdout,
+        stderr: String::from_utf8_lossy(&stderr_bytes).trim().to_owned(),
     })
 }
 
@@ -347,9 +362,33 @@ pub fn repo_root(dir: &Path) -> Result<PathBuf> {
         })
 }
 
+/// Current `HEAD` commit id, or `None` when the repository has no commits yet.
+pub fn head_commit(root: &Path) -> Option<String> {
+    git(root, &["rev-parse", "--verify", "-q", "HEAD^{commit}"])
+        .ok()
+        .filter(|s| is_commit_id(s))
+}
+
 /// The same project on two computers has the same first commit, whatever its folder is called.
 pub fn project_key(root: &Path) -> Result<String> {
-    let raw = git(root, &["rev-list", "--max-parents=0", "HEAD"]).map_err(|_| {
+    project_key_for_head(root, head_commit(root).as_deref())
+}
+
+/// Same as [`project_key`], reusing an already-known `HEAD` commit id and caching the immutable result.
+pub fn project_key_for_head(root: &Path, head: Option<&str>) -> Result<String> {
+    static CACHE: Mutex<Option<HashMap<(PathBuf, String), String>>> = Mutex::new(None);
+    let canon = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    if let Some(head) = head.filter(|h| is_commit_id(h)) {
+        let guard = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(key) = guard
+            .as_ref()
+            .and_then(|map| map.get(&(canon.clone(), head.to_owned())))
+        {
+            return Ok(key.clone());
+        }
+    }
+    let target = head.unwrap_or("HEAD");
+    let raw = git(root, &["rev-list", "--max-parents=0", target]).map_err(|_| {
         CodeError("This repository has no commits yet. Commit once, then try again.".into())
     })?;
     let mut roots: Vec<&str> = raw
@@ -358,30 +397,280 @@ pub fn project_key(root: &Path) -> Result<String> {
         .filter(|s| is_commit_id(s))
         .collect();
     roots.sort_unstable();
-    match roots.first() {
-        Some(id) => Ok(id[..20].to_owned()),
-        None => fail("This repository has no commits yet. Commit once, then try again."),
+    let Some(id) = roots.first() else {
+        return fail("This repository has no commits yet. Commit once, then try again.");
+    };
+    let key = id[..20].to_owned();
+    if let Some(head) = head.filter(|h| is_commit_id(h)) {
+        let mut guard = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+        let map = guard.get_or_insert_with(HashMap::new);
+        if map.len() >= 256 {
+            map.clear();
+        }
+        map.insert((canon, head.to_owned()), key.clone());
     }
+    Ok(key)
 }
 
 /// Records tracked changes and new files, without touching the index, the branch or any file.
 pub fn snapshot(dir: &Path, message: &str) -> Result<Snapshot> {
     let root = repo_root(dir)?;
-    let head = git(&root, &["rev-parse", "--verify", "-q", "HEAD^{commit}"])
-        .ok()
-        .filter(|s| !s.is_empty());
-    let branch = git(&root, &["symbolic-ref", "--short", "-q", "HEAD"])
-        .ok()
-        .filter(|s| !s.is_empty());
+    snapshot_in_root(&root, message)
+}
 
-    let index = TempIndex(temp_file("index"));
-    let real = git(&root, &["rev-parse", "--git-path", "index"])?;
-    let real = if Path::new(&real).is_absolute() {
-        PathBuf::from(real)
-    } else {
-        root.join(real)
+/// Same as [`snapshot`], when the caller already resolved `root` via [`repo_root`].
+pub fn snapshot_in_root(root: &Path, message: &str) -> Result<Snapshot> {
+    snapshot_inner(root, message, None, true)
+}
+
+/// Same as [`snapshot_in_root`], but fails immediately on an unborn repository without writing objects.
+pub fn snapshot_committed_in_root(root: &Path, message: &str) -> Result<Snapshot> {
+    snapshot_inner(root, message, None, false)
+}
+
+/// Captures the working tree in `root`. When `reuse_if_same` is `Some((head, tree))` and the
+/// resulting tree and `HEAD` match, skips creating a redundant loose commit.
+fn snapshot_inner(
+    root: &Path,
+    message: &str,
+    reuse_if_same: Option<(Option<&str>, &str)>,
+    allow_unborn: bool,
+) -> Result<Snapshot> {
+    let meta = git_with(
+        root,
+        &[
+            "rev-parse",
+            "--git-path",
+            "index",
+            "HEAD^{commit}",
+            "HEAD^{tree}",
+            "--symbolic-full-name",
+            "HEAD",
+        ],
+        &[],
+        None,
+    );
+    let (index_rel, branch, head, head_tree) = match meta {
+        Ok(raw) => {
+            let mut lines = raw.lines();
+            let index_rel = lines.next().unwrap_or("").trim().to_owned();
+            let head = lines
+                .next()
+                .map(str::trim)
+                .filter(|s| is_commit_id(s))
+                .map(str::to_owned);
+            let head_tree = lines
+                .next()
+                .map(str::trim)
+                .filter(|s| is_commit_id(s))
+                .map(str::to_owned);
+            let sym = lines.next().unwrap_or("").trim();
+            let branch = sym.strip_prefix("refs/heads/").map(str::to_owned);
+            (index_rel, branch, head, head_tree)
+        }
+        Err(_) => {
+            if !allow_unborn {
+                return fail("This repository has no commits yet. Commit once, then try again.");
+            }
+            // Unborn repository (no commits yet).
+            let index_rel = git(root, &["rev-parse", "--git-path", "index"])?;
+            let branch = git(root, &["symbolic-ref", "--short", "-q", "HEAD"])
+                .ok()
+                .filter(|s| !s.is_empty());
+            (index_rel, branch, None, None)
+        }
     };
-    // Starting from the real index keeps its file times, so unchanged files are not read again.
+    let real = if Path::new(&index_rel).is_absolute() {
+        PathBuf::from(index_rel)
+    } else {
+        root.join(index_rel)
+    };
+
+    if let (Some(head), Some(head_tree)) = (&head, &head_tree) {
+        let status = git_with(
+            root,
+            &["status", "--porcelain=v1", "-z", "-uall", "--no-renames"],
+            &[],
+            None,
+        )?;
+        let mut skipped = Vec::new();
+        let mut untracked_add = Vec::new();
+        let mut tracked_update = Vec::new();
+        let mut to_remove = Vec::new();
+        let mut staged_secrets = Vec::new();
+        let mut has_staged_or_tracked = false;
+        let mut needs_full_add_u = false;
+
+        for entry in status.split('\0').filter(|s| s.len() >= 4) {
+            let bytes = entry.as_bytes();
+            let (x, y) = (bytes[0], bytes[1]);
+            let path = &entry[3..];
+            if x == b'?' && y == b'?' {
+                let reason = if path.ends_with('/') {
+                    Some("nested_repo")
+                } else if looks_secret(path) {
+                    Some("secret")
+                } else if fs::symlink_metadata(root.join(path))
+                    .is_ok_and(|m| m.len() > MAX_UNTRACKED_BYTES)
+                {
+                    Some("large")
+                } else {
+                    None
+                };
+                match reason {
+                    Some(reason) => skipped.push(SkippedFile {
+                        path: path.to_owned(),
+                        reason: reason.to_owned(),
+                    }),
+                    None => untracked_add.push(path.to_owned()),
+                }
+                continue;
+            }
+            has_staged_or_tracked = true;
+            if x == b'U' || y == b'U' || (x == b'A' && y == b'A') || (x == b'D' && y == b'D') {
+                needs_full_add_u = true;
+                continue;
+            }
+            let newly_added = (x == b'A' || y == b'A') && y != b'D';
+            if newly_added && looks_secret(path) {
+                staged_secrets.push(path.to_owned());
+                continue;
+            }
+            if y == b'D' {
+                // Remove deleted tracked entries without recursing if a directory replaced the file.
+                to_remove.push(path.to_owned());
+            } else if y != b' ' {
+                tracked_update.push(path.to_owned());
+            }
+        }
+
+        // Clean working tree (or only skipped untracked files): avoid copying index and spawning add/write-tree.
+        if !has_staged_or_tracked && untracked_add.is_empty() {
+            return Ok(Snapshot {
+                commit: head.clone(),
+                tree: head_tree.clone(),
+                head: Some(head.clone()),
+                branch,
+                skipped,
+            });
+        }
+
+        let index = TempIndex(temp_file("index"));
+        if real.is_file() {
+            fs::copy(&real, &index.0)
+                .map_err(|e| CodeError(format!("cannot copy the index: {e}")))?;
+        }
+        let index_path = index.path();
+        let env = [("GIT_INDEX_FILE", index_path.as_str())];
+
+        if needs_full_add_u {
+            git_with(root, &["add", "-u", "--", "."], &env, None)?;
+            // Unmerged states may introduce newly-added secrets; check index against HEAD explicitly.
+            let new = git_with(
+                root,
+                &[
+                    "diff-index",
+                    "--cached",
+                    "--name-only",
+                    "--diff-filter=A",
+                    "--no-renames",
+                    "-z",
+                    head,
+                ],
+                &env,
+                None,
+            )?;
+            for path in nul_list(&new) {
+                if looks_secret(&path) && !staged_secrets.contains(&path) {
+                    staged_secrets.push(path);
+                }
+            }
+        } else if !tracked_update.is_empty() {
+            let mut list = tracked_update.join("\0").into_bytes();
+            list.push(0);
+            git_with(
+                root,
+                &[
+                    "--literal-pathspecs",
+                    "add",
+                    "-u",
+                    "--pathspec-from-file=-",
+                    "--pathspec-file-nul",
+                ],
+                &env,
+                Some(&list),
+            )?;
+        }
+        // Remove deleted tracked entries and staged secrets before adding untracked paths
+        // so file<->directory replacements never hit an index D/F conflict.
+        let mut force_remove = to_remove;
+        force_remove.extend(staged_secrets.iter().cloned());
+        if !force_remove.is_empty() {
+            let mut list = force_remove.join("\0").into_bytes();
+            list.push(0);
+            git_with(
+                root,
+                &["update-index", "--force-remove", "-z", "--stdin"],
+                &env,
+                Some(&list),
+            )?;
+        }
+        if !untracked_add.is_empty() {
+            let mut list = untracked_add.join("\0").into_bytes();
+            list.push(0);
+            git_with(
+                root,
+                &[
+                    "--literal-pathspecs",
+                    "add",
+                    "--pathspec-from-file=-",
+                    "--pathspec-file-nul",
+                ],
+                &env,
+                Some(&list),
+            )?;
+        }
+        if !staged_secrets.is_empty() {
+            skipped.extend(staged_secrets.into_iter().map(|path| SkippedFile {
+                path,
+                reason: "secret".to_owned(),
+            }));
+        }
+        let tree = git_with(root, &["write-tree"], &env, None)?
+            .trim()
+            .to_owned();
+        if &tree == head_tree {
+            return Ok(Snapshot {
+                commit: head.clone(),
+                tree,
+                head: Some(head.clone()),
+                branch,
+                skipped,
+            });
+        }
+        if let Some((prev_head, prev_tree)) = reuse_if_same {
+            if prev_head == Some(head.as_str()) && prev_tree == tree {
+                return Ok(Snapshot {
+                    commit: String::new(),
+                    tree,
+                    head: Some(head.clone()),
+                    branch,
+                    skipped,
+                });
+            }
+        }
+        let commit = loose_commit(root, &tree, message, Some(head.as_str()))?;
+        return Ok(Snapshot {
+            commit,
+            tree,
+            head: Some(head.clone()),
+            branch,
+            skipped,
+        });
+    }
+
+    // Fallback for unborn repositories with no commits yet.
+    let index = TempIndex(temp_file("index"));
     if real.is_file() {
         fs::copy(&real, &index.0).map_err(|e| CodeError(format!("cannot copy the index: {e}")))?;
     }
@@ -391,7 +680,7 @@ pub fn snapshot(dir: &Path, message: &str) -> Result<Snapshot> {
     let mut skipped = Vec::new();
     let mut add = Vec::new();
     let untracked = git_with(
-        &root,
+        root,
         &["ls-files", "-o", "--exclude-standard", "-z"],
         &env,
         None,
@@ -416,12 +705,12 @@ pub fn snapshot(dir: &Path, message: &str) -> Result<Snapshot> {
             None => add.push(path),
         }
     }
-    git_with(&root, &["add", "-u", "--", "."], &env, None)?;
+    git_with(root, &["add", "-u", "--", "."], &env, None)?;
     if !add.is_empty() {
         let mut list = add.join("\0").into_bytes();
         list.push(0);
         git_with(
-            &root,
+            root,
             &[
                 "--literal-pathspecs",
                 "add",
@@ -432,60 +721,14 @@ pub fn snapshot(dir: &Path, message: &str) -> Result<Snapshot> {
             Some(&list),
         )?;
     }
-    // A new secret that was already staged is as new as one that was not.
-    if let Some(head) = &head {
-        let new = git_with(
-            &root,
-            &[
-                "diff-index",
-                "--cached",
-                "--name-only",
-                "--diff-filter=A",
-                "--no-renames",
-                "-z",
-                head,
-            ],
-            &env,
-            None,
-        )?;
-        let secret: Vec<String> = nul_list(&new)
-            .into_iter()
-            .filter(|path| looks_secret(path))
-            .collect();
-        if !secret.is_empty() {
-            let mut list = secret.join("\0").into_bytes();
-            list.push(0);
-            git_with(
-                &root,
-                &["update-index", "--force-remove", "-z", "--stdin"],
-                &env,
-                Some(&list),
-            )?;
-            skipped.extend(secret.into_iter().map(|path| SkippedFile {
-                path,
-                reason: "secret".to_owned(),
-            }));
-        }
-    }
-    let tree = git_with(&root, &["write-tree"], &env, None)?
+    let tree = git_with(root, &["write-tree"], &env, None)?
         .trim()
         .to_owned();
-    if let Some(head) = &head {
-        if git(&root, &["rev-parse", &format!("{head}^{{tree}}")])? == tree {
-            return Ok(Snapshot {
-                commit: head.clone(),
-                tree,
-                head: Some(head.clone()),
-                branch,
-                skipped,
-            });
-        }
-    }
-    let commit = loose_commit(&root, &tree, message, head.as_deref())?;
+    let commit = loose_commit(root, &tree, message, None)?;
     Ok(Snapshot {
         commit,
         tree,
-        head,
+        head: None,
         branch,
         skipped,
     })
@@ -504,13 +747,62 @@ pub fn committed_secrets(repo: &Path, commit: &str) -> Vec<String> {
         .collect()
 }
 
+/// Files added between `from` and `to` that look like secrets, without scanning the whole tree.
+pub fn committed_secrets_added(repo: &Path, from: &str, to: &str) -> Vec<String> {
+    if from == to || !is_commit_id(from) || !is_commit_id(to) {
+        return Vec::new();
+    }
+    let added = git_with(
+        repo,
+        &[
+            "diff-tree",
+            "-r",
+            "-z",
+            "--no-renames",
+            "--diff-filter=A",
+            "--name-only",
+            from,
+            to,
+        ],
+        &[],
+        None,
+    )
+    .unwrap_or_default();
+    nul_list(&added)
+        .into_iter()
+        .filter(|path| looks_secret(path))
+        .take(50)
+        .collect()
+}
+
 /// Which of `commits` this repository already has, in the given order.
 pub fn known_commits(repo: &Path, commits: &[String]) -> Vec<String> {
-    commits
-        .iter()
-        .filter(|id| is_commit_id(id))
-        .filter(|id| git_ok(repo, &["cat-file", "-e", &format!("{id}^{{commit}}")]))
-        .cloned()
+    let valid: Vec<&String> = commits.iter().filter(|id| is_commit_id(id)).collect();
+    if valid.is_empty() {
+        return Vec::new();
+    }
+    let mut input = String::with_capacity(valid.len() * 52);
+    for id in &valid {
+        input.push_str(id);
+        input.push_str("^{commit}\n");
+    }
+    let Ok(out) = run(
+        repo,
+        &["cat-file", "--batch-check=%(objecttype)"],
+        &[],
+        Some(input.as_bytes()),
+    ) else {
+        return Vec::new();
+    };
+    if out.code != 0 {
+        return Vec::new();
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    valid
+        .into_iter()
+        .zip(text.lines())
+        .filter(|(_, kind)| kind.trim() == "commit")
+        .map(|(id, _)| id.clone())
         .collect()
 }
 
@@ -767,33 +1059,59 @@ pub fn remote_tip(repo: &Path, branch: Option<&str>) -> Result<Option<String>> {
         .map(str::to_owned))
 }
 
+/// Returns `(pushed, on_default_branch)` for `commit` using what this repository knows locally.
+pub fn push_status(repo: &Path, commit: &str) -> (bool, bool) {
+    if !is_commit_id(commit) {
+        return (false, false);
+    }
+    let Ok(raw) = git_with(
+        repo,
+        &[
+            "for-each-ref",
+            "--format=%(refname) %(symref)",
+            &format!("--contains={commit}"),
+            "refs/remotes/origin/",
+        ],
+        &[],
+        None,
+    ) else {
+        return (false, false);
+    };
+    let mut pushed = false;
+    let mut has_origin_head_match = false;
+    for line in raw.lines() {
+        let name = line.split_whitespace().next().unwrap_or("");
+        if name.is_empty() {
+            continue;
+        }
+        pushed = true;
+        if name == "refs/remotes/origin/HEAD" {
+            has_origin_head_match = true;
+        }
+    }
+    if !pushed {
+        return (false, false);
+    }
+    if has_origin_head_match {
+        return (true, true);
+    }
+    // Only check whether origin/HEAD exists at all if we matched another remote ref.
+    let has_origin_head = git_ok(
+        repo,
+        &["rev-parse", "-q", "--verify", "refs/remotes/origin/HEAD"],
+    );
+    (true, !has_origin_head)
+}
+
 /// Whether `commit` is part of a branch that was pushed to (or fetched from) `origin`; with `main_only`, of its
 /// default branch. Uses what this repository knows, without asking the network.
 pub fn is_pushed(repo: &Path, commit: &str, main_only: bool) -> bool {
-    let contains = |pattern: &str| {
-        git(
-            repo,
-            &[
-                "for-each-ref",
-                "--count=1",
-                "--format=%(refname)",
-                &format!("--contains={commit}"),
-                pattern,
-            ],
-        )
-        .is_ok_and(|s| !s.is_empty())
-    };
-    is_commit_id(commit)
-        && if main_only
-            && git_ok(
-                repo,
-                &["rev-parse", "-q", "--verify", "refs/remotes/origin/HEAD"],
-            )
-        {
-            contains("refs/remotes/origin/HEAD")
-        } else {
-            contains("refs/remotes/origin/")
-        }
+    let (pushed, on_default) = push_status(repo, commit);
+    if main_only {
+        on_default
+    } else {
+        pushed
+    }
 }
 
 /// Never opens a window to ask for a password.
@@ -926,16 +1244,42 @@ pub struct RepoIdentity {
 }
 
 pub fn read_identity(repo: &Path) -> RepoIdentity {
-    let get = |key: &str| {
-        git(repo, &["config", "--get", key])
-            .ok()
-            .filter(|s| !s.is_empty())
+    let mut identity = RepoIdentity {
+        name: None,
+        email: None,
+        origin: None,
     };
-    RepoIdentity {
-        name: get("user.name"),
-        email: get("user.email"),
-        origin: get("remote.origin.url").and_then(|u| public_remote(&u)),
+    let Ok(out) = run(
+        repo,
+        &[
+            "config",
+            "--get-regexp",
+            "-z",
+            r"^(user\.name|user\.email|remote\.origin\.url)$",
+        ],
+        &[],
+        None,
+    ) else {
+        return identity;
+    };
+    if out.code != 0 {
+        return identity;
     }
+    let text = String::from_utf8_lossy(&out.stdout);
+    for entry in text.split('\0').filter(|s| !s.is_empty()) {
+        let Some((key, value)) = entry.split_once('\n') else {
+            continue;
+        };
+        let value = value.trim();
+        let val = (!value.is_empty()).then(|| value.to_owned());
+        match key {
+            "user.name" => identity.name = val,
+            "user.email" => identity.email = val,
+            "remote.origin.url" => identity.origin = val.and_then(|u| public_remote(&u)),
+            _ => {}
+        }
+    }
+    identity
 }
 
 /// Checks `snapshot` out into its own folder on a new branch at `head`, so uncommitted work shows up
@@ -998,27 +1342,17 @@ pub struct FileChange {
 pub fn changes(repo: &Path, from: &str, to: &str) -> Result<Vec<FileChange>> {
     check_commit(from)?;
     check_commit(to)?;
-    let status = git_with(
+    if from == to {
+        return Ok(Vec::new());
+    }
+    let raw = git_with(
         repo,
         &[
             "diff-tree",
             "-r",
             "-z",
             "--no-renames",
-            "--name-status",
-            from,
-            to,
-        ],
-        &[],
-        None,
-    )?;
-    let numbers = git_with(
-        repo,
-        &[
-            "diff-tree",
-            "-r",
-            "-z",
-            "--no-renames",
+            "--raw",
             "--numstat",
             from,
             to,
@@ -1026,21 +1360,29 @@ pub fn changes(repo: &Path, from: &str, to: &str) -> Result<Vec<FileChange>> {
         &[],
         None,
     )?;
+    let mut statuses: Vec<(&str, &str)> = Vec::new();
     let mut counts: BTreeMap<&str, (Option<u64>, Option<u64>)> = BTreeMap::new();
-    for row in numbers.split('\0').filter(|s| !s.is_empty()) {
-        let mut cols = row.splitn(3, '\t');
-        if let (Some(a), Some(r), Some(path)) = (cols.next(), cols.next(), cols.next()) {
-            counts.insert(path, (a.parse().ok(), r.parse().ok()));
+    let mut tokens = raw.split('\0').filter(|s| !s.is_empty());
+    while let Some(token) = tokens.next() {
+        if let Some(meta) = token.strip_prefix(':') {
+            let status = meta.rsplit(' ').next().unwrap_or("M");
+            if let Some(path) = tokens.next() {
+                statuses.push((status, path));
+            }
+        } else {
+            let mut cols = token.splitn(3, '\t');
+            if let (Some(a), Some(r), Some(path)) = (cols.next(), cols.next(), cols.next()) {
+                counts.insert(path, (a.parse().ok(), r.parse().ok()));
+            }
         }
     }
-    let parts: Vec<&str> = status.split('\0').filter(|s| !s.is_empty()).collect();
-    Ok(parts
-        .chunks_exact(2)
-        .map(|pair| {
-            let (added, removed) = counts.get(pair[1]).copied().unwrap_or((None, None));
+    Ok(statuses
+        .into_iter()
+        .map(|(status, path)| {
+            let (added, removed) = counts.get(path).copied().unwrap_or((None, None));
             FileChange {
-                path: pair[1].to_owned(),
-                status: match pair[0] {
+                path: path.to_owned(),
+                status: match status {
                     "A" => "added",
                     "D" => "deleted",
                     _ => "modified",
@@ -1112,9 +1454,23 @@ fn loose_commit(root: &Path, tree: &str, message: &str, parent: Option<&str>) ->
 /// `ours` with the changes between `base` and `theirs`, as a tree. Files that don't fit together are
 /// listed; the tree has them with conflict marks (a binary file stays as in `ours`).
 fn merged_tree(root: &Path, base: &str, ours: &str, theirs: &str) -> Result<(String, Vec<String>)> {
-    let tree_of = |commit: &str| git(root, &["rev-parse", &format!("{commit}^{{tree}}")]);
-    if tree_of(base)? == tree_of(ours)? {
-        return Ok((tree_of(theirs)?, Vec::new())); // the usual case, and one an older Git can do too
+    let raw = git_with(
+        root,
+        &[
+            "rev-parse",
+            &format!("{base}^{{tree}}"),
+            &format!("{ours}^{{tree}}"),
+            &format!("{theirs}^{{tree}}"),
+        ],
+        &[],
+        None,
+    )?;
+    let mut trees = raw.lines().map(str::trim);
+    let base_tree = trees.next().unwrap_or("");
+    let ours_tree = trees.next().unwrap_or("");
+    let theirs_tree = trees.next().unwrap_or("");
+    if base_tree == ours_tree {
+        return Ok((theirs_tree.to_owned(), Vec::new())); // the usual case, and one an older Git can do too
     }
     let merge_base = format!("--merge-base={base}");
     let out = run(
@@ -1166,21 +1522,32 @@ pub fn apply_result(
     undo_ref: &str,
     marks: bool,
 ) -> Result<ApplyOutcome> {
+    let root = repo_root(dir)?;
+    apply_result_in_root(&root, base, result, undo_ref, marks)
+}
+
+/// Same as [`apply_result`], when the caller already resolved `root` via [`repo_root`].
+pub fn apply_result_in_root(
+    root: &Path,
+    base: &str,
+    result: &str,
+    undo_ref: &str,
+    marks: bool,
+) -> Result<ApplyOutcome> {
     check_commit(base)?;
     check_commit(result)?;
     check_ref(undo_ref)?;
-    let root = repo_root(dir)?;
-    let guard = folder_lock(&root);
+    let guard = folder_lock(root);
     let _guard = guard.lock().unwrap_or_else(PoisonError::into_inner);
-    let earlier = resolve_ref(&root, undo_ref).ok();
-    let mut here = snapshot(&root, "Clanker: folder before remote changes")?;
+    let earlier = resolve_ref(root, undo_ref).ok();
+    let mut here = snapshot_in_root(root, "Clanker: folder before remote changes")?;
     for _ in 0..APPLY_TRIES {
-        let (merged, conflicts) = merged_tree(&root, base, &here.commit, result)?;
+        let (merged, conflicts) = merged_tree(root, base, &here.commit, result)?;
         if !conflicts.is_empty() && !marks {
             return Ok(in_the_way(conflicts));
         }
-        let changed = changes(&root, &here.tree, &merged)?;
-        let blocked = blocked_by_other_files(&root, &changed);
+        let changed = changes(root, &here.tree, &merged)?;
+        let blocked = blocked_by_other_files(root, &changed);
         if !blocked.is_empty() {
             return Ok(in_the_way(blocked));
         }
@@ -1193,15 +1560,15 @@ pub fn apply_result(
             });
         }
         let after = loose_commit(
-            &root,
+            root,
             &merged,
             "Clanker: folder after remote changes",
             Some(&here.commit),
         )?;
-        git(&root, &["update-ref", undo_ref, &after])?;
-        let done = still_the_same(&root, &here).and_then(|newer| match newer {
+        git(root, &["update-ref", undo_ref, &after])?;
+        let done = still_the_same(root, &here).and_then(|newer| match newer {
             Some(newer) => Ok(Some(newer)),
-            None => write_or_restore(&root, &here, &merged, &changed).map(|()| None),
+            None => write_or_restore(root, &here, &merged, &changed).map(|()| None),
         });
         match done {
             Ok(None) => {
@@ -1215,8 +1582,8 @@ pub fn apply_result(
             other => {
                 // Nothing of it is in the folder, so there is nothing to undo either.
                 let _ = match &earlier {
-                    Some(earlier) => git(&root, &["update-ref", undo_ref, earlier]).map(|_| ()),
-                    None => delete_ref(&root, undo_ref),
+                    Some(earlier) => git(root, &["update-ref", undo_ref, earlier]).map(|_| ()),
+                    None => delete_ref(root, undo_ref),
                 };
                 if let Some(newer) = other? {
                     here = newer;
@@ -1230,27 +1597,32 @@ pub fn apply_result(
 /// Takes back what [`apply_result`] changed and keeps everything edited since. A file that was edited in
 /// the same place since then is a conflict, and nothing is written.
 pub fn undo_apply(dir: &Path, applied: &str) -> Result<ApplyOutcome> {
-    check_commit(applied)?;
     let root = repo_root(dir)?;
-    let guard = folder_lock(&root);
+    undo_apply_in_root(&root, applied)
+}
+
+/// Same as [`undo_apply`], when the caller already resolved `root` via [`repo_root`].
+pub fn undo_apply_in_root(root: &Path, applied: &str) -> Result<ApplyOutcome> {
+    check_commit(applied)?;
+    let guard = folder_lock(root);
     let _guard = guard.lock().unwrap_or_else(PoisonError::into_inner);
-    let before = git(&root, &["rev-parse", "--verify", &format!("{applied}^1")])?;
-    let mut here = snapshot(&root, "Clanker: folder before undo")?;
+    let before = git(root, &["rev-parse", "--verify", &format!("{applied}^1")])?;
+    let mut here = snapshot_in_root(root, "Clanker: folder before undo")?;
     for _ in 0..APPLY_TRIES {
-        let (tree, conflicts) = merged_tree(&root, applied, &here.commit, &before)?;
+        let (tree, conflicts) = merged_tree(root, applied, &here.commit, &before)?;
         if !conflicts.is_empty() {
             return Ok(in_the_way(conflicts));
         }
-        let changed = changes(&root, &here.tree, &tree)?;
-        let blocked = blocked_by_other_files(&root, &changed);
+        let changed = changes(root, &here.tree, &tree)?;
+        let blocked = blocked_by_other_files(root, &changed);
         if !blocked.is_empty() {
             return Ok(in_the_way(blocked));
         }
-        if let Some(newer) = still_the_same(&root, &here)? {
+        if let Some(newer) = still_the_same(root, &here)? {
             here = newer;
             continue;
         }
-        write_or_restore(&root, &here, &tree, &changed)?;
+        write_or_restore(root, &here, &tree, &changed)?;
         return Ok(ApplyOutcome {
             applied: true,
             changed,
@@ -1314,7 +1686,12 @@ fn blocked_by_other_files(root: &Path, changed: &[FileChange]) -> Vec<String> {
 
 /// `None` when nobody saved a file since `here` was taken, otherwise the folder as it is now.
 fn still_the_same(root: &Path, here: &Snapshot) -> Result<Option<Snapshot>> {
-    let now = snapshot(root, "Clanker: folder before remote changes")?;
+    let now = snapshot_inner(
+        root,
+        "Clanker: folder before remote changes",
+        Some((here.head.as_deref(), &here.tree)),
+        true,
+    )?;
     Ok((now.tree != here.tree || now.head != here.head).then_some(now))
 }
 
@@ -1919,6 +2296,44 @@ mod tests {
             assert!(import_bundle(&from.0, None, &head, bad).is_err(), "{bad}");
         }
         assert!(create_bundle(&from.0, &["--all"], &[]).is_err());
+    }
+
+    #[test]
+    fn replacing_a_file_with_a_folder_containing_a_secret_keeps_the_secret_home() {
+        let from = laptop();
+        fs::remove_file(from.0.join("gone.txt")).unwrap();
+        from.write("gone.txt/.env", "SECRET=1\n");
+        from.write("gone.txt/ok.txt", "safe\n");
+        let snap = snapshot(&from.0, "s").unwrap();
+        assert!(snap
+            .skipped
+            .iter()
+            .any(|s| s.path == "gone.txt/.env" && s.reason == "secret"));
+        let files = git(&from.0, &["ls-tree", "-r", "--name-only", &snap.commit]).unwrap();
+        assert!(files.contains("gone.txt/ok.txt"), "{files}");
+        assert!(!files.contains(".env"), "secret leaked into snapshot: {files}");
+    }
+
+    #[test]
+    fn batch_known_commits_preserves_order_and_skips_missing() {
+        let dir = laptop();
+        let first = git(&dir.0, &["rev-parse", "HEAD"]).unwrap();
+        dir.write("b.txt", "two\n");
+        git(&dir.0, &["add", "-A"]).unwrap();
+        git(&dir.0, &["commit", "-qm", "second"]).unwrap();
+        let second = git(&dir.0, &["rev-parse", "HEAD"]).unwrap();
+        let missing = "0".repeat(40);
+        let found = known_commits(
+            &dir.0,
+            &[
+                second.clone(),
+                missing,
+                "not-a-sha".into(),
+                first.clone(),
+            ],
+        );
+        assert_eq!(found, vec![second, first]);
+        assert!(known_commits(&dir.0, &[]).is_empty());
     }
 
     #[test]

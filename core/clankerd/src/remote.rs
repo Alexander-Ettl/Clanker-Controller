@@ -152,6 +152,13 @@ impl RemoteServices {
                 web.resume();
                 let channels = HubChannels::start(&web);
                 let _ = web.channels.set(Arc::clone(&channels));
+                // Warm the tool probe cache in the background so the first hub.info / turn is instant.
+                let warm_tools = Arc::clone(&tools);
+                let _ = thread::Builder::new()
+                    .name("clankerd-tools-warm".into())
+                    .spawn(move || {
+                        let _ = warm_tools.get(false);
+                    });
                 HubSide {
                     code,
                     chats,
@@ -324,7 +331,7 @@ impl RemoteServices {
             // Off counts at once, even when that computer cannot be reached to tidy up.
             remember(false)?;
             let done = match p.on {
-                Some(_) => personal::take_away(&mut broker.connect(&p.node_id)?),
+                Some(_) => broker.with_link(&p.node_id, personal::take_away),
                 None => Ok(json!({})),
             };
             return match done {
@@ -336,7 +343,8 @@ impl RemoteServices {
                 Err(_) => Ok(json!({ "on": false })),
             };
         }
-        match personal::send(&mut broker.connect(&p.node_id)?, p.on.is_some()) {
+        let take = p.on.is_some();
+        match broker.with_link(&p.node_id, |link| personal::send(link, take)) {
             Ok(mut done) => {
                 remember(true)?;
                 done["on"] = json!(true);
@@ -364,36 +372,41 @@ impl RemoteServices {
             }
             METHOD_NODES_OPEN => to_value(&broker.open(&parse::<NodeParams>(params)?.node_id)?),
             METHOD_NODES_CHECK => {
-                let mut link = broker.connect(&parse::<NodeParams>(params)?.node_id)?;
-                link.call(METHOD_HUB_INFO, json!({ "refresh": true }))
+                let id = parse::<NodeParams>(params)?.node_id;
+                broker.with_link(&id, |link| {
+                    link.call(METHOD_HUB_INFO, json!({ "refresh": true }))
+                })
             }
             METHOD_NODES_INSTALL => {
                 let p: InstallParams = parse(params)?;
+                broker.drop_pooled(&p.node_id);
                 let node = node_setup::install(&broker.get(&p.node_id)?, &p.binaries)?;
+                broker.drop_pooled(&p.node_id);
                 to_value(&broker.save(node)?)
             }
             METHOD_NODES_PERSONAL => self.personal(&parse(params)?),
             METHOD_NODES_PROJECTS => Ok(code_sync::project_keys(&parse(params)?)),
             METHOD_NODES_SEND_CODE => {
                 let p: SyncParams = parse(params)?;
-                code_sync::send(&mut broker.connect(&p.node_id)?, &p)
+                broker.with_link(&p.node_id, |link| code_sync::send(link, &p))
             }
             METHOD_NODES_FETCH_CODE => {
                 let p: SyncParams = parse(params)?;
-                code_sync::fetch(&mut broker.connect(&p.node_id)?, &p)
+                broker.with_link(&p.node_id, |link| code_sync::fetch(link, &p))
             }
             METHOD_NODES_SEND_FILE => {
                 let p: SendFileParams = parse(params)?;
                 let path = std::path::Path::new(&p.path);
-                let mut link = broker.connect(&p.node_id)?;
-                let upload = code_sync::upload(&mut link, path)?;
                 let name = path
                     .file_name()
                     .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-                link.call(
-                    METHOD_CODE_ATTACH,
-                    json!({ "chatId": p.chat_id, "name": name, "upload": upload }),
-                )
+                broker.with_link(&p.node_id, |link| {
+                    let upload = code_sync::upload(link, path)?;
+                    link.call(
+                        METHOD_CODE_ATTACH,
+                        json!({ "chatId": p.chat_id, "name": name, "upload": upload }),
+                    )
+                })
             }
             METHOD_NODES_DIFF_CODE => code_sync::diff(&parse(params)?),
             METHOD_NODES_APPLY_CODE => code_sync::apply(&parse(params)?),

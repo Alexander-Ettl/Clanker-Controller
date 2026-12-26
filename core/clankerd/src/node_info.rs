@@ -5,7 +5,7 @@
 
 use std::io::Read;
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{mpsc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -92,13 +92,15 @@ fn ask(program: &std::path::Path, args: &[&str]) -> Option<(bool, String)> {
     }
     let mut child = cmd.spawn().ok()?;
     let read = |pipe: Option<Box<dyn Read + Send>>| {
+        let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let mut text = Vec::new();
             if let Some(pipe) = pipe {
                 let _ = pipe.take(64 * 1024).read_to_end(&mut text);
             }
-            String::from_utf8_lossy(&text).into_owned()
-        })
+            let _ = tx.send(String::from_utf8_lossy(&text).into_owned());
+        });
+        rx
     };
     let out = read(
         child
@@ -113,10 +115,25 @@ fn ask(program: &std::path::Path, args: &[&str]) -> Option<(bool, String)> {
             .map(|p| Box::new(p) as Box<dyn Read + Send>),
     );
     let deadline = Instant::now() + COMMAND_LIMIT;
+    let remaining = || deadline.saturating_duration_since(Instant::now());
+    let Ok(out_text) = out.recv_timeout(remaining()) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
+    };
+    let Ok(err_text) = err.recv_timeout(remaining()) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
+    };
+    let mut pause = Duration::from_millis(1);
     let ok = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status.success(),
-            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
+            Ok(None) if Instant::now() < deadline => {
+                thread::sleep(pause);
+                pause = (pause * 2).min(Duration::from_millis(20));
+            }
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -124,7 +141,7 @@ fn ask(program: &std::path::Path, args: &[&str]) -> Option<(bool, String)> {
             }
         }
     };
-    Some((ok, format!("{}{}", out.join().ok()?, err.join().ok()?)))
+    Some((ok, format!("{out_text}{err_text}")))
 }
 
 fn version_in(text: &str) -> Option<String> {
@@ -172,14 +189,21 @@ fn tool(agent: &str) -> Option<ToolInfo> {
     } else {
         locate::locate(agent)?
     };
-    let (signed_in, models) = if agent == "gemini" {
-        ask(&program, &["models"]).map_or((None, Vec::new()), |(ok, text)| agy_state(ok, &text))
-    } else {
-        (signed_in(agent, &program), Vec::new())
-    };
+    let (version, (signed_in, models)) = thread::scope(|scope| {
+        let ver = scope.spawn(|| {
+            ask(&program, &["--version"]).and_then(|(_, text)| version_in(&text))
+        });
+        let auth = if agent == "gemini" {
+            ask(&program, &["models"])
+                .map_or((None, Vec::new()), |(ok, text)| agy_state(ok, &text))
+        } else {
+            (signed_in(agent, &program), Vec::new())
+        };
+        (ver.join().ok().flatten(), auth)
+    });
     Some(ToolInfo {
         agent: agent.to_owned(),
-        version: ask(&program, &["--version"]).and_then(|(_, text)| version_in(&text)),
+        version,
         signed_in,
         models,
     })
@@ -212,9 +236,14 @@ impl ToolCache {
 }
 
 pub fn hub_info(home: &crate::hub_home::HubHome, tools: Vec<ToolInfo>) -> HubInfo {
-    let git = locate::find_command("git")
-        .and_then(|p| ask(&p, &["--version"]))
-        .and_then(|(_, text)| version_in(&text));
+    static GIT_VERSION: OnceLock<Option<String>> = OnceLock::new();
+    let git = GIT_VERSION
+        .get_or_init(|| {
+            locate::find_command("git")
+                .and_then(|p| ask(&p, &["--version"]))
+                .and_then(|(_, text)| version_in(&text))
+        })
+        .clone();
     HubInfo {
         host: host_name(),
         platform: platform(),
