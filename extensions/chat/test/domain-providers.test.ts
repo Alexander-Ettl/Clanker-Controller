@@ -2855,21 +2855,24 @@ function createFakeAgy(t) {
 
 function createFakeEngine(t, script, extra = {}) {
   const spawns = [];
+  const children = [];
   const cwd = extra.cwd || fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-agy-cwd-'));
   const engine = new StreamEngine({
     cwd,
     locateImpl: () => ({ agent: 'gemini', path: script, checked: [script] }),
     spawnImpl: (_cmd, args, options) => {
       spawns.push({ args: [...args], env: options.env });
-      return spawn(process.execPath, [script, ...args], options);
+      const child = spawn(process.execPath, [script, ...args], options);
+      children.push(child);
+      return child;
     },
     agyThoughtReader: () => [],
     agyContextReader: () => null,
     ...extra,
   });
   t.after(async () => {
-    const child = engine.warmAgy || engine.child;
-    const closed = child && child.exitCode === null ? new Promise((resolve) => child.once('close', resolve)) : Promise.resolve();
+    // Also the ones that were replaced: on Windows a process that is still ending keeps its folder from being deleted.
+    const closed = Promise.all(children.filter((child) => child.exitCode === null && child.signalCode === null).map((child) => new Promise((resolve) => child.once('close', resolve))));
     engine.dispose();
     await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, 1000))]);
     if (!extra.cwd) fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
