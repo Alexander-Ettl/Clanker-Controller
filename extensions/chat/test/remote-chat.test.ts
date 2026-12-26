@@ -51,6 +51,14 @@ test('a reply that ended while nobody listened replaces the half that was shown'
   assert.equal(mergeMessages(chat, hub, 't2'), false, 'the same again changes nothing');
 });
 
+test('an error that arrived apart from the text is not lost', () => {
+  const chat = { messages: [{ role: 'user', id: 'u', text: 'go' }, { role: 'assistant', id: 't', text: '' }] };
+  const hub = [{ role: 'user', id: 'u', text: 'go' }, { role: 'assistant', id: 't', text: '', agent: 'gemini', error: 'no such model' }];
+  assert.equal(mergeMessages(chat, hub), true);
+  assert.equal(chat.messages[1].text, 'Gemini error: no such model');
+  assert.equal(mergeMessages(chat, hub), false);
+});
+
 test('the running reply is only ever filled from the live connection', () => {
   const chat = { messages: [{ role: 'user', id: 'u', text: 'go' }, { role: 'assistant', id: 't', text: 'live text', inProgress: true }] };
   assert.equal(mergeMessages(chat, [{ role: 'user', id: 'u', text: 'go' }, { role: 'assistant', id: 't', text: 'old', inProgress: true }], 't'), false);
@@ -225,6 +233,20 @@ scene('the queue stops at a spent limit instead of knocking again', async (t) =>
   await idle();
 });
 
+scene('a tool that does not start says so in the reply', async (t) => {
+  const { run, idle } = await chatOnServer(t);
+  await run.startTurn({ text: 'break-down', modelId: claude() });
+  await idle();
+  const reply = run.chat.messages.findLast((entry) => entry.role === 'assistant');
+  assert.equal(reply.text, 'the tool broke');
+
+  // What will never work is said at once, and the message does not wait for a better connection.
+  const codex = require('../lib/model-catalog.ts').MODEL_CATALOG.find((model) => model.agent === 'codex').id;
+  await assert.rejects(run.startTurn({ text: 'with codex', modelId: codex }), /Codex is not installed on Home server/);
+  assert.equal(run.queue.length, 0);
+  assert.equal(run.starting, false);
+});
+
 scene('Stop ends the turn over there and holds the queue', async (t) => {
   const { world, run, idle, notices } = await chatOnServer(t);
   const model = claude();
@@ -290,6 +312,6 @@ scene('the buttons above the composer: both versions, undo, look, and leaving a 
   assert.equal(posts.findLast((message) => message.type === 'chatPlace').place, null);
 });
 
-test('with another computer', { skip: binary ? false : 'no clankerd with a hub is built here', concurrency: 6 }, async (t) => {
+test('with another computer', { skip: binary ? false : 'no clankerd with a hub is built here', concurrency: 7 }, async (t) => {
   await Promise.all(scenes.map(([name, run]) => t.test(name, run)));
 });

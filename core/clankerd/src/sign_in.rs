@@ -15,6 +15,7 @@ fn arguments(agent: &str) -> Option<&'static [&'static str]> {
         "claude" => Some(&["auth", "login"]),
         "codex" => Some(&["login", "--device-auth"]),
         "copilot" => Some(&["login"]),
+        "gemini" => Some(&["login"]),
         "grok" => Some(&["login", "--oauth"]),
         "gh" => Some(&["auth", "login"]),
         _ => None,
@@ -27,6 +28,18 @@ fn program(agent: &str) -> Option<PathBuf> {
     } else {
         locate::locate(agent)
     }
+}
+
+fn has_login(program: &std::path::Path) -> bool {
+    Command::new(program)
+        .arg("--help")
+        .output()
+        .is_ok_and(|out| {
+            let text = [out.stdout, out.stderr].concat();
+            String::from_utf8_lossy(&text)
+                .lines()
+                .any(|line| line.trim_start().starts_with("login "))
+        })
 }
 
 pub fn run(agent: &str) -> i32 {
@@ -42,9 +55,12 @@ pub fn run(agent: &str) -> i32 {
         return 3;
     };
     let mut command = Command::new(&program);
-    command
-        .args(arguments(agent).unwrap_or_default())
-        .env("PATH", locate::full_path());
+    // Older versions of agy have no `login`; started plainly they ask how to sign in.
+    let plain = agent == "gemini" && !has_login(&program);
+    if !plain {
+        command.args(arguments(agent).unwrap_or_default());
+    }
+    command.env("PATH", locate::full_path());
     match command.status() {
         Ok(status) => status.code().unwrap_or(1),
         Err(err) => {

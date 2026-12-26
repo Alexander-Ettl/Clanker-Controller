@@ -34,7 +34,7 @@ interface Helpers {
 const OWN_COMPUTER_ONLY = new Set(['session', 'rate_limits', 'api_cap', 'api_key_spend', 'turn_bases', 'diagnostic', 'codexWriterWait',
   'remote_prompt', 'remote_state', 'daemon_stalled', 'daemon_recovered', 'context_reset', 'dots_worktree', 'reattached', 'available_commands']);
 /** The connection is the problem, not the message: keep the message and send it later. */
-const LATER = new Set(['', 'NO_DAEMON', 'NODE_UNREACHABLE', 'NODE_LINK', 'DAEMON_DISCONNECTED', 'DAEMON_CLOSED', 'DAEMON_NOT_WRITABLE', 'DAEMON_NO_ENDPOINT', 'DAEMON_CONNECT_FAILED', 'DAEMON_TIMEOUT', 'SERVICE_BUSY', 'CHAT_IO']);
+const LATER = new Set(['NO_DAEMON', 'NODE_UNREACHABLE', 'NODE_LINK', 'DAEMON_DISCONNECTED', 'DAEMON_CLOSED', 'DAEMON_NOT_WRITABLE', 'DAEMON_NO_ENDPOINT', 'DAEMON_CONNECT_FAILED', 'DAEMON_TIMEOUT', 'SERVICE_BUSY', 'CHAT_IO']);
 
 const codeOf = (error: unknown): string => String((error as { code?: unknown } | null)?.code || '');
 const textOf = (error: unknown): string => String((error as Error)?.message || error).split('\n')[0];
@@ -223,6 +223,8 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
     turnEnded(event: Json) {
       const reply = this.activeAssistantMessage;
       if (!reply) return;
+      const failure = String((typeof event.error === 'string' ? event.error : event.error?.message) || '').trim();
+      if (failure && !event.interrupted) this.handleStreamEvent({ type: 'error', message: failure, agent: this.turnAgent });
       this.flushDelta();
       this.activeThought = h.finishThought(this.chat, this.activeThought, { interrupted: Boolean(event.interrupted) });
       const at = this.chat.messages.indexOf(reply);
@@ -362,6 +364,8 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
         const name = h.agentName(option.agent) || option.agent;
         if (!tools.has(option.agent)) throw new Error(`${name} is not installed on ${this.label}. Install it there, or choose another model.`);
         if (!usable(option.agent)) throw new Error(`${name} is not signed in on ${this.label}. Sign in there once, or choose another model.`);
+        const models: string[] = (tools.get(option.agent) as Json).models || [];
+        if (models.length && option.model && !models.includes(option.model)) throw new Error(`${name} on ${this.label} does not offer ${option.label || option.model}. Choose another model, or update ${name} there.`);
         return option;
       }
       const agent = [this.chat.context?.agent, ...h.favoriteAgents()].find((name) => name && usable(name) && h.defaultModel(name));

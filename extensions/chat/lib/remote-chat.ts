@@ -74,7 +74,13 @@ function mergeMessages(chat: Json, theirs: Json[], liveTurnId: string | null = n
     }
     const index = mine.indexOf(existing);
     at = Math.max(at, blockEnd(mine, index));
-    if (message.role !== 'assistant' || message.inProgress || message.id === liveTurnId || !existing.inProgress) continue;
+    if (message.role !== 'assistant' || message.inProgress || message.id === liveTurnId) continue;
+    if (!existing.inProgress) {
+      if (existing.text || !replyText(message)) continue; // whatever ended it was not shown
+      existing.text = replyText(message);
+      changed = true;
+      continue;
+    }
     // It ended while nobody here was listening.
     const entries = [{ ...existing, ...replyEntry(message) }, ...stepEntries(message)];
     for (const key of ['inProgress', 'hostPid']) delete entries[0][key];

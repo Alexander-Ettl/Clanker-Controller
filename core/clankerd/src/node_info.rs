@@ -27,6 +27,9 @@ pub struct ToolInfo {
     /// `None` when the tool has no command that tells.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signed_in: Option<bool>,
+    /// The model ids the tool offers there, when it can list them. Versions and accounts differ.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -148,16 +151,37 @@ fn signed_in(agent: &str, program: &std::path::Path) -> Option<bool> {
     }
 }
 
+/// `agy models` prints `<id>\t<name>` lines, or asks to sign in first. Anything else (no network) says nothing.
+fn agy_state(ok: bool, text: &str) -> (Option<bool>, Vec<String>) {
+    let models: Vec<String> = text
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .map(|(id, _)| id.trim().to_owned())
+        .filter(|id| !id.is_empty())
+        .collect();
+    if ok && !models.is_empty() {
+        return (Some(true), models);
+    }
+    let asks = text.to_ascii_lowercase().contains("sign in");
+    (asks.then_some(false), Vec::new())
+}
+
 fn tool(agent: &str) -> Option<ToolInfo> {
     let program = if agent == "gh" {
         locate::find_command("gh")?
     } else {
         locate::locate(agent)?
     };
+    let (signed_in, models) = if agent == "gemini" {
+        ask(&program, &["models"]).map_or((None, Vec::new()), |(ok, text)| agy_state(ok, &text))
+    } else {
+        (signed_in(agent, &program), Vec::new())
+    };
     Some(ToolInfo {
         agent: agent.to_owned(),
         version: ask(&program, &["--version"]).and_then(|(_, text)| version_in(&text)),
-        signed_in: signed_in(agent, &program),
+        signed_in,
+        models,
     })
 }
 
@@ -205,6 +229,20 @@ pub fn hub_info(home: &crate::hub_home::HubHome, tools: Vec<ToolInfo>) -> HubInf
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agy_tells_through_its_model_list() {
+        assert_eq!(
+            agy_state(
+                true,
+                "Fetching available models...\na-high\tA (High)\nb\tB\n"
+            ),
+            (Some(true), vec!["a-high".to_owned(), "b".to_owned()])
+        );
+        let asks = "Error: Please sign in to view available models. Launch the CLI";
+        assert_eq!(agy_state(false, asks), (Some(false), Vec::new()));
+        assert_eq!(agy_state(false, "dial tcp: timeout"), (None, Vec::new()));
+    }
 
     #[test]
     fn versions_are_read_from_each_tool() {

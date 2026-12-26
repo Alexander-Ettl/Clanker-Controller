@@ -36,6 +36,7 @@ const RETRY_MS = [1_000, 2_000, 5_000, 10_000, 30_000, 60_000];
 const NEEDS_PERSON = new Set(['NODE_UNKNOWN', 'NODE_INVALID', 'NODE_SSH_SIGN_IN', 'NODE_HOST_KEY', 'NODE_NOT_INSTALLED', 'NODE_VERSION']);
 
 const codeOf = (error: unknown): string => String((error as { code?: unknown } | null)?.code || '');
+const linkError = (message: string): Error => Object.assign(new Error(message), { code: 'NODE_LINK' });
 const asError = (error: unknown): Error => (error instanceof Error ? error : new Error(String(error)));
 
 class RemoteLink extends EventEmitter {
@@ -67,7 +68,7 @@ class RemoteLink extends EventEmitter {
 
   /** The connected client. Several callers share one attempt. */
   ready(): Promise<any> {
-    if (this.closed) return Promise.reject(new Error('This connection was closed.'));
+    if (this.closed) return Promise.reject(linkError('This connection was closed.'));
     if (this.client?.isReady) return Promise.resolve(this.client);
     this.opening ??= this.connect().finally(() => { this.opening = null; });
     return this.opening;
@@ -82,9 +83,9 @@ class RemoteLink extends EventEmitter {
       client = this.nodes.makeClient({ endpoint: open.endpoint, token: open.token, connectTimeoutMs: 5_000, authTimeoutMs: LINK_TIMEOUT_MS, ownsDaemon: false });
       client.keepOpen = true;
       client.on('hubChanged', (change: Json) => this.watchers.get(String(change.chatId))?.onChanged(change));
-      client.on('disconnect', (detail: string) => this.lost(client, new Error(`The connection ended (${detail}).`)));
+      client.on('disconnect', (detail: string) => this.lost(client, linkError(`The connection ended (${detail}).`)));
       await client.connect();
-      if (this.closed) { client.shutdownNow(); throw new Error('This connection was closed.'); }
+      if (this.closed) { client.shutdownNow(); throw linkError('This connection was closed.'); }
     } catch (error) {
       try { client?.shutdownNow?.(); } catch { /* it never connected */ }
       const failure = asError(error);
@@ -242,7 +243,7 @@ class RemoteNodes extends EventEmitter {
     this.links.delete(nodeId);
     old.close();
     const next = watchers.length ? this.link(nodeId) : null;
-    for (const [chatId, watcher] of watchers) { watcher.onOffline(new Error('The connection was changed.')); next!.watch(chatId, watcher); }
+    for (const [chatId, watcher] of watchers) { watcher.onOffline(linkError('The connection was changed.')); next!.watch(chatId, watcher); }
   }
 
   dispose(): void {

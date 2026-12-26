@@ -20,6 +20,7 @@ esac
 printf '%s\n' "$*" >> "$HOME/args.log"
 input=$(head -n 1)
 printf '%s\n' "$input" >> "$HOME/input.log"
+case "$input" in *break-down*) echo 'the tool broke' >&2; exit 3 ;; esac
 echo '{"type":"system","subtype":"init","session_id":"session-1","model":"sonnet"}'
 echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Grüße 🚀 first. "}]}}'
 echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tool-1","name":"Bash","input":{"command":"make thing"}}]}}'
