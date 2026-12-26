@@ -1089,6 +1089,27 @@
         queueMicrotask(sendKnowledgeSample);
         return;
       }
+      if (m.type === 'remoteNodeAction') {
+        if (m.action === 'personal' && typeof m.on === 'boolean') remotePersonalOn = m.on;
+        queueMicrotask(sendRemoteComputersSample);
+        return;
+      }
+      if (m.type === 'placeMenu') {
+        queueMicrotask(() => sendRemotePlacePopover(false));
+        return;
+      }
+      if (m.type === 'setPlace') {
+        remoteActiveNodeId = typeof m.nodeId === 'string' && m.nodeId && !m.nodeId.startsWith('open:') ? m.nodeId : null;
+        queueMicrotask(sendRemotePlaceState);
+        return;
+      }
+      if (m.type === 'placeAction') {
+        if (m.action === 'settings') {
+          post({ type: 'openSettings', tab: 'remote' });
+          queueMicrotask(sendRemoteComputersSample);
+        }
+        return;
+      }
       if (m.type === 'chatShare') {
         const rid = m.requestId;
         const bundle = ATLAS_SHARE_BUNDLE;
@@ -1110,6 +1131,49 @@
       }
       return origPost(m);
     };
+  }
+
+  let remotePersonalOn = true;
+  let remoteActiveNodeId: string | null = 'n1';
+  const atlasRemoteNodes = () => [
+    {
+      id: 'n1', label: 'Home server', host: 'home-server', port: null, identityFile: '', platform: 'linux-x64',
+      busy: '', checkedAt: 1, state: 'online', problem: null, version: '0.5.7', update: true,
+      personal: { on: remotePersonalOn, busy: false, error: '', there: 214, kept: ['.codex/AGENTS.md', '.claude/skills/plot/SKILL.md'] },
+      tools: [
+        { agent: 'claude', version: '2.1.358', signedIn: true },
+        { agent: 'codex', version: '0.180.0', signedIn: false },
+        { agent: 'gemini', version: '1.6.4' },
+      ],
+    },
+    {
+      id: 'n2', label: 'Office PC', host: 'me@office-pc', port: 2222, identityFile: '~/.ssh/id_ed25519', platform: 'win32-x64',
+      busy: '', checkedAt: 0, state: 'offline', version: '', update: false, tools: null,
+      problem: { code: 'NODE_HOST_KEY', text: 'This computer has never connected to me@office-pc. Run "ssh me@office-pc" once in a terminal, check the fingerprint and confirm it.' },
+    },
+  ];
+  function sendRemoteComputersSample() {
+    post({ type: 'remoteNodes', available: true, loaded: true, error: '', sshHosts: ['home-server', 'office-pc'], nodes: atlasRemoteNodes() });
+  }
+  function atlasCurrentPlace() {
+    if (!remoteActiveNodeId) return null;
+    if (remoteActiveNodeId === 'cloud') {
+      return { nodeId: 'cloud', label: 'Cloud', cloud: true, state: 'online', problem: '', code: true, running: false, branch: 'clanker/chat', result: null, applied: null, suggestions: [], notices: [{ provider: 'claude', strong: 'Claude is working in its cloud.', text: '', working: true, actions: [{ action: 'cloudLook', label: 'Check now' }] }] };
+    }
+    const files = [{ path: 'src/header.ts', status: 'modified', added: 18, removed: 4 }, { path: 'src/nav.ts', status: 'added', added: 40, removed: 0 }];
+    return { nodeId: 'n1', label: 'Home server', platform: 'linux-x64', state: 'online', problem: '', code: true, running: false, branch: 'clanker/chat', result: { commit: 'a'.repeat(40), count: 2, files, applied: false }, applied: null, suggestions: [] };
+  }
+  function sendRemotePlaceState() {
+    post({ type: 'chatPlace', chatId: 'atlas-remote-place', place: atlasCurrentPlace(), others: 2, cloud: true });
+  }
+  function sendRemotePlacePopover(refresh = false) {
+    const nodes = atlasRemoteNodes().map((node) => ({ id: node.id, label: node.label, host: node.host, platform: node.platform, state: node.state, busy: '', problem: node.problem?.text || '', code: node.problem?.code || '' }));
+    post({
+      type: 'placePopover', refresh, chatId: 'atlas-remote-place', current: atlasCurrentPlace(), available: true, error: '', busy: false,
+      nodes, elsewhere: [{ id: 'open:n1', label: '2 more chats on Home server…', host: 'Choose one to open here', state: '', busy: '', problem: '', nodeId: 'n1', count: 2 }],
+      cloud: { id: 'cloud', label: 'Cloud', state: '', busy: '', problem: '', off: false, host: 'Runs with the lid closed' },
+      clouds: ['claude', 'codex', 'gemini', 'copilot'],
+    });
   }
 
   function loadSample(id: string, messages: unknown[], draft = '') {
@@ -1648,6 +1712,20 @@
 
     if (activeState === 'settings-remote') {
       post({ type: 'openSettings', tab: 'remote' });
+      queueMicrotask(sendRemoteComputersSample);
+      return;
+    }
+
+    if (activeState === 'remote-place') {
+      remoteActiveNodeId = 'n1';
+      loadSample('remote-place', [
+        { role: 'user', text: 'Fix the header links and run the build on Home server.' },
+        { role: 'assistant', agent: 'claude', text: 'Done. Both links point to the new pages and the build passed.' },
+        { role: 'user', from: 'Kim', text: 'Could the menu also close with Escape?' },
+        { role: 'assistant', agent: 'claude', text: 'It does now.' },
+      ]);
+      sendRemotePlaceState();
+      queueMicrotask(() => sendRemotePlacePopover(false));
       return;
     }
 

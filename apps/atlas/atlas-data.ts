@@ -373,6 +373,12 @@ const COMPETITOR_MATRIX_SEED: readonly CompetitorMatrixSeedRow[] = [
     clanker: 'Deepgram Nova-3 WebSocket live mode · mid-turn queued replies',
     verdict: 'Streams interim dictation straight into the composer with pause-settled punctuation (no post-LLM wait) alongside non-interrupting mid-turn reply queues.',
   },
+  {
+    id: 'remote-computers-cloud', name: 'Run chats on SSH computers & provider clouds', category: 'Workflow & Safety', status: 'edge', priority: '',
+    clanker: 'Run this chat on popover · SSH hub · provider Cloud · phone & guest web',
+    providers: { claude: ['yes', 'Local, Cloud & SSH'], codex: ['yes', 'Local, Worktree, Cloud & SSH'], gemini: ['part', 'Cloud / remote agent'], copilot: ['part', 'Cloud coding agent'] },
+    verdict: 'Switch any chat between This computer, provider Cloud (Claude, Codex, Antigravity, Copilot for GitHub repos), and your own Linux, Windows or macOS machines over SSH with OS tiles, inline diagnostics, diff bring-back, skill sync and phone/guest web access.',
+  },
 ];
 
 export const COMPETITOR_MATRIX: readonly CompetitorMatrixRow[] = COMPETITOR_MATRIX_SEED.map(row => ({

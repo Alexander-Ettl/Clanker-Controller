@@ -44,6 +44,16 @@ const foundationOptions = {
   logLevel: 'silent',
 };
 
+// Islands only Settings needs. The bundle becomes part of settings.js, which loads when Settings opens first.
+const SETTINGS_PARTS = ['settings-computers'];
+const settingsIslandOptions = {
+  ...foundationOptions,
+  entryPoints: [path.join(extRoot, 'webview-src', 'islands', 'settings-computers.tsx')],
+  globalName: 'ClankerSettingsComputers',
+  outfile: path.join(outDir, 'settings-computers.js'),
+  sourcemap: false,
+};
+
 const scriptsSrcDir = path.join(extRoot, 'webview-src', 'scripts');
 
 const STARTUP_CHAT_SCRIPTS = [
@@ -63,6 +73,7 @@ const STARTUP_CHAT_SCRIPTS = [
   'clanker-mascot',
   'dot-matrix',
   'modules-ui',
+  'place-menu',
   'status-words',
   'composer-features',
   'composer-mentions',
@@ -89,6 +100,7 @@ const STARTUP_RAIL_SCRIPTS = [
   'clanker-mascot',
   'dot-matrix',
   'modules-ui',
+  'place-menu',
   'status-words',
   'composer-features',
   'composer-mentions',
@@ -141,6 +153,7 @@ function appendCadParts(target, names) {
 function appendCadViewerParts() {
   appendCadParts('cad-viewer', CAD_VIEWER_PARTS);
   appendCadParts('cad-parsers', CAD_PARSER_PARTS);
+  appendCadParts('settings', SETTINGS_PARTS);
 }
 
 function listClassicScripts() {
@@ -180,6 +193,7 @@ function classicScriptsOptions(entryPoints) {
 if (watch) {
   const ctx = await esbuild.context(foundationOptions);
   await ctx.watch();
+  await esbuild.build(settingsIslandOptions);
   const scripts = listClassicScripts();
   if (scripts.length) {
     const sCtx = await esbuild.context(classicScriptsOptions(scripts));
@@ -188,6 +202,7 @@ if (watch) {
   console.log(`Watching webview-src (${scripts.length} scripts + entry.ts) -> ${outDir}`);
 } else {
   const scripts = listClassicScripts();
+  await esbuild.build(settingsIslandOptions); // first: it goes into settings.js
   await Promise.all([
     esbuild.build(foundationOptions),
     scripts.length ? esbuild.build(classicScriptsOptions(scripts)) : Promise.resolve(),

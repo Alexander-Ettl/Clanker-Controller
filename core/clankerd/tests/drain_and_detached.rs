@@ -336,6 +336,54 @@ printf '%s\n' '{{"type":"result","subtype":"success","session_id":"sess-burst","
         daemon.expect_clean_exit(EXIT_TIMEOUT);
     }
 
+    /// `agy` stays for the next message after a reply. A daemon that is to end does not wait for that.
+    #[test]
+    fn draining_lets_a_tool_go_that_only_waits_for_the_next_message() {
+        let dir = common::temp_dir("clankerd-agy-warm");
+        let script = write_script(
+            &dir,
+            "fake-agy.sh",
+            r#"#!/bin/sh
+printf '%s\n' '{"event":"init","conversation_id":"conv-warm","init":{"model":"gemini-4-carbon-low"}}'
+printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"conv-warm","step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"done"}}'
+printf '%s\n' '{"event":"result","result":{"conversation_id":"conv-warm","status":"SUCCESS","response":"done"}}'
+cat > /dev/null
+"#,
+        );
+        let mut daemon = spawn_with(Spawn {
+            args: vec!["--shared".into(), "--idle-timeout-ms".into(), "0".into()],
+            dir: Some(dir.clone()),
+            ..Spawn::default()
+        });
+        let mut client = daemon.authed();
+        client.send(&json!({
+            "v": 1, "kind": "cmd", "id": "start", "chatId": "chat-warm", "turnId": "turn-1",
+            "command": {
+                "type": "start_turn", "agent": "gemini", "prompt": "hello", "cwd": dir.to_string_lossy(),
+                "binaryPath": script.to_string_lossy(), "agyHome": dir.to_string_lossy(), "permissionMode": "fullAccess"
+            }
+        }));
+        loop {
+            let frame = client.recv().expect("the end of the turn");
+            if frame["kind"] == "req" {
+                client.send(
+                    &json!({ "v": 1, "kind": "res", "id": frame["id"], "ok": true, "result": {} }),
+                );
+            } else if frame["event"]["type"] == "turn_complete" {
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        let pids = client.request(&cmd("pids", json!({ "type": "active_pids" })));
+        assert_eq!(
+            pids["result"]["pids"].as_array().unwrap().len(),
+            1,
+            "{pids}"
+        );
+        client.send(&rpc("drain", "clankerd/drain", json!({})));
+        daemon.expect_clean_exit(EXIT_TIMEOUT);
+    }
+
     #[test]
     fn detached_agy_trajectory_read_synthesizes_no_host_client_without_hanging() {
         let dir = common::temp_dir("clankerd-agy-no-client");

@@ -2623,26 +2623,15 @@ export const scenarios = [
   } },
   { id: 'settings-cloud-warmup', height: 1400, scope: '[data-role=cloudWarmupPanel]', focus: '[data-role=cloudWarmupPanel]', setup: async page => {
     await openSettings('usage')(page);
-    assert.equal(await page.locator('[data-role=cloudWarmupEnabled]').getAttribute('aria-checked'), 'false');
-    assert.equal(await page.locator('[data-role=cloudWarmupPanel]').isHidden(), true);
-    await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'fleet', models: [], clis: {}, services: { cloudWarmup: {
-      enabled: true, deployed: true, connected: true, project: 'clanker-personal-experiment', region: 'us-central1', busy: false,
-      status: 'Cloud runner checked. Planned times cannot move an existing usage window.',
-      providers: [{ agent: 'codex', label: 'Codex', selected: true, connected: true }],
-      states: { codex: { status: 'reconnect' } }, estimate: { callsPerWeek: 30, cpuSeconds: 81000 },
-    } } } })));
     const panel = page.locator('[data-role=cloudWarmupPanel]');
+    assert.equal(await panel.isHidden(), true);
+    await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'fleet', models: [], clis: {}, services: { cloudWarmup: {
+      enabled: true, deployed: true, project: 'clanker-personal-experiment', busy: false, status: 'Running.', expiresAt: Date.now() + 5 * 86400000,
+    } } } })));
     await panel.scrollIntoViewIfNeeded();
-    assert.equal(await panel.isVisible(), true);
-    assert.match(await panel.innerText(), /Google Cloud could charge you/);
-    assert.match(await page.locator('[data-day="1"] .cs-cloud-preview').innerText(), /06:00.*11:00.*16:00/);
-    assert.match(await panel.innerText(), /supports Codex only/);
-    assert.match(await page.locator('[data-role=cloudWarmupProviders]').innerText(), /Codex.*Reconnect required/s);
-    assert.equal(await page.locator('[data-role=cloudWarmupRemove]').isVisible(), true);
-    await page.getByRole('combobox', { name: 'Monday work start', exact: true }).selectOption('10');
-    assert.match(await page.locator('[data-day="1"] .cs-cloud-preview').innerText(), /07:00.*12:00.*17:00/);
-    await page.locator('[data-role=cloudWarmupSave]').click();
-    await panel.evaluate(el => el.scrollIntoView({ block: 'start' }));
+    assert.match(await panel.innerText(), /no longer offers this/);
+    assert.match(await page.locator('[data-role=cloudWarmupStatus]').innerText(), /Running\. It stops by itself on/);
+    for (const role of ['Remove', 'Pause', 'Refresh', 'Console']) assert.equal(await page.locator(`[data-role=cloudWarmup${role}]`).isVisible(), true, role);
   } },
   { id: 'settings-cli-broken', height: 1400, scope: '[data-role=providers]', focus: '[data-role=providers]', setup: async page => {
     await openSettings('general')(page);

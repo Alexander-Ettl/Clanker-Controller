@@ -5,6 +5,7 @@
 pub mod env;
 pub mod git_snapshot;
 pub mod kill;
+pub mod locate;
 pub mod registry;
 pub mod warm_agy;
 

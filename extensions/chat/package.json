@@ -67,6 +67,7 @@
         "commands": [
             { "command": "aiChatPanel.shareChat", "title": "Clanker: Share Chat" },
             { "command": "aiChatPanel.importChatShare", "title": "Clanker: Open Shared Chat" },
+            { "command": "aiChatPanel.openChatFromComputer", "title": "Clanker: Open Chat from Another Computer…" },
             { "command": "aiChatPanel.runRoutine", "title": "Clanker: Run Routine…" },
             { "command": "aiChatPanel.focusActiveActivity", "title": "Clanker: Focus Running or Pending Chat" },
             { "command": "aiChatPanel.compactContext", "title": "Clanker: Compact Context Now" },

@@ -326,6 +326,9 @@ export function verifyManifestDir(binDir, {
       if (daemonHandshake.version !== manifest.version) {
         throw new Error(`Daemon handshake version=${daemonHandshake.version} does not match manifest.json version=${manifest.version}`);
       }
+      if (daemonHandshake.web === false) {
+        throw new Error('clankerd was built without the hub\'s web page: core/clankerd/build.rs needs Node 24 (see the cargo warning).');
+      }
       if (daemonHandshake.authMethod !== 'clankerd/authenticate') {
         throw new Error(`Daemon handshake authMethod=${daemonHandshake.authMethod} (expected clankerd/authenticate)`);
       }

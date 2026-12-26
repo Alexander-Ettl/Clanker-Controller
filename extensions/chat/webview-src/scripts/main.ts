@@ -87,7 +87,7 @@
     return {
       loadScriptOnce,
       loadStylesheetOnce,
-      ensureSettings: () => window.clankerLazy?.ensureSettings ? window.clankerLazy.ensureSettings() : group(['apiValue', 'modelPrompts', 'voiceHotkey', 'settings'], ['settingsCss']),
+      ensureSettings: () => window.clankerLazy?.ensureSettings ? window.clankerLazy.ensureSettings() : group(['apiValue', 'modelPrompts', 'voiceHotkey', 'settings'], ['settingsCss', 'placeMenuCss']),
       ensureKatex: () => window.clankerLazy?.ensureKatex ? window.clankerLazy.ensureKatex() : group(['katex'], ['katexCss']),
       ensureFeedback: () => window.clankerLazy?.ensureFeedback ? window.clankerLazy.ensureFeedback() : group(['feedback'], ['settingsCss', 'feedbackCss']),
       ensureGitTree: () => window.clankerLazy?.ensureGitTree ? window.clankerLazy.ensureGitTree() : group(['gitTree'], ['gitTreeCss']),
@@ -280,6 +280,24 @@
   });
   projectBar.append(worktreeChip);
 
+  // Where this chat runs. Hidden while there is nothing to choose: no project and no second computer.
+  const places = (window as any).ClankerPlaces; // place-menu.ts
+  const COMPUTER_SVG = places.icon('here');
+  let chatPlace = null;
+  let placeBusy = '';
+  let placeDismissed = '';
+  const placeChip = document.createElement('button');
+  placeChip.type = 'button'; placeChip.className = 'worktree-chip place-chip'; placeChip.hidden = true;
+  placeChip.innerHTML = `${COMPUTER_SVG}<span></span>`;
+  function openPlaceMenu(anchor) {
+    if (isWorktreePopoverOpen() && worktreePopoverAnchor === anchor) { closeWorktreePopover({ returnFocus: false }); return; }
+    worktreePopoverAnchor = anchor;
+    void lazyFallback.loadStylesheetOnce('placeMenuCss').catch(() => {});
+    vscode.postMessage({ type: 'placeMenu' });
+  }
+  placeChip.addEventListener('click', (e) => { e.stopPropagation(); openPlaceMenu(placeChip); });
+  projectBar.append(placeChip);
+
   // In-webview Liquid Glass Worktree Popover (native Popover API + CSS Anchor Positioning).
   const worktreePopover = document.createElement('div');
   worktreePopover.id = 'worktreePopover';
@@ -353,11 +371,30 @@
 
   function renderWorktreePopover(payload) {
     if (!payload || !window.ClankerUi?.worktreePopover?.mount) return;
+    worktreePopover.setAttribute('aria-label', 'Git worktrees');
+    if (worktreePopover.dataset.kind === 'place') worktreePopover.replaceChildren();
     window.ClankerUi.worktreePopover.mount(worktreePopover, payload, {
       close: () => closeWorktreePopover(),
       postMessage: (msg) => vscode.postMessage(msg),
       openTree: () => document.getElementById('treeBtn')?.click(),
     });
+    showAnchoredPopover();
+  }
+
+  /** The list of computers, in the same popover. `refresh`: newer states for one that is already open. */
+  function renderPlacePopover(payload) {
+    if (payload.refresh && !(isWorktreePopoverOpen() && worktreePopover.dataset.kind === 'place')) return;
+    void lazyFallback.loadStylesheetOnce('placeMenuCss').then(() => {
+      if (!HAS_CSS_ANCHOR && isWorktreePopoverOpen() && worktreePopover.dataset.kind === 'place') positionWorktreePopover();
+    }).catch(() => {});
+    worktreePopover.setAttribute('aria-label', 'Run this chat on');
+    if (worktreePopover.dataset.kind !== 'place') window.ClankerUi?.worktreePopover?.unmount(); // the other menu's own nodes leave first
+    places.menu(worktreePopover, payload, { close: () => closeWorktreePopover(), postMessage: (msg) => vscode.postMessage(msg) });
+    if (!payload.refresh) showAnchoredPopover('place');
+  }
+
+  function showAnchoredPopover(kind = 'worktree') {
+    worktreePopover.dataset.kind = kind;
     positionWorktreePopover();
     if (HAS_NATIVE_POPOVER) {
       if (!worktreePopover.matches(':popover-open')) {
@@ -366,7 +403,7 @@
     } else {
       worktreePopover.hidden = false;
     }
-    const firstFocusable = worktreePopover.querySelector<HTMLElement>('input, button:not(:disabled)');
+    const firstFocusable = (kind === 'place' && worktreePopover.querySelector<HTMLElement>('[aria-current]')) || worktreePopover.querySelector<HTMLElement>('input, button:not(:disabled)');
     firstFocusable?.focus({ preventScroll: true });
   }
 
@@ -559,7 +596,7 @@
   projectAnchor.id = 'projectAnchor';
   projectAnchor.className = 'project-anchor';
   projectAnchor.hidden = true;
-  projectAnchor.innerHTML = `<button type="button" class="project-anchor-pill" id="projectAnchorBtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="projectAnchorMenu"><span class="project-anchor-mark" aria-hidden="true"></span><span class="project-anchor-name">Choose project</span><span class="project-anchor-chev" aria-hidden="true">${CHEVRON_DOWN_SVG}</span></button><button type="button" class="project-anchor-wt" id="projectAnchorWt" hidden>${WORKTREE_BRANCH_SVG}<span class="project-anchor-wt-label"></span></button>`;
+  projectAnchor.innerHTML = `<button type="button" class="project-anchor-pill" id="projectAnchorBtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="projectAnchorMenu"><span class="project-anchor-mark" aria-hidden="true"></span><span class="project-anchor-name">Choose project</span><span class="project-anchor-chev" aria-hidden="true">${CHEVRON_DOWN_SVG}</span></button><button type="button" class="project-anchor-wt" id="projectAnchorWt" hidden>${WORKTREE_BRANCH_SVG}<span class="project-anchor-wt-label"></span></button><button type="button" class="project-anchor-wt project-anchor-place" id="projectAnchorPlace" hidden>${COMPUTER_SVG}<span class="project-anchor-wt-label"></span></button>`;
   const projectAnchorBtn = projectAnchor.querySelector<HTMLButtonElement>('#projectAnchorBtn');
   const projectAnchorMark = projectAnchor.querySelector<HTMLElement>('.project-anchor-mark');
   const projectAnchorName = projectAnchor.querySelector<HTMLElement>('.project-anchor-name');
@@ -753,6 +790,26 @@
     e.stopPropagation();
     openProjectAnchorMenu();
   });
+  const projectAnchorPlace = projectAnchor.querySelector<HTMLButtonElement>('.project-anchor-place');
+  projectAnchorPlace.addEventListener('click', (e) => { e.stopPropagation(); closeProjectAnchorMenu(); openPlaceMenu(projectAnchorPlace); });
+  /** The chip and the strip above the composer, from what the host last said about this chat's computer. */
+  function renderChatPlace() {
+    const { place, others, cloud } = chatPlace || {};
+    const state = place ? (place.state === 'online' ? 'online' : place.state === 'connecting' ? 'connecting' : 'offline') : 'here';
+    const title = !place ? 'This chat runs on this computer. Click to run it in the cloud or on another computer.'
+      : `This chat runs ${place.cloud ? 'in the cloud' : `on ${place.label}`}${state === 'online' ? '' : state === 'connecting' ? ' (connecting…)' : ' (not connected)'}`;
+    for (const chip of [placeChip, projectAnchorPlace]) {
+      chip.hidden = !place && !others && !cloud;
+      chip.dataset.state = state;
+      const icon = places.iconName(place);
+      if (icon !== (chip.dataset.icon || 'here')) chip.querySelector('svg').outerHTML = places.icon(icon);
+      chip.dataset.icon = icon;
+      chip.title = title;
+      chip.setAttribute('aria-label', title);
+      chip.querySelector('span').textContent = place?.label || '';
+    }
+    window.ClankerUi?.place?.strip(placeStrip, { place: place || null, busy: placeBusy, dismissed: placeDismissed }, { postMessage: (msg) => vscode.postMessage({ ...msg, chatId: currentChatId }) }, (commit) => { placeDismissed = commit; renderChatPlace(); });
+  }
   projectAnchorWt.addEventListener('click', (e) => {
     e.stopPropagation();
     closeProjectAnchorMenu();
@@ -4606,7 +4663,7 @@
     const latestOnly = new Set([
       'syncSidebarControls', 'chatCost', 'fleet', 'cliStatus', 'cliConnections',
       'typingPrefs', 'voice', 'resets', 'apiValue', 'usageHistory', 'micDevices',
-      'projectIcons', 'postTurnSettings', 'remoteGateway', 'acpAgents', 'skills',
+      'projectIcons', 'postTurnSettings', 'remoteGateway', 'remoteNodes', 'acpAgents', 'skills',
       'videoPresets', 'voiceDictionary', 'hotkeyConflicts', 'localDecision', 'secureRecipientsList', 'secretDropState', 'modules',
     ]);
     const eagerMount = new Set([
@@ -8360,6 +8417,7 @@
     { id: 'extensions', label: 'Apps & MCP…', icon: PLUS_ICONS.plugin, run: () => openAppsHub(),
       sub: () => { const ext: { mcps?: any[]; plugins?: any[] } = plusCatalog.extensions || {}; return (ext.mcps?.length || ext.plugins?.length) ? `${ext.mcps?.length || 0} MCP · ${ext.plugins?.length || 0} plugins` : ''; } },
     { id: 'worktree', label: 'Git worktree…', icon: PLUS_ICONS.branch, run: () => vscode.postMessage({ type: 'worktreeMenu' }) },
+    { id: 'place', label: 'Run somewhere else…', icon: COMPUTER_SVG, run: () => openPlaceMenu([projectAnchorPlace, placeChip].find((chip) => chip.isConnected && !chip.hidden && chip.offsetParent) || attachBtn) },
     { id: 'parallelSplit', label: 'Parallel split / Routine…', icon: PLUS_ICONS.branch, run: () => routineUI?.openSplitPopover(attachBtn, promptInput.value.trim() ? [promptInput.value.trim()] : []) },
     { id: 'manageSkills', label: 'Manage skills & icons…', icon: PLUS_ICONS.sliders, run: openSkillSettings, sub: () => (plusCatalog.skills?.length ? String(plusCatalog.skills.length) : '') },
   ];
@@ -10297,12 +10355,16 @@
     });
   }
 
+  const placeStrip = document.createElement('div');
+  placeStrip.className = 'place-strip island-bud';
+  placeStrip.hidden = true;
+  placeStrip.setAttribute('aria-label', 'The computer this chat runs on');
   const queueStrip = document.createElement('div');
   queueStrip.className = 'turn-queue-strip island-bud';
   queueStrip.hidden = true;
   queueStrip.setAttribute('aria-label', 'Queued turns');
   // Inside the dock, so it fuses with the pill (docs/dynamic-island-composer-spec.md).
-  document.querySelector('.compose-row').prepend(queueStrip);
+  document.querySelector('.compose-row').prepend(placeStrip, queueStrip);
   if (typeof ResizeObserver === 'function') new ResizeObserver(() => !queueStrip.hidden && updateQueueMaxHeight()).observe(queueStrip);
 
   // ---------- "Getting ready": what a start is waiting on ----------
@@ -19503,7 +19565,7 @@
     return marker;
   }
 
-  function appendUserMessage(text: string, at: string | null = new Date().toISOString(), files: any[] = [], { scheduled = false, clientTurnId = null, background = false, contextHandoff = null, billingSwitch = null, reaction = null, autoSkill = null, importedShare = false }: { scheduled?: boolean; clientTurnId?: any; background?: boolean; contextHandoff?: any; billingSwitch?: any; reaction?: any; autoSkill?: any; importedShare?: boolean } = {}) {
+  function appendUserMessage(text: string, at: string | null = new Date().toISOString(), files: any[] = [], { scheduled = false, clientTurnId = null, background = false, contextHandoff = null, billingSwitch = null, reaction = null, autoSkill = null, importedShare = false, from = '' }: { scheduled?: boolean; clientTurnId?: any; background?: boolean; contextHandoff?: any; billingSwitch?: any; reaction?: any; autoSkill?: any; importedShare?: boolean; from?: string } = {}) {
     if (restoringHistory) {
       if (currentTurnEl?.classList.contains('is-waiting-question')) {
         currentTurnEl.classList.remove('is-waiting-question');
@@ -19570,6 +19632,7 @@
     const index = nextUserIndex++; // absolute position, including history not fetched yet
     const revert = iconAction(REVERT_ICON, 'Revert to here (forks the chat, message goes back to the composer)', () => { void requestRevertToMessage(index); });
     const { group } = buildUserMessageGroup(text, { at, files, extraActions: [revert], clientTurnId, reaction, autoSkill, importedShare, userIndex: index });
+    if (from) group.dataset.from = from; // written on another device, or by a guest and sent by the owner
     if (clientTurnId && restoreClientTurns) restoreClientTurns.set(clientTurnId, group);
     const turn = document.createElement('div');
     turn.className = restoringHistory ? 'turn is-restored' : 'turn';
@@ -25894,7 +25957,7 @@
           }
           if (!message.compact && isStandaloneContinuePrompt(message.text || '', message.files, { background: isBackgroundPrompt(message), importedShare: message.importedShare }) && findContinuableTurn()) {
             hiddenCompactTurn = false;
-            appendUserMessage(message.text || '', message.at || null, message.files, { scheduled: message.scheduled, clientTurnId: message.clientTurnId, background: false, contextHandoff: message.contextHandoff, billingSwitch: message.billingSwitch, reaction: message.reaction, autoSkill: message.autoSkill, importedShare: false });
+            appendUserMessage(message.text || '', message.at || null, message.files, { scheduled: message.scheduled, clientTurnId: message.clientTurnId, background: false, contextHandoff: message.contextHandoff, billingSwitch: message.billingSwitch, reaction: message.reaction, autoSkill: message.autoSkill, importedShare: false, from: message.from });
             anchor ||= currentTurnEl?.firstElementChild || null;
             endedAt = null;
             return;
@@ -25910,7 +25973,7 @@
             if (active) { currentTurnEl = null; currentAssistantBubble = null; }
             return;
           }
-          appendUserMessage(message.text || '', message.at || null, message.files, { scheduled: message.scheduled, clientTurnId: message.clientTurnId, background: isBackgroundPrompt(message), contextHandoff: message.contextHandoff, billingSwitch: message.billingSwitch, reaction: message.reaction, autoSkill: message.autoSkill, importedShare: message.importedShare });
+          appendUserMessage(message.text || '', message.at || null, message.files, { scheduled: message.scheduled, clientTurnId: message.clientTurnId, background: isBackgroundPrompt(message), contextHandoff: message.contextHandoff, billingSwitch: message.billingSwitch, reaction: message.reaction, autoSkill: message.autoSkill, importedShare: message.importedShare, from: message.from });
           anchor = currentTurnEl.firstElementChild; startedAt = message.at; endedAt = null;
         }
         else if (hiddenCompactTurn) return;
@@ -28112,6 +28175,22 @@
         syncProjectAnchorWorktree(info);
         break;
       }
+      case 'placePopover': {
+        if (message.chatId !== currentChatId) break;
+        closeProjectAnchorMenu();
+        renderPlacePopover(message);
+        break;
+      }
+      case 'chatPlace':
+        if (message.chatId !== currentChatId) break;
+        chatPlace = message;
+        renderChatPlace();
+        break;
+      case 'placeBusy':
+        if (message.chatId !== currentChatId) break;
+        placeBusy = message.text || '';
+        renderChatPlace();
+        break;
       case 'worktreePopover': {
         closeProjectAnchorMenu();
         renderWorktreePopover(message);
@@ -29388,6 +29467,7 @@
       case 'projectIcons': chatSettings.projectIcons(message.projects); break;
       case 'postTurnSettings': chatSettings.postTurnSettings?.(message); break;
       case 'remoteGateway': chatSettings.remoteGateway?.(message); break;
+      case 'remoteNodes': chatSettings.remoteNodes?.(message); break;
       case 'acpAgents':
         if (Array.isArray(message.providers) && window.syncProviders) window.syncProviders(message.providers, message.accentCss);
         chatSettings.acpAgents?.(message);

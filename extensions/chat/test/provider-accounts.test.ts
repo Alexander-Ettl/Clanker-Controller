@@ -403,3 +403,45 @@ test('Antigravity does not reject a profile based on the default account’s OAu
   await add('Studio');
   assert.equal(accounts.duplicateSignIn()?.existing, 'Work', 'two stored sign-ins with the same identity still match');
 });
+
+test('sign-ins of added accounts survive the editor deleting the extension folder', async (t) => {
+  const { resolveAccountsRoot, DATA_FOLDER } = require('../lib/session-dir.ts');
+  const { GeminiAccounts } = require('../lib/gemini-accounts.ts');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-accounts-root-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const storageDir = path.join(base, 'publisher.ai-chat-panel');
+  const old = path.join(storageDir, 'gemini-accounts');
+  const token = path.join('home', '.gemini', 'antigravity-cli', 'antigravity-oauth-token');
+  const write = (dir, text) => { fs.mkdirSync(path.dirname(path.join(dir, token)), { recursive: true }); fs.writeFileSync(path.join(dir, token), text); };
+  const read = (dir) => fs.readFileSync(path.join(dir, token), 'utf8');
+  write(path.join(old, 'a1'), 'one');
+  write(path.join(base, 'local.ai-chat-panel', 'gemini-accounts', 'a2'), 'two');
+
+  const root = resolveAccountsRoot({ storageDir, name: 'gemini-accounts' });
+  assert.equal(root, path.join(base, DATA_FOLDER, 'gemini-accounts'));
+  assert.equal(read(path.join(root, 'a1')), 'one');
+  assert.equal(read(path.join(root, 'a2')), 'two');
+  write(path.join(old, 'a1'), 'refreshed by an older window');
+  assert.equal(read(path.join(root, 'a1')), 'refreshed by an older window', 'the old path leads to the same sign-in');
+  assert.equal(resolveAccountsRoot({ storageDir, name: 'gemini-accounts' }), root);
+
+  fs.rmSync(storageDir, { recursive: true, force: true });
+  assert.equal(read(path.join(root, 'a1')), 'refreshed by an older window', 'deleting the extension folder leaves the sign-in');
+
+  // A folder that is in use on Windows cannot be moved: it is used in place, moved on a later start, and removed for real.
+  write(path.join(old, 'a3'), 'three');
+  const rename = t.mock.method(fs, 'renameSync', () => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); });
+  resolveAccountsRoot({ storageDir, name: 'gemini-accounts' });
+  assert.equal(read(path.join(root, 'a3')), 'three');
+  assert.ok(fs.lstatSync(path.join(root, 'a3')).isSymbolicLink());
+  let saved: any = { active: 'a3', accounts: [{ id: 'a3', label: 'Busy' }] };
+  const accounts = new GeminiAccounts({ store: { get: () => saved, set: (value) => { saved = value; } }, root, home: path.join(base, 'user') });
+  await accounts.remove('a3');
+  assert.ok(!fs.existsSync(path.join(old, 'a3', token)), 'removing the account deletes the sign-in, not only the link');
+  write(path.join(old, 'a4'), 'four');
+  resolveAccountsRoot({ storageDir, name: 'gemini-accounts' });
+  rename.mock.restore();
+  resolveAccountsRoot({ storageDir, name: 'gemini-accounts' });
+  assert.ok(!fs.lstatSync(path.join(root, 'a4')).isSymbolicLink(), 'moved once it is free');
+  assert.equal(read(path.join(root, 'a4')), 'four');
+});

@@ -36,10 +36,27 @@ pub fn compute_file_sha256(path: &Path) -> io::Result<String> {
     Ok(hex)
 }
 
-/// Computes the SHA-256 hex digest of the running `clankerd` executable once at startup.
+/// Computes the SHA-256 hex digest of the running `clankerd` executable, cached by path, size, and mtime.
 pub fn compute_current_exe_sha256() -> Option<String> {
+    use std::sync::{Mutex, PoisonError};
+    #[allow(clippy::type_complexity)]
+    static CACHE: Mutex<Option<(PathBuf, u64, Option<SystemTime>, String)>> = Mutex::new(None);
     let exe = std::env::current_exe().ok()?;
-    compute_file_sha256(&exe).ok()
+    let meta = fs::metadata(&exe).ok()?;
+    let len = meta.len();
+    let mtime = meta.modified().ok();
+    {
+        let guard = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((cached_path, cached_len, cached_mtime, digest)) = guard.as_ref() {
+            if cached_path == &exe && *cached_len == len && *cached_mtime == mtime {
+                return Some(digest.clone());
+            }
+        }
+    }
+    let digest = compute_file_sha256(&exe).ok()?;
+    let mut guard = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+    *guard = Some((exe, len, mtime, digest.clone()));
+    Some(digest)
 }
 
 /// JSON payload persisted to the per-user shared daemon state file.

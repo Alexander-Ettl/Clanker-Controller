@@ -34,6 +34,23 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_Threading",
 ] }
 
+# A hub is known by the hash of its own binary; unoptimised, hashing a debug build takes seconds in every test that starts one.
+[profile.dev.package.sha2]
+opt-level = 3
+
+# The tests send the whole unoptimised program to a stand-in computer.
+[profile.dev.package.flate2]
+opt-level = 3
+
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
+[profile.dev.package.zlib-rs]
+opt-level = 3
+
+[profile.dev.package.crc32fast]
+opt-level = 3
+
 [profile.release]
 opt-level = "z"
 lto = "fat"

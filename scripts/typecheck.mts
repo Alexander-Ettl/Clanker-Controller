@@ -24,6 +24,7 @@ const configs = [
   { label: 'webview', file: path.join(root, 'extensions', 'chat', 'webview-src', 'tsconfig.json'), extraArgs: [] },
   { label: 'webview-scripts', file: path.join(root, 'extensions', 'chat', 'webview-src', 'tsconfig.scripts.json'), extraArgs: [] },
   { label: 'atlas', file: path.join(root, 'apps', 'atlas', 'tsconfig.json'), extraArgs: [] },
+  { label: 'hub-web', file: path.join(root, 'apps', 'hub-web', 'tsconfig.json'), extraArgs: [] },
 ];
 for (const cfg of configs) {
   if (!fs.existsSync(cfg.file)) {

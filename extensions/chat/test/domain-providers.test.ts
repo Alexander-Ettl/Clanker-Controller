@@ -2894,23 +2894,26 @@ function createFakeAgy(t) {
 
 function createFakeEngine(t, script, extra = {}) {
   const spawns = [];
+  const children = [];
   const cwd = extra.cwd || fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-agy-cwd-'));
   const engine = new StreamEngine({
     cwd,
     locateImpl: () => ({ agent: 'gemini', path: script, checked: [script] }),
     spawnImpl: (_cmd, args, options) => {
       spawns.push({ args: [...args], env: options.env });
-      return spawn(process.execPath, [script, ...args], options);
+      const child = spawn(process.execPath, [script, ...args], options);
+      children.push(child);
+      return child;
     },
     agyThoughtReader: () => [],
     agyContextReader: () => null,
     ...extra,
   });
   t.after(async () => {
-    const child = engine.warmAgy || engine.child;
-    const closed = child && child.exitCode === null ? new Promise((resolve) => child.once('close', resolve)) : Promise.resolve();
+    // Also the ones that were replaced: on Windows a process that is still ending keeps its folder from being deleted.
+    const closed = Promise.all(children.filter((child) => child.exitCode === null && child.signalCode === null).map((child) => new Promise((resolve) => child.once('close', resolve))));
     engine.dispose();
-    await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, 1000))]);
+    await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, 15_000).unref())]); // a busy Windows needs seconds
     if (!extra.cwd) fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
   return { engine, spawns, cwd };
@@ -3154,7 +3157,9 @@ function fakeCli(flags) {
   fs.writeFileSync(file, `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "fakecli 9.9.9"; exit 0; fi\necho "Usage: fakecli [options]"\n${flags.map((flag) => `echo "  ${flag} <value>   something"`).join('\n')}\n`, { mode: 0o755 });
   return file;
 }
-const verify = (...argv) => spawnSync(process.execPath, [script, ...argv], { encoding: 'utf8', env: { ...process.env, PATH: '/nonexistent' } });
+// The script also looks in ~/.local/bin, so an empty PATH alone still finds a really installed CLI.
+const noHome = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-cli-home-'));
+const verify = (...argv) => spawnSync(process.execPath, [script, ...argv], { encoding: 'utf8', env: { ...process.env, PATH: '/nonexistent', HOME: noHome, USERPROFILE: noHome } });
 
 test('the manifest covers claude, codex and agy and lists only real long flags', () => {
   assert.deepEqual(Object.keys(manifest).sort(), ['agy', 'claude', 'codex']);

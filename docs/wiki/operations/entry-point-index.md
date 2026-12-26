@@ -7,7 +7,7 @@ Use this index to find the workflow behind an extension command or setting. The 
 | Owning workflow | Editor command IDs |
 | --- | --- |
 | [Composer and editor input](../chat/composer-and-editor-input.md) | `aiChatPanel.open`, `aiChatPanel.newChatWindow`, `aiChatPanel.addToChat`, `aiChatPanel.addSelectionToChat`, `aiChatPanel.fixDiagnostic`, `aiChatPanel.sendTerminalToChat`, `aiChatPanel.reviewGitDiff`, `aiChatPanel.commentDiffLines`, `aiChatPanel.sendFeedback`, `aiChatPanel.focusActiveActivity`, `aiChatPanel.jumpToWaitingAgent` |
-| [Projects and worktrees](../chat/projects-and-worktrees.md) | `aiChatPanel.chooseProject`, `aiChatPanel.manageProjects`, `aiChatPanel.syncWorkspaceProjects`, `aiChatPanel.shareChat`, `aiChatPanel.importChatShare` |
+| [Projects and worktrees](../chat/projects-and-worktrees.md) | `aiChatPanel.chooseProject`, `aiChatPanel.manageProjects`, `aiChatPanel.syncWorkspaceProjects`, `aiChatPanel.shareChat`, `aiChatPanel.importChatShare`, `aiChatPanel.openChatFromComputer` |
 | [History and compaction](../chat/history-and-recovery.md) | `aiChatPanel.compactContext` |
 | [Atlas Compare pairing](../integrations/remote-and-editor-bridges.md#live-atlas-pairing) | `aiChatPanel.connectCompare` |
 | [CLI connections](../providers/connections-and-usage.md) | `aiChatPanel.switchGeminiAccount`, `aiChatPanel.switchProviderAccount` |

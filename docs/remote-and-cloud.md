@@ -1,0 +1,127 @@
+# Your agents on another computer, in a cloud and on your phone
+
+How to run chats somewhere else than on the computer in front of you, and what Clanker does and doesn't do with your accounts. The reasons behind it are in the [plan](plans/multi-machine.md), the state of the work in the [worksheet](plans/remote-cloud-worksheet.md).
+
+## The idea
+
+A **hub** is Clanker's background service (`clankerd`) on a computer of yours: a server at home, a second PC, or this computer. It runs the official agent tools there, each with the sign-in made on that computer, and it owns the chats that run on it. Your editor, your phone and invited people only send requests to it. A turn therefore goes on when your laptop sleeps.
+
+| Where a chat runs | Whose sign-in | What you need |
+|---|---|---|
+| In your project folder | this computer's | nothing, as always |
+| On another computer | that computer's own | SSH access, and one sign-in per tool there |
+| In the cloud (Claude, Codex, Gemini, Copilot) | yours, through the provider's own command | a GitHub repository |
+
+## Another computer
+
+1. Make sure `ssh name` works in a terminal without a question. Windows, Linux x64 and Tailscale addresses are fine.
+2. **Settings → Remote → Run chats on another computer → Add a computer…** Clanker copies its service to `~/.clanker` there and lists the agent tools it finds.
+3. If a tool isn't signed in, press **Sign in**. A terminal opens on that computer with the tool's own sign-in. Clanker never copies one.
+4. In a chat, choose the computer in the menu left of the composer.
+
+What happens with your code:
+
+- The project must be a Git repository. Clanker sends its current state, uncommitted work included, and each chat gets its own worktree over there.
+- New files that look like secrets, uncommitted changes to such files, files above 50 MB and nested repositories stay home, and you're told which. **What is committed travels**, as with any clone, even a committed `.env`; you're told about that too.
+- Changes come back when you press **Apply**. Your own edits since then are kept, a conflict writes nothing, and **Undo** takes back only what was applied.
+- Moving a chat home brings its changes along. If they can't be fetched, the chat stays where it is and asks whether to move without them. Waiting messages stay with it. After a move, the other computer starts nothing in that chat any more, not even from a phone. When it was away during the move, messages that reached it later come after the chat and wait until you start them. Files sent from a phone stay over there; Clanker says so and pauses the message that needs them.
+- Deleting a chat removes its worktree over there. Files of the agent that Clanker never brings home, such as a new `.env`, are kept there in `~/.clanker/hub/kept/`, and you're told where. After 30 days they and the chat's result are cleared away. The tools' own session files stay with the tools.
+- Both computers need Git 2.38 or newer.
+
+**Start again when that computer restarts** sets up a user service on Linux with systemd, or a task in your desktop session on Windows. In a container, add `~/.clanker/bin/clankerd hub start` to its start command.
+
+**Use my skills and instructions there** copies your personal skills, `CLAUDE.md` and `AGENTS.md` and keeps them current. It never overwrites a file that was written or changed over there, and switching it off removes only what it placed. Settings of Clanker itself travel with VS Code's Settings Sync.
+
+## Phone and browser
+
+Turn on **Phone and browser** in the same settings card, then **Add a phone or browser** and scan the code. It works once and runs out after ten minutes. Every device has its own key and can be removed alone.
+
+| Reach | For |
+|---|---|
+| Your own devices in your Tailscale network | the normal choice: encrypted, nothing open to the internet |
+| Everyone in that computer's networks | a home network you trust; traffic isn't encrypted |
+| That computer only | `tailscale serve` or your own proxy with a certificate |
+
+If you open the page under a name of your own, such as `https://hub.example.com`, enter it as the address for your devices. The page refuses other internet names, because a foreign web page could otherwise point its name at your hub. IP addresses, names without a dot, `.ts.net` and usual home network names always work.
+
+A phone can read, send, approve, answer questions and start chats. It can't give full access; a chat that got it in the editor keeps it, and the page shows that.
+
+A hub in a container with its own network needs the page's port (8377) published by the container.
+
+## Inviting somebody
+
+Invite a person to single chats from the chat's menu. They see the conversation, but not the commands, the files or the project's name. **What an agent quotes in its answer, they can read.** What they write is a **suggestion**: you read it, change it if you like, and send it as your own message. Nothing they do starts an agent. Guests don't see each other's suggestions, and a suggestion you accept always asks before it does something, also in a chat with full access and after you changed it. In a provider's cloud there is nothing to ask: it works in the provider's own machine, on its own branch. If such a message comes home to this computer with the chat, it waits until you start it.
+
+## Slack and Teams
+
+**Slack and Teams** in the same card walks you through it.
+
+- **News** (a chat is done or waits for you) needs an address the channel gives you: a Slack webhook or a Teams workflow.
+- **Tasks**: a mention of @Clanker becomes a draft that waits for you. Slack uses an app of your own that Clanker creates from a template, and needs no address on the internet. Teams calls your hub, so it needs an `https` address. Only paths that begin with `/in/` have to be reachable from outside; every call is signed by Teams. A task gets its copy of the project when you accept it.
+
+## The cloud
+
+Choose **Cloud** in the menu left of the composer, write, and close the lid. The model you choose for a message decides who gets it: a Claude model goes to Anthropic, Codex to OpenAI, Gemini to Google's Antigravity, Copilot to GitHub. Change the model and the next message goes to that provider, with what was said so far. Each answer appears in the chat, also when several providers work at the same time.
+
+Clanker calls the provider's own command with your default sign-in for that tool, not with another account you may have added in Clanker. All of them work on a copy of your project from GitHub.
+
+| Model | Starts from | How the answer arrives | Your part |
+|---|---|---|---|
+| Codex | the default branch on GitHub | live, or fetched when your computer is back | **Get changes** fetches changed files with one short turn |
+| Claude | your pushed branch | on a branch that Clanker names | A terminal opens once per chat; Claude may ask there whether it can use the folder |
+| Gemini | the Antigravity project | on a branch that Clanker names | A terminal opens for every message. The first time you enter the name of the remote project in Antigravity that has this repository |
+| Copilot | your pushed branch | as a pull request | One task per chat |
+
+What to know before you close the lid:
+
+- A message has left when its reply says so. Messages behind a running Codex reply wait for it, and go out when this computer is awake.
+- The answer is written into the chat when this computer is awake again.
+- Uncommitted work isn't in a cloud, and Clanker says so.
+- A message for Gemini needs an editor that opens the terminal. Until then, further messages wait.
+- When a Codex answer got lost with the connection, asking for it again can cost one more turn of your plan.
+- The next provider starts from the branch the last one pushed. Changes by Codex stay in its cloud and in your folder, so the others don't see them.
+
+**Public repositories:** Claude, Gemini and Copilot answer with commits or a pull request, which everybody can read there. Clanker asks once per repository before the first message. Codex answers only in the chat.
+
+Codex and Claude have been tried with the real services. Gemini and Copilot have been tested only with stand-ins, so treat them as experimental.
+
+## Looking after a hub
+
+- **Is it well?** `~/.clanker/bin/clankerd hub health` says what is wrong and shows running chats and disk space.
+- **Copy:** `clankerd hub backup /path/to/empty/folder` works while the hub runs. `clankerd hub restore /path` sets up an empty hub from it. Both check that nothing is missing and name every chat with a `problem`. The copy holds your projects and conversations, also new secret files of the agents such as `.env`, so keep it in a safe place. Files that Git ignores, sign-ins, connected phones and the keys of Slack and Teams aren't in it.
+- **Updates:** a hub that is working takes the new version as soon as nothing runs. The connection is gone for a moment.
+- **A full disk:** below 500 MB of free space nothing new starts, and you're told.
+- **Record:** `~/.clanker/hub/record/` notes when agents started and ended, and which device answered or was added. It holds no messages.
+
+To set limits, create `~/.clanker/hub/rules.json`, or name another file in the variable `CLANKER_HUB_RULES`. Every entry is optional. A file named in the variable has to be there:
+
+| Entry | Meaning | Without it |
+|---|---|---|
+| `maxRunning` | agents at the same time; further messages wait their turn | 16 |
+| `maxDiskMb` | most space for chats and projects | no limit |
+| `minFreeMb` | space that always stays free | 500 |
+| `agents` | the tools that may be used, such as `["claude", "codex"]` | all |
+| `maxPermission` | the most an agent may do, such as `"ask"` | what the chat says |
+| `onlyHubFolders` | agents work only in the hub's own copies | off |
+| `promptCheck` | a command that gets every message and can refuse it | none |
+| `keepDeletedDays`, `keepRecordDays` | how long results of deleted chats and the record stay | 30, 365 |
+
+A file with a mistake in it stops new work until it is corrected. An agent runs as the same user as the hub, so these are limits for people, not a wall against an agent.
+
+## Rules that protect your accounts
+
+- Clanker runs the providers' unmodified tools and never copies a sign-in to another computer.
+- Every computer signs in once by itself.
+- Nobody works through your subscription. Messages from guests, Slack and Teams wait for you, and there is no "always approve".
+- Clanker never moves to a second account of the same provider when a limit is reached. The queue pauses.
+
+These follow the published terms as read in December 2026 and are not legal advice. No provider has confirmed the suggestion pattern in writing, so keep it to occasional input on your own work.
+
+## When something doesn't work
+
+| You see | Do this |
+|---|---|
+| The computer can't be reached | Run `ssh name` in a terminal. On Windows the "OpenSSH Server" service must run and start by itself |
+| A tool "is not signed in" on Windows although it is | Its sign-in belongs to the desktop session. Sign in to Windows once, then connect again |
+| "This name is not set as the address of this page" | Enter that name as the address for your devices |
+| "Files in this folder keep changing" | Something writes to the project, such as a watcher. Stop it and apply again |

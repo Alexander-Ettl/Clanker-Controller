@@ -102,6 +102,20 @@ function readSourceBinVersion(dir) {
   return undefined;
 }
 
+/**
+ * A chat can run on a computer with another system (extensions/chat/lib/remote-panel.ts). The package only has the build for
+ * its own system, so the manifest names the others: files of the same release, used only when their hash fits.
+ */
+function nameRemoteDaemons(sourceRoot, destBin) {
+  const source = JSON.parse(fs.readFileSync(path.join(sourceRoot, 'manifest.json'), 'utf8'));
+  const manifestPath = path.join(destBin, 'manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  manifest.release = JSON.parse(fs.readFileSync(path.join(path.dirname(destBin), 'package.json'), 'utf8')).version;
+  manifest.remoteDaemons = Object.fromEntries(Object.entries<any>(source.daemons || {}).filter(([platform]) => platform !== target)
+    .map(([platform, daemon]) => [platform, { file: `clankerd-${platform}${platform.startsWith('win32') ? '.exe' : ''}`, sha256: daemon.sha256, size: daemon.size }]));
+  fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+}
+
 function prepareRustBinaries(dest) {
   const destBin = path.join(dest, 'bin');
   if (noBin) {
@@ -130,6 +144,7 @@ function prepareRustBinaries(dest) {
     }
     preserveUnixBinPermissions(destBin);
     generateManifest(destBin, { ...(sourceVersion ? { version: sourceVersion } : {}), fixUnixPermissions: true });
+    if (binDir && fs.existsSync(path.join(sourceRoot, 'manifest.json'))) nameRemoteDaemons(sourceRoot, destBin);
     const result = verifyManifestDir(destBin, {
       requirePlatforms: [target],
       verifyHostBinary: false,

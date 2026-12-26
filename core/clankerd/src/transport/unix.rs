@@ -21,6 +21,36 @@ pub fn default_endpoint() -> String {
         .into_owned()
 }
 
+/// Endpoint for `name` in a folder only this user can enter.
+pub fn private_endpoint(name: &str) -> io::Result<String> {
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    let uid = unsafe { libc::geteuid() };
+    let dir = match std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
+        Some(dir) if Path::new(&dir).is_dir() => PathBuf::from(dir).join("clankerd"),
+        _ => std::env::temp_dir().join(format!("clankerd-{uid}")),
+    };
+    match fs::DirBuilder::new().mode(0o700).create(&dir) {
+        Ok(()) => {}
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+            let meta = fs::symlink_metadata(&dir)?;
+            if !meta.is_dir() || meta.uid() != uid {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!("{} belongs to another user", dir.display()),
+                ));
+            }
+            if meta.permissions().mode() & 0o077 != 0 {
+                fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+            }
+        }
+        Err(err) => return Err(err),
+    }
+    Ok(dir
+        .join(format!("{name}.sock"))
+        .to_string_lossy()
+        .into_owned())
+}
+
 pub struct Listener {
     inner: UnixListener,
     path: PathBuf,
@@ -212,6 +242,19 @@ fn peer_is_same_user(_stream: &UnixStream) -> io::Result<bool> {
 pub struct Conn(UnixStream);
 
 impl Conn {
+    /// Opens a connection to a daemon of the same user.
+    pub fn connect(endpoint: &str) -> io::Result<Self> {
+        let stream = UnixStream::connect(endpoint)?;
+        // The bearer token goes out on this socket, so make sure who is listening first.
+        if !peer_is_same_user(&stream)? {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "the daemon socket belongs to another user",
+            ));
+        }
+        Ok(Self(stream))
+    }
+
     pub fn try_clone(&self) -> io::Result<Self> {
         self.0.try_clone().map(Self)
     }

@@ -1,0 +1,52 @@
+/* "Run this chat on" (webview-src/scripts/place-menu.ts): the menu, and the symbol tiles that Settings > Remote uses too.
+   Loaded when one of them opens. The popover's frame and its buttons are in style.css. */
+.place-tile { position: relative; flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; corner-shape: squircle; background: rgb(var(--ink) / 0.075); box-shadow: inset 0 0 0 1px rgb(var(--ink) / 0.06), inset 0 1px 0 rgb(var(--sheen) / 0.07); color: var(--text-secondary); }
+.place-tile > svg { width: 17px; height: 17px; }
+.place-tile[data-icon='win32'] > svg { width: 15px; height: 15px; }
+.place-tile[data-state='online'] { background: color-mix(in srgb, var(--fg-green) 15%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg-green) 24%, transparent); color: var(--fg-green); }
+.place-card[aria-current] .place-tile { background: color-mix(in srgb, var(--accent) 24%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 34%, transparent); color: var(--text-primary); }
+.place-tile[data-icon='add'] { background: transparent; box-shadow: none; border: 1px dashed rgb(var(--ink) / 0.24); }
+.place-warn { position: absolute; right: -4px; bottom: -4px; display: grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; background: var(--fg-amber); box-shadow: 0 0 0 2px var(--popup-surface); color: var(--popup-surface); }
+.place-warn svg { width: 10px; height: 10px; }
+.worktree-popover[data-kind='place'].is-css-anchored { width: min(332px, calc(100vw - 20px)); }
+.place-head, .place-section { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.place-head { min-height: 24px; padding: 10px 10px 0 14px; }
+.place-title { font: 620 13px/1.25 var(--font-text); }
+.place-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; padding: 9px 10px 0; }
+.worktree-popover :is(.place-card, .place-pick, .place-more, .place-link) { appearance: none; margin: 0; border: 0; background: transparent; color: var(--text-primary); text-align: left; cursor: pointer; transition: background 120ms var(--eo-ease), box-shadow 120ms var(--eo-ease), color 120ms var(--eo-ease); }
+.worktree-popover .place-card { display: flex; flex-direction: column; min-width: 0; padding: 9px 10px 10px; border-radius: 13px; corner-shape: squircle; background: rgb(var(--ink) / 0.045); box-shadow: inset 0 0 0 1px rgb(var(--ink) / 0.07); }
+.worktree-popover .place-card:hover:not(:disabled) { background: rgb(var(--ink) / 0.085); }
+.worktree-popover .place-card[aria-current] { background: color-mix(in srgb, var(--accent) 13%, transparent); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 62%, transparent); }
+.worktree-popover :is(.place-card, .place-pick, .place-more):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.worktree-popover :is(.place-card, .place-pick, .place-more):disabled { cursor: default; opacity: 0.55; }
+.place-card-top { display: flex; align-items: center; gap: 7px; margin-bottom: 8px; }
+.place-card .place-check, .place-clouds { margin-left: auto; }
+.place-clouds + .place-check { margin-left: 0; }
+.place-clouds { display: inline-flex; gap: 5px; }
+.place-clouds svg { display: block; width: 13px; height: 13px; }
+.place-check { flex: none; width: 15px; height: 15px; color: var(--accent); }
+.place-check svg { display: block; }
+.place-name { overflow: hidden; font: 580 12.5px/1.3 var(--font-text); text-overflow: ellipsis; white-space: nowrap; }
+.place-sub { margin-top: 1px; font: 440 11px/1.35 var(--font-text); color: var(--text-secondary); overflow-wrap: anywhere; }
+.place-section { min-height: 22px; padding: 11px 10px 2px 14px; font: 600 11px/1.3 var(--font-text); color: var(--text-secondary); }
+.worktree-popover .place-link { padding: 4px; border-radius: 6px; font: 540 11px/1.2 var(--font-text); color: var(--text-secondary); }
+.worktree-popover .place-link:hover { color: var(--text-primary); background: rgb(var(--ink) / 0.07); }
+.place-link:focus-visible { outline: 2px solid var(--accent); }
+.place-nodes { display: grid; gap: 2px; max-height: min(264px, calc(100vh - 260px)); padding: 2px 6px 8px; overflow-y: auto; overscroll-behavior: contain; }
+.place-node { min-width: 0; border-radius: 11px; corner-shape: squircle; }
+.place-node[data-current] { background: color-mix(in srgb, var(--accent) 13%, transparent); }
+.place-node-main { display: flex; align-items: center; border-radius: inherit; corner-shape: squircle; }
+.place-node-main > .wt-pop-btn { flex: none; margin-right: 8px; }
+.worktree-popover .place-pick { flex: 1; display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; padding: 7px 8px; border-radius: 11px; corner-shape: squircle; }
+.worktree-popover :is(.place-pick, .place-more):hover:not(:disabled) { background: rgb(var(--ink) / 0.065); }
+.place-words { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.place-words .place-sub { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
+.place-words .place-sub.is-long, .place-node[data-state='problem'] .place-sub { -webkit-line-clamp: 3; }
+.place-node[data-state='problem'] .place-sub { -webkit-line-clamp: 2; color: var(--fg-amber); }
+.place-online { flex: none; font: 560 11px/1.2 var(--font-text); color: var(--fg-green); }
+.worktree-popover .place-more { display: flex; align-items: center; gap: 6px; width: calc(100% - 48px); margin: 0 0 4px 42px; padding: 5px 6px; border-radius: 8px; corner-shape: squircle; font: 520 11.5px/1.3 var(--font-text); color: var(--text-secondary); }
+.worktree-popover .place-more:hover { color: var(--text-primary); }
+.place-more span { flex: 1; min-width: 0; }
+.place-more svg { flex: none; width: 13px; height: 13px; }
+.place-pop-note { margin: 5px 10px 0 14px; font: 450 11.5px/1.4 var(--font-text); color: var(--text-secondary); }
+@media (prefers-reduced-motion: reduce) { .worktree-popover :is(.place-card, .place-pick, .place-more, .place-link) { transition: none; } }

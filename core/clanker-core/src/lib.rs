@@ -12,6 +12,7 @@ macro_rules! log_line {
 
 pub mod chat_run;
 pub mod chat_store;
+pub mod code_transfer;
 pub mod codex_server;
 pub mod cost;
 pub mod drivers;
@@ -28,6 +29,7 @@ pub mod search;
 pub mod usage_history;
 pub mod workspace_fingerprint;
 
+pub use clanker_stream::common::text::is_limit_notice;
 pub use clanker_stream::{
     DriverAction, DriverError, DriverFinish, DriverTurnRequest, ProviderDriver,
 };
@@ -44,3 +46,6 @@ pub enum CoreError {
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
 }
+
+/// The events a daemon makes itself, when no driver does.
+pub use clanker_stream::common::events as stream_events;
