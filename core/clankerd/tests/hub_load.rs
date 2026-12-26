@@ -1,6 +1,6 @@
 //! One hub with many chats and many agents at once, all of them stand-ins. Prints what it measured:
 //! `cargo test -p clankerd --test hub_load -- --nocapture`. `HUB_LOAD_TURNS`, `HUB_LOAD_CHATS` and
-//! `HUB_LOAD_HISTORY_KB` change the size.
+//! `HUB_LOAD_HISTORY_KB` change the size. `/tmp` is often memory: set `TMPDIR` to a folder on a disk to measure that.
 #![cfg(target_os = "linux")]
 
 mod common;
@@ -91,7 +91,7 @@ fn ask(client: &mut Client, method: &str, params: Value) -> (Value, Duration) {
 fn ms(mut all: Vec<Duration>) -> Value {
     all.sort();
     let at = |part: usize| all[(all.len() * part / 100).min(all.len() - 1)].as_secs_f64() * 1000.0;
-    json!({ "median": at(50), "p95": at(95), "worst": at(100) })
+    json!({ "median": at(50), "p95": at(95), "p99": at(99), "worst": at(100) })
 }
 
 #[test]
@@ -122,6 +122,13 @@ fn a_hub_stays_quick_with_many_chats_and_agents() {
         let doc = json!({ "id": id, "title": format!("Busy {i}"), "rev": 1, "updatedAt": "2026-12-26T11:00:00.000Z", "messages": messages(history) });
         std::fs::write(chats.join(format!("{id}.json")), doc.to_string()).unwrap();
     }
+    std::fs::write(
+        home.join("rules.json"),
+        json!({ "maxRunning": turns + 1, "maxDiskMb": 1_000_000 }).to_string(),
+    )
+    .unwrap();
+    let large = json!({ "id": "large", "title": "Large", "rev": 1, "updatedAt": "2026-12-26T09:00:00.000Z", "messages": messages(history) });
+    std::fs::write(chats.join("large.json"), large.to_string()).unwrap();
     let hub = Hub {
         child: Command::new(env!("CARGO_BIN_EXE_clankerd"))
             .arg("hub")
@@ -136,11 +143,6 @@ fn a_hub_stays_quick_with_many_chats_and_agents() {
             .unwrap(),
         home: home.clone(),
     };
-    std::fs::write(
-        home.join("rules.json"),
-        json!({ "maxRunning": turns + 1 }).to_string(),
-    )
-    .unwrap();
     let mut client = hub.link();
     let idle = hub.proc("VmRSS:");
     let (_, first_list) = ask(&mut client, "clanker/hub.chats", json!({}));
@@ -158,6 +160,22 @@ fn a_hub_stays_quick_with_many_chats_and_agents() {
     for i in 0..turns {
         starts.push(send(&mut client, &format!("busy-{i}"), "go on").1);
     }
+    // Three more clients change a large chat, all at the same time as the one below.
+    let others: Vec<_> = (0..3)
+        .map(|n| {
+            let mut client = hub.link();
+            std::thread::spawn(move || {
+                let mut took = Vec::new();
+                while begun.elapsed() < Duration::from_secs(5) {
+                    let title =
+                        json!({ "chatId": "large", "title": format!("Name {n} {}", took.len()) });
+                    took.push(ask(&mut client, "clanker/hub.update", title).1);
+                    std::thread::sleep(Duration::from_millis(40));
+                }
+                took
+            })
+        })
+        .collect();
     let (mut lists, mut reads, mut sends) = (Vec::new(), Vec::new(), Vec::new());
     let mut memory = 0;
     let mut round = 0;
@@ -184,6 +202,10 @@ fn a_hub_stays_quick_with_many_chats_and_agents() {
         std::thread::sleep(Duration::from_millis(40));
     }
     let threads = hub.proc("Threads:");
+    let large: Vec<Duration> = others
+        .into_iter()
+        .flat_map(|other| other.join().unwrap())
+        .collect();
     for i in 0..turns {
         let id = format!("busy-{i}");
         let mut last = Value::Null;
@@ -212,7 +234,7 @@ fn a_hub_stays_quick_with_many_chats_and_agents() {
             "idleMemoryMb": idle / 1024, "busyMemoryMb": memory / 1024, "threads": threads,
             "writtenMb": written / 1024 / 1024,
             "firstListMs": first_list.as_secs_f64() * 1000.0,
-            "startMs": ms(starts), "listMs": ms(lists), "readMs": ms(reads.clone()), "changeMs": ms(sends.clone()),
+            "startMs": ms(starts), "listMs": ms(lists), "readMs": ms(reads.clone()), "changeMs": ms(sends.clone()), "changeLargeMs": ms(large),
         })
     );
     // Wide limits: they are there for a hub that hangs, not for a slow computer.

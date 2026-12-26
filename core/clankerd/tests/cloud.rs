@@ -558,6 +558,39 @@ fn a_chat_moves_between_the_clouds_message_by_message() {
     assert!(!last.contains("draw a pelican"), "{last}");
 }
 
+#[test]
+fn a_second_message_for_gemini_waits_until_a_terminal_has_the_first() {
+    let world = World::new();
+    let (mut local, mut hub) = world.clients();
+    ok(&mut local, "clanker/nodes.sendCode", world.code("g"));
+    let open = json!({ "chatId": "g", "messages": [] });
+    ok(&mut hub, "clanker/hub.open", open);
+    allow_public(&mut hub, "g");
+    send(&mut hub, "g", "m1", "the first wish", Some("gemini"));
+    chat_where(&mut hub, "g", "the first message is ready", |c| {
+        c["cloud"]["start"].is_string()
+    });
+    let second = send(&mut hub, "g", "m2", "the second wish", Some("gemini"));
+    assert_eq!(second["result"]["state"], "queued", "{second}");
+    let cloud = |hub: &mut Client, action: &str, claim: Value| {
+        let ask = json!({ "chatId": "g", "action": action, "provider": "gemini", "claim": claim });
+        ok(hub, "clanker/hub.cloud", ask)
+    };
+    let got = cloud(&mut hub, "claim", Value::Null);
+    assert!(got["prompt"].as_str().unwrap().contains("the first wish"));
+    // Word from an editor that had it long ago changes nothing.
+    cloud(&mut hub, "handed", json!(1));
+    let there = ok(&mut hub, "clanker/hub.chat", json!({ "chatId": "g" }));
+    assert!(there["chat"]["cloud"]["start"].is_string(), "{there}");
+    cloud(&mut hub, "handed", got["claim"].clone());
+    chat_where(&mut hub, "g", "the second message is ready", |c| {
+        c["queue"].as_array().is_none_or(Vec::is_empty)
+            && c["cloud"]["start"]
+                .as_str()
+                .is_some_and(|s| s.contains("the second wish"))
+    });
+}
+
 /// The lid closes while Codex answers: its work goes on, so the answer is fetched and nothing is asked twice.
 #[test]
 fn an_answer_that_a_lost_connection_swallowed_still_arrives() {

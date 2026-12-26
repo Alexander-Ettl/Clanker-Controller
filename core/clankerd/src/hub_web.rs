@@ -48,6 +48,7 @@ const LOCAL_NAMES: [&str; 8] = [
     ".fritz.box",
 ];
 const MAX_DEVICES: usize = 100;
+const TAILSCALE_LIMIT: Duration = Duration::from_secs(4);
 const TAILSCALE_ASK_AGAIN: Duration = Duration::from_secs(60);
 /// Without 0, 1, I, L, O and U, which people mix up when they type.
 const CODE_ALPHABET: &[u8; 30] = b"23456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -316,7 +317,21 @@ fn tailscale_says(ip: Ipv4Addr) -> bool {
             use std::os::windows::process::CommandExt;
             ask.creation_flags(0x0800_0000);
         }
-        ask.output().is_ok_and(|out| {
+        ask.stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null());
+        let Ok(mut child) = ask.spawn() else {
+            return false;
+        };
+        let until = Instant::now() + TAILSCALE_LIMIT;
+        while matches!(child.try_wait(), Ok(None)) {
+            if Instant::now() > until {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        child.wait_with_output().is_ok_and(|out| {
             String::from_utf8_lossy(&out.stdout)
                 .lines()
                 .any(|line| line.trim() == ip.to_string())
@@ -390,9 +405,12 @@ impl HubWeb {
 
     /// Where the server should listen now. `Err` says why that is not possible yet.
     pub fn listen_address(&self) -> Result<SocketAddr, String> {
-        let saved = lock(&self.saved);
-        let port = saved.port.unwrap_or(DEFAULT_PORT);
-        let ip = match saved.reach {
+        // Asking Tailscale takes a moment, and every request of a phone needs `saved`.
+        let (port, reach) = {
+            let saved = lock(&self.saved);
+            (saved.port.unwrap_or(DEFAULT_PORT), saved.reach)
+        };
+        let ip = match reach {
             Reach::Local => Ipv4Addr::LOCALHOST,
             Reach::Lan => Ipv4Addr::UNSPECIFIED,
             Reach::Tailscale => tailscale_address()

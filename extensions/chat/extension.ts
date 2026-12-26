@@ -13397,8 +13397,10 @@ class ChatWindowManager {
     const cloud = nodeId === CLOUD;
     const node = nodeId ? this.deps.remoteNodes?.get(cloud ? 'local' : nodeId) : null;
     if (nodeId && !node) throw new Error('This computer is no longer in the list.');
-    const waiting = run.queue.map(({ hubKey: _told, ...turn }) => turn);
-    if (run.chat.place) await run.leave({ withoutChanges, marks, to: cloud ? 'Cloud' : node?.label || os.hostname() });
+    const left = run.chat.place ? await run.leave({ withoutChanges, marks, to: cloud ? 'Cloud' : node?.label || os.hostname() }) : run.queue;
+    // Here a message runs with the rights of this computer. One that somebody else wrote waits until it was read.
+    const waiting = left.map(({ hubKey: _told, ...turn }) => (turn.fromOthers && !node ? { ...turn, pauseBefore: true } : turn));
+    if (node) this.deps.hubCleanup?.cameBack(node.id, chatId);
     const hosts = [...run.hosts];
     // Nothing was sent yet: what somebody wrote in Slack or Teams is not the owner's title.
     if (run.chat.place?.borrowedTitle && !run.chat.messages.length) delete run.chat.title;

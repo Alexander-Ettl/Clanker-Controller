@@ -25,7 +25,7 @@ What happens with your code:
 - New files that look like secrets, uncommitted changes to such files, files above 50 MB and nested repositories stay home, and you're told which. **What is committed travels**, as with any clone, even a committed `.env`; you're told about that too.
 - Changes come back when you press **Apply**. Your own edits since then are kept, a conflict writes nothing, and **Undo** takes back only what was applied.
 - Moving a chat home brings its changes along. If they can't be fetched, the chat stays where it is and asks whether to move without them. Waiting messages stay with it. After a move, the other computer starts nothing in that chat any more, not even from a phone.
-- Deleting a chat removes its worktree over there. Files of the agent that Clanker never brings home, such as a new `.env`, are kept there in `~/.clanker/hub/kept/`, and you're told where. After 30 days they and the chat's result are cleared away.
+- Deleting a chat removes its worktree over there. Files of the agent that Clanker never brings home, such as a new `.env`, are kept there in `~/.clanker/hub/kept/`, and you're told where. After 30 days they and the chat's result are cleared away. The tools' own session files stay with the tools.
 - Both computers need Git 2.38 or newer.
 
 **Start again when that computer restarts** sets up a user service on Linux with systemd, or a task in your desktop session on Windows. In a container, add `~/.clanker/bin/clankerd hub start` to its start command.
@@ -50,7 +50,7 @@ A hub in a container with its own network needs the page's port (8377) published
 
 ## Inviting somebody
 
-Invite a person to single chats from the chat's menu. They see the conversation, but not the commands, the files or the project's name. **What an agent quotes in its answer, they can read.** What they write is a **suggestion**: you read it, change it if you like, and send it as your own message. Nothing they do starts an agent. Guests don't see each other's suggestions, and a suggestion you accept always asks before it does something, also in a chat with full access.
+Invite a person to single chats from the chat's menu. They see the conversation, but not the commands, the files or the project's name. **What an agent quotes in its answer, they can read.** What they write is a **suggestion**: you read it, change it if you like, and send it as your own message. Nothing they do starts an agent. Guests don't see each other's suggestions, and a suggestion you accept always asks before it does something, also in a chat with full access and after you changed it. In a provider's cloud there is nothing to ask: it works in the provider's own machine, on its own branch. If such a message comes home to this computer with the chat, it waits until you start it.
 
 ## Slack and Teams
 
@@ -77,6 +77,8 @@ What to know before you close the lid:
 - A message has left when its reply says so. Messages behind a running Codex reply wait for it, and go out when this computer is awake.
 - The answer is written into the chat when this computer is awake again.
 - Uncommitted work isn't in a cloud, and Clanker says so.
+- A message for Gemini needs an editor that opens the terminal. Until then, further messages wait.
+- When a Codex answer got lost with the connection, asking for it again can cost one more turn of your plan.
 - The next provider starts from the branch the last one pushed. Changes by Codex stay in its cloud and in your folder, so the others don't see them.
 
 **Public repositories:** Claude, Gemini and Copilot answer with commits or a pull request, which everybody can read there. Clanker asks once per repository before the first message. Codex answers only in the chat.
@@ -86,12 +88,12 @@ Codex and Claude have been tried with the real services. Gemini and Copilot have
 ## Looking after a hub
 
 - **Is it well?** `~/.clanker/bin/clankerd hub health` says what is wrong and shows running chats and disk space.
-- **Copy:** `clankerd hub backup /path/to/empty/folder` works while the hub runs. `clankerd hub restore /path` sets up an empty hub from it. Sign-ins and the keys of Slack and Teams aren't in it.
+- **Copy:** `clankerd hub backup /path/to/empty/folder` works while the hub runs. `clankerd hub restore /path` sets up an empty hub from it. Sign-ins, connected phones and the keys of Slack and Teams aren't in it.
 - **Updates:** a hub that is working takes the new version as soon as nothing runs. The connection is gone for a moment.
 - **A full disk:** below 500 MB of free space nothing new starts, and you're told.
 - **Record:** `~/.clanker/hub/record/` notes when agents started and ended, and which device answered or was added. It holds no messages.
 
-To set limits, create `~/.clanker/hub/rules.json`, or name another file in the variable `CLANKER_HUB_RULES`. Every entry is optional:
+To set limits, create `~/.clanker/hub/rules.json`, or name another file in the variable `CLANKER_HUB_RULES`. Every entry is optional. A file named in the variable has to be there:
 
 | Entry | Meaning | Without it |
 |---|---|---|

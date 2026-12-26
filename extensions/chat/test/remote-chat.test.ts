@@ -223,6 +223,44 @@ scene('changes that cannot be fetched keep the chat where it is', async (t) => {
   assert.ok(left.movedTo, 'a phone starts nothing in it any more');
 });
 
+scene('leaving takes every waiting message along, also from a computer that is away', async (t) => {
+  const { world, manager, run, idle, window } = await chatOnServer(t);
+  const told = [];
+  const cleanup = new HubCleanup({ nodes: world.nodes, file: path.join(world.dir, 'session', 'deleted.json'), tell: (text) => told.push(text) });
+  cleanup.waitMs = 50;
+  Object.assign(manager.deps, { hubCleanup: cleanup });
+  await run.startTurn({ text: 'make the thing', modelId: claude(), clientTurnId: 'c1' }, { origin: window });
+  await idle();
+  const { link } = run;
+  const chatId = run.chat.id;
+  const phone = (id, more = {}) => link.call('clanker/hub.send', { chatId, id, text: `from the phone ${id}`, agent: 'claude', queue: true, hold: true, ...more });
+  // One arrives after the last look at the queue there.
+  const takeHome = run.takeHome;
+  run.takeHome = async (options) => { await takeHome.call(run, options); run.adoptQueue = () => false; await phone('p1', { fromOthers: true, from: 'Sam' }); };
+  const home = await manager.setChatPlace(chatId, null);
+  assert.deepEqual(home.queue.map((turn) => [turn.id, turn.from, turn.fromOthers, turn.pauseBefore]), [['p1', 'Sam', true, true]], 'what somebody else wrote waits to be read');
+  const there = async () => (await link.call('clanker/hub.chat', { chatId })).chat;
+  assert.deepEqual((await there()).queue, []);
+
+  // Back there, and then away without a connection.
+  home.queue = [];
+  const again = await manager.setChatPlace(chatId, world.node.id);
+  await until(() => again.online, 'the connection');
+  await again.startTurn({ text: 'make the thing', modelId: claude(), clientTurnId: 'c2' }, { origin: window });
+  await idle(again);
+  assert.equal((await there()).movedTo, undefined);
+  again.enqueue({ id: 'q1', text: 'comes along', modelId: claude(), queued: true, editing: true });
+  await until(() => again.hubQueue.order.join() === 'q1' && !again.pushing, 'the queue to arrive there');
+  world.cut({ down: true });
+  await until(() => !again.online, 'the loss');
+  const gone = await manager.setChatPlace(chatId, null, { withoutChanges: true });
+  assert.deepEqual(gone.queue.map((turn) => turn.id), ['q1']);
+  world.up();
+  await link.retryNow();
+  await until(async () => (await there().catch(() => ({}))).movedTo, 'the other computer to hear of it');
+  assert.deepEqual([(await there()).queue, cleanup.moves(), told], [[], {}, []]);
+});
+
 scene('a computer that is not what it seems cannot steer the editor', async (t) => {
   const { manager, run, posts, notices, idle, window } = await chatOnServer(t);
   await run.startTurn({ text: 'make the thing', modelId: claude(), clientTurnId: 'c1' }, { origin: window });

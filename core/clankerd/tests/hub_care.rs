@@ -275,6 +275,18 @@ fn the_rules_of_the_computer_hold_for_everybody() {
             .as_str()
             .is_some_and(|m| m.contains("no secrets"))
     });
+    // Also in the text that only a new session gets, and in a conversation that comes from elsewhere.
+    let mut hidden = message("new", "m1", "hi");
+    hidden["freshPrompt"] = json!("before: a secret");
+    let refused = call(&mut client, "clanker/hub.send", hidden);
+    assert_eq!(refused["error"]["code"], "HUB_RULES", "{refused}");
+    let history = json!([{ "id": "h1", "role": "user", "text": "a secret" }]);
+    let refused = call(
+        &mut client,
+        "clanker/hub.open",
+        json!({ "chatId": "new", "messages": history }),
+    );
+    assert_eq!(refused["error"]["code"], "HUB_RULES", "{refused}");
     // Rules that cannot be read stop new work instead of allowing everything.
     world.rules("{ \"maxRuning\": 2 }");
     soon(&mut client, "t", "hi", &|r| {
@@ -351,6 +363,23 @@ fn a_chat_that_moved_away_starts_nothing_here() {
     );
     let refused = call(&mut client, "clanker/hub.send", message("a", "m2", "more"));
     assert_eq!(refused["error"]["code"], "CHAT_MOVED", "{refused}");
+    // While an agent works the chat stays, and what waits goes along in the same step.
+    ok(&mut client, "clanker/hub.send", message("b", "m1", "slow"));
+    let mut later = message("b", "m2", "later");
+    later["queue"] = json!(true);
+    ok(&mut client, "clanker/hub.send", later);
+    let away = json!({ "chatId": "b", "movedTo": "laptop" });
+    let refused = call(&mut client, "clanker/hub.update", away.clone());
+    assert_eq!(refused["error"]["code"], "CHAT_RUNNING", "{refused}");
+    ok(
+        &mut client,
+        "clanker/hub.update",
+        json!({ "chatId": "b", "paused": true }),
+    );
+    std::fs::write(world.dir.join("go"), "").unwrap();
+    chat_where(&mut client, "b", |c| answered(c, 2));
+    let gone = ok(&mut client, "clanker/hub.update", away);
+    assert_eq!(gone["left"][0]["id"], "m2", "{gone}");
     ok(
         &mut client,
         "clanker/hub.open",
@@ -416,6 +445,185 @@ fn a_copy_goes_on_on_another_computer_and_nothing_stays_after_deleting_for_ever(
 }
 
 #[test]
+fn a_copy_of_a_busy_hub_is_whole_and_a_restore_that_failed_can_be_repeated() {
+    let mut world = World::new(json!({}));
+    let mut client = world.start();
+    world.bring_project(&mut client, "a");
+    ok(&mut client, "clanker/hub.send", message("a", "m1", "hi"));
+    chat_where(&mut client, "a", |c| answered(c, 2));
+    // One chat has no project, one is at work, and one was deleted a moment ago.
+    ok(
+        &mut client,
+        "clanker/hub.send",
+        message("loose", "m1", "hi"),
+    );
+    chat_where(&mut client, "loose", |c| answered(c, 2));
+    world.bring_project(&mut client, "old");
+    ok(
+        &mut client,
+        "clanker/hub.open",
+        json!({ "chatId": "old", "messages": [] }),
+    );
+    ok(
+        &mut client,
+        "clanker/hub.delete",
+        json!({ "chatId": "old" }),
+    );
+    ok(
+        &mut client,
+        "clanker/hub.send",
+        message("busy", "m1", "slow"),
+    );
+    let half = world.hub().join("chats/.clanker-tmp-1-1.json");
+    std::fs::write(half, "{ \"id\": ").unwrap();
+    let phone = json!({ "enabled": false, "devices": [{ "id": "p", "name": "Phone", "role": "owner", "keyHash": "x" }] });
+    std::fs::write(world.hub().join("web.json"), phone.to_string()).unwrap();
+
+    let copy = world.dir.join("copy");
+    let (done, list) = world.run(&["backup", copy.to_str().unwrap()]);
+    assert!(
+        done && list["chats"] == 3 && list["damaged"] == json!([]),
+        "{list}"
+    );
+    std::fs::write(world.dir.join("go"), "").unwrap();
+
+    // A bundle that is cut off is noticed late. Nothing of the try stays, so the next one works.
+    let mut other = World::new(json!({}));
+    let bundle = std::fs::read_dir(copy.join("repos"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let whole = std::fs::read(&bundle).unwrap();
+    std::fs::write(&bundle, &whole[..whole.len() / 2]).unwrap();
+    assert!(!other.run(&["restore", copy.to_str().unwrap()]).0);
+    std::fs::write(&bundle, whole).unwrap();
+    let (done, list) = other.run(&["restore", copy.to_str().unwrap()]);
+    assert!(done, "{list}");
+    let web = std::fs::read_to_string(other.hub().join("web.json")).unwrap();
+    assert!(!web.contains("Phone"), "phones are connected again: {web}");
+
+    let mut there = other.start();
+    let chat = chat_where(&mut there, "loose", |c| answered(c, 2));
+    let dir = PathBuf::from(chat["chat"]["cwd"].as_str().unwrap());
+    assert!(dir.starts_with(&other.dir) && dir.join("agent.txt").exists());
+    // Also when somebody tidied the folder away.
+    std::fs::remove_dir_all(&dir).unwrap();
+    ok(
+        &mut there,
+        "clanker/hub.send",
+        message("loose", "m2", "go on"),
+    );
+    chat_where(&mut there, "loose", |c| answered(c, 4));
+    let busy = ok(&mut there, "clanker/hub.chat", json!({ "chatId": "busy" }));
+    assert_eq!(busy["chat"]["messages"][0]["text"], "slow", "{busy}");
+}
+
+#[test]
+fn deleting_for_ever_leaves_what_other_chats_need() {
+    let mut world = World::new(json!({}));
+    let mut client = world.start();
+    world.bring_project(&mut client, "a");
+    let other = world.bring_project(&mut client, "b");
+    std::fs::write(other.join("open.txt"), "not committed").unwrap();
+    for chat in ["a", "b"] {
+        let open = json!({ "chatId": chat, "messages": [] });
+        ok(&mut client, "clanker/hub.open", open);
+    }
+    let place = world.hub().join("places/b.json");
+    let saved = std::fs::read(&place).unwrap();
+    std::fs::write(&place, "{ dama").unwrap();
+    ok(
+        &mut client,
+        "clanker/hub.delete",
+        json!({ "chatId": "a", "forever": true }),
+    );
+    std::fs::write(&place, saved).unwrap();
+    assert!(other.join("open.txt").exists(), "the work of another chat");
+    let repo = std::fs::read_dir(world.hub().join("repos"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let refs = Command::new("git")
+        .current_dir(repo)
+        .args(["for-each-ref", "--format=%(refname)"])
+        .output()
+        .unwrap();
+    let refs = String::from_utf8(refs.stdout).unwrap();
+    assert_eq!(
+        refs.lines()
+            .filter(|r| r.starts_with("refs/heads/clanker/"))
+            .count(),
+        1,
+        "{refs}"
+    );
+    assert!(!refs.contains("refs/clanker/a/"), "{refs}");
+}
+
+#[test]
+fn a_waiting_message_keeps_its_place_and_who_wrote_it() {
+    let mut world = World::new(json!({ "maxRunning": 1 }));
+    let mut client = world.start();
+    ok(&mut client, "clanker/hub.send", message("x", "m1", "slow"));
+    // Two messages from a phone while every place is taken.
+    for id in ["first", "second"] {
+        let sent = ok(&mut client, "clanker/hub.send", message("a", id, id));
+        assert_eq!(sent["state"], "queued");
+    }
+    let idea = ok(
+        &mut client,
+        "clanker/hub.suggest",
+        json!({ "chatId": "x", "text": "an idea", "from": "Sam" }),
+    );
+    let id = idea["id"].as_str().unwrap();
+    ok(
+        &mut client,
+        "clanker/hub.decide",
+        json!({ "chatId": "x", "id": id, "accept": true }),
+    );
+    // The owner opens it once more in the editor, which sends the rights of the chat along.
+    ok(
+        &mut client,
+        "clanker/hub.update",
+        json!({ "chatId": "x", "put": [message("x", id, "an idea, changed")] }),
+    );
+    std::fs::write(world.dir.join("go"), "").unwrap();
+    let a = chat_where(&mut client, "a", |c| answered(c, 4));
+    let said: Vec<&str> = [0, 2]
+        .map(|i| a["chat"]["messages"][i]["text"].as_str().unwrap())
+        .to_vec();
+    assert_eq!(said, ["first", "second"]);
+    let x = chat_where(&mut client, "x", |c| answered(c, 4));
+    assert_eq!(x["chat"]["messages"][2]["from"], "Sam", "{x}");
+    let asked = world
+        .log()
+        .lines()
+        .filter(|l| !l.contains("--dangerously-skip-permissions"))
+        .count();
+    assert_eq!(asked, 1, "{}", world.log());
+}
+
+#[test]
+fn a_hub_that_ends_takes_nothing_new_and_goes_on_with_what_waited() {
+    let mut world = World::new(json!({}));
+    let mut client = world.start();
+    ok(&mut client, "clanker/hub.send", message("a", "m1", "slow"));
+    let mut later = message("a", "m2", "later");
+    later["queue"] = json!(true);
+    ok(&mut client, "clanker/hub.send", later);
+    assert!(world.run(&["stop"]).0);
+    let refused = call(&mut client, "clanker/hub.send", message("b", "m1", "hi"));
+    assert_eq!(refused["error"]["code"], "NODE_UNREACHABLE", "{refused}");
+    std::fs::write(world.dir.join("go"), "").unwrap();
+    let _ = client.expect_closed();
+    let mut client = world.start();
+    chat_where(&mut client, "a", |c| answered(c, 4));
+}
+
+#[test]
 fn a_damaged_file_is_kept_and_reported() {
     let mut world = World::new(json!({}));
     std::fs::create_dir_all(world.hub()).unwrap();
@@ -461,4 +669,32 @@ fn a_new_version_takes_over_once_nothing_runs_although_somebody_is_connected() {
     let chat = chat_where(&mut client, "a", |c| answered(c, 2));
     assert_eq!(chat["chat"]["messages"][1]["text"], "Done.");
     let _ = world.command(&program).args(["hub", "stop"]).status();
+}
+
+#[test]
+fn asking_how_it_is_never_stops_the_hub() {
+    let mut world = World::new(json!({}));
+    let mut client = world.start();
+    ok(&mut client, "clanker/hub.send", message("a", "m1", "hi"));
+    chat_where(&mut client, "a", |c| answered(c, 2));
+    let (tell, told) = std::sync::mpsc::channel();
+    for n in 0..6 {
+        let mut client = world.client(|state| state["pid"].is_u64());
+        let tell = tell.clone();
+        std::thread::spawn(move || {
+            for i in 0..400 {
+                if n < 3 {
+                    ok(&mut client, "clanker/hub.health", json!({}));
+                } else {
+                    let title = json!({ "chatId": "a", "title": format!("{n} {i}") });
+                    ok(&mut client, "clanker/hub.update", title);
+                }
+            }
+            let _ = tell.send(());
+        });
+    }
+    for _ in 0..6 {
+        let done = told.recv_timeout(Duration::from_secs(20));
+        assert!(done.is_ok(), "the hub stands still");
+    }
 }

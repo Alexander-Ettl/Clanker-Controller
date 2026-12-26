@@ -24,6 +24,7 @@ use clanker_core::cost::parse_iso_timestamp_ms;
 use clanker_protocol::RpcError;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 use crate::agent_bridge_events::{b64_decode, b64_encode, hmac_sha256, iso};
@@ -59,6 +60,8 @@ const MAX_ANSWER: usize = 2_500;
 const MAX_OPEN: usize = 20;
 /// Teams signs its calls; one that is older than this was recorded and sent again.
 const TEAMS_AGE: u64 = 10 * 60 * 1000;
+/// Pages of 200 messages.
+const PAGES: usize = 25;
 const MAX_TAKEN: usize = 1_000;
 /// How long a task from Slack is remembered, for the case that the place in the channel could not be saved.
 const NOTED_LIFE: u64 = 3600 * 1000;
@@ -740,7 +743,7 @@ impl HubChannels {
         let mut found: Vec<Value> = Vec::new();
         let mut cursor = String::new();
         // The newest come first. Whoever stops early loses the oldest, so this goes far back.
-        for _ in 0..25 {
+        for page_no in 1..=PAGES {
             let mut query = vec![("channel", room), ("oldest", after), ("limit", "200")];
             query.extend(thread.map(|ts| ("ts", ts)));
             if !cursor.is_empty() {
@@ -759,6 +762,12 @@ impl HubChannels {
                 break;
             }
             next.replace('=', "%3D").clone_into(&mut cursor);
+            if page_no == PAGES {
+                clanker_core::log_line!(
+                    "clankerd: more than {} new messages in a Slack channel; the oldest are left out",
+                    found.len()
+                );
+            }
         }
         let time = |m: &Value| slack_time(m["ts"].as_str().unwrap_or(""));
         found.retain(|m| time(m) > slack_time(after));
@@ -868,7 +877,8 @@ impl HubChannels {
         // A reply that was also shown in the channel comes by twice, here and in its thread.
         let shown = message["subtype"].as_str() == Some("thread_broadcast");
         let keep = if shown { THREAD_LIFE } else { NOTED_LIFE };
-        if !self.is_new(&format!("{}:{ts}", channel.id), keep)? {
+        let call = format!("{}:{ts}", channel.id);
+        if lock(&self.saved).taken.iter().any(|(id, _)| *id == call) {
             return Ok(());
         }
         let place = thread
@@ -878,6 +888,8 @@ impl HubChannels {
         let token = channel.token.as_deref().unwrap_or("");
         let name = self.slack_name(token, message["user"].as_str().unwrap_or(""));
         let answer = self.take(channel, &place, ts, &from_slack(text, bot), &name);
+        // Noted only now: a hub that ends in between finds the message again, and `draft` knows what it made of it.
+        self.is_new(&call, keep)?;
         let _ = lock(&self.out).send(News {
             channel: channel.id.clone(),
             thread: Some(place),
@@ -1019,7 +1031,11 @@ impl HubChannels {
                 "Many tasks from this channel are waiting already. Try again later.",
             ));
         }
+        // The same message always gets the same names, so that taking it twice leaves one task.
+        let digest = Sha256::digest(format!("{}\n{place}\n{last}", channel.id).as_bytes());
+        let name_of: String = digest.iter().take(12).map(|b| format!("{b:02x}")).collect();
         let suggestion = |chat_id: &str| SuggestParams {
+            id: Some(format!("suggestion-{name_of}")),
             chat_id: chat_id.to_owned(),
             text: text.to_owned(),
             from: format!("{name} ({})", channel.kind.name()),
@@ -1048,11 +1064,7 @@ impl HubChannels {
                 Err(e) => return Err(e),
             }
         }
-        let chat_id = format!(
-            "{}-{}",
-            channel.kind.name().to_ascii_lowercase(),
-            random_hex(12).map_err(|e| fail(e.to_string()))?
-        );
+        let chat_id = format!("{}-{name_of}", channel.kind.name().to_ascii_lowercase(),);
         let project = match &channel.project {
             Some(key) => {
                 let known = web.code.projects().into_iter().find(|p| p.is_choice(key));

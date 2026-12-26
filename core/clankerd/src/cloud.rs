@@ -735,7 +735,7 @@ pub fn answers_in_public(provider: Cloud, repo: &str) -> bool {
     }
     let known = lock(&PRIVATE)
         .get(repo)
-        .is_some_and(|at| at.elapsed() < Duration::from_secs(3600));
+        .is_some_and(|at| at.elapsed() < Duration::from_secs(300));
     if known {
         return false;
     }

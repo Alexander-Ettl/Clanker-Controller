@@ -308,6 +308,40 @@ fn time_for(method: &str) -> Duration {
     Duration::from_secs(if long { 20 * 60 } else { 3 * 60 })
 }
 
+fn slow() -> RpcError {
+    RpcError::new(
+        ERR_SLOW,
+        "The hub did not answer in time. It may hang; restart it on its computer.",
+    )
+}
+
+/// Closes a connection when an answer takes too long. Dropping it calls that off.
+struct Late {
+    passed: Arc<AtomicBool>,
+    _done: std::sync::mpsc::Sender<()>,
+}
+
+impl Late {
+    fn after(limit: Duration, conn: &Conn) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let passed = Arc::new(AtomicBool::new(false));
+        if let Ok(conn) = conn.try_clone() {
+            let passed = Arc::clone(&passed);
+            thread::spawn(move || {
+                if rx.recv_timeout(limit) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                    passed.store(true, Ordering::SeqCst);
+                    conn.shutdown();
+                }
+            });
+        }
+        Self { passed, _done: tx }
+    }
+
+    fn passed(&self) -> bool {
+        self.passed.load(Ordering::SeqCst)
+    }
+}
+
 enum LinkTransport {
     Child {
         child: Arc<Mutex<Child>>,
@@ -598,10 +632,7 @@ impl NodeLink {
             } => {
                 let lost = || {
                     if too_slow.load(Ordering::SeqCst) {
-                        RpcError::new(
-                            ERR_SLOW,
-                            "The other computer did not answer in time. Its hub may hang; restart it there.",
-                        )
+                        slow()
                     } else {
                         lost()
                     }
@@ -632,6 +663,8 @@ impl NodeLink {
                 }
             }
             LinkTransport::Direct { reader, writer } => {
+                let late = Late::after(time_for(method), writer);
+                let lost = || if late.passed() { slow() } else { lost() };
                 writer
                     .write_all(&bytes)
                     .and_then(|()| writer.flush())

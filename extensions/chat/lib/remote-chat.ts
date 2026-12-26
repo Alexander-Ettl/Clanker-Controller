@@ -149,7 +149,7 @@ function queueFromHub(items: Json[], mine: Json[], sent: Map<string, string>): J
     if (!turn && sent.has(item.id)) continue; // taken back here a moment ago
     const settled = !turn || !sent.has(item.id) || sent.get(item.id) === queueKey(turn);
     if (!turn) {
-      turn = { id: item.id, text: item.text, modelId: item.modelId, attachments: [], planMode: Boolean(item.planMode), queued: true, ...(item.from ? { from: item.from } : {}) };
+      turn = { id: item.id, text: item.text, modelId: item.modelId, attachments: [], planMode: Boolean(item.planMode), queued: true, ...(item.from ? { from: item.from } : {}), ...(item.fromOthers ? { fromOthers: true } : {}) };
       if (item.pauseBefore) turn.pauseBefore = true;
     } else if (settled && turn.text !== item.text) {
       // Changed on another device.

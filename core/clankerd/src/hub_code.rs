@@ -249,7 +249,12 @@ impl HubCode {
 
     /// Whether there is room for more. Asked before something comes in and before an agent starts.
     pub fn check_space(&self, rules: &Rules) -> Result<(), RpcError> {
-        self.space.check(&self.home, rules)
+        self.space.check(&self.home, rules, true)
+    }
+
+    /// The same without counting now, for whoever others wait for.
+    pub fn check_known_space(&self, rules: &Rules) -> Result<(), RpcError> {
+        self.space.check(&self.home, rules, false)
     }
 
     pub fn space(&self) -> &Space {
@@ -265,7 +270,14 @@ impl HubCode {
         self.home.repos().join(format!("{key}.git"))
     }
 
-    fn place_file(&self, chat_id: &str) -> PathBuf {
+    /// The beginning of an id can be the same for several chats, and Git has one worktree for a branch.
+    pub(crate) fn branch(chat_id: &str) -> String {
+        let digest = Sha256::digest(chat_id.as_bytes());
+        let short: String = digest.iter().take(6).map(|b| format!("{b:02x}")).collect();
+        format!("clanker/{short}")
+    }
+
+    pub(crate) fn place_file(&self, chat_id: &str) -> PathBuf {
         self.home.places().join(format!("{chat_id}.json"))
     }
 
@@ -543,9 +555,11 @@ impl HubCode {
         }
 
         let dir = self.home.work().join(&params.project).join(&params.chat_id);
-        // The beginning of an id can be the same for several chats, and Git has one worktree for a branch.
-        let digest = Sha256::digest(params.chat_id.as_bytes());
-        let short: String = digest.iter().take(6).map(|b| format!("{b:02x}")).collect();
+        // A chat with this id that was deleted before is not cleared away any more: this one uses its places.
+        match fs::remove_file(self.gone_file(&params.chat_id)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(code_err(e)),
+            _ => {}
+        }
         let place = Place {
             chat_id: params.chat_id.clone(),
             project: params.project.clone(),
@@ -556,7 +570,7 @@ impl HubCode {
                 .take(80)
                 .collect(),
             dir: dir.to_string_lossy().into_owned(),
-            branch: format!("clanker/{short}"),
+            branch: Self::branch(&params.chat_id),
             base: params.commit.clone(),
             head: params.head.clone(),
             updated_at: now_unix_ms(),
@@ -681,6 +695,8 @@ impl HubCode {
             .place(&params.chat_id)
             .ok_or_else(|| RpcError::new(ERR_CODE, "This chat has no code on this computer."))?;
         let dir = Path::new(&place.dir);
+        let guard = self.project_lock(&place.project);
+        let _guard = lock(&guard);
         let snap = code::snapshot(dir, "Clanker: view").map_err(code_err)?;
         let changes = code::changes(dir, &place.base, &snap.commit).map_err(code_err)?;
         let (text, truncated) =
@@ -691,7 +707,11 @@ impl HubCode {
     /// Deletes a chat's worktree. The result stays reachable in the hub's repository until `hub_care` clears it away,
     /// or `erase` does so at once.
     pub fn remove(&self, params: &ChatParams) -> Result<Value, RpcError> {
+        check_chat(&params.chat_id)?;
         let Some(place) = self.place(&params.chat_id) else {
+            if self.home.loose().join(&params.chat_id).is_dir() {
+                self.note_gone(&params.chat_id, "")?;
+            }
             return Ok(json!({ "removed": false }));
         };
         // Without that copy the agent's work would be gone, so the worktree stays when it cannot be made.
@@ -704,8 +724,8 @@ impl HubCode {
         let _guard = lock(&guard);
         code::remove_worktree(&self.repo(&place.project), Path::new(&place.dir))
             .map_err(code_err)?;
+        self.note_gone(&place.chat_id, &place.project)?;
         let _ = fs::remove_file(self.place_file(&params.chat_id));
-        self.note_gone(&place)?;
         let dir = self.home.kept().join(&params.chat_id);
         Ok(json!({ "removed": true, "kept": kept, "keptIn": (!kept.is_empty()).then_some(dir) }))
     }

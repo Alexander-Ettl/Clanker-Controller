@@ -26,6 +26,11 @@ pub fn autostart(home: &HubHome, on: Option<bool>) -> Result<Autostart, RpcError
     system::autostart(on).map_err(|text| RpcError::new("AUTOSTART", text))
 }
 
+/// Starts the hub as the service it was set up as. `false`: there is none.
+pub fn start_service() -> bool {
+    system::start_service()
+}
+
 #[cfg(target_os = "linux")]
 mod system {
     use std::path::PathBuf;
@@ -62,6 +67,13 @@ mod system {
         } else {
             Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
         }
+    }
+
+    pub fn start_service() -> bool {
+        // The file first: most computers have none, and a test with a home of its own must not start the real one.
+        unit_file().is_file()
+            && run("systemctl", &["--user", "is-enabled", "--quiet", UNIT]).is_ok()
+            && run("systemctl", &["--user", "start", UNIT]).is_ok()
     }
 
     pub fn unit(exe: &str) -> String {
@@ -136,6 +148,10 @@ mod system {
     const NAME: &str = "Clanker Hub";
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+    pub fn start_service() -> bool {
+        false // an entry that runs at login, nothing that watches the hub
+    }
+
     fn reg(args: &[&str]) -> bool {
         Command::new("reg.exe")
             .args(args)
@@ -176,6 +192,10 @@ mod system {
 #[cfg(not(any(target_os = "linux", windows)))]
 mod system {
     use super::Autostart;
+
+    pub fn start_service() -> bool {
+        false
+    }
 
     pub fn autostart(_on: Option<bool>) -> Result<Autostart, String> {
         Ok(Autostart {

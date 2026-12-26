@@ -60,6 +60,14 @@ impl HubHome {
     pub fn work(&self) -> PathBuf {
         self.0.join("work")
     }
+    /// A folder for each chat that has no project.
+    pub fn loose(&self) -> PathBuf {
+        self.work().join("loose")
+    }
+    /// Is there while a copy is being restored. After a crash it says that what is here is only half of it.
+    pub fn restoring(&self) -> PathBuf {
+        self.0.join("restoring")
+    }
     /// Files of deleted chats that were in no result, see `HubCode::remove`.
     pub fn kept(&self) -> PathBuf {
         self.0.join("kept")
@@ -138,6 +146,10 @@ impl HubHome {
     /// `exe`: a program whose file was replaced no longer finds its own path, so it has to have asked before.
     pub fn spawn_program(&self, exe: &Path) -> io::Result<()> {
         self.create()?;
+        // A service has to stay one: whoever starts the hub past it takes away its restart after a crash.
+        if *self == Self::standard() && crate::autostart::start_service() {
+            return Ok(());
+        }
         #[cfg(windows)]
         if self.start_on_the_desktop(exe) {
             return Ok(());

@@ -22,6 +22,9 @@ Alexander asked for steps 3 to 6 of the plan to be built in one long unattended 
 | How does Gemini work in the cloud? | Antigravity's remote agents, started in a terminal for every message with the whole conversation; the answer comes on a branch, as with Claude | `agy --remote-agent` takes a first message in a terminal but has no print mode ([request](https://github.com/google-antigravity/antigravity-cli/issues/2114)). Jules, Google's older cloud agent, ends on 2026-12-31 |
 | How do Slack and Teams reach a hub? | The hub asks Slack for new mentions through the owner's own Slack app; Teams calls the hub's page with a signed request | Slack then needs no address on the internet. Teams offers no way without one |
 | How is a provider cloud used? | Only through the vendor's own command, on a machine where you are signed in | Rule 1 of the plan |
+| How is hosting for customers built? | One virtual machine per customer with this same hub, never several customers in one hub ([decision paper](hosting.md)) | An agent has the rights of the hub's user, so only a machine of its own separates customers |
+| Does the hub need a database? | No, files | Measured with 30 agents: saving takes 1 to 4 ms. See the paper for when to look again |
+| Who makes a copy of a busy hub? | The hub itself, chat by chat, with the files that belong to each | A copy from outside caught half-written files and results of another moment |
 
 ## Steps
 
@@ -87,6 +90,11 @@ Status: ☐ open · ◐ in progress · ☑ built and tested · ★ also proven o
 
 - 2026-12-26 · Bug: Codex streams its answer, so a computer that went to sleep lost it although the work went on. The hub now notices a broken or silent connection after waking up and asks the same thread for its answer.
 - 2026-12-26 · The menu for the place of a chat was hidden without a second computer, so the clouds could hardly be found. It now shows for every project.
+- 2026-12-26 · Council, round 1 (Claude Opus 5.6, GPT 6.3 Astra, Gemini 4 Neon: 6, 5 and 6 of 10): messages could be lost on a full disk, text from others could get full access, nothing limited or cleared the hub, updates never reached a busy hub, one stuck computer blocked all.
+- 2026-12-26 · Council, round 2 (6, 5 and 7 of 10): the health check added after round 1 took its locks in another order than the rest and **froze the whole hub**. Reproduced with a test, `hub_care.rs` `asking_how_it_is_never_stops_the_hub`. Three locks in one expression are held until its end.
+- 2026-12-26 · Round 2 also found: clearing up could remove another chat's folder when one note was damaged; a copy of a busy hub could be useless; an accepted suggestion got full access after an edit; a phone message sent during a move was dropped; a moved chat ran twice when its computer was away; a second Gemini message replaced the first. Each has a test in `hub_care.rs`, `cloud.rs` or `remote-chat.test.ts`.
+- 2026-12-26 · Kept as it is: an accepted suggestion that goes to a provider's cloud works there without questions, because it runs in the provider's machine on a branch of its own. When more than 5,000 messages arrive in a Slack channel between two looks, the oldest are left out, and the log says so.
+- 2026-12-26 · Bug, also on `main`: on Windows, ending a stuck service reported failure because Windows removes a process a moment later. The release check on the Windows PC found it.
 
 ## Rules and their tests
 

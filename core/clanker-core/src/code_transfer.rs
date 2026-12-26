@@ -1002,29 +1002,35 @@ pub fn delete_ref(repo: &Path, name: &str) -> Result<()> {
     git(repo, &["update-ref", "-d", name]).map(|_| ())
 }
 
-/// Removes every reference of a chat. Its objects go with the next [`pack`].
-pub fn forget_chat(repo: &Path, chat_id: &str) -> Result<()> {
+/// Removes every reference of a chat and its branch. Its objects go with the next [`pack`].
+pub fn forget_chat(repo: &Path, chat_id: &str, branch: &str) -> Result<()> {
     let space = format!("refs/clanker/{chat_id}/");
     check_ref(&format!("{space}result"))?;
-    let names = git(repo, &["for-each-ref", "--format=%(refname)", &space])?;
-    for name in names.lines().filter(|n| n.starts_with(&space)) {
-        delete_ref(repo, name)?;
+    if !is_branch_name(repo, branch) {
+        return fail("That is not a valid branch name.");
+    }
+    let branch = format!("refs/heads/{branch}");
+    let names = git(
+        repo,
+        &["for-each-ref", "--format=%(refname)", &space, &branch],
+    )?;
+    for name in names
+        .lines()
+        .filter(|n| n.starts_with(&space) || *n == branch)
+    {
+        git(repo, &["update-ref", "-d", name])?;
     }
     Ok(())
 }
 
-/// Puts the objects of a repository together and drops those nothing refers to: at once with `now`, otherwise when
-/// they are two weeks old, because a transfer may just be bringing some that no reference names yet.
-pub fn pack(repo: &Path, now: bool) -> Result<()> {
-    if now {
-        git(repo, &["reflog", "expire", "--expire=now", "--all"])?;
-    }
-    let old = if now {
-        "--prune=now"
-    } else {
-        "--prune=2.weeks.ago"
-    };
-    git(repo, &["gc", "-q", old]).map(|_| ())
+pub fn has_refs(repo: &Path) -> bool {
+    git(repo, &["for-each-ref", "--count=1"]).is_ok_and(|refs| !refs.trim().is_empty())
+}
+
+/// Puts the objects of a repository together and drops those nothing refers to. Newer ones than a day stay: an agent
+/// in another worktree, or a transfer, may just have written them and not named them yet.
+pub fn pack(repo: &Path) -> Result<()> {
+    git(repo, &["gc", "-q", "--prune=1.day.ago"]).map(|_| ())
 }
 
 /// Everything a repository has in one file, all references included.

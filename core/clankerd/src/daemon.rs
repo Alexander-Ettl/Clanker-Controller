@@ -344,7 +344,7 @@ pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, Dae
         if replaced.load(Ordering::SeqCst)
             && !draining.load(Ordering::SeqCst)
             && hub.active_session_count() == 0
-            && remote.at_rest()
+            && remote.close_if_at_rest()
         {
             clanker_core::log_line!("clankerd: making room for the new version");
             begin_drain(&draining, &state_guard, &drain_started_at);
@@ -858,6 +858,7 @@ fn handle_daemon_rpc(
         }
         METHOD_DRAIN => {
             ctx.draining.store(true, Ordering::SeqCst);
+            ctx.remote.close();
             ctx.services.stop_agent_bridge();
             let state_file_removed = {
                 let mut guard_slot = lock(&ctx.state_guard);

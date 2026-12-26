@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread;
@@ -31,6 +31,7 @@ use crate::hub::{lock, ApprovalDisposition, Hub};
 use crate::hub_code::HubCode;
 use crate::hub_rules;
 use crate::node_info::ToolInfo;
+use crate::nodes::ERR_UNREACHABLE;
 use crate::state::now_unix_ms;
 use crate::turn_journal::{format_iso_utc_ms, now_iso_utc, TurnAccumulator, TurnSnapshot};
 
@@ -72,6 +73,10 @@ const MOVED: &str = "movedTo";
 pub const ERR_MOVED: &str = "CHAT_MOVED";
 /// Marks a waiting message that only waits for a free place.
 const NEXT: &str = "next";
+/// Marks a waiting message that goes before the others.
+const IN_FRONT: &str = "inFront";
+/// What a change of a waiting message leaves as it was. Above all who wrote it, because that decides what it may do.
+const STAYS: [&str; 5] = ["at", "from", "fromOthers", NEXT, IN_FRONT];
 const NO_ROOM: &str =
     "As many agents as this computer may run are at work. This one starts when another is done.";
 
@@ -147,6 +152,9 @@ pub struct CloudParams {
     pub provider: Option<Cloud>,
     #[serde(default)]
     pub session: Option<String>,
+    /// Which `claim` this belongs to.
+    #[serde(default)]
+    pub claim: Option<u64>,
     #[serde(default)]
     pub prompt: Option<String>,
     #[serde(default)]
@@ -259,6 +267,9 @@ pub struct SuggestParams {
     /// The guest's device, which may see its own suggestions again.
     #[serde(skip)]
     pub device: Option<String>,
+    /// The same message twice counts once.
+    #[serde(skip)]
+    pub id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -272,9 +283,6 @@ pub struct DecideParams {
     pub text: Option<String>,
     #[serde(default)]
     pub by: Option<String>,
-    /// What the agent may do with this one message. Without it, it asks.
-    #[serde(default)]
-    pub permission_mode: Option<PermissionMode>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -397,6 +405,8 @@ pub struct HubChats {
     chats: Mutex<HashMap<String, Loaded>>,
     /// Never held during file access: the thread that reads all agents' output needs it.
     turns: Mutex<HashMap<String, Turn>>,
+    /// Set before the hub ends. Nothing starts any more.
+    closed: AtomicBool,
     pending: Mutex<HashMap<String, Pending>>,
     /// The list entries of chats as last saved, so that showing the list does not read every file.
     cards: Mutex<HashMap<String, ChatCard>>,
@@ -600,6 +610,7 @@ impl HubChats {
             dir: code.home().chats(),
             line: Mutex::default(),
             held: Mutex::default(),
+            closed: AtomicBool::new(false),
             code,
             hub: Arc::downgrade(hub),
             chats: Mutex::new(HashMap::new()),
@@ -619,6 +630,7 @@ impl HubChats {
             .name("clankerd-hub-chats".into())
             .spawn(move || {
                 let mut moved = Instant::now();
+                let mut saved = Instant::now();
                 loop {
                     let job = rx.recv_timeout(CHECKPOINT);
                     let Some(this) = weak.upgrade() else { break };
@@ -631,13 +643,16 @@ impl HubChats {
                         Ok(Job::Requeue(params)) => this.requeue(*params),
                         Ok(Job::MoveUp) => this.move_up(),
                         Err(RecvTimeoutError::Timeout) => {
-                            this.checkpoint();
                             if moved.elapsed() > MOVE_UP {
                                 moved = Instant::now();
                                 this.move_up();
                             }
                         }
                         Err(RecvTimeoutError::Disconnected) => break,
+                    }
+                    if saved.elapsed() >= CHECKPOINT {
+                        this.checkpoint();
+                        saved = Instant::now();
                     }
                 }
             });
@@ -914,12 +929,14 @@ impl HubChats {
                 Some(json!({ "agent": tool.agent }))
             });
         let mut chats = lock(&self.chats);
-        let doc = self.need(&mut chats, chat_id)?;
-        if let Some(Value::Object(choice)) = choice.filter(|_| text_of(doc, "agent").is_none()) {
-            doc.extend(choice);
-            self.write(chat_id, doc)?;
-        }
-        Ok(())
+        self.edit(&mut chats, chat_id, |doc| {
+            if let Some(Value::Object(choice)) = choice.filter(|_| text_of(doc, "agent").is_none())
+            {
+                doc.extend(choice);
+                self.write(chat_id, doc)?;
+            }
+            Ok(())
+        })
     }
 
     pub fn get(&self, params: &GetParams) -> Result<Value, RpcError> {
@@ -997,6 +1014,18 @@ impl HubChats {
     }
 
     pub fn open(&self, params: OpenParams) -> Result<Value, RpcError> {
+        let said: Vec<&str> = params
+            .messages
+            .iter()
+            .filter_map(|m| m.get("text").and_then(Value::as_str))
+            .collect();
+        if !said.is_empty() {
+            let whose = SendParams {
+                chat_id: params.chat_id.clone(),
+                ..SendParams::default()
+            };
+            self.check_text(&said.join("\n\n"), &whose)?;
+        }
         let mut chats = lock(&self.chats);
         let chat_id = params.chat_id.clone();
         let created = self.load(&mut chats, &chat_id)?.is_none();
@@ -1086,6 +1115,10 @@ impl HubChats {
 
     fn check_cwd(&self, cwd: &str) -> Result<String, RpcError> {
         let path = Path::new(cwd);
+        // The folder of a chat without a project is the hub's own, so it can be made again.
+        if path.parent() == Some(&self.code.home().loose()) {
+            fs::create_dir_all(path).map_err(io_err)?;
+        }
         if !path.is_absolute() || !path.is_dir() {
             return Err(bad("This folder does not exist on this computer."));
         }
@@ -1144,11 +1177,15 @@ impl HubChats {
     }
 
     pub fn send(&self, params: SendParams) -> Result<SendResult, RpcError> {
+        self.is_open()?;
         self.check_message(&params)?;
-        self.check_prompt(params.prompt.as_deref().unwrap_or(&params.text), &params)?;
+        self.check_prompt(&params)?;
+        // Counting takes a while in a large folder, so it is done before anybody has to wait for the chats.
+        self.code.check_space(&self.code.rules.now()?)?;
         self.bring_code(&params.chat_id)?;
         let chat_id = params.chat_id.clone();
         let mut chats = lock(&self.chats);
+        self.is_open()?;
         let created = self.load(&mut chats, &chat_id)?.is_none();
         if created {
             chats.insert(chat_id.clone(), Loaded::new(new_doc(&chat_id)));
@@ -1167,7 +1204,7 @@ impl HubChats {
             return Ok(sent);
         }
         if sent.state == SendState::Queued {
-            self.next(&chat_id, self.need(&mut chats, &chat_id)?);
+            self.next(&mut chats, &chat_id);
         }
         let rev = rev_of(self.need(&mut chats, &chat_id)?);
         drop(chats);
@@ -1201,27 +1238,31 @@ impl HubChats {
             return done(SendState::Steered, Some(turn_id.clone()));
         }
         let chat_id = params.chat_id.clone();
-        if running.is_some() || params.queue {
+        if running.is_some() || params.queue || is_handing(doc) {
             self.enqueue(doc, params, false)?;
         } else if self.has_room(&chat_id, params.cloud.is_some() || task_of(doc).is_some())? {
             let turn_id = self.begin(doc, params)?;
             return done(SendState::Started, Some(turn_id));
         } else {
             // It would run now if there were room, so it goes before what waits and does not mind a pause.
-            self.enqueue(doc, params, true)?;
-            if let Some(item) = list_mut(doc, "queue")
-                .first_mut()
-                .and_then(Value::as_object_mut)
-            {
-                item.insert(NEXT.into(), json!(true));
-            }
+            let at = self.enqueue(doc, params, true)?;
+            list_mut(doc, "queue")[at][NEXT] = json!(true);
         }
         self.write(&chat_id, doc)?;
         done(SendState::Queued, None)
     }
 
+    /// Everything of a message that may reach an agent: `freshPrompt` takes the place of `prompt` in a new session.
+    fn check_prompt(&self, params: &SendParams) -> Result<(), RpcError> {
+        self.check_text(params.prompt.as_deref().unwrap_or(&params.text), params)?;
+        params
+            .fresh_prompt
+            .as_deref()
+            .map_or(Ok(()), |fresh| self.check_text(fresh, params))
+    }
+
     /// The check of whoever runs this hub. It is asked here because a phone and a channel have no editor that asks.
-    fn check_prompt(&self, text: &str, params: &SendParams) -> Result<(), RpcError> {
+    fn check_text(&self, text: &str, params: &SendParams) -> Result<(), RpcError> {
         let Some(command) = self.code.rules.now()?.prompt_check else {
             return Ok(());
         };
@@ -1241,11 +1282,43 @@ impl HubChats {
 
     /// How many agents work, how many chats wait for a place, and how many could not be saved yet.
     pub fn load_now(&self) -> (usize, usize, usize) {
-        (
-            lock(&self.turns).len(),
-            lock(&self.line).len(),
-            lock(&self.chats).values().filter(|c| c.unsaved).count(),
-        )
+        // One after the other. In a single expression all three locks would be held until its end, and in another
+        // order than everywhere else: the whole hub would stand still.
+        let running = lock(&self.turns).len();
+        let waiting = lock(&self.line).len();
+        let unsaved = lock(&self.chats).values().filter(|c| c.unsaved).count();
+        (running, waiting, unsaved)
+    }
+
+    /// Takes no more work, if there is none now. Asked and decided under one lock: a message comes either before
+    /// this and is done, or after it and is refused.
+    pub fn close_if_idle(&self) -> bool {
+        let chats = lock(&self.chats);
+        let idle = lock(&self.turns).is_empty()
+            && lock(&self.held).is_empty()
+            && lock(&self.looking).is_empty()
+            && chats.values().all(|c| !c.unsaved);
+        if idle {
+            self.closed.store(true, Ordering::SeqCst);
+        }
+        idle
+    }
+
+    /// The hub ends as soon as the running turns are done. What waits is on disk and goes on after the start.
+    pub fn close(&self) {
+        let _no_start = lock(&self.chats);
+        self.closed.store(true, Ordering::SeqCst);
+    }
+
+    fn is_open(&self) -> Result<(), RpcError> {
+        if self.closed.load(Ordering::SeqCst) {
+            // The code of a lost connection: whoever sends keeps the message and tries again.
+            return Err(RpcError::new(
+                ERR_UNREACHABLE,
+                "The hub is just being restarted. Try again in a moment.",
+            ));
+        }
+        Ok(())
     }
 
     /// Whether another agent may start now. A message to a cloud needs no agent here.
@@ -1278,17 +1351,21 @@ impl HubChats {
     fn move_up(&self) {
         let waiting: Vec<String> = lock(&self.line).drain(..).collect();
         for chat_id in waiting {
-            let mut chats = lock(&self.chats);
-            let Ok(doc) = self.need(&mut chats, &chat_id) else {
-                continue;
-            };
-            let before = rev_of(doc);
-            self.next(&chat_id, doc);
-            let rev = rev_of(doc);
-            drop(chats);
-            if rev != before {
-                self.changed(&chat_id, rev);
-            }
+            self.go_on(&chat_id);
+        }
+    }
+
+    /// Something that a waiting message waited for is over.
+    fn go_on(&self, chat_id: &str) {
+        let mut chats = lock(&self.chats);
+        let Ok(before) = self.need(&mut chats, chat_id).map(|doc| rev_of(doc)) else {
+            return;
+        };
+        self.next(&mut chats, chat_id);
+        let rev = chats.get(chat_id).map_or(before, |c| rev_of(&c.doc));
+        drop(chats);
+        if rev != before {
+            self.changed(chat_id, rev);
         }
     }
 
@@ -1308,24 +1385,27 @@ impl HubChats {
         })
     }
 
+    /// `first`: before what waits, but behind others that came in front the same way. Returns the place in the queue.
     fn enqueue(
         &self,
         doc: &mut Map<String, Value>,
         params: SendParams,
         first: bool,
-    ) -> Result<(), RpcError> {
+    ) -> Result<usize, RpcError> {
         let queue = list_mut(doc, "queue");
         if queue.len() >= MAX_QUEUE {
             return Err(bad("Too many messages are waiting in this chat."));
         }
         let mut item = serde_json::to_value(&params).map_err(io_err)?;
         item["at"] = json!(now_iso_utc());
-        if first {
-            queue.insert(0, item);
+        let at = if first {
+            item[IN_FRONT] = json!(true);
+            queue.iter().take_while(|m| m[IN_FRONT] == true).count()
         } else {
-            queue.push(item);
-        }
-        Ok(())
+            queue.len()
+        };
+        queue.insert(at, item);
+        Ok(at)
     }
 
     /// Builds the command, records both messages, saves, and only then starts the agent.
@@ -1341,7 +1421,7 @@ impl HubChats {
             Some(chosen.unwrap_or(last))
         });
         let rules = self.code.rules.now()?;
-        self.code.check_space(&rules)?;
+        self.code.check_known_space(&rules)?;
         let mut task =
             cloud.map(|cloud| task_in(doc, cloud).unwrap_or_else(|| CloudTask::new(cloud)));
         let agent = params
@@ -1382,20 +1462,18 @@ impl HubChats {
         let effort = keep(&params.effort, "effort");
         let usual = doc
             .get("permissionMode")
-            .and_then(|v| serde_json::from_value(v.clone()).ok())
-            .filter(|_| !params.from_others);
-        let permission_mode = rules.permission(
-            params
-                .permission_mode
-                .or(usual)
-                .unwrap_or(PermissionMode::Ask),
-        );
+            .and_then(|v| serde_json::from_value(v.clone()).ok());
+        // Whatever way a message of somebody else took to get here, it never runs with more.
+        let permission_mode = match params.permission_mode.or(usual) {
+            Some(mode) if !params.from_others => rules.permission(mode),
+            _ => PermissionMode::Ask,
+        };
         let cwd = match params.cwd.as_deref().or(text_of(doc, "cwd")) {
             Some(cwd) => self.check_cwd(cwd)?,
             None => match self.code.place(&chat_id) {
                 Some(place) if Path::new(&place.dir).is_dir() => place.dir,
                 _ => {
-                    let dir = self.code.home().work().join("loose").join(&chat_id);
+                    let dir = self.code.home().loose().join(&chat_id);
                     fs::create_dir_all(&dir).map_err(io_err)?;
                     dir.to_string_lossy().into_owned()
                 }
@@ -1620,12 +1698,12 @@ impl HubChats {
             self.enqueue(doc, params, true)?;
             self.write(&chat_id, doc)
         });
-        let Ok(doc) = self.need(&mut chats, &chat_id) else {
-            return;
-        };
         match done {
-            Ok(_) => self.next(&chat_id, doc),
+            Ok(_) => self.next(&mut chats, &chat_id),
             Err(e) => {
+                let Ok(doc) = self.need(&mut chats, &chat_id) else {
+                    return;
+                };
                 // It stays where it was written, and says that nobody read it.
                 let why = format!("The agent did not get this message: {}", e.message);
                 clanker_core::log_line!("clankerd: {why}");
@@ -1665,27 +1743,31 @@ impl HubChats {
                 chat_id: params.chat_id.clone(),
                 ..SendParams::default()
             };
-            self.check_prompt(text, &whose)?;
+            self.check_text(text, &whose)?;
         }
         for new in params.put.iter().flatten() {
-            self.check_prompt(new.prompt.as_deref().unwrap_or(&new.text), new)?;
+            self.check_prompt(new)?;
         }
         let chat_id = params.chat_id.clone();
         let mut chats = lock(&self.chats);
-        self.edit(&mut chats, &chat_id, |doc| self.update_in(doc, params))?;
-        let doc = self.need(&mut chats, &chat_id)?;
-        self.next(&chat_id, doc);
-        let rev = rev_of(doc);
+        let left = self.edit(&mut chats, &chat_id, |doc| self.update_in(doc, params))?;
+        self.next(&mut chats, &chat_id);
+        let rev = chats.get(&chat_id).map_or(0, |c| rev_of(&c.doc));
         drop(chats);
         self.changed(&chat_id, rev);
-        Ok(json!({ "rev": rev }))
+        Ok(match left {
+            Some(left) => json!({ "rev": rev, "left": left }),
+            None => json!({ "rev": rev }),
+        })
     }
 
+    /// Returns the messages that still waited when the chat moved away. From then on they belong to the other place.
     fn update_in(
         &self,
         doc: &mut Map<String, Value>,
         params: UpdateParams,
-    ) -> Result<u64, RpcError> {
+    ) -> Result<Option<Vec<Value>>, RpcError> {
+        let mut left = None;
         if let Some(title) = params.title.as_deref().map(short_title) {
             if !title.is_empty() {
                 doc.insert("title".into(), json!(title));
@@ -1701,7 +1783,12 @@ impl HubChats {
                 doc.remove(MOVED);
             }
             Some(to) => {
+                // Its answer and its changes would stay behind.
+                if self.is_running(&params.chat_id) {
+                    return Err(still_running());
+                }
                 doc.insert(MOVED.into(), json!(short_title(to)));
+                left = Some(std::mem::take(list_mut(doc, "queue")));
             }
         }
         if let Some(remove) = &params.remove {
@@ -1732,9 +1819,15 @@ impl HubChats {
                 .iter_mut()
                 .find(|m| id_is(m, &new.id))
             {
-                let at = item.get("at").cloned().unwrap_or_default();
+                let before = item.take();
                 *item = serde_json::to_value(&new).map_err(io_err)?;
-                item["at"] = at;
+                for key in STAYS {
+                    match (before.get(key), item.as_object_mut()) {
+                        (Some(value), _) => item[key] = value.clone(),
+                        (None, Some(item)) => drop(item.remove(key)),
+                        _ => {}
+                    }
+                }
             }
         }
         if let Some(order) = &params.order {
@@ -1748,7 +1841,7 @@ impl HubChats {
         if let Some(paused) = params.paused {
             doc.insert("queuePaused".into(), json!(paused));
         }
-        self.write(&params.chat_id, doc)
+        self.write(&params.chat_id, doc).map(|_| left)
     }
 
     pub fn delete(&self, chat_id: &str) -> Result<Value, RpcError> {
@@ -1898,13 +1991,23 @@ impl HubChats {
         if text.is_empty() || text.len() > 64 * 1024 {
             return Err(bad("The suggestion is empty or too long."));
         }
-        let id = format!(
-            "suggestion-{}-{}",
-            now_unix_ms(),
-            self.seq.fetch_add(1, Ordering::Relaxed)
-        );
+        let id = params.id.clone().unwrap_or_else(|| {
+            format!(
+                "suggestion-{}-{}",
+                now_unix_ms(),
+                self.seq.fetch_add(1, Ordering::Relaxed)
+            )
+        });
         let mut chats = lock(&self.chats);
         let rev = self.edit(&mut chats, &params.chat_id, |doc| {
+            // It may have come before, and be open still or sent already.
+            let mut all = list(doc, "suggestions")
+                .iter()
+                .chain(list(doc, "messages"))
+                .chain(list(doc, "queue"));
+            if all.any(|m| id_is(m, &id)) {
+                return Ok(rev_of(doc));
+            }
             let suggestions = list_mut(doc, "suggestions");
             if suggestions.len() >= 50 {
                 return Err(bad("The owner has many open suggestions. Try again later."));
@@ -1955,7 +2058,6 @@ impl HubChats {
                         .unwrap_or_default(),
                     from: from.map(str::to_owned).or_else(|| params.by.clone()),
                     from_others: true,
-                    permission_mode: params.permission_mode,
                     ..SendParams::default()
                 })?,
             )
@@ -2046,8 +2148,9 @@ impl HubChats {
             let Some(this) = weak.upgrade() else { return };
             let agent = task.provider.agent().to_owned();
             let said = this.cloud_dir(&chat_id).and_then(|(dir, head)| {
-                if cloud::answers_in_public(task.provider, &cloud::github_of(&dir)?)
-                    && !this.public_ok(&chat_id)
+                let repo = cloud::github_of(&dir)?;
+                if cloud::answers_in_public(task.provider, &repo)
+                    && !this.public_ok(&chat_id, &repo)
                 {
                     return Err(RpcError::new(cloud::ERR_CLOUD_PUBLIC, format!(
                         "This repository is public, so everybody could read {}’s answers there. Allow it for this chat in the editor, or choose Codex, which answers only here.",
@@ -2055,7 +2158,6 @@ impl HubChats {
                     )));
                 }
                 if task.provider == Cloud::Gemini {
-                    let repo = cloud::github_of(&dir)?;
                     return Ok(Err(cloud::for_terminal(
                         task.provider,
                         &chat_id,
@@ -2098,10 +2200,11 @@ impl HubChats {
         });
     }
 
-    fn public_ok(&self, chat_id: &str) -> bool {
+    /// The person agreed to one repository. The chat may have another one since.
+    fn public_ok(&self, chat_id: &str, repo: &str) -> bool {
         let mut chats = lock(&self.chats);
         self.need(&mut chats, chat_id)
-            .is_ok_and(|doc| doc.get(PUBLIC_OK) == Some(&json!(true)))
+            .is_ok_and(|doc| text_of(doc, PUBLIC_OK) == Some(repo))
     }
 
     /// Changes what the chat remembers about its cloud, and tells everybody.
@@ -2115,12 +2218,10 @@ impl HubChats {
         };
         change(&mut task);
         put_task(doc, &task);
-        let rev = self.write(chat_id, doc);
+        self.save_or_retry(&mut chats, chat_id);
+        let rev = chats.get(chat_id).map_or(0, |c| rev_of(&c.doc));
         drop(chats);
-        match rev {
-            Ok(rev) => self.changed(chat_id, rev),
-            Err(e) => clanker_core::log_line!("clankerd: {}", e.message),
-        }
+        self.changed(chat_id, rev);
     }
 
     pub fn cloud(&self, params: CloudParams) -> Result<Value, RpcError> {
@@ -2159,48 +2260,57 @@ impl HubChats {
             }
             "claim" => {
                 let of = params.provider.unwrap_or(Cloud::Gemini);
-                let mut chats = lock(&self.chats);
-                let doc = self.need(&mut chats, id)?;
-                let mut task =
-                    task_in(doc, of).ok_or_else(|| cloud::bad("This chat is not in a cloud."))?;
                 let now = now_unix_ms();
-                let taken = task
-                    .claimed
-                    .is_some_and(|at| now.saturating_sub(at) < CLAIM_LEASE_MS);
-                let (Some(prompt), false) = (task.start.clone(), taken) else {
-                    return Ok(json!({ "prompt": null })); // another editor was faster
-                };
-                // It stays here until the editor says that the terminal has it: an editor can close in between.
-                task.claimed = Some(now);
-                put_task(doc, &task);
-                self.write(id, doc)?;
-                Ok(json!({ "prompt": prompt }))
+                let mut chats = lock(&self.chats);
+                let prompt = self.edit(&mut chats, id, |doc| {
+                    let mut task = task_in(doc, of)
+                        .ok_or_else(|| cloud::bad("This chat is not in a cloud."))?;
+                    let (Some(prompt), false) = (task.start.clone(), is_claimed(&task)) else {
+                        return Ok(None); // another editor was faster
+                    };
+                    // It stays here until the editor says that the terminal has it: an editor can close in between.
+                    task.claimed = Some(now);
+                    put_task(doc, &task);
+                    self.write(id, doc)?;
+                    Ok(Some(prompt))
+                })?;
+                if prompt.is_some() {
+                    // When nothing is heard of it, the next editor gets it.
+                    let until = Instant::now() + Duration::from_millis(CLAIM_LEASE_MS);
+                    lock(&self.looks).insert(id.clone(), until);
+                }
+                Ok(json!({ "prompt": prompt, "claim": now }))
             }
             "handed" => {
                 let of = params.provider.unwrap_or(Cloud::Gemini);
                 self.change_task(id, of, |task| {
-                    task.start = None;
-                    task.claimed = None;
-                    task.waiting = true;
-                    task.note = None;
+                    // An answer that comes too late must not take the message that another editor has by now.
+                    if params.claim.is_none() || params.claim == task.claimed {
+                        task.start = None;
+                        task.claimed = None;
+                        task.waiting = true;
+                        task.note = None;
+                    }
                 });
                 lock(&self.looks).insert(id.clone(), Instant::now() + look_soon());
+                self.go_on(id);
                 Ok(json!({}))
             }
             "visibility" => {
                 let (dir, _) = self.cloud_dir(id)?;
                 let repo = cloud::github_of(&dir)?;
                 let of = params.provider.unwrap_or(Cloud::Claude);
-                let ask = !self.public_ok(id) && cloud::answers_in_public(of, &repo);
+                let ask = !self.public_ok(id, &repo) && cloud::answers_in_public(of, &repo);
                 Ok(json!({ "repo": repo, "ask": ask }))
             }
             "allowPublic" => {
+                let repo = cloud::github_of(&self.cloud_dir(id)?.0)?;
                 let mut chats = lock(&self.chats);
                 if self.load(&mut chats, id)?.is_none() {
                     chats.insert(id.clone(), Loaded::new(new_doc(id)));
                 }
                 self.edit(&mut chats, id, |doc| {
-                    doc.insert(PUBLIC_OK.into(), json!(true));
+                    doc.insert(PUBLIC_OK.into(), json!(repo));
                     self.write(id, doc)
                 })?;
                 Ok(json!({}))
@@ -2281,6 +2391,8 @@ impl HubChats {
                     })?
             }
         };
+        // No agent starts while the files change.
+        let _held = self.hold(chat_id)?;
         // Only what is new since the last time; the rest is in the worktree already.
         let from = task.seen.as_deref().unwrap_or(&base);
         let conflicts = self.code.take_in(chat_id, from, commit)?;
@@ -2383,7 +2495,7 @@ impl HubChats {
             }
             let open = tasks_of(&doc)
                 .iter()
-                .any(|task| task.waiting || task.unmerged || task.busy.is_some());
+                .any(|t| t.waiting || t.unmerged || t.busy.is_some() || t.claimed.is_some());
             if let (Some(id), true) = (text_of(&doc, "id"), open) {
                 lock(&self.looks).insert(id.to_owned(), Instant::now());
             }
@@ -2399,11 +2511,18 @@ impl HubChats {
                 .map(|doc| tasks_of(doc))
                 .unwrap_or_default()
         };
+        for task in &tasks {
+            if task.start.is_some() && task.claimed.is_some() && !is_claimed(task) {
+                // The editor that had it is gone. Every open one hears of the change and asks again.
+                self.change_task(chat_id, task.provider, |task| task.claimed = None);
+            }
+        }
         let age = |t: &CloudTask| Duration::from_millis(now_unix_ms().saturating_sub(t.since));
         let open: Vec<CloudTask> = tasks
-            .into_iter()
+            .iter()
             .filter(|t| t.since > 0 && t.start.is_none() && (asked || age(t) < LOOK_LIMIT))
             .filter(|t| t.provider.answers_later() || t.waiting && (asked || t.tries < LOST_TRIES))
+            .cloned()
             .collect();
         let pause = open
             .iter()
@@ -2414,6 +2533,11 @@ impl HubChats {
             })
             .min();
         let Some(pause) = pause else {
+            if tasks.iter().any(is_claimed) {
+                let later = Instant::now() + look_soon() * 4;
+                lock(&self.looks).insert(chat_id.to_owned(), later);
+                return;
+            }
             lock(&self.looks).remove(chat_id);
             // Nobody finishes what a hub that was switched off had begun.
             self.change_busy_task(chat_id);
@@ -2533,13 +2657,11 @@ impl HubChats {
             return; // the same problem as at the last look
         }
         put_task(doc, &now);
-        let rev = self.write(chat_id, doc);
-        self.next(chat_id, doc);
-        let rev = rev.map(|_| rev_of(doc));
+        self.save_or_retry(&mut chats, chat_id);
+        self.next(&mut chats, chat_id);
+        let rev = chats.get(chat_id).map_or(0, |c| rev_of(&c.doc));
         drop(chats);
-        if let Ok(rev) = rev {
-            self.changed(chat_id, rev);
-        }
+        self.changed(chat_id, rev);
     }
 
     // --- What the agents do --------------------------------------------------------------------
@@ -2724,9 +2846,7 @@ impl HubChats {
         if chats.get(chat_id).is_some_and(|c| !c.unsaved) {
             let _ = fs::remove_file(self.running_file(chat_id));
         }
-        if let Ok(doc) = self.need(&mut chats, chat_id) {
-            self.next(chat_id, doc);
-        }
+        self.next(&mut chats, chat_id);
         let rev = chats.get(chat_id).map_or(0, |c| rev_of(&c.doc));
         drop(chats);
         self.changed(chat_id, rev);
@@ -2734,7 +2854,19 @@ impl HubChats {
     }
 
     /// Starts the first waiting message, if nothing runs and the queue is not paused.
-    fn next(&self, chat_id: &str, doc: &mut Map<String, Value>) {
+    fn next(&self, chats: &mut HashMap<String, Loaded>, chat_id: &str) {
+        let Ok(doc) = self.need(chats, chat_id) else {
+            return;
+        };
+        if self.next_in(chat_id, doc).is_err() {
+            if let Some(loaded) = chats.get_mut(chat_id) {
+                loaded.unsaved = true; // tried again with the next checkpoint
+            }
+        }
+    }
+
+    /// Fails when the new state could not be saved.
+    fn next_in(&self, chat_id: &str, doc: &mut Map<String, Value>) -> Result<(), RpcError> {
         let first = |key: &str| {
             list(doc, "queue")
                 .first()
@@ -2742,18 +2874,21 @@ impl HubChats {
                 .and_then(Value::as_bool)
                 == Some(true)
         };
-        if self.is_running(chat_id)
+        if self.is_open().is_err()
+            || self.is_running(chat_id)
             || list(doc, "queue").is_empty()
+            || doc.contains_key(MOVED)
+            || is_handing(doc)
             || !first(NEXT) && doc.get("queuePaused").and_then(Value::as_bool) == Some(true)
         {
-            return;
+            return Ok(());
         }
         // What waits may build on the answer that is still being fetched.
         if task_in(doc, Cloud::Codex).is_some_and(|t| t.waiting) {
-            return;
+            return Ok(());
         }
         if first("hold") {
-            return;
+            return Ok(());
         }
         if first("pauseBefore") {
             if let Some(item) = list_mut(doc, "queue")
@@ -2763,8 +2898,7 @@ impl HubChats {
                 item.remove("pauseBefore");
             }
             doc.insert("queuePaused".into(), json!(true));
-            let _ = self.write(chat_id, doc);
-            return;
+            return self.write(chat_id, doc).map(|_| ());
         }
         let cloud = list(doc, "queue")[0].get("cloud").is_some() || task_of(doc).is_some();
         // Rules that cannot be read are an error that `begin` reports.
@@ -2776,9 +2910,9 @@ impl HubChats {
             drop(line);
             if !lock(&self.held).contains_key(chat_id) && !doc.contains_key("queueNote") {
                 doc.insert("queueNote".into(), json!(NO_ROOM));
-                let _ = self.write(chat_id, doc);
+                self.write(chat_id, doc)?;
             }
-            return;
+            return Ok(());
         }
         let before = doc.clone();
         doc.remove("queueError");
@@ -2797,8 +2931,9 @@ impl HubChats {
             }
             doc.insert("queuePaused".into(), json!(true));
             doc.insert("queueError".into(), json!(e.message));
-            let _ = self.write(chat_id, doc);
+            self.write(chat_id, doc)?;
         }
+        Ok(())
     }
 
     /// Saves running replies now and then, so that a power cut costs seconds and not the whole turn.
@@ -2833,6 +2968,33 @@ impl HubChats {
         }
     }
 
+    /// Copies one chat as it is now into `to`. No turn starts in it as long as the first part of the answer lives, so
+    /// that its files can be copied in the state that belongs to it; it is `None` when one is running anyway.
+    pub fn copy_chat(&self, chat_id: &str, to: &Path) -> Result<Option<Held<'_>>, RpcError> {
+        let mut chats = lock(&self.chats);
+        let doc = self.need(&mut chats, chat_id)?.clone();
+        let running = lock(&self.turns)
+            .get(chat_id)
+            .map(|t| (t.id.clone(), t.acc.snapshot()));
+        let held = running.is_none().then(|| {
+            *lock(&self.held).entry(chat_id.to_owned()).or_default() += 1;
+            Held {
+                chats: self,
+                chat_id: chat_id.to_owned(),
+            }
+        });
+        drop(chats);
+        let name = format!("{chat_id}.json");
+        write_json_atomic_ref(&to.join("chats").join(&name), &doc).map_err(io_err)?;
+        if let Some((turn_id, snapshot)) = running {
+            let mut reply = Map::new();
+            reply.insert("id".into(), json!(turn_id));
+            write_snapshot(&mut reply, &snapshot);
+            write_json_atomic_ref(&to.join("running").join(&name), &reply).map_err(io_err)?;
+        }
+        Ok(held)
+    }
+
     /// Before the hub ends: nothing that was said may be lost.
     pub fn flush(&self) {
         self.checkpoint();
@@ -2863,6 +3025,20 @@ fn tasks_of(doc: &Map<String, Value>) -> Vec<CloudTask> {
                 .filter_map(|v| serde_json::from_value(v.clone()).ok()),
         )
         .collect()
+}
+
+/// Whether an editor is handing the task's message over right now.
+fn is_claimed(task: &CloudTask) -> bool {
+    task.claimed
+        .is_some_and(|at| now_unix_ms().saturating_sub(at) < CLAIM_LEASE_MS)
+}
+
+/// A message for Gemini waits for an editor with a terminal. A second one would take its place, so it waits as well.
+/// After a failed try, which the person was told, the next message may replace it.
+fn is_handing(doc: &Map<String, Value>) -> bool {
+    tasks_of(doc)
+        .iter()
+        .any(|t| t.start.is_some() && (t.note.is_none() || is_claimed(t)))
 }
 
 fn task_in(doc: &Map<String, Value>, of: Cloud) -> Option<CloudTask> {

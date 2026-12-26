@@ -67,7 +67,9 @@ async function chatFrom({ nodes, node, chatId, projects, blank }: { nodes: any; 
   return { chat, missing: there.place && !usable ? there.place.name || 'its project' : '' };
 }
 
-/** Deletes chats over there. One that cannot be reached now is remembered and deleted at the next connection. */
+interface Move { to: string; ids: string[] }
+
+/** Deletes chats over there, or says that they went on elsewhere. What cannot be reached now is remembered until the next connection. */
 class HubCleanup {
   nodes: any;
   file: string;
@@ -81,7 +83,61 @@ class HubCleanup {
     this.nodes = nodes;
     this.file = file;
     this.log = log;
-    nodes.on('state', (nodeId: string, state: string) => { if (state === 'online') for (const chatId of this.waiting()[nodeId] || []) void this.remove(nodeId, chatId); });
+    nodes.on('state', (nodeId: string, state: string) => { if (state !== 'online') return; for (const chatId of this.waiting()[nodeId] || []) void this.remove(nodeId, chatId); for (const chatId of Object.keys(this.moves()[nodeId] || {})) void this.tellMoved(nodeId, chatId); });
+  }
+
+  get movesFile(): string { return this.file.replace(/(\.json)?$/, '-moved.json'); }
+
+  moves(): Record<string, Record<string, Move>> {
+    try { return JSON.parse(fs.readFileSync(this.movesFile, 'utf8')) || {}; } catch { return {}; }
+  }
+
+  noteMove(nodeId: string, chatId: string, move: Move | null): void {
+    const all = this.moves();
+    if (!move && !all[nodeId]?.[chatId]) return;
+    const those = { ...all[nodeId] };
+    if (move) those[chatId] = move; else delete those[chatId];
+    if (Object.keys(those).length) all[nodeId] = those; else delete all[nodeId];
+    this.write(this.movesFile, all);
+  }
+
+  write(file: string, value: Json): void {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(`${file}.tmp`, JSON.stringify(value));
+    fs.renameSync(`${file}.tmp`, file);
+  }
+
+  /** The chat left a computer that could not be reached. `ids`: its waiting messages, which came along. */
+  moved(nodeId: string, chatId: string, to: string, ids: string[]): void {
+    this.noteMove(nodeId, chatId, { to, ids: [...ids] });
+  }
+
+  /** It is there again, so nothing has to be said any more. */
+  cameBack(nodeId: string, chatId: string): void { this.noteMove(nodeId, chatId, null); }
+
+  async tellMoved(nodeId: string, chatId: string): Promise<void> {
+    const move = this.moves()[nodeId]?.[chatId];
+    if (!move) return;
+    if (!this.nodes.get(nodeId)) { this.cameBack(nodeId, chatId); return; }
+    try {
+      const link = this.nodes.link(nodeId);
+      // These would run a second time. What runs there already is left to end.
+      await link.call('clanker/hub.update', { chatId, remove: move.ids });
+      for (let tries = 0; this.moves()[nodeId]?.[chatId]; tries++) {
+        try {
+          const { left = [] } = await link.call('clanker/hub.update', { chatId, archived: true, movedTo: move.to }) || {};
+          if (left.length) this.tell(`A chat that moved to ${move.to} had more waiting messages on ${this.nodes.get(nodeId)?.label || 'the other computer'}. They were not sent: ${left.map((item: Json) => `“${String(item.text || '').slice(0, 80)}”`).join(', ')}`);
+          break;
+        } catch (error) {
+          if (codeOf(error) !== 'CHAT_RUNNING' || tries >= STOP_TRIES) throw error;
+          await new Promise((resolve) => setTimeout(resolve, this.waitMs));
+        }
+      }
+      this.cameBack(nodeId, chatId);
+    } catch (error) {
+      if (codeOf(error) === 'CHAT_UNKNOWN') this.cameBack(nodeId, chatId);
+      else this.log.warn('remote', `The other computer does not know yet that chat ${chatId} moved: ${(error as Error).message}`);
+    }
   }
 
   waiting(): Record<string, string[]> {
@@ -96,13 +152,12 @@ class HubCleanup {
     if (before.includes(chatId) === wanted) return;
     const next = wanted ? [...before, chatId] : before.filter((id) => id !== chatId);
     if (next.length) all[nodeId] = next; else delete all[nodeId];
-    fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    fs.writeFileSync(`${this.file}.tmp`, JSON.stringify(all));
-    fs.renameSync(`${this.file}.tmp`, this.file);
+    this.write(this.file, all);
   }
 
   deleted(chat: Json | null | undefined): Promise<void> {
     if (!chat?.place?.nodeId || !chat.place.opened) return Promise.resolve();
+    this.cameBack(chat.place.nodeId, chat.id);
     this.note(chat.place.nodeId, chat.id, true);
     return this.remove(chat.place.nodeId, chat.id);
   }

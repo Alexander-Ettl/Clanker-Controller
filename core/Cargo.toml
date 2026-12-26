@@ -38,6 +38,19 @@ windows-sys = { version = "0.59", features = [
 [profile.dev.package.sha2]
 opt-level = 3
 
+# The tests send the whole unoptimised program to a stand-in computer.
+[profile.dev.package.flate2]
+opt-level = 3
+
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
+[profile.dev.package.zlib-rs]
+opt-level = 3
+
+[profile.dev.package.crc32fast]
+opt-level = 3
+
 [profile.release]
 opt-level = "z"
 lto = "fat"

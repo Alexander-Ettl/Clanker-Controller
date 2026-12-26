@@ -229,7 +229,7 @@ impl Drop for Seat {
 async fn listen(web: Arc<HubWeb>, status: Arc<Mutex<Status>>, notes: broadcast::Sender<Note>) {
     let places = Arc::new(Places::default());
     loop {
-        let problem = match web.listen_address() {
+        let problem = match address(&web).await {
             Ok(wanted) => match TcpListener::bind(wanted).await {
                 Ok(listener) => {
                     let port = listener.local_addr().ok().map(|a| a.port());
@@ -252,6 +252,14 @@ async fn listen(web: Arc<HubWeb>, status: Arc<Mutex<Status>>, notes: broadcast::
     }
 }
 
+/// Finding out may take seconds, and this thread serves every phone.
+async fn address(web: &Arc<HubWeb>) -> Result<SocketAddr, String> {
+    let web = Arc::clone(web);
+    tokio::task::spawn_blocking(move || web.listen_address())
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()))
+}
+
 /// Runs until the computer has another address than the one it listens on.
 async fn accept(
     web: &Arc<HubWeb>,
@@ -260,14 +268,18 @@ async fn accept(
     places: &Arc<Places>,
     notes: &broadcast::Sender<Note>,
 ) {
-    let mut recheck = tokio::time::interval(RECHECK);
+    let moved = async {
+        loop {
+            tokio::time::sleep(RECHECK).await;
+            if address(web).await.is_ok_and(|now| now != bound) {
+                return;
+            }
+        }
+    };
+    tokio::pin!(moved);
     loop {
         tokio::select! {
-            _ = recheck.tick() => {
-                if web.listen_address().is_ok_and(|now| now != bound) {
-                    return;
-                }
-            }
+            () = &mut moved => return,
             accepted = listener.accept() => match accepted {
                 Ok((stream, from)) => {
                     let from = from.ip();
@@ -878,6 +890,7 @@ fn api(web: &HubWeb, device: &Device, request: &Request, body: Vec<u8>) -> Resul
         (true, "suggest") if device.role != Role::Viewer => {
             let body: SuggestBody = read(&body)?;
             return done(web.chats.suggest(SuggestParams {
+                id: None,
                 chat_id,
                 text: body.text,
                 from: device.name.clone(),
@@ -926,7 +939,6 @@ fn api(web: &HubWeb, device: &Device, request: &Request, body: Vec<u8>) -> Resul
                 accept: body.accept,
                 text: body.text,
                 by: Some(device.name.clone()),
-                permission_mode: None,
             }))
         }
         "update" => {
@@ -979,8 +991,11 @@ fn new_chat(web: &HubWeb, device: &Device, body: NewBody) -> Result<Reply, Reply
         return Err(Reply::error(400, "NO_AGENT", "Choose an agent."));
     }
     if let Some(key) = body.project.filter(|p| !p.is_empty()) {
-        // The same request twice, after a lost answer, finds its own folder again.
-        let place = web.code.prepare_known(&chat_id, &key)?;
+        // The same request twice, after a lost answer, finds its own folder again. An agent may work in it already.
+        let place = match web.code.place(&chat_id) {
+            Some(place) if std::path::Path::new(&place.dir).is_dir() => place,
+            _ => web.code.prepare_known(&chat_id, &key)?,
+        };
         params.cwd = Some(place.dir);
         web.chats.open(OpenParams {
             chat_id: chat_id.clone(),

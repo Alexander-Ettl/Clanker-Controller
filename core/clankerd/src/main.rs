@@ -66,6 +66,12 @@ fn run_hub_command(command: &str, args: &[String]) -> ExitCode {
                 clanker_core::log_line!("clankerd: the hub is already running");
                 return ExitCode::SUCCESS;
             }
+            if home.restoring().exists() {
+                clanker_core::log_line!(
+                    "clankerd: a copy was restored only in part. Run `clankerd hub restore <FOLDER>` again."
+                );
+                return ExitCode::FAILURE;
+            }
             let own_file = std::env::current_exe();
             let started = home
                 .create()
@@ -128,7 +134,12 @@ fn run_hub_command(command: &str, args: &[String]) -> ExitCode {
                 ExitCode::from(3)
             }
         }
-        Some("health") => match clankerd::link::ask(&home, "clanker/hub.health") {
+        Some("health") => match clankerd::link::ask(
+            &home,
+            clankerd::remote::METHOD_HUB_HEALTH,
+            serde_json::json!({}),
+            Some(std::time::Duration::from_secs(10)),
+        ) {
             Ok(health) => {
                 println!("{health}");
                 if health["ok"] == true {
@@ -152,7 +163,18 @@ fn run_hub_command(command: &str, args: &[String]) -> ExitCode {
                 .read_state()
                 .is_some_and(|state| clankerd::link::connect(&state).is_ok());
             let done = if what == "backup" {
-                clankerd::hub_care::backup(&home, folder)
+                std::path::absolute(folder)
+                    .map_err(|e| e.to_string())
+                    .and_then(|to| {
+                        if running {
+                            // The hub knows what is going on right now, so it makes the copy itself.
+                            let to = serde_json::json!({ "to": to.to_string_lossy() });
+                            let method = clankerd::remote::METHOD_HUB_BACKUP;
+                            return clankerd::link::ask(&home, method, to, None);
+                        }
+                        let code = clankerd::hub_code::HubCode::new(home.clone());
+                        clankerd::hub_care::backup(&code, None, &to)
+                    })
             } else if running {
                 Err("Stop the hub first: clankerd hub stop".to_owned())
             } else {

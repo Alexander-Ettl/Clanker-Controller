@@ -118,11 +118,29 @@ pub fn drain(home: &HubHome) -> Result<(), String> {
     Ok(())
 }
 
-/// Asks a running hub something without parameters.
-pub fn ask(home: &HubHome, method: &str) -> Result<Value, String> {
+/// Asks a running hub something. A monitor needs an answer also when the hub hangs, so it can set a limit.
+pub fn ask(
+    home: &HubHome,
+    method: &str,
+    params: Value,
+    limit: Option<Duration>,
+) -> Result<Value, String> {
+    let Some(limit) = limit else {
+        return ask_and_wait(home, method, params);
+    };
+    let (tx, rx) = mpsc::channel();
+    let (home, method) = (home.clone(), method.to_owned());
+    thread::spawn(move || {
+        let _ = tx.send(ask_and_wait(&home, &method, params));
+    });
+    rx.recv_timeout(limit)
+        .unwrap_or_else(|_| Err("the hub does not answer; it may hang".to_owned()))
+}
+
+fn ask_and_wait(home: &HubHome, method: &str, params: Value) -> Result<Value, String> {
     let state = home.read_state().ok_or("no hub is running")?;
     let (mut reader, mut conn, _) = connect(&state)?;
-    let mut bytes = serde_json::to_vec(&Envelope::req("ask", None, None, method, json!({})))
+    let mut bytes = serde_json::to_vec(&Envelope::req("ask", None, None, method, params))
         .map_err(|e| e.to_string())?;
     bytes.push(b'\n');
     conn.write_all(&bytes).map_err(|e| e.to_string())?;

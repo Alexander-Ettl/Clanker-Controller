@@ -473,6 +473,8 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
         ...(!this.cloud || ['codex', 'gemini'].includes(option.agent) ? { model: option.model, ...(option.effort ? { effort: option.effort } : {}) } : {}),
         permissionMode: h.permissionFor(this, option),
         planMode: Boolean(message.planMode),
+        // Written by somebody else: it always asks, wherever the chat goes.
+        ...(message.fromOthers ? { fromOthers: true, ...(message.from ? { from: message.from } : {}) } : {}),
         ...(this.place.cwd ? { cwd: this.place.cwd } : {}),
         attachments: uploaded ?? await this.uploads(h.attachments(this, message.attachments)),
       };
@@ -525,12 +527,11 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
     /** Every cloud but Codex’s answers through GitHub. In a public repository that is for everybody to read. */
     async askAboutPublic(option: Json) {
       const cloud = this.cloud ? cloudOf(option.agent) : null;
-      if (!cloud || cloud.id === 'codex' || this.place.publicOk) return;
+      if (!cloud || cloud.id === 'codex') return;
       const { ask, repo } = await this.link.call('clanker/hub.cloud', { chatId: this.chat.id, action: 'visibility', provider: cloud.id });
       if (ask) {
         if (!await h.allowPublic(this, repo, cloud.name)) throw new Error(`Your message was not sent: ${repo} is public, and ${cloud.name} would answer there. Codex answers only here.`);
         await this.link.call('clanker/hub.cloud', { chatId: this.chat.id, action: 'allowPublic' });
-        this.chat.place = { ...this.place, publicOk: true };
       }
     }
 
@@ -551,11 +552,11 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       this.handing = true;
       const ask = (request: Json) => this.link.call('clanker/hub.cloud', { chatId: this.chat.id, provider: 'gemini', ...request });
       try {
-        const { prompt } = await ask({ action: 'claim' });
+        const { prompt, claim } = await ask({ action: 'claim' });
         if (!prompt) return;
         const last = this.chat.messages.findLast((entry: Json) => entry.role === 'assistant' && entry.agent === 'gemini');
         try { await h.startGemini(this, prompt, h.modelOption(last?.modelId)?.model || ''); } catch (error) { await ask({ action: 'release', prompt, note: textOf(error) }); return; }
-        await ask({ action: 'handed' });
+        await ask({ action: 'handed', claim });
       } catch (error) { h.log.warn('remote', `Could not hand a message to Gemini: ${textOf(error)}`); } finally { this.handing = false; }
     }
 
@@ -834,16 +835,26 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       super.requireProject();
     }
 
-    /** The chat goes on somewhere else. Over there it says where, so that a phone or a channel starts nothing in it. */
-    async leave({ to = 'another computer', ...options }: Json = {}) {
+    /**
+     * The chat goes on somewhere else. Over there it says where, so that a phone or a channel starts nothing in it.
+     * Returns the messages that wait: the hub hands them over in one step, also those a phone sent a moment ago.
+     */
+    async leave({ to = 'another computer', ...options }: Json = {}): Promise<Json[]> {
       const paused = this.queuePaused;
       await this.takeHome(options);
-      if (this.online && (this.place.opened || this.hubQueue.order.length)) {
-        const gone = this.link.call('clanker/hub.update', { chatId: this.chat.id, remove: this.hubQueue.order, archived: true, movedTo: to });
-        // Whoever leaves without the changes leaves in any case.
-        await (options.withoutChanges ? gone.catch(() => {}) : gone);
+      if (this.place.opened || this.hubQueue.order.length) {
+        try {
+          if (!this.online) throw Object.assign(new Error(`${capital(this.label)} cannot be reached.`), { code: 'NODE_UNREACHABLE' });
+          const { left = [] } = await this.link.call('clanker/hub.update', { chatId: this.chat.id, archived: true, movedTo: to });
+          this.queue = [...this.queue.filter((turn: Json) => !turn.queued), ...queueFromHub(left, this.queue.filter((turn: Json) => turn.queued), this.sent)];
+        } catch (error) {
+          // Whoever leaves without the changes leaves in any case. The other computer hears of it as soon as it is back.
+          if (!options.withoutChanges) throw error;
+          this.deps.hubCleanup?.moved(this.place.nodeId, this.chat.id, to, this.hubQueue.order);
+        }
       }
       this.queuePaused = paused;
+      return this.queue.slice();
     }
 
     /**

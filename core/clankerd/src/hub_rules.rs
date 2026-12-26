@@ -189,21 +189,27 @@ struct Read {
 /// The rules as they are in the file now.
 pub struct RuleBook {
     file: PathBuf,
+    /// The file was named on purpose, so it has to be there.
+    named: bool,
     read: Mutex<Read>,
 }
 
 impl RuleBook {
     pub fn new(home: &HubHome) -> Self {
-        Self::at(
-            std::env::var_os(RULES_ENV)
-                .filter(|v| !v.is_empty())
-                .map_or_else(|| home.dir().join("rules.json"), PathBuf::from),
-        )
+        match std::env::var_os(RULES_ENV).filter(|v| !v.is_empty()) {
+            // Somebody wrote rules there. When the file is gone, they are not to be lifted.
+            Some(file) => Self {
+                named: true,
+                ..Self::at(file.into())
+            },
+            None => Self::at(home.dir().join("rules.json")),
+        }
     }
 
     pub fn at(file: PathBuf) -> Self {
         Self {
             file,
+            named: false,
             read: Mutex::new(Read {
                 at: None,
                 stamp: None,
@@ -222,7 +228,9 @@ impl RuleBook {
             if read.at.is_none() || stamp != read.stamp {
                 read.rules = match fs::read(&self.file) {
                     Ok(raw) => serde_json::from_slice(&raw).map_err(|e| e.to_string()),
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Rules::default()),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound && !self.named => {
+                        Ok(Rules::default())
+                    }
                     Err(e) => Err(e.to_string()),
                 };
                 read.stamp = stamp;
@@ -248,6 +256,11 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let file = dir.join("rules.json");
         assert_eq!(RuleBook::at(file.clone()).now().unwrap(), Rules::default());
+        let named = RuleBook {
+            named: true,
+            ..RuleBook::at(file.clone())
+        };
+        assert_eq!(named.now().unwrap_err().code, ERR_RULES);
 
         fs::write(
             &file,

@@ -1,6 +1,7 @@
 //! What a hub needs to run for months without anybody looking: how full it is, whether it is well, clearing away
 //! what deleted chats left behind, and a copy that another computer can go on from.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -9,7 +10,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use clanker_core::chat_store::write_json_atomic;
+use clanker_core::chat_store::{write_atomic, write_json_atomic};
 use clanker_core::code_transfer as code;
 use clanker_protocol::RpcError;
 use serde::{Deserialize, Serialize};
@@ -31,6 +32,8 @@ const COUNT_AGAIN: Duration = Duration::from_secs(300);
 const CARE_FIRST: Duration = Duration::from_secs(10 * 60);
 const CARE_AGAIN: Duration = Duration::from_secs(6 * 3600);
 const PACK_AGAIN: Duration = Duration::from_secs(7 * 24 * 3600);
+/// Its age says when a project was last tidied up.
+const PACKED: &str = "clanker-packed";
 /// The version of the folder that `backup` writes.
 const BACKUP_FORMAT: u64 = 1;
 
@@ -97,27 +100,34 @@ pub struct Space {
 impl Space {
     /// The size of the hub's folder. The first time it is counted now, later in the background.
     pub fn used(&self, home: &HubHome) -> u64 {
-        let known = *lock(&self.counted);
-        match known {
-            None => {
-                let used = folder_bytes(home.dir());
-                *lock(&self.counted) = Some((Instant::now(), used));
-                used
-            }
-            Some((at, used)) => {
-                if at.elapsed() > COUNT_AGAIN && !self.counting.swap(true, Ordering::SeqCst) {
-                    let (counted, counting) =
-                        (Arc::clone(&self.counted), Arc::clone(&self.counting));
-                    let dir = home.dir().to_path_buf();
-                    thread::spawn(move || {
-                        let used = folder_bytes(&dir);
-                        *lock(&counted) = Some((Instant::now(), used));
-                        counting.store(false, Ordering::SeqCst);
-                    });
-                }
-                used
-            }
+        if let Some(used) = self.known(home) {
+            return used;
         }
+        let used = folder_bytes(home.dir());
+        *lock(&self.counted) = Some((Instant::now(), used));
+        used
+    }
+
+    /// The last number, without waiting for a new one.
+    fn known(&self, home: &HubHome) -> Option<u64> {
+        let known = *lock(&self.counted);
+        if known.is_none_or(|(at, _)| at.elapsed() > COUNT_AGAIN) {
+            self.count_in_background(home);
+        }
+        known.map(|(_, used)| used)
+    }
+
+    fn count_in_background(&self, home: &HubHome) {
+        if self.counting.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let (counted, counting) = (Arc::clone(&self.counted), Arc::clone(&self.counting));
+        let dir = home.dir().to_path_buf();
+        thread::spawn(move || {
+            let used = folder_bytes(&dir);
+            *lock(&counted) = Some((Instant::now(), used));
+            counting.store(false, Ordering::SeqCst);
+        });
     }
 
     /// Something large was taken away, so the old number is no longer true.
@@ -125,7 +135,8 @@ impl Space {
         *lock(&self.counted) = None;
     }
 
-    pub fn check(&self, home: &HubHome, rules: &Rules) -> Result<(), RpcError> {
+    /// `count`: wait for the first number. Without it a hub whose size is not known yet counts as not full.
+    pub fn check(&self, home: &HubHome, rules: &Rules, count: bool) -> Result<(), RpcError> {
         if let Some(free) = free_bytes(home.dir()).map(|b| b / MB) {
             if free < rules.min_free_mb {
                 return Err(RpcError::new(ERR_FULL, format!(
@@ -134,7 +145,11 @@ impl Space {
             }
         }
         if let Some(most) = rules.max_disk_mb {
-            let used = self.used(home) / MB;
+            let used = if count {
+                self.used(home)
+            } else {
+                self.known(home).unwrap_or_default()
+            } / MB;
             if used >= most {
                 return Err(RpcError::new(ERR_FULL, format!(
                     "The space for chats and projects on this computer is used up ({used} of {most} MB). Delete chats that are done.",
@@ -228,56 +243,88 @@ struct Gone {
 }
 
 impl HubCode {
-    fn gone_file(&self, chat_id: &str) -> PathBuf {
+    pub(crate) fn gone_file(&self, chat_id: &str) -> PathBuf {
         self.home().gone().join(format!("{chat_id}.json"))
     }
 
-    pub(crate) fn note_gone(&self, place: &Place) -> Result<(), RpcError> {
+    /// `project` is empty for a chat without one.
+    pub(crate) fn note_gone(&self, chat_id: &str, project: &str) -> Result<(), RpcError> {
         let note = Gone {
-            chat_id: place.chat_id.clone(),
-            project: place.project.clone(),
+            chat_id: chat_id.to_owned(),
+            project: project.to_owned(),
             at: now_unix_ms(),
         };
         fs::create_dir_all(self.home().gone()).map_err(code_err)?;
         let note = serde_json::to_value(note).map_err(code_err)?;
-        write_json_atomic(&self.gone_file(&place.chat_id), &note).map_err(code_err)
+        write_json_atomic(&self.gone_file(chat_id), &note).map_err(code_err)
     }
 
-    /// Takes away everything that is left of a deleted chat: its result, the files that were put aside, and the
-    /// project's copy when no other chat needs it.
+    /// Takes away everything that is left of a deleted chat: its result, its files, and the project's copy when no
+    /// other chat needs it.
     pub fn erase(&self, chat_id: &str) -> Result<(), RpcError> {
-        if self.place(chat_id).is_some() {
-            return Err(code_err("Delete the chat first."));
-        }
         let file = self.gone_file(chat_id);
         let gone: Option<Gone> = fs::read(&file)
             .ok()
             .and_then(|raw| serde_json::from_slice(&raw).ok());
-        for dir in [self.home().kept(), self.home().attachments()] {
+        let project = gone.as_ref().map_or("", |g| g.project.as_str());
+        let guard = self.project_lock(project);
+        let _guard = lock(&guard);
+        // Asked with the lock: `prepare` may just have given the chat a new folder. A file that is there and cannot
+        // be read counts as well.
+        if self.place_file(chat_id).exists() {
+            return Err(code_err("Delete the chat first."));
+        }
+        let home = self.home();
+        for dir in [home.kept(), home.attachments(), home.loose()] {
             remove_dir(&dir.join(chat_id)).map_err(code_err)?;
         }
-        if let Some(gone) = gone {
-            let guard = self.project_lock(&gone.project);
-            let _guard = lock(&guard);
-            let repo = self.repo(&gone.project);
-            if repo.is_dir() {
-                code::forget_chat(&repo, chat_id).map_err(code_err)?;
-                let others = self.projects().iter().any(|p| p.project == gone.project)
-                    || self
-                        .gone_chats()
-                        .iter()
-                        .any(|g| g.project == gone.project && g.chat_id != chat_id);
-                if others {
-                    code::pack(&repo, true).map_err(code_err)?;
-                } else {
-                    remove_dir(&repo).map_err(code_err)?;
-                    remove_dir(&self.home().work().join(&gone.project)).map_err(code_err)?;
-                }
+        let repo = self.repo(project);
+        if !project.is_empty() && repo.is_dir() {
+            code::forget_chat(&repo, chat_id, &Self::branch(chat_id)).map_err(code_err)?;
+            if self.is_needed(project, chat_id)? {
+                code::pack(&repo).map_err(code_err)?;
+                // What is newer than a day goes with the next clean-up.
+                let _ = fs::remove_file(repo.join(PACKED));
+            } else {
+                remove_dir(&repo).map_err(code_err)?;
+                remove_dir(&home.work().join(project)).map_err(code_err)?;
             }
+        }
+        if gone.is_some() {
             fs::remove_file(&file).map_err(code_err)?;
         }
         self.space().forget();
         Ok(())
+    }
+
+    /// Whether anything but this deleted chat uses the project's copy. In doubt nothing is taken away: a file that
+    /// cannot be read may be the one that says so.
+    fn is_needed(&self, project: &str, but: &str) -> Result<bool, RpcError> {
+        // A folder of an agent is worth more than any note about it.
+        let work = self.home().work().join(project);
+        if fs::read_dir(work).is_ok_and(|mut dir| dir.next().is_some()) {
+            return Ok(true);
+        }
+        for dir in [self.home().places(), self.home().gone()] {
+            for entry in fs::read_dir(dir).into_iter().flatten() {
+                let file = entry.map_err(code_err)?.path();
+                let raw = match fs::read(&file) {
+                    Ok(raw) => raw,
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                    Err(e) => return Err(code_err(e)),
+                };
+                let Ok(note) = serde_json::from_slice::<Value>(&raw) else {
+                    return Err(code_err(format!(
+                        "{} cannot be read, so the project stays.",
+                        file.display()
+                    )));
+                };
+                if note["project"] == project && note["chatId"] != but {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 
     fn gone_chats(&self) -> Vec<Gone> {
@@ -297,7 +344,7 @@ impl HubCode {
         {
             let repo = entry.path();
             let key = entry.file_name().to_string_lossy().replace(".git", "");
-            let mark = repo.join("clanker-packed");
+            let mark = repo.join(PACKED);
             let recently = fs::metadata(&mark)
                 .and_then(|m| m.modified())
                 .is_ok_and(|at| {
@@ -308,7 +355,7 @@ impl HubCode {
             }
             let guard = self.project_lock(&key);
             let _guard = lock(&guard);
-            match code::pack(&repo, false) {
+            match code::pack(&repo) {
                 Ok(()) => {
                     let _ = fs::write(&mark, b"");
                 }
@@ -368,28 +415,56 @@ fn clear_up(hub_code: &HubCode) {
 
 // --- A copy to go on from --------------------------------------------------------------------------
 
-/// Folders and files of a hub that a copy contains as they are.
-const COPIED: [&str; 7] = [
+/// Folders of a hub that a copy contains as they are. Chats and places are copied one by one.
+const COPIED: [&str; 5] = ["attachments", "kept", "gone", "record", "work/loose"];
+/// What a restored hub consists of.
+const RESTORED: [&str; 9] = [
     "chats",
     "running",
     "places",
+    "repos",
+    "work",
     "attachments",
     "kept",
     "gone",
-    "record",
+    "uploads",
 ];
-const LEFT_OUT: &str = "Sign-ins of the agent tools, keys of Slack and Teams, and the rules of the computer are not in this copy. Sign in and connect them again after restoring.";
+const LEFT_OUT: &str = "Sign-ins of the agent tools, connected phones and guests, keys of Slack and Teams, and the rules of the computer are not in this copy. Sign in and connect them again after restoring.";
 
+fn text(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+/// Copies a folder that may be in use. What disappears meanwhile was not meant to stay.
 fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
+    let gone = |e: &io::Error| e.kind() == io::ErrorKind::NotFound;
     fs::create_dir_all(to)?;
-    for entry in fs::read_dir(from)? {
+    let entries = match fs::read_dir(from) {
+        Err(e) if gone(&e) => return Ok(()),
+        entries => entries?,
+    };
+    for entry in entries {
         let entry = entry?;
-        let kind = entry.file_type()?;
+        // Half written; it gets its real name when it is whole.
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".clanker-tmp-")
+        {
+            continue;
+        }
         let to = to.join(entry.file_name());
+        let kind = match entry.file_type() {
+            Err(e) if gone(&e) => continue,
+            kind => kind?,
+        };
         if kind.is_dir() {
             copy_dir(&entry.path(), &to)?;
         } else if kind.is_file() {
-            fs::copy(entry.path(), &to)?;
+            match fs::copy(entry.path(), &to) {
+                Err(e) if gone(&e) => {}
+                done => drop(done?),
+            }
         }
     }
     Ok(())
@@ -399,32 +474,103 @@ fn is_empty(dir: &Path) -> bool {
     fs::read_dir(dir).map_or(true, |mut d| d.next().is_none())
 }
 
-/// Copies chats, projects and the agents' work into an empty folder. The hub may go on meanwhile. The list of
-/// contents is written last, so a copy that broke off is not taken for a whole one.
-pub fn backup(home: &HubHome, to: &Path) -> Result<Value, String> {
-    let text = |e: &dyn std::fmt::Display| e.to_string();
+fn read_json<T: serde::de::DeserializeOwned>(file: &Path) -> Result<T, String> {
+    let raw = fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    serde_json::from_slice(&raw).map_err(|e| format!("{}: {e}", file.display()))
+}
+
+/// The names of the JSON files in a folder, without the ending.
+fn names_in(dir: &Path) -> BTreeSet<String> {
+    fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let name = name.strip_suffix(".json")?;
+            (!name.starts_with('.')).then(|| name.to_owned())
+        })
+        .collect()
+}
+
+/// Copies chats, projects and the agents' work into an empty folder. With `chats` the hub goes on meanwhile: every
+/// chat is copied together with the files that belong to it. The list of contents is written last, so a copy that
+/// broke off is not taken for a whole one.
+pub fn backup(hub_code: &HubCode, chats: Option<&HubChats>, to: &Path) -> Result<Value, String> {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _one = ONE_AT_A_TIME
+        .try_lock()
+        .map_err(|_| "A copy is being made already.".to_owned())?;
+    let home = hub_code.home();
+    if !to.is_absolute() {
+        return Err("Name the folder for the copy with its whole path.".into());
+    }
     if !is_empty(to) {
         return Err("The folder for the copy must be empty or not exist yet.".into());
     }
-    fs::create_dir_all(to).map_err(|e| text(&e))?;
+    for name in ["chats", "running", "places", "repos"] {
+        fs::create_dir_all(to.join(name)).map_err(text)?;
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(to, fs::Permissions::from_mode(0o700)).map_err(|e| text(&e))?;
+        fs::set_permissions(to, fs::Permissions::from_mode(0o700)).map_err(text)?;
     }
-    let hub_code = HubCode::new(home.clone());
-    // What the agents left in their folders is part of it.
-    let mut projects: Vec<String> = Vec::new();
-    for entry in fs::read_dir(home.places()).into_iter().flatten().flatten() {
-        let place: Place = fs::read(entry.path())
-            .map_err(|e| text(&e))
-            .and_then(|raw| serde_json::from_slice(&raw).map_err(|e| text(&e)))?;
+    let mut projects: BTreeSet<String> = BTreeSet::new();
+    let mut results = serde_json::Map::new();
+    let mut damaged: Vec<String> = Vec::new();
+    let all: BTreeSet<String> = &names_in(&home.chats()) | &names_in(&home.places());
+    for chat_id in &all {
+        let name = format!("{chat_id}.json");
+        let file = home.chats().join(&name);
+        let held = match chats {
+            _ if !file.exists() => None,
+            Some(chats) => match chats.copy_chat(chat_id, to) {
+                Ok(held) => held,
+                Err(_) if !file.exists() => None, // deleted meanwhile
+                Err(e) => {
+                    clanker_core::log_line!("clankerd: a chat is not in the copy: {}", e.message);
+                    damaged.push(chat_id.clone());
+                    None
+                }
+            },
+            None if read_json::<Value>(&file).is_err() => {
+                damaged.push(chat_id.clone());
+                None
+            }
+            None => {
+                fs::copy(&file, to.join("chats").join(&name)).map_err(text)?;
+                let running = home.running().join(&name);
+                if read_json::<Value>(&running).is_ok() {
+                    fs::copy(running, to.join("running").join(&name)).map_err(text)?;
+                }
+                None
+            }
+        };
+        let file = home.places().join(&name);
+        if !file.exists() {
+            continue;
+        }
+        let place: Place = read_json(&file)?;
+        // What the agent left in its folder is part of it. A reference of its own keeps it until it is copied, even
+        // when the chat goes on.
         if Path::new(&place.dir).join(".git").exists() {
-            hub_code.keep_result(&place).map_err(|e| e.message)?;
+            let commit = hub_code.keep_result(&place).map_err(|e| e.message)?.commit;
+            let guard = hub_code.project_lock(&place.project);
+            let _guard = lock(&guard);
+            code::import_bundle(
+                &hub_code.repo(&place.project),
+                None,
+                &commit,
+                &copy_ref(&place),
+            )
+            .map_err(text)?;
+            results.insert(chat_id.clone(), json!(commit));
         }
-        if !projects.contains(&place.project) {
-            projects.push(place.project);
-        }
+        drop(held);
+        let copy = serde_json::to_value(&place).map_err(text)?;
+        write_json_atomic(&to.join("places").join(&name), &copy).map_err(text)?;
+        projects.insert(place.project);
     }
     for name in COPIED {
         let from = home.dir().join(name);
@@ -432,22 +578,42 @@ pub fn backup(home: &HubHome, to: &Path) -> Result<Value, String> {
             copy_dir(&from, &to.join(name)).map_err(|e| format!("{name}: {e}"))?;
         }
     }
-    let web = home.web_file();
-    if web.is_file() {
-        fs::copy(&web, to.join("web.json")).map_err(|e| text(&e))?;
+    // The result of a deleted chat stays for a while, also in the copy.
+    for chat_id in names_in(&to.join("gone")) {
+        let gone: Gone = read_json(&to.join("gone").join(format!("{chat_id}.json")))?;
+        if !gone.project.is_empty() && code::has_refs(&hub_code.repo(&gone.project)) {
+            projects.insert(gone.project);
+        }
     }
-    fs::create_dir_all(to.join("repos")).map_err(|e| text(&e))?;
+    if home.web_file().is_file() {
+        // A phone that was removed after the copy must not come back with it.
+        let mut web: Value = read_json(&home.web_file())?;
+        for keys in ["devices", "invites"] {
+            web[keys] = json!([]);
+        }
+        write_json_atomic(&to.join("web.json"), &web).map_err(text)?;
+    }
     for key in &projects {
+        let guard = hub_code.project_lock(key);
+        let _guard = lock(&guard);
+        let repo = hub_code.repo(key);
         let bundle = to.join("repos").join(format!("{key}.bundle"));
-        code::bundle_everything(&hub_code.repo(key), &bundle).map_err(|e| text(&e))?;
+        code::bundle_everything(&repo, &bundle).map_err(text)?;
+        for chat_id in results.keys() {
+            let _ = code::delete_ref(&repo, &format!("refs/clanker/{chat_id}/copy"));
+        }
     }
-    let chats = fs::read_dir(to.join("chats")).map_or(0, Iterator::count);
     let list = json!({
         "format": BACKUP_FORMAT, "version": env!("CARGO_PKG_VERSION"), "at": now_iso_utc(),
-        "home": home.dir().to_string_lossy(), "chats": chats, "projects": projects.len(), "leftOut": LEFT_OUT,
+        "home": home.dir().to_string_lossy(), "chats": names_in(&to.join("chats")).len(),
+        "projects": projects.len(), "results": results, "damaged": damaged, "leftOut": LEFT_OUT,
     });
-    write_json_atomic(&to.join("backup.json"), &list).map_err(|e| text(&e))?;
+    write_json_atomic(&to.join("backup.json"), &list).map_err(text)?;
     Ok(list)
+}
+
+fn copy_ref(place: &Place) -> String {
+    format!("refs/clanker/{}/copy", place.chat_id)
 }
 
 /// Replaces the beginning of every path that leads into the old hub.
@@ -466,57 +632,101 @@ fn move_paths(value: &mut Value, from: &str, to: &str) {
     }
 }
 
-/// Sets a hub up from a copy. Only where no hub has chats yet: nothing is ever written over.
+/// Sets a hub up from a copy. Only where no hub has chats yet: nothing is ever written over. When something goes
+/// wrong, the hub is empty again afterwards and the next try begins anew.
 pub fn restore(home: &HubHome, from: &Path) -> Result<Value, String> {
-    let text = |e: &dyn std::fmt::Display| e.to_string();
-    let list: Value = fs::read(from.join("backup.json"))
-        .map_err(|_| "This folder holds no complete copy of a hub.".to_owned())
-        .and_then(|raw| serde_json::from_slice(&raw).map_err(|e| text(&e)))?;
+    if !from.join("backup.json").is_file() {
+        return Err("This folder holds no complete copy of a hub.".into());
+    }
+    let list: Value = read_json(&from.join("backup.json"))?;
     if list["format"] != BACKUP_FORMAT {
         return Err("This copy was made by a newer version. Update Clanker first.".into());
     }
-    if !is_empty(&home.chats()) || !is_empty(&home.places()) {
-        return Err("This computer has chats already. A copy goes only into an empty hub.".into());
-    }
-    home.create().map_err(|e| text(&e))?;
-    for name in COPIED {
-        let there = from.join(name);
-        if there.is_dir() {
-            copy_dir(&there, &home.dir().join(name)).map_err(|e| format!("{name}: {e}"))?;
+    // Everything is looked at before anything is written.
+    for name in ["chats", "places", "running", "gone"] {
+        for id in names_in(&from.join(name)) {
+            let file = from.join(name).join(format!("{id}.json"));
+            if name == "places" {
+                let place: Place = read_json(&file)?;
+                let bundle = format!("{}.bundle", place.project);
+                if !from.join("repos").join(&bundle).is_file() {
+                    return Err(format!("{bundle} is missing in this copy."));
+                }
+            } else {
+                read_json::<Value>(&file)?;
+            }
         }
     }
-    if from.join("web.json").is_file() && !home.web_file().exists() {
-        fs::copy(from.join("web.json"), home.web_file()).map_err(|e| text(&e))?;
+    let clear = || {
+        for name in RESTORED {
+            remove_dir(&home.dir().join(name)).map_err(text)?;
+        }
+        Ok::<(), String>(())
+    };
+    if home.restoring().exists() {
+        clear()?; // the last try was cut off, and all of this is from it
+    } else if RESTORED
+        .iter()
+        .any(|name| *name != "uploads" && !is_empty(&home.dir().join(name)))
+    {
+        return Err("This computer has chats already. A copy goes only into an empty hub.".into());
     }
-    let old = list["home"].as_str().unwrap_or("").to_owned();
-    let new = home.dir().to_string_lossy().into_owned();
-    for name in ["chats", "places"] {
-        for entry in fs::read_dir(home.dir().join(name)).map_err(|e| text(&e))? {
-            let file = entry.map_err(|e| text(&e))?.path();
-            let mut doc: Value = fs::read(&file)
-                .map_err(|e| text(&e))
-                .and_then(|raw| serde_json::from_slice(&raw).map_err(|e| text(&e)))?;
+    home.create().map_err(text)?;
+    fs::write(home.restoring(), b"").map_err(text)?;
+    let done = fill(home, from, &list);
+    if done.is_err() {
+        clear()?;
+    }
+    fs::remove_file(home.restoring()).map_err(text)?;
+    done.map(|()| list)
+}
+
+fn fill(home: &HubHome, from: &Path, list: &Value) -> Result<(), String> {
+    for name in ["chats", "running", "places"]
+        .into_iter()
+        .chain(COPIED.into_iter().filter(|name| *name != "record"))
+    {
+        let there = from.join(name);
+        if !there.is_dir() {
+            continue;
+        }
+        copy_dir(&there, &home.dir().join(name)).map_err(|e| format!("{name}: {e}"))?;
+    }
+    if from.join("web.json").is_file() && !home.web_file().exists() {
+        fs::copy(from.join("web.json"), home.web_file()).map_err(text)?;
+    }
+    let old = list["home"].as_str().unwrap_or("");
+    let new = home.dir().to_string_lossy();
+    for (name, dir) in [("chats", home.chats()), ("places", home.places())] {
+        for id in names_in(&dir) {
+            let file = dir.join(format!("{id}.json"));
+            let mut doc: Value = read_json(&file)?;
             if name == "chats" {
                 // The agents' own sessions stayed on the other computer.
                 if let Some(doc) = doc.as_object_mut() {
                     doc.remove("sessions");
                 }
             }
-            move_paths(&mut doc, &old, &new);
-            write_json_atomic(&file, &doc).map_err(|e| text(&e))?;
+            move_paths(&mut doc, old, &new);
+            write_json_atomic(&file, &doc).map_err(text)?;
         }
     }
     let hub_code = HubCode::new(home.clone());
-    for entry in fs::read_dir(home.places()).map_err(|e| text(&e))?.flatten() {
-        let place: Place = fs::read(entry.path())
-            .map_err(|e| text(&e))
-            .and_then(|raw| serde_json::from_slice(&raw).map_err(|e| text(&e)))?;
-        let repo = hub_code.repo(&place.project);
-        if !repo.is_dir() {
-            code::ensure_bare_repo(&repo).map_err(|e| text(&e))?;
-            let bundle = from.join("repos").join(format!("{}.bundle", place.project));
-            code::take_everything(&repo, &bundle).map_err(|e| text(&e))?;
+    for entry in fs::read_dir(from.join("repos"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if let Some(key) = name.strip_suffix(".bundle") {
+            let repo = hub_code.repo(key);
+            code::ensure_bare_repo(&repo).map_err(text)?;
+            code::take_everything(&repo, &entry.path()).map_err(text)?;
         }
+    }
+    for id in names_in(&home.places()) {
+        let place: Place = read_json(&home.places().join(format!("{id}.json")))?;
+        let repo = hub_code.repo(&place.project);
         let dir = Path::new(&place.dir);
         code::prepare_worktree(
             &repo,
@@ -525,25 +735,41 @@ pub fn restore(home: &HubHome, from: &Path) -> Result<Value, String> {
             &place.base,
             place.head.as_deref(),
         )
-        .map_err(|e| text(&e))?;
+        .map_err(text)?;
         code::configure_worktree(
             dir,
             place.user_name.as_deref(),
             place.user_email.as_deref(),
             place.origin.as_deref(),
         );
-        let result = code::resolve_ref(&repo, &format!("refs/clanker/{}/result", place.chat_id));
-        if let Ok(result) = result {
-            let undo = format!("refs/clanker/{}/undo", place.chat_id);
-            let done = code::apply_result(dir, &place.base, &result, &undo, false)
-                .map_err(|e| text(&e))?;
+        let result = format!("refs/clanker/{id}/result");
+        if let Some(commit) = list["results"][&id].as_str() {
+            // The state that belongs to the copied chat. The chat may have gone on while the copy was made.
+            code::import_bundle(&repo, None, commit, &result).map_err(text)?;
+            let _ = code::delete_ref(&repo, &copy_ref(&place));
+        }
+        if let Ok(commit) = code::resolve_ref(&repo, &result) {
+            let undo = format!("refs/clanker/{id}/undo");
+            let done = code::apply_result(dir, &place.base, &commit, &undo, false).map_err(text)?;
             if !done.applied {
-                return Err(format!(
-                    "The work of the chat {} did not fit.",
-                    place.chat_id
-                ));
+                return Err(format!("The work of the chat {id} did not fit."));
             }
         }
     }
-    Ok(list)
+    // The record of this computer has begun already. What happened before goes in front of it.
+    fs::create_dir_all(home.record()).map_err(text)?;
+    for entry in fs::read_dir(from.join("record"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let file = home.record().join(entry.file_name());
+        let mut all = fs::read(entry.path()).map_err(text)?;
+        let here = fs::read(&file).unwrap_or_default();
+        if !here.starts_with(&all) {
+            all.extend(here);
+            write_atomic(&file, &all).map_err(text)?;
+        }
+    }
+    Ok(())
 }

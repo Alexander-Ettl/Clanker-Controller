@@ -5,6 +5,7 @@
 //! gets its own thread, because it may wait for a network or for Git.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, OnceLock};
@@ -60,6 +61,7 @@ pub const METHOD_HUB_ANSWER: &str = "clanker/hub.answer";
 pub const METHOD_HUB_SUGGEST: &str = "clanker/hub.suggest";
 pub const METHOD_HUB_DECIDE: &str = "clanker/hub.decide";
 pub const METHOD_HUB_HEALTH: &str = "clanker/hub.health";
+pub const METHOD_HUB_BACKUP: &str = "clanker/hub.backup";
 pub const METHOD_HUB_AUTOSTART: &str = "clanker/hub.autostart";
 pub const METHOD_CODE_DIFF: &str = "clanker/code.diff";
 pub const METHOD_CODE_REMOVE: &str = "clanker/code.remove";
@@ -196,13 +198,20 @@ impl RemoteServices {
             || self.broker.get().is_some_and(|b| b.connections() > 0)
     }
 
-    /// Whether a hub could stop now without anybody noticing more than a short interruption.
-    pub fn at_rest(&self) -> bool {
+    /// Takes no more work when there is none now, so that a new version can start.
+    pub fn close_if_at_rest(&self) -> bool {
         !self.is_busy()
             && self
                 .hub
                 .as_ref()
-                .is_none_or(|side| matches!(side.chats.load_now(), (0, 0, 0)))
+                .is_none_or(|side| side.chats.close_if_idle())
+    }
+
+    /// Takes no more work in any case. What runs is finished.
+    pub fn close(&self) {
+        if let Some(side) = &self.hub {
+            side.chats.close();
+        }
     }
 
     pub fn shutdown(&self) {
@@ -232,10 +241,20 @@ impl RemoteServices {
             out.send(bytes).is_ok()
         };
         fn seats<'a>(this: &'a RemoteServices, method: &str) -> (&'a AtomicUsize, usize) {
-            if method.starts_with("clanker/hub.") {
-                (&this.questions, MAX_QUESTIONS)
-            } else {
+            // Of what the editor asks about other computers, only these move files.
+            let moves = method.starts_with("clanker/code.")
+                || matches!(
+                    method,
+                    METHOD_NODES_SEND_CODE
+                        | METHOD_NODES_FETCH_CODE
+                        | METHOD_NODES_SEND_FILE
+                        | METHOD_NODES_INSTALL
+                        | METHOD_NODES_PERSONAL
+                );
+            if moves {
                 (&this.transfers, MAX_TRANSFERS)
+            } else {
+                (&this.questions, MAX_QUESTIONS)
             }
         }
         let (taken, most) = seats(self, &method);
@@ -293,6 +312,8 @@ impl RemoteServices {
                 // Usually the result stays for a while, in case the deletion was a mistake.
                 let forever = params["forever"] == true;
                 let p: ChatParams = parse(params)?;
+                // Nothing starts in its folder while that goes away.
+                let _held = chats.hold(&p.chat_id)?;
                 let done = chats.delete(&p.chat_id);
                 // A first try may have ended half-way, so the rest goes even when the chat is gone already.
                 if done.as_ref().is_err_and(|e| e.code != ERR_UNKNOWN_CHAT) {
@@ -318,6 +339,11 @@ impl RemoteServices {
             METHOD_HUB_ANSWER => chats.answer(parse(params)?),
             METHOD_HUB_SUGGEST => chats.suggest(parse(params)?),
             METHOD_HUB_HEALTH => Ok(hub_care::health(chats, code, self.since)),
+            METHOD_HUB_BACKUP => {
+                let to = params["to"].as_str().unwrap_or_default();
+                hub_care::backup(code, Some(chats), Path::new(to))
+                    .map_err(|e| RpcError::new("BACKUP", e))
+            }
             METHOD_HUB_AUTOSTART => {
                 let on = params.get("on").and_then(Value::as_bool);
                 to_value(&autostart(code.home(), on)?)
