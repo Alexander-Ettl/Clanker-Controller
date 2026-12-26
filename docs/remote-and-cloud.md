@@ -1,0 +1,87 @@
+# Your agents on another computer, in a cloud and on your phone
+
+How to run chats somewhere else than on the computer in front of you, and what Clanker does and doesn't do with your accounts. The reasons behind it are in the [plan](plans/multi-machine.md), the state of the work in the [worksheet](plans/remote-cloud-worksheet.md).
+
+## The idea
+
+A **hub** is Clanker's background service (`clankerd`) on a computer of yours: a server at home, a second PC, or this computer. It runs the official agent tools there, each with the sign-in made on that computer, and it owns the chats that run on it. Your editor, your phone and invited people only send requests to it. A turn therefore goes on when your laptop sleeps.
+
+| Where a chat runs | Whose sign-in | What you need |
+|---|---|---|
+| In your project folder | this computer's | nothing, as always |
+| On another computer | that computer's own | SSH access, and one sign-in per tool there |
+| In a provider's cloud (Claude, Codex, Copilot) | yours, through the provider's own command | a GitHub repository |
+
+## Another computer
+
+1. Make sure `ssh name` works in a terminal without a question. Windows, Linux x64 and Tailscale addresses are fine.
+2. **Settings → Remote → Run chats on another computer → Add a computer…** Clanker copies its service to `~/.clanker` there and lists the agent tools it finds.
+3. If a tool isn't signed in, press **Sign in**. A terminal opens on that computer with the tool's own sign-in. Clanker never copies one.
+4. In a chat, choose the computer in the menu left of the composer.
+
+What happens with your code:
+
+- The project must be a Git repository. Clanker sends its current state, uncommitted work included, and each chat gets its own worktree over there.
+- New files that look like secrets, files above 50 MB and nested repositories stay home, and you're told which. **What is committed travels**, as with any clone, even a committed `.env`; you're told about that too.
+- Changes come back when you press **Apply**. Your own edits since then are kept, a conflict writes nothing, and **Undo** takes back only what was applied.
+
+**Start again when that computer restarts** sets up a user service on Linux with systemd, or a task in your desktop session on Windows. In a container, add `~/.clanker/bin/clankerd hub start` to its start command.
+
+**Use my skills and instructions there** copies your personal skills, `CLAUDE.md` and `AGENTS.md` and keeps them current. It never overwrites a file that was written or changed over there, and switching it off removes only what it placed. Settings of Clanker itself travel with VS Code's Settings Sync.
+
+## Phone and browser
+
+Turn on **Phone and browser** in the same settings card, then **Add a phone or browser** and scan the code. It works once and runs out after ten minutes. Every device has its own key and can be removed alone.
+
+| Reach | For |
+|---|---|
+| Your own devices in your Tailscale network | the normal choice: encrypted, nothing open to the internet |
+| Everyone in that computer's networks | a home network you trust; traffic isn't encrypted |
+| That computer only | `tailscale serve` or your own proxy with a certificate |
+
+If you open the page under a name of your own, such as `https://hub.example.com`, enter it as the address for your devices. The page refuses other internet names, because a foreign web page could otherwise point its name at your hub. IP addresses, names without a dot, `.ts.net` and usual home network names always work.
+
+A phone can read, send, approve, answer questions and start chats. It can't give full access; a chat that got it in the editor keeps it, and the page shows that.
+
+A hub in a container with its own network needs the page's port (8377) published by the container.
+
+## Inviting somebody
+
+Invite a person to single chats from the chat's menu. They see these chats without commands, file contents or project names. What they write is a **suggestion**: you read it, change it if you like, and send it as your own message. Nothing they do starts an agent.
+
+## Slack and Teams
+
+**Slack and Teams** in the same card walks you through it.
+
+- **News** (a chat is done or waits for you) needs an address the channel gives you: a Slack webhook or a Teams workflow.
+- **Tasks**: a mention of @Clanker becomes a draft that waits for you. Slack uses an app of your own that Clanker creates from a template, and needs no address on the internet. Teams calls your hub, so it needs an `https` address. Only paths that begin with `/in/` have to be reachable from outside; every call is signed by Teams.
+
+## Provider clouds
+
+The same menu offers the clouds. Clanker calls the provider's own command with your default sign-in for that tool, not with another account you may have added in Clanker.
+
+| Cloud | Starts from | How the answer arrives |
+|---|---|---|
+| Codex | the default branch on GitHub | live; **Get changes** fetches them with one short turn |
+| Claude | your pushed branch | Claude starts a session only in a terminal, so one opens the first time. The answer comes on a branch that Clanker names |
+| Copilot | your pushed branch | as a pull request |
+
+Claude and Copilot answer later. The hub asks GitHub for the answer and shows it in the chat. Uncommitted work isn't in a cloud, and Clanker says so.
+
+## Rules that protect your accounts
+
+- Clanker runs the providers' unmodified tools and never copies a sign-in to another computer.
+- Every computer signs in once by itself.
+- Nobody works through your subscription. Messages from guests, Slack and Teams wait for you, and there is no "always approve".
+- Clanker never moves to a second account of the same provider when a limit is reached. The queue pauses.
+
+These follow the published terms as read in December 2026 and are not legal advice. No provider has confirmed the suggestion pattern in writing, so keep it to occasional input on your own work.
+
+## When something doesn't work
+
+| You see | Do this |
+|---|---|
+| The computer can't be reached | Run `ssh name` in a terminal. On Windows the "OpenSSH Server" service must run and start by itself |
+| A tool "is not signed in" on Windows although it is | Its sign-in belongs to the desktop session. Sign in to Windows once, then connect again |
+| "This name is not set as the address of this page" | Enter that name as the address for your devices |
+| "Files in this folder keep changing" | Something writes to the project, such as a watcher. Stop it and apply again |

@@ -147,6 +147,7 @@ Buying hardware is your decision (budget). FREEZE-01 still applies to product sc
   - Use only ephemeral, tagged keys for cloud agents.
   - _Created 2026-12-21 17:24 CET · Last edited 2026-12-21 17:24 CET_
 - **LAB-08 · Release-lab script** — One command, for example `scripts/verify-release-nodes.mts`:
+  - Written as `scripts/verify-release-nodes.mts` on `feat/remote-cloud`: takes `local` and SSH hosts, copies a commit there, runs the tests, a hub with stand-in tools and the package in a clean VS Code. Still open from the list below: SHA-256 of a CI run's packages, an upgrade profile, GPU and sandbox on, the feature checklist, a Mac.
   - downloads one CI run's VSIXs and checks their SHA-256 (R8);
   - installs them in a clean profile and an upgrade profile on the laptop, the mini PC and the Mac mini;
   - runs the smoke with the GPU and sandbox on;
@@ -154,7 +155,7 @@ Buying hardware is your decision (budget). FREEZE-01 still applies to product sc
   - writes an R10 evidence block in under 10 minutes.
 
   Live provider prompts run only as a separately authorised, budget-capped canary, never in repo tests. Your part stays under 10 minutes: first OAuth sign-ins, new macOS permission prompts, real mic quality.
-  - _Created 2026-12-21 17:24 CET · Last edited 2026-12-21 17:24 CET_
+  - _Created 2026-12-21 17:24 CET · Last edited 2026-12-26 07:10 CET_
 - **LAB-09 · Release gate** — Add to `docs/publishing.md` and `docs/agent-rules.md`: no `v*` tag without the evidence from LAB-08 for the tested SHA. A skipped required check counts as a failure.
   - After publishing, install from the Marketplace and Open VSX on each machine and check that the right platform package arrived.
   - _Created 2026-12-21 17:24 CET · Last edited 2026-12-21 17:24 CET_
@@ -190,7 +191,8 @@ Buying hardware is your decision (budget). FREEZE-01 still applies to product sc
 - **SERVER-01 · Multi-machine Environments & personal cloud** — Run-on switcher, personal server sync, lid-closed continuity, and cross-machine agent orchestration.
   - [Agreed plan](docs/plans/multi-machine.md): hub, provider clouds, account rules, collaboration and build order. macOS is postponed until Clanker is confirmed to work there.
   - [Planning notes](docs/plans/cloud-and-mobile.md) cover durable history, temporary workers, provider credentials and phone reconnects.
-  - _Created 2026-12-08 18:24 CET · Last edited 2026-12-25 21:35 CET_
+  - Built on `feat/remote-cloud` ([guide](docs/remote-and-cloud.md), [worksheet](docs/plans/remote-cloud-worksheet.md)): hub over SSH, phone page, guests, Slack and Teams, provider clouds, skills. To do before release: read and merge the branch; try Slack, Teams, Copilot and the answer of Claude's cloud with the real services; notifications on the phone; a Mac.
+  - _Created 2026-12-08 18:24 CET · Last edited 2026-12-26 07:10 CET_
 - **VCS-01 · Multi-VCS, forges & issue trackers** — Support non-Git VCS (jj/Perforce/Mercurial), GitLab/Forgejo/Bitbucket, and Linear/Jira trackers beyond Git + GitHub.
 - **A11Y-01 · Full accessibility compliance** — Core keyboard/focus-trap/high-contrast pass shipped (modal background `inert` + hardened Tab trap in `main.js`, Settings `tablist` `aria-controls`/`aria-labelledby` + WAI-ARIA `radiogroup` arrow-key/roving-tabindex nav in `settings.js`, `forced-colors` + VS Code high-contrast borders in `style.css`, Playwright `a11y-keyboard-focus` check); remaining: live NVDA/VoiceOver/Orca screen-reader walkthrough and Stage modal audit.
 - **ONBOARD-01..03 · First-run setup & role presets** — Streamlined first-install onboarding, optional walkthrough, and profession/role-based presets.

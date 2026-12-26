@@ -19,6 +19,13 @@ A tag build checks `OVSX_PAT` before packaging. A retry uses the workflow from t
 1. Bump `extensions/chat/package.json` for a new chat extension release. Leave the theme version unchanged unless the theme changed. The `v*` extension workflow does not release the standalone desktop app; `desktop-v*` is a separate workflow.
    Write release notes in `docs/release-notes/v<version>.md` (Highlights, Improvements, Fixes, then the compare link, written for users, not a commit list). When the version includes visual changes, generate a release collage (`docs/release-notes/assets/v<version>-collage.png`) using the `github-ai-disclosure` skill's `scripts/build-collage.mjs` and embed its `https://raw.githubusercontent.com/...` URL (or include `<!-- no-visual-changes -->` for purely non-visual releases). The `Release` workflow refuses a tag without valid release notes and visual proof/opt-out, and uses the file as the GitHub release body.
 2. Check that everything is clean: `npm run check`, `npm run typecheck`, `npm test`.
+   Then run the same on your own computers, with the packages of the candidate:
+
+   ```bash
+   node scripts/verify-release-nodes.mts local <ssh host>... --commit <sha> --vsix <folder with the .vsix files>
+   ```
+
+   It copies the commit there, runs the tests, starts a hub with stand-in tools and opens the package in a clean VS Code, all at once on every computer. It never talks to a provider. The evidence is in `out/release-check/<sha>.json`; "skipped" is not "passed".
 3. Rehearse the full matrix with a manual **Release** workflow run on the candidate **branch** (not a tag). It builds Linux x64 and Windows x64 binaries, packages and verifies their platform-specific VSIXs plus the universal fallback, and uploads artifacts without publishing. For a local chat-only rehearsal without native binaries:
 
    ```bash

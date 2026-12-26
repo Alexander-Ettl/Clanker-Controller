@@ -51,3 +51,6 @@ Standalone unit tests (e.g. `typing-assist.test.ts`, `turn-queue.test.ts`, `auth
 | `chat-branch.test.ts`, `chat-branch-ui.mts` | Parallel branches: a mid-turn send to another model forks a linked read-only chat. |
 | `apps-hub.test.ts`, `apps-hub-ui.mts` | Apps Hub behavior and UI. |
 | `whisper-filter.test.ts` | Voice: Whisper transcript filtering in `packages/voice-router`. |
+| `remote-chat.test.ts`, `remote-panel.test.ts`, `remote-channels.test.ts`, `cloud-place.test.ts` | Chats on another computer or in a provider's cloud: a whole turn against a real `clankerd hub` with stand-in tools (`remote-world.ts`; needs `CLANKERD_BIN` or a built `clankerd`), the settings behind it, Slack and Teams set-up, cloud notices. |
+| `remote-place-ui.mts`, `hub-web-ui.mts` | "Run on" menu and computers in Settings; the hub's page for a phone, a guest and a wide screen, over real HTTP. |
+| `account-rules.test.ts` | Rules that protect users' accounts: which files may read a provider's sign-in, and that only a click changes an account. |
