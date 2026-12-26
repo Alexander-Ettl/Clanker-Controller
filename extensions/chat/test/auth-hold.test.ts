@@ -231,6 +231,25 @@ test('what somebody else wrote asks first, also when it is sent again or taken o
   const { fromOthers: _gone, from: _name, ...turn } = run.removeQueuedTurn('theirs');
   run.restoreQueuedTurn({ turn, index: 0 });
   assert.deepEqual([run.queue[0].fromOthers, run.queue[0].from], [true, 'Sam']);
+  run.streamEngine.complete(); await flush();
+
+  // One that never began, sent again by a button that knows only its text.
+  run.queue = [];
+  const start = run.streamEngine.start;
+  run.streamEngine.start = () => { throw new Error('No connection'); };
+  await run.startTurn({ text: 'A third idea', modelId: MODEL, fromOthers: true }).catch(() => {});
+  run.streamEngine.start = start;
+  run.chat.messages = []; run.turn = null; run.starting = false;
+  await run.startTurn({ text: 'A third idea', modelId: MODEL });
+  assert.equal(modes().at(-1), 'ask');
+
+  // The usage ends: nothing of it is scheduled, where it would run alone with every right.
+  const scheduled = [];
+  run.deps.schedulerQueue = { loaded: true, tasks: [], enqueue: async task => { scheduled.push(task); return { id: 's' }; } };
+  run.enqueue({ id: 'fourth', text: 'A fourth idea', modelId: MODEL, queued: true, fromOthers: true });
+  await run.scheduleQueuedUntilReset('codex', '', { continueTask: true, unrun: { text: 'A third idea', modelId: MODEL } });
+  assert.deepEqual([scheduled, run.queue.map(entry => [entry.text, entry.fromOthers, entry.pauseBefore])], [[], [['A third idea', true, true], ['A fourth idea', true, true]]]);
+  delete run.deps.schedulerQueue;
 });
 
 test('sending to Claude dismisses the Gemini sign-in banner while keeping its retry queued', async t => {

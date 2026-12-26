@@ -110,7 +110,7 @@ function messagesForHub(chat: Json, newId: () => string): Json[] {
     const text = String(entry.compactContext && entry.checkpoint ? entry.text : entry.text || '').trim();
     if (!text) continue;
     entry.id ||= newId();
-    out.push({ id: entry.id, role: entry.role, text, at: entry.at, ...(entry.agent ? { agent: entry.agent } : {}), ...(entry.modelLabel ? { modelLabel: entry.modelLabel } : {}) });
+    out.push({ id: entry.id, role: entry.role, text, at: entry.at, ...(entry.fromOthers ? { fromOthers: true } : {}), ...(entry.from ? { from: entry.from } : {}), ...(entry.agent ? { agent: entry.agent } : {}), ...(entry.modelLabel ? { modelLabel: entry.modelLabel } : {}) });
   }
   return out;
 }

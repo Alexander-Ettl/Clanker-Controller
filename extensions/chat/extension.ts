@@ -1889,11 +1889,14 @@ async function chooseAutoModel(task, models, quotas, deps, context = []) {
 
 /** Somebody else wrote this, or it repeats or goes on with what they wrote: it asks before it does anything. */
 function isFromOthers(chat: AnyRecord, message: AnyRecord): boolean {
-  if (message.fromOthers) return true;
-  const last = chat.messages.findLast((entry) => entry.role === 'user');
   const text = String(message.text || '').trim();
-  return Boolean(last?.fromOthers) && (text === 'continue' || text === String(last.text || '').trim());
+  // Also one that never started, so that no entry of the chat says who wrote it.
+  if (message.fromOthers || chat.othersWrote?.includes(text)) return true;
+  // A check after the turn asks the agent to repair what it did.
+  return lastIsFromOthers(chat) && (/^continue\s*[.!]?$/i.test(text) || Boolean(message.postTurnMeta));
 }
+function lastIsFromOthers(chat: AnyRecord): boolean { return chat.messages.findLast((entry) => entry.role === 'user')?.fromOthers === true; }
+function rememberOthers(chat: AnyRecord, text: string): void { chat.othersWrote = [...new Set([...(chat.othersWrote || []), text])].slice(-50); }
 
 async function planTurn(run, message, deps) {
   run.requireProject(); // Validate the pinned project; never fall back to the active editor.
@@ -3850,8 +3853,20 @@ class ChatRun {
     void this.drain();
   }
 
+  /** The usage limit is reached. What somebody else wrote is not scheduled: it would run with the owner's rights, and maybe with nobody there. */
+  holdOthers(agent: string, unrun: AnyRecord | null) {
+    const stopped = lastIsFromOthers(this.chat);
+    if (stopped && unrun) this.queue.unshift({ ...unrun, id: crypto.randomUUID(), attachments: safeAttachmentPaths(this.deps, unrun.attachments), queued: true, fromOthers: true });
+    const theirs = this.queue.filter((next) => next.queued && next.fromOthers && !next.pauseBefore && modelOption(next.modelId)?.agent === agent);
+    for (const turn of theirs) turn.pauseBefore = true;
+    if (theirs.length) this.queueChanged();
+    if (theirs.length || stopped) this.post({ type: 'notice', text: 'A prompt that somebody else wrote is not scheduled for after the reset, because it asks before it does anything. Start it again when there is usage left.' });
+  }
+
   async scheduleQueuedUntilReset(agent: string, noticeText: string, { continueTask = false, modelId = undefined, unrun = null, notBefore: savedReset = undefined }: { continueTask?: boolean; modelId?: string; unrun?: AnyRecord | null; notBefore?: string } = {}) {
     const scheduler = this.deps.schedulerQueue;
+    this.holdOthers(agent, continueTask ? unrun : null);
+    if (lastIsFromOthers(this.chat)) { continueTask = false; unrun = null; }
     // Only prompts pinned to this CLI wait for its reset. Auto ones stay queued and are routed again when they come up
     // (behind a scheduled "continue", which holds the rows beneath it).
     // What somebody else wrote stays: a scheduled prompt runs with the owner's rights.
@@ -4417,6 +4432,7 @@ class ChatRun {
     if (message.promptTitle) message = { ...message, promptTitle: cleanPromptTitle(message.promptTitle) };
     const rawText = String(message.text || '').trim();
     if (!rawText) return;
+    if (message.fromOthers) rememberOthers(this.chat, rawText);
     const queuedReplyMod = getQueuedReplyMod();
     const queuedSourceKey = queuedReplyMod.buildQueuedSourceKey(queued || message);
     if (queuedSourceKey && !message.queuedSourceKey) message = { ...message, queuedSourceKey };
@@ -7929,6 +7945,7 @@ class ChatWindowHost {
         const run = this.deps.chatWindowManager.runFor(message.chatId);
         const turn = run?.queue.find(item => item.queued && item.id === message.id);
         if (!turn || turn.scheduling) break;
+        if (turn.hubAttachments) { run.post({ type: 'notice', text: 'The files of this prompt are on the other computer, so it cannot be scheduled here.' }); break; }
         if (turn.fromOthers) { run.post({ type: 'notice', text: 'Somebody else wrote this prompt, so it asks before it does anything. It cannot be scheduled for a time when nobody may be there to answer.' }); break; }
         turn.scheduling = true;
         turn.editing = true; // Hold its slot until the scheduled copy is safely persisted.
@@ -12219,7 +12236,7 @@ class ChatWindowManager {
     const run = this.runs.get(chatId);
     if (!run) throw new Error('This chat is not open any more.');
     const option = modelOption(run.turn?.modelId || run.chat.modelId) || null;
-    const permission = run.turnPlanMode || run.chat.messages.findLast((entry) => entry.role === 'user')?.fromOthers ? 'ask' : permissionFor(run.deps.getModelSettings?.(), option, run.deps.getPermissionMode?.() || 'fullAccess');
+    const permission = run.turnPlanMode || lastIsFromOthers(run.chat) ? 'ask' : permissionFor(run.deps.getModelSettings?.(), option, run.deps.getPermissionMode?.() || 'fullAccess');
     return getModuleHostMod().chatOfRun(() => this.runs.get(chatId) || null, permission);
   }
 
@@ -13452,7 +13469,10 @@ class ChatWindowManager {
 
   /** Messages that reached the other computer after the chat had left it. Nobody has seen them here, so they wait to be started. */
   takeWaiting(chatId: string, items: AnyRecord[], label: string): boolean {
-    const run = this.deps.chatStore.load(chatId) ? this.runFor(chatId) : null;
+    const chat = this.deps.chatStore.load(chatId);
+    // The window that has it open would write over what is added here.
+    if (!chat || !this.runs.has(chatId) && ownedByAnotherHost(chat)) return false;
+    const run = this.runFor(chatId);
     if (!run) return false;
     const known = new Set(run.queue.map((turn) => turn.id));
     for (const item of items) if (!known.has(item.id)) run.queue.push({ id: item.id, text: item.text, modelId: item.modelId, attachments: [], planMode: Boolean(item.planMode), queued: true, pauseBefore: true, ...(item.from ? { from: item.from } : {}), ...(item.fromOthers ? { fromOthers: true } : {}) });

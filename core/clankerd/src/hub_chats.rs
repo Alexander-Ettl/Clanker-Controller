@@ -1074,7 +1074,10 @@ impl HubChats {
     ) -> Result<(bool, u64), RpcError> {
         let mut dirty = created;
         // Whoever brings the chat here wants to go on with it here.
-        dirty |= doc.remove(MOVED).is_some();
+        if doc.remove(MOVED).is_some() {
+            doc.remove("queuePaused"); // that was for the move
+            dirty = true;
+        }
         dirty |= bring_back(doc, true);
         for (key, value) in [("title", &params.title), ("project", &params.project)] {
             if let Some(value) = value.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
@@ -1420,7 +1423,12 @@ impl HubChats {
     }
 
     /// Builds the command, records both messages, saves, and only then starts the agent.
-    fn begin(&self, doc: &mut Map<String, Value>, params: SendParams) -> Result<String, RpcError> {
+    fn begin(
+        &self,
+        doc: &mut Map<String, Value>,
+        mut params: SendParams,
+    ) -> Result<String, RpcError> {
+        params.from_others |= goes_on_for_others(doc, &params.text);
         let hub = self
             .hub
             .upgrade()
@@ -2534,7 +2542,12 @@ impl HubChats {
         for task in &tasks {
             if task.start.is_some() && task.claimed.is_some() && !is_claimed(task) {
                 // The editor that had it is gone. Every open one hears of the change and asks again.
-                self.change_task(chat_id, task.provider, |task| task.claimed = None);
+                self.change_task(chat_id, task.provider, |task| {
+                    // Another one may just have come.
+                    if !is_claimed(task) {
+                        task.claimed = None;
+                    }
+                });
             }
         }
         let age = |t: &CloudTask| Duration::from_millis(now_unix_ms().saturating_sub(t.since));
@@ -3019,6 +3032,21 @@ impl HubChats {
     pub fn flush(&self) {
         self.checkpoint();
     }
+}
+
+/// Whether this only repeats what somebody else wrote last, or tells the agent to go on with it. Then it may do no
+/// more than that did, whatever way it came: a retry, a phone, an editor that was opened anew.
+fn goes_on_for_others(doc: &Map<String, Value>, text: &str) -> bool {
+    let last = list(doc, "messages")
+        .iter()
+        .rev()
+        .find(|m| m["role"] == "user");
+    last.is_some_and(|last| {
+        let text = text.trim();
+        let word = text.trim_end_matches(['.', '!']).trim_end();
+        last["fromOthers"] == true
+            && (word.eq_ignore_ascii_case("continue") || last["text"].as_str() == Some(text))
+    })
 }
 
 /// Messages that went along with the chat and that nobody confirmed wait here again, before the others. `ask`: they

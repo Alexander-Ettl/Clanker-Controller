@@ -500,6 +500,10 @@ fn a_copy_of_a_busy_hub_is_whole_and_a_restore_that_failed_can_be_repeated() {
         "clanker/hub.send",
         message("busy", "m1", "slow"),
     );
+    // A file that the hub may not read, such as one of a container, is named and stops nothing.
+    let locked = world.hub().join("work/loose/loose/locked.txt");
+    std::fs::write(&locked, "x").unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
     let half = world.hub().join("chats/.clanker-tmp-1-1.json");
     std::fs::write(half, "{ \"id\": ").unwrap();
     let phone = json!({ "enabled": false, "devices": [{ "id": "p", "name": "Phone", "role": "owner", "keyHash": "x" }] });
@@ -509,6 +513,11 @@ fn a_copy_of_a_busy_hub_is_whole_and_a_restore_that_failed_can_be_repeated() {
     let (done, list) = world.run(&["backup", copy.to_str().unwrap()]);
     assert!(
         done && list["chats"] == 3 && list["damaged"] == json!([]),
+        "{list}"
+    );
+    let problems = list["problems"].as_array().unwrap();
+    assert!(
+        problems.len() == 1 && problems[0].as_str().unwrap().contains("locked.txt"),
         "{list}"
     );
     std::fs::write(world.dir.join("go"), "").unwrap();
@@ -829,6 +838,18 @@ fn what_others_wrote_never_joins_a_turn_that_may_do_more() {
     std::fs::write(world.dir.join("go"), "").unwrap();
     let a = chat_where(&mut client, "a", |c| answered(c, 4));
     assert_eq!(a["chat"]["messages"][2]["fromOthers"], true, "{a}");
-    let last = world.log().lines().last().unwrap().to_owned();
-    assert!(!last.contains("--dangerously-skip-permissions"), "{last}");
+    let last = |world: &World| world.log().lines().last().unwrap().to_owned();
+    let full = "--dangerously-skip-permissions";
+    assert!(!last(&world).contains(full), "{}", last(&world));
+    // Told to go on with it, from a phone or an editor that knows nothing of who wrote it.
+    ok(
+        &mut client,
+        "clanker/hub.send",
+        message("a", "m3", "Continue."),
+    );
+    chat_where(&mut client, "a", |c| answered(c, 6));
+    assert!(!last(&world).contains(full), "{}", last(&world));
+    ok(&mut client, "clanker/hub.send", message("a", "m4", "mine"));
+    chat_where(&mut client, "a", |c| answered(c, 8));
+    assert!(last(&world).contains(full), "{}", last(&world));
 }

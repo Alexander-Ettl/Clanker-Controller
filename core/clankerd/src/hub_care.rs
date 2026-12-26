@@ -439,6 +439,9 @@ pub fn start(chats: &Arc<HubChats>, hub_code: &Arc<HubCode>) {
 }
 
 fn clear_up(hub_code: &HubCode) {
+    let Ok(_one) = COPY_OR_CLEAR.try_lock() else {
+        return; // again in a few hours
+    };
     let Ok(rules) = hub_code.rules.now() else {
         return;
     };
@@ -479,16 +482,27 @@ fn text(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-/// Copies a folder that may be in use. What disappears meanwhile was not meant to stay.
-fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
+/// Copies a folder that may be in use. What disappears meanwhile was not meant to stay. What cannot be read is added
+/// to `unread`, so that one file of somebody else does not stop all the others.
+fn copy_dir(from: &Path, to: &Path, unread: &mut Vec<String>) -> io::Result<()> {
     let gone = |e: &io::Error| e.kind() == io::ErrorKind::NotFound;
     fs::create_dir_all(to)?;
-    let entries = match fs::read_dir(from) {
-        Err(e) if gone(&e) => return Ok(()),
-        entries => entries?,
+    let mut skip = |path: &Path, e: &io::Error| {
+        if !gone(e) {
+            unread.push(format!("{}: {e}", path.display()));
+        }
     };
+    let entries = match fs::read_dir(from) {
+        Ok(entries) => entries,
+        Err(e) => {
+            skip(from, &e);
+            return Ok(());
+        }
+    };
+    let mut dirs = Vec::new();
     for entry in entries {
         let entry = entry?;
+        let path = entry.path();
         // Half written; it gets its real name when it is whole.
         if entry
             .file_name()
@@ -499,25 +513,41 @@ fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
         }
         let to = to.join(entry.file_name());
         let kind = match entry.file_type() {
-            Err(e) if gone(&e) => continue,
-            kind => kind?,
+            Ok(kind) => kind,
+            Err(e) => {
+                skip(&path, &e);
+                continue;
+            }
         };
         if kind.is_dir() {
-            copy_dir(&entry.path(), &to)?;
+            dirs.push((path, to));
         } else if kind.is_file() {
-            match fs::copy(entry.path(), &to) {
-                Err(e) if gone(&e) => {}
-                done => drop(done?),
+            // Opened first: then an error of the copy itself is about the place it goes to.
+            match fs::File::open(&path) {
+                Err(e) => skip(&path, &e),
+                Ok(_) => match fs::copy(&path, &to) {
+                    Err(e) if gone(&e) => {}
+                    done => drop(done?),
+                },
             }
-        }
-        // As a link: what it leads to may be anywhere.
-        #[cfg(unix)]
-        if kind.is_symlink() {
-            if let Ok(target) = fs::read_link(entry.path()) {
-                std::os::unix::fs::symlink(target, &to)?;
-            }
+        } else {
+            copy_link(&path, &to)?;
         }
     }
+    for (from, to) in dirs {
+        copy_dir(&from, &to, unread)?;
+    }
+    Ok(())
+}
+
+/// As a link: what it leads to may be anywhere.
+fn copy_link(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    if let Ok(target) = fs::read_link(from) {
+        std::os::unix::fs::symlink(target, to)?;
+    }
+    #[cfg(not(unix))]
+    let _ = (from, to);
     Ok(())
 }
 
@@ -563,14 +593,16 @@ fn names_in(dir: &Path) -> BTreeSet<String> {
         .collect()
 }
 
+/// While a copy is made nothing is cleared up, and the other way round.
+static COPY_OR_CLEAR: Mutex<()> = Mutex::new(());
+
 /// Copies chats, projects and the agents' work into an empty folder. With `chats` the hub goes on meanwhile: every
 /// chat is copied together with the files that belong to it. The list of contents is written last, so a copy that
 /// broke off is not taken for a whole one.
 pub fn backup(hub_code: &HubCode, chats: Option<&HubChats>, to: &Path) -> Result<Value, String> {
-    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-    let _one = ONE_AT_A_TIME
+    let _one = COPY_OR_CLEAR
         .try_lock()
-        .map_err(|_| "A copy is being made already.".to_owned())?;
+        .map_err(|_| "A copy is being made already, or old chats are being cleared up. Try again in a few minutes.".to_owned())?;
     let home = hub_code.home();
     if !to.is_absolute() {
         return Err("Name the folder for the copy with its whole path.".into());
@@ -636,7 +668,7 @@ pub fn backup(hub_code: &HubCode, chats: Option<&HubChats>, to: &Path) -> Result
         };
         if Path::new(&place.dir).join(".git").exists() {
             named.chats.push((place.project.clone(), chat_id.clone()));
-            match copy_work(hub_code, &place, to) {
+            match copy_work(hub_code, &place, to, &mut problems) {
                 Ok(work) => drop(results.insert(chat_id.clone(), work)),
                 Err(_) if !file.exists() => continue, // deleted meanwhile
                 Err(e) => problems.push(format!(
@@ -652,7 +684,7 @@ pub fn backup(hub_code: &HubCode, chats: Option<&HubChats>, to: &Path) -> Result
     for name in COPIED {
         let from = home.dir().join(name);
         if from.is_dir() {
-            copy_dir(&from, &to.join(name)).map_err(|e| format!("{name}: {e}"))?;
+            copy_dir(&from, &to.join(name), &mut problems).map_err(|e| format!("{name}: {e}"))?;
         }
     }
     // The result of a deleted chat stays for a while, also in the copy.
@@ -675,7 +707,10 @@ pub fn backup(hub_code: &HubCode, chats: Option<&HubChats>, to: &Path) -> Result
         let _guard = lock(&guard);
         let repo = hub_code.repo(key);
         let bundle = to.join("repos").join(format!("{key}.bundle"));
-        code::bundle_everything(&repo, &bundle).map_err(text)?;
+        if let Err(e) = code::bundle_everything(&repo, &bundle) {
+            let _ = fs::remove_file(&bundle);
+            problems.push(format!("The project {key} is not in the copy ({e})"));
+        }
     }
     let files = serde_json::to_value(sizes(to).map_err(text)?).map_err(text)?;
     write_json_atomic(&to.join(FILES), &files).map_err(text)?;
@@ -715,7 +750,12 @@ impl Drop for Named<'_> {
 }
 
 /// Puts what the agent left in its folder into the copy, also when the chat goes on meanwhile.
-fn copy_work(hub_code: &HubCode, place: &Place, to: &Path) -> Result<Value, String> {
+fn copy_work(
+    hub_code: &HubCode,
+    place: &Place,
+    to: &Path,
+    problems: &mut Vec<String>,
+) -> Result<Value, String> {
     let dir = Path::new(&place.dir);
     let mut tries = 0;
     let snap = loop {
@@ -731,7 +771,8 @@ fn copy_work(hub_code: &HubCode, place: &Place, to: &Path) -> Result<Value, Stri
     };
     let guard = hub_code.project_lock(&place.project);
     let _guard = lock(&guard);
-    let tip = code::head_commit(dir).unwrap_or_else(|| place.base.clone());
+    // The one that was the last when the files were read, not one the agent has made since.
+    let tip = snap.head.clone().unwrap_or_else(|| place.base.clone());
     for (name, commit) in COPY_REFS.iter().zip([&snap.commit, &place.base, &tip]) {
         let name = copy_ref(&place.chat_id, name);
         code::import_bundle(&hub_code.repo(&place.project), None, commit, &name).map_err(text)?;
@@ -743,9 +784,13 @@ fn copy_work(hub_code: &HubCode, place: &Place, to: &Path) -> Result<Value, Stri
         fs::create_dir_all(at.parent().unwrap_or(to)).map_err(text)?;
         let from = dir.join(path);
         match fs::symlink_metadata(&from) {
-            Ok(meta) if meta.is_dir() => copy_dir(&from, &at).map_err(text)?,
-            Ok(meta) if meta.is_file() => drop(fs::copy(&from, &at).map_err(text)?),
-            _ => {}
+            Ok(meta) if meta.is_dir() => copy_dir(&from, &at, problems).map_err(text)?,
+            Ok(meta) if meta.is_file() => match fs::File::open(&from) {
+                Ok(_) => drop(fs::copy(&from, &at).map_err(text)?),
+                Err(e) => problems.push(format!("{}: {e}", from.display())),
+            },
+            Ok(_) => copy_link(&from, &at).map_err(text)?,
+            Err(_) => {}
         }
     }
     Ok(json!({ "commit": snap.commit, "tip": tip }))
@@ -790,11 +835,7 @@ pub fn restore(home: &HubHome, from: &Path) -> Result<Value, String> {
         for id in names_in(&from.join(name)) {
             let file = from.join(name).join(format!("{id}.json"));
             if name == "places" {
-                let place: Place = read_json(&file)?;
-                let bundle = format!("{}.bundle", place.project);
-                if !from.join("repos").join(&bundle).is_file() {
-                    return Err(format!("{bundle} is missing in this copy."));
-                }
+                read_json::<Place>(&file)?;
             } else {
                 read_json::<Value>(&file)?;
             }
@@ -832,6 +873,7 @@ pub fn restore(home: &HubHome, from: &Path) -> Result<Value, String> {
 
 /// Returns what is missing of single chats. One of them must not keep all the others from coming back.
 fn fill(home: &HubHome, from: &Path, list: &Value) -> Result<Vec<String>, String> {
+    let mut problems = Vec::new();
     for name in ["chats", "running", "places"]
         .into_iter()
         .chain(COPIED.into_iter().filter(|name| *name != "record"))
@@ -840,7 +882,8 @@ fn fill(home: &HubHome, from: &Path, list: &Value) -> Result<Vec<String>, String
         if !there.is_dir() {
             continue;
         }
-        copy_dir(&there, &home.dir().join(name)).map_err(|e| format!("{name}: {e}"))?;
+        copy_dir(&there, &home.dir().join(name), &mut problems)
+            .map_err(|e| format!("{name}: {e}"))?;
     }
     let old = list["home"].as_str().unwrap_or("");
     let new = home.dir().to_string_lossy();
@@ -871,7 +914,6 @@ fn fill(home: &HubHome, from: &Path, list: &Value) -> Result<Vec<String>, String
             code::take_everything(&repo, &entry.path()).map_err(text)?;
         }
     }
-    let mut problems = Vec::new();
     for id in names_in(&home.places()) {
         let place: Place = read_json(&home.places().join(format!("{id}.json")))?;
         let work = &list["results"][&id];
@@ -931,8 +973,13 @@ fn put_work(hub_code: &HubCode, place: &Place, work: &Value, files: &Path) -> Re
             return Err(format!("in the way: {}", done.conflicts.join(", ")));
         }
     }
+    let mut unread = Vec::new();
     if files.is_dir() {
-        copy_dir(files, dir).map_err(text)?;
+        copy_dir(files, dir, &mut unread).map_err(text)?;
     }
-    Ok(())
+    if unread.is_empty() {
+        Ok(())
+    } else {
+        Err(unread.join(", "))
+    }
 }

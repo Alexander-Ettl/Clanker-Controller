@@ -296,6 +296,15 @@ scene('an answer that is lost while a chat moves costs no message', async (t) =>
     return answer;
   };
   await assert.rejects(manager.setChatPlace(chatId, null), /The line broke/);
+  // It breaks once more while the chat is brought back.
+  let broken = 0;
+  link.call = async (method, params, ...more) => {
+    if (params?.movedTo === '' && !broken++) throw Object.assign(new Error('Once more.'), { code: 'NODE_UNREACHABLE' });
+    return call.call(link, method, params, ...more);
+  };
+  await until(async () => { await run.pull(); return broken === 1; }, 'the second loss');
+  assert.deepEqual(run.queue.map((turn) => turn.id), ['q1', 'p1'], 'they are still shown');
+  await run.pull();
   link.call = call;
   assert.deepEqual(handed, ['q1', 'p1'], 'over there it had left');
   await run.pull();
@@ -303,10 +312,49 @@ scene('an answer that is lost while a chat moves costs no message', async (t) =>
   await run.pull();
   assert.deepEqual([run.queue.map((turn) => turn.id), (await there()).queue.map((item) => item.id)], [['q1', 'p1'], ['q1', 'p1']]);
 
+  assert.equal(Boolean((await there()).queuePaused), false, 'and they go on there');
+
+  // The receipt is for the computer it left, also when it gets lost.
+  const moved = [];
+  for (const deps of [manager.deps, run.deps]) Object.assign(deps, { hubCleanup: { moved: (...args) => moved.push(args), cameBack() {} } });
+  link.call = async (method, params, ...more) => {
+    if (params?.took) throw new Error('Gone.');
+    return call.call(link, method, params, ...more);
+  };
   const home = await manager.setChatPlace(chatId, null);
+  await until(() => moved.length, 'the lost receipt');
+  assert.deepEqual([moved[0][0], moved[0][1], moved[0][3]], [world.node.id, chatId, ['q1', 'p1']]);
+  link.call = call;
+  await link.call('clanker/hub.update', { chatId, took: ['q1', 'p1'] });
   assert.deepEqual(home.queue.map((turn) => [turn.id, Boolean(turn.pauseBefore)]), [['q1', false], ['p1', true]], 'the file is not here, so its message waits');
   assert.ok(notices().some((text) => /^Files sent from a phone stayed on /.test(text)), notices().join('\n'));
   await until(async () => !(await there()).left, 'the other computer to let go of them');
+});
+
+scene('a chat that comes back brings along what was said meanwhile, and a pause stays a pause', async (t) => {
+  const { world, manager, run, idle, window } = await chatOnServer(t);
+  await run.startTurn({ text: 'make the thing', modelId: claude(), clientTurnId: 'c1' }, { origin: window });
+  await idle();
+  const { link } = run;
+  const chatId = run.chat.id;
+  const there = async () => (await link.call('clanker/hub.chat', { chatId })).chat;
+  const home = await manager.setChatPlace(chatId, null);
+  home.chat.messages.push({ role: 'user', text: 'Call it Pelikan.', at: '2026-12-02T10:00:00Z' }, { role: 'assistant', text: 'Noted: Pelikan.', agent: 'codex', at: '2026-12-02T10:00:01Z' });
+  home.queuePaused = true;
+  home.queue = [{ id: 'q1', text: 'not yet', modelId: claude(), queued: true }];
+  home.save();
+  const { call } = link, asked = [];
+  link.call = (method, ...more) => { asked.push(method); return call.call(link, method, ...more); };
+  const back = await manager.setChatPlace(chatId, world.node.id);
+  await until(() => back.chat.place.opened, 'it to be open there');
+  link.call = call;
+  assert.ok(!asked.slice(0, asked.indexOf('clanker/hub.open')).includes('clanker/hub.chat'), 'an answer from before must not count after');
+  await until(async () => (await there()).queue?.length === 1 && !back.pushing && !back.pulling, 'the waiting message to arrive');
+  assert.deepEqual([(await there()).queuePaused, back.queuePaused, world.read('input.log').includes('not yet')], [true, true, false]);
+  assert.ok((await there()).messages.some((message) => message.text === 'Noted: Pelikan.'));
+  await back.startTurn({ text: 'What is its name?', modelId: claude() }, { origin: window });
+  await until(() => world.read('input.log').includes('What is its name?'), 'the turn there');
+  assert.match(world.read('input.log'), /Noted: Pelikan\./, 'the agent there knows it');
 });
 
 scene('messages that arrive after a chat has left wait where it went', async (t) => {

@@ -105,8 +105,8 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
     handing = false;
     /** The chat is moving away: what the hub says from now on is not for this list. */
     leaving = false;
-    /** Messages that came along and that the hub still keeps. */
-    took: string[] = [];
+    /** Messages that came along, and the hub that still keeps them. */
+    took: { nodeId: string; ids: string[] } | null = null;
     /** Why the next message waits over there, in the hub's words. */
     queueNote = '';
     /** Files that stay here, each named once. */
@@ -117,7 +117,8 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       this.streamEngine.dispose();
       this.streamEngine = new RemoteEngine(this);
       for (const turn of this.queue) if (turn.hubKey) this.sent.set(turn.id, turn.hubKey);
-      this.hubQueue = { order: this.queue.filter((turn: Json) => turn.hubKey).map((turn: Json) => turn.id), paused: this.queuePaused };
+      // A chat that is only on its way there finds a queue that runs, so a pause has to be told.
+      this.hubQueue = { order: this.queue.filter((turn: Json) => turn.hubKey).map((turn: Json) => turn.id), paused: Boolean(this.place.opened) && this.queuePaused };
       const running = this.chat.messages.findLast((entry: Json) => entry.role === 'assistant' && entry.inProgress === true && entry.id);
       if (running) this.openTurn(running.id, running);
       this.link = deps.remoteNodes.link(this.place.nodeId);
@@ -339,16 +340,18 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
 
     async pullOnce() {
       if (!this.online || this.disposed) return;
-      const there = await this.link.call('clanker/hub.chat', { chatId: this.chat.id, ...(this.rev ? { have: this.rev } : {}) });
+      // What is there under this id is from an earlier time, or nothing yet. `openThere` brings what was said since.
+      if (!this.place.opened) return;
+      const there = await this.link.call('clanker/hub.chat', { chatId: this.chat.id, ...(this.rev && !this.place.leaving ? { have: this.rev } : {}) });
       if (this.disposed || there.unchanged || this.leaving) return;
-      if (this.place.leaving) {
-        // The chat was to leave, and the answer never came. It is still here, so its messages have to go on there.
+      const { leaving } = this.place;
+      if (leaving) {
+        // The chat was to leave, and that failed or its answer never came. It is still here, so its messages have to go on there.
+        const undo = { ...(there.chat.movedTo ? { movedTo: '', archived: false } : {}), ...(leaving.resume ? { paused: false } : {}) };
+        if (Object.keys(undo).length) { await this.link.call('clanker/hub.update', { chatId: this.chat.id, ...undo }); this.pullAgain = true; }
         this.chat.place = { ...this.place, leaving: undefined };
-        if (there.chat.movedTo) {
-          await this.link.call('clanker/hub.update', { chatId: this.chat.id, movedTo: '', archived: false });
-          this.pullAgain = true;
-          return;
-        }
+        this.checkpointSoon();
+        if (this.pullAgain) return;
       }
       const live: string | null = there.running?.turnId || null;
       this.rev = live ? 0 : there.rev;
@@ -538,7 +541,9 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       if (this.place.opened && title === this.place.title) return;
       const messages = this.place.opened ? [] : messagesForHub(this.chat, () => crypto.randomUUID());
       await this.link.call('clanker/hub.open', { chatId: this.chat.id, ...(title ? { title } : {}), messages, project: this.deps.projects?.get(this.chat.projectId)?.name || undefined });
+      const first = !this.place.opened;
       this.chat.place = { ...this.place, opened: true, title };
+      if (first) void this.pull();
     }
 
     /** Every cloud but Codex’s answers through GitHub. In a public repository that is for everybody to read. */
@@ -760,6 +765,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
 
     async pushOnce() {
       if (!this.online || this.disposed || this.starting) return;
+      if (!this.place.opened && !this.queue.some((turn: Json) => turn.queued)) return;
       const plan = planQueue(this.queue, this.queuePaused, this.sent, this.hubQueue);
       if (!plan.send.length && !plan.put.length && !plan.remove.length && !plan.order && plan.paused === null) return;
       if (plan.send.length && !this.turn) await this.sendCode();
@@ -862,21 +868,21 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
      */
     async leave({ to = 'another computer', ...options }: Json = {}): Promise<Json[]> {
       const paused = this.queuePaused;
-      await this.takeHome(options);
+      const resume = await this.takeHome(options);
       if (this.place.opened || this.hubQueue.order.length) {
         try {
           if (!this.online) throw Object.assign(new Error(`${capital(this.label)} cannot be reached.`), { code: 'NODE_UNREACHABLE' });
           this.leaving = true; // word of the empty queue there must not empty the one here
-          this.chat.place = { ...this.place, leaving: true };
+          this.chat.place = { ...this.place, leaving: { resume } };
           this.save();
           const { left = [] } = await this.link.call('clanker/hub.update', { chatId: this.chat.id, archived: true, movedTo: to });
-          this.took = left.map((item: Json) => item.id);
+          this.took = { nodeId: this.place.nodeId, ids: left.map((item: Json) => item.id) };
           this.queue = [...this.queue.filter((turn: Json) => !turn.queued), ...queueFromHub(left, this.queue.filter((turn: Json) => turn.queued), this.sent)];
         } catch (error) {
           // Whoever leaves without the changes leaves in any case. The other computer hears of it as soon as it is back.
           if (!options.withoutChanges) {
             this.leaving = false;
-            if (!isUnreachable(error)) this.chat.place = { ...this.place, leaving: undefined };
+            if (!isUnreachable(error)) await this.pull(); // otherwise with the next connection
             throw error;
           }
           this.deps.hubCleanup?.moved(this.place.nodeId, this.chat.id, to, this.hubQueue.order);
@@ -888,18 +894,19 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
 
     /** The other place has the messages on disk by now. Until then they stay over there too. */
     tookAlong(to: string) {
-      if (!this.took.length) return;
-      const [nodeId, chatId, took] = [this.place.nodeId, this.chat.id, this.took];
-      this.took = [];
+      if (!this.took?.ids.length) return;
+      const { nodeId, ids: took } = this.took; // the chat's own place is the new one by now
+      const chatId = this.chat.id;
+      this.took = null;
       this.link.call('clanker/hub.update', { chatId, took }).catch(() => this.deps.hubCleanup?.moved(nodeId, chatId, to, took));
     }
 
     /**
      * Nothing may start over there any more, and the work done there comes here. The waiting messages are only paused:
-     * when something is in the way, the chat stays where it is and they go on.
+     * when something is in the way, the chat stays where it is and they go on. True when they have to go on should the move fail.
      */
-    async takeHome({ withoutChanges = false, marks = false }: Json = {}) {
-      if (withoutChanges) return;
+    async takeHome({ withoutChanges = false, marks = false }: Json = {}): Promise<boolean> {
+      if (withoutChanges) return false;
       await this.link.ready();
       await this.pull();
       const pause = (paused: boolean) => this.link.call('clanker/hub.update', { chatId: this.chat.id, paused });
@@ -909,13 +916,14 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
         if (this.turn) throw new Error(`A turn is running ${this.where}. Stop it or wait for it.`);
         const task = this.task('codex');
         if (task?.since && task.fetched !== task.since) throw Object.assign(new Error('Codex keeps its latest changes in its cloud.'), { code: 'CLOUD_KEEPS' });
-        if (!this.place.code) return;
+        if (!this.place.code) return waiting;
         const done = await this.applyResult({ marks }).catch((error: Error) => { throw Object.assign(new Error(`The changes ${this.where} could not be brought here: ${textOf(error)}`), { code: 'NOT_BROUGHT' }); });
         if (!done.applied && done.conflicts?.length) throw Object.assign(new Error(`${done.conflicts.length === 1 ? 'One file was' : `${done.conflicts.length} files were`} changed both here and ${this.where}: ${done.conflicts.slice(0, 5).join(', ')}.`), { code: 'CONFLICTS', conflicts: done.conflicts });
       } catch (error) {
         if (waiting) { await pause(false).catch(() => {}); await this.pull().catch(() => {}); }
         throw error;
       }
+      return waiting;
     }
 
     async decideSuggestion({ id, accept, text }: Json) {

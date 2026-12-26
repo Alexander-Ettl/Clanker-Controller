@@ -19,6 +19,7 @@ interface QueueTurn {
   modelId?: string;
   scheduled?: boolean;
   fromOthers?: boolean;
+  hubAttachments?: string[];
   editing?: boolean;
   priority?: boolean;
   fromLimit?: boolean;
@@ -276,6 +277,7 @@ function attachmentPath(entry: AttachmentEntry): string {
 function eligibilityOf(turn: QueueTurn | null | undefined, { allowAuto = false }: EligibilityOptions = {}): EligibilityResult {
   if (!turn || typeof turn !== 'object') return { ok: false, reason: 'Invalid prompt.' };
   if (turn.fromOthers) return { ok: false, reason: 'A prompt that somebody else wrote stays on its own.' };
+  if (turn.hubAttachments?.length) return { ok: false, reason: 'Its files are on another computer, so this prompt stays on its own.' };
   if (turn.scheduled) return { ok: false, reason: 'Scheduled prompts cannot be combined.' };
   if (turn.editing) return { ok: false, reason: 'Finish editing this prompt first.' };
   if (turn.priority || turn.fromLimit) return { ok: false, reason: 'Continuation or retry prompts cannot be combined.' };

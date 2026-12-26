@@ -515,14 +515,14 @@ async function newChat(): Promise<void> {
   const choices = [...used, ...ready.map((t): Choice => ({ agent: t.agent })).filter((c) => !used.some((u) => u.agent === c.agent))];
   if (!choices.length) { body.replaceChildren(h('p', { class: 'empty' }, 'No agent is signed in on this computer. Sign in from the editor, under Settings, Remote.')); return; }
   const agent = h('select', null, choices.map((c, n) => h('option', { value: String(n) }, c.modelLabel || (c.model ? `${agentName(c.agent)} · ${c.model}` : `${agentName(c.agent)}, its own default model`))));
-  const project = h('select', null, start.projects.map((p) => h('option', { value: p.project }, `${p.name || 'Project'} · code from ${ago(p.updatedAt) === 'now' ? 'just now' : `${ago(p.updatedAt)} ago`}`)), h('option', { value: '' }, 'No project'));
+  // One id for the whole form: a second try after a lost answer does not start a second chat. Another project is another chat.
+  let ids = { chatId: newId(), id: newId() };
+  const project = h('select', { onchange: () => { ids = { chatId: newId(), id: newId() }; } }, start.projects.map((p) => h('option', { value: p.project }, `${p.name || 'Project'} · code from ${ago(p.updatedAt) === 'now' ? 'just now' : `${ago(p.updatedAt)} ago`}`)), h('option', { value: '' }, 'No project'));
   const mode = h('select', null, h('option', { value: 'ask' }, 'Ask before risky actions'), h('option', { value: 'auto' }, 'Auto: a safety check approves routine actions'));
   mode.value = store.get('mode') || 'ask';
   const field = h('textarea', { rows: 5, placeholder: 'What should be done?', 'aria-label': 'Message', value: store.get('draft.new'), oninput: () => { store.set('draft.new', field.value); submit.disabled = !field.value.trim(); } });
   const submit = h('button', { type: 'submit', class: 'btn primary', disabled: !field.value.trim() }, 'Start');
   const note = h('p', { class: 'problem', role: 'alert' });
-  // One id for the whole form: a second try after a lost answer does not start a second chat.
-  const ids = { chatId: newId(), id: newId() };
   body.replaceChildren(h('form', { class: 'new', onsubmit: async (event: Event) => {
     event.preventDefault();
     submit.disabled = true;

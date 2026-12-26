@@ -991,6 +991,7 @@ fn new_chat(web: &HubWeb, device: &Device, body: NewBody) -> Result<Reply, Reply
     if params.agent.is_none() {
         return Err(Reply::error(400, "NO_AGENT", "Choose an agent."));
     }
+    let fresh = web.code.place(&chat_id).is_none() && !web.chats.exists(&chat_id)?;
     if let Some(key) = body.project.filter(|p| !p.is_empty()) {
         // The same request twice, after a lost answer, finds its own folder again. An agent may work in it already.
         let place = match web.code.place(&chat_id) {
@@ -1004,7 +1005,18 @@ fn new_chat(web: &HubWeb, device: &Device, body: NewBody) -> Result<Reply, Reply
             ..OpenParams::default()
         })?;
     }
-    let sent = web.chats.send(params)?;
+    let sent = web.chats.send(params).inspect_err(|_| {
+        // Nothing began, so no empty chat and no folder stay behind.
+        if fresh {
+            let _ = web.chats.delete(&chat_id);
+            let _ = web.code.remove(&ChatParams {
+                chat_id: chat_id.clone(),
+                have: Vec::new(),
+                inline: false,
+            });
+            let _ = web.code.erase(&chat_id);
+        }
+    })?;
     Ok(Reply::json(
         200,
         &json!({ "chatId": chat_id, "state": sent.state }),

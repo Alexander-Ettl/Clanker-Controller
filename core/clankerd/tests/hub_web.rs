@@ -381,6 +381,32 @@ fn a_phone_follows_a_running_chat_and_continues_it() {
     let start = world.get("/api/new", &phone);
     assert_eq!(start.body["used"][0]["agent"], "claude", "{}", start.body);
 
+    // One that is refused leaves nothing behind, and the same id is free for another try.
+    let rules = world.home.join(".clanker/hub/rules.json");
+    std::fs::write(&rules, json!({ "promptCheck": "exit 1" }).to_string()).unwrap();
+    let new = |id: &str| json!({ "chatId": id, "id": "n2", "text": "hello", "choice": { "agent": "claude" } });
+    let known = |owner: &mut Client, id: &str| {
+        let list = call(owner, "clanker/hub.chats", json!({}));
+        let chats = list["result"]["chats"].as_array().unwrap().clone();
+        chats.iter().any(|c| c["id"] == id)
+    };
+    // The hub looks at its rules every few seconds.
+    let mut tries = 0..100;
+    let refused = loop {
+        let id = format!("new-2-{}", tries.next().expect("the rule to count"));
+        if world.post("/api/chats", &phone, &new(&id)).status >= 400 {
+            break id;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert!(!known(&mut owner, &refused));
+    std::fs::remove_file(&rules).unwrap();
+    while world.post("/api/chats", &phone, &new(&refused)).status >= 400 {
+        tries.next().expect("the rule to be gone");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(known(&mut owner, &refused));
+
     // A file from the phone lands in this chat's own folder, whatever its name claims.
     let upload = world.ask(&format!(
         "POST /api/chats/chat-1/files?name=..%2F..%2Fphoto.png HTTP/1.1\r\nHost: {}\r\nX-Clanker: 1\r\nCookie: {phone}\r\nContent-Length: 4\r\n\r\nabcd",
