@@ -25,7 +25,11 @@ say() { python3 -c 'import json,sys; print(json.dumps({"type":"item.completed","
 echo '{"type":"thread.started","thread_id":"6b2f1b92-9454-83eb-bdbf-8dddd377206f"}'
 echo '{"type":"turn.started"}'
 case "$input" in
-  *"connection was interrupted"*) echo "The swallowed answer." | say ;;
+  *"connection was interrupted"*)
+    echo x >> "$HOME/asked"
+    if [ -e "$HOME/offline" ]; then echo "error sending request for url" >&2; exit 1; fi
+    if [ -e "$HOME/broken" ]; then echo "thread is locked" >&2; exit 1; fi
+    echo "The swallowed answer." | say ;;
   *"lose me"*) exit 1 ;;
   *"go silent"*) echo $$ > "$HOME/silent"; exec sleep 60 ;;
   *"as a patch"*)
@@ -539,6 +543,34 @@ fn an_answer_that_a_lost_connection_swallowed_still_arrives() {
     assert!(chat["messages"][1]["failed"].is_null(), "{chat}");
     assert!(chat["cloud"]["waiting"].is_null() && chat["queuePaused"].is_null());
     assert_eq!(world.read("codex-input.log").matches("lose me").count(), 1);
+}
+
+/// Without a network it goes on trying. When Codex itself refuses, it stops, and a person can ask again.
+#[test]
+fn asking_for_a_lost_answer_ends_only_when_codex_refuses() {
+    let world = World::new();
+    let (mut local, mut hub) = world.clients();
+    ok(&mut local, "clanker/nodes.sendCode", world.code("far"));
+    world.touch("offline");
+    send(&mut hub, "far", "m1", "lose me", Some("codex"));
+    let asked = || world.read("asked").lines().count();
+    assert!(wait_until(Duration::from_secs(20), || asked() > 10));
+    world.touch("broken");
+    std::fs::remove_file(world.dir.join("offline")).unwrap();
+    let chat = chat_where(&mut hub, "far", "the reason", |c| {
+        c["cloud"]["note"].is_string()
+    });
+    assert_eq!(chat["cloud"]["waiting"], true, "{chat}");
+    let before = asked();
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(asked(), before, "nobody hammers Codex");
+    std::fs::remove_file(world.dir.join("broken")).unwrap();
+    let look = json!({ "chatId": "far", "action": "look", "provider": "codex" });
+    ok(&mut hub, "clanker/hub.cloud", look);
+    let chat = chat_where(&mut hub, "far", "the answer", |c| {
+        c["messages"].as_array().unwrap().len() == 3
+    });
+    assert_eq!(chat["messages"][2]["text"], "The swallowed answer.");
 }
 
 #[test]

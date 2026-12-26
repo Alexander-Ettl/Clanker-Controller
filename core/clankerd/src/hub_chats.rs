@@ -2050,7 +2050,7 @@ impl HubChats {
         let open: Vec<CloudTask> = tasks
             .into_iter()
             .filter(|t| t.since > 0 && t.start.is_none() && (asked || age(t) < LOOK_LIMIT))
-            .filter(|t| t.provider.answers_later() || t.waiting)
+            .filter(|t| t.provider.answers_later() || t.waiting && (asked || t.tries < LOST_TRIES))
             .collect();
         let pause = open
             .iter()
@@ -2086,16 +2086,15 @@ impl HubChats {
                 self.change_task(chat_id, of, |task| task.note = Some(note));
             }
             Ok((None, _)) => {}
-            // Every try may cost a turn, so this one does not go on for ever.
-            Err(e) if of == Cloud::Codex => self.change_task(chat_id, of, |task| {
-                task.tries += 1;
-                if asked || task.tries >= LOST_TRIES {
-                    task.note = Some(e.message);
-                }
-                if task.tries >= LOST_TRIES {
-                    task.waiting = false;
-                }
-            }),
+            // Every try may cost a turn, so after some of them only a person asks again. Without a network it costs nothing.
+            Err(e) if of == Cloud::Codex && !cloud::connection_lost(&e.message) => {
+                self.change_task(chat_id, of, |task| {
+                    task.tries += 1;
+                    if asked || task.tries >= LOST_TRIES {
+                        task.note = Some(e.message);
+                    }
+                });
+            }
             // No connection for a while is normal on a laptop. Only a person who asked hears of it.
             Err(e) if asked => self.change_task(chat_id, of, |task| task.note = Some(e.message)),
             Err(e) => clanker_core::log_line!("clankerd: looking for an answer: {}", e.message),
