@@ -65,7 +65,7 @@ export function buildWiki(wikiDir = path.join(root, 'docs/wiki')) {
       }
       const relative = path.relative(root, target).split(path.sep).join('/');
       const range = /^L(\d+)(?:-L(\d+))?$/.exec(anchor || '');
-      if (other || !/^([a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_.-]+\.(?:[cm]?[jt]s|css|html|md|json|sh|ps1|py|rs)$/.test(relative) ||
+      if (other || !/^([a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_.-]+\.(?:[cm]?[jt]sx?|css|html|md|json|sh|ps1|py|rs)$/.test(relative) ||
           relative.split('/').includes('node_modules') || relative.startsWith('_work/') || !range || !fs.statSync(target, { throwIfNoEntry: false })?.isFile())
         throw Error(page.rel + ': invalid chapter link or evidence range ' + href);
       if (path.relative(root, fs.realpathSync(target)).startsWith('..')) throw Error('Evidence outside repository: ' + href);

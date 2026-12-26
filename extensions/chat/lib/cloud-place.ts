@@ -25,7 +25,7 @@ const isGitHub = (url: string): boolean => /^(?:https:\/\/(?:[^/@]+@)?|ssh:\/\/g
 
 const cloudRow = (github: boolean): Json => ({
   id: CLOUD, label: 'Cloud', state: '', busy: '', problem: '', off: !github,
-  host: github ? 'The model decides whose. You can close the lid' : 'For projects on GitHub. This one has no GitHub address',
+  host: github ? 'Runs with the lid closed' : 'For projects on GitHub. This one has no GitHub address',
 });
 
 /** What the cloud does not see, said once before the first message. */

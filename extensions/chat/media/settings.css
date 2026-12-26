@@ -4994,6 +4994,8 @@ body.vscode-light .cs-up-quota.is-limited {
 .cs-comp-problem, .cs-comp-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 0 16px 12px; }
 .cs-comp-problem .cs-desc { flex: 1 1 220px; color: var(--fg-amber); }
 .cs-comp-tool { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; font: 500 12px var(--font-text); color: var(--text-primary); }
+.cs-comp-logo svg { display: block; width: 15px; height: 15px; }
+.cs-comp .place-warn { box-shadow: 0 0 0 2px var(--panel-surface, var(--popup-surface)); }
 .cs-comp-tool small { font: 450 11.5px var(--font-text); color: var(--text-secondary); }
 .cs-comp-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px; padding: 14px 16px; }
 .cs-comp-form > :is(.cs-desc, .cs-comp-actions) { grid-column: 1 / -1; margin: 0; padding: 0; }

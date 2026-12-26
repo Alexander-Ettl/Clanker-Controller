@@ -7,12 +7,13 @@ import path from 'node:path';
 import { chromium } from 'playwright';
 import { openChat } from './ui-tester/boot.mts';
 
-const { cloudRow, cloudNotices } = createRequire(import.meta.url)('../lib/cloud-place.ts');
+const { CLOUDS, cloudRow, cloudNotices } = createRequire(import.meta.url)('../lib/cloud-place.ts');
 const { elsewhereRow } = createRequire(import.meta.url)('../lib/remote-chats-elsewhere.ts');
 const outDir = path.resolve(process.env.REMOTE_PLACE_OUT || 'out/ui-review/remote-place');
 fs.mkdirSync(outDir, { recursive: true });
 
-const place = { nodeId: 'n1', label: 'Home server', state: 'online', problem: '', code: true, running: false, branch: 'clanker/chat', result: null, applied: null, suggestions: [] };
+const clouds = Object.keys(CLOUDS);
+const place = { nodeId: 'n1', platform: 'linux-x64', label: 'Home server', state: 'online', problem: '', code: true, running: false, branch: 'clanker/chat', result: null, applied: null, suggestions: [] };
 const files = [{ path: 'src/header.ts', status: 'modified', added: 18, removed: 4 }, { path: 'src/nav.ts', status: 'added', added: 40, removed: 0 }];
 const computers = {
   available: true, loaded: true, error: '', sshHosts: ['home-server', 'office-pc'],
@@ -69,16 +70,51 @@ async function scene(theme: 'dark' | 'light', width: number, sidebar: boolean) {
   await chip.click();
   assert.equal((await last('placeMenu'))?.type, 'placeMenu');
   const elsewhere = [elsewhereRow('n1', 'Home server', 2)];
-  const nodes = computers.nodes.map((node) => ({ id: node.id, label: node.label, host: node.host, state: node.state, busy: '', problem: node.problem?.text || '' }));
-  await send({ type: 'placePopover', chatId: 'chat-1', current: null, available: true, error: '', busy: false, nodes, elsewhere, cloud: cloudRow(false) });
+  const nodes = computers.nodes.map((node) => ({ id: node.id, label: node.label, host: node.host, platform: node.platform, state: node.state, busy: '', problem: node.problem?.text || '', code: node.problem?.code || '' }));
+  await send({ type: 'placePopover', chatId: 'chat-1', current: null, available: true, error: '', busy: false, nodes, elsewhere, cloud: cloudRow(false), clouds });
   assert.equal(await page.locator('#worktreePopover [data-place="cloud"]').isDisabled(), true, 'without GitHub the row says why');
-  await send({ type: 'placePopover', refresh: true, chatId: 'chat-1', current: null, available: true, error: '', busy: false, nodes, elsewhere, cloud: cloudRow(true) });
+  await send({ type: 'placePopover', refresh: true, chatId: 'chat-1', current: null, available: true, error: '', busy: false, nodes, elsewhere, cloud: cloudRow(true), clouds });
   const popover = page.locator('#worktreePopover');
   await popover.waitFor({ state: 'visible' });
   await shoot(page, `popover-${name}`, [popover, chip]);
   const kim = page.locator('.msg-group-user[data-from="Kim"]');
   assert.equal(await kim.count(), 1, 'a guest’s message carries the name');
   await shoot(page, `from-${name}`, [kim]);
+  const focused = () => page.evaluate(() => (document.activeElement as HTMLElement).dataset.place);
+  assert.equal(await focused(), 'here', 'the keyboard starts at the place the chat is in');
+  const way: any[] = [];
+  for (const key of ['ArrowRight', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowUp', 'Home']) { await page.keyboard.press(key); way.push(await focused()); }
+  assert.deepEqual(way, ['cloud', 'n1', 'open:n1', 'n2', 'here', 'n2', 'here'], 'the arrows visit every place');
+  await page.keyboard.press('End');
+  const menu = (change: any) => send({ type: 'placePopover', refresh: true, chatId: 'chat-1', current: null, available: true, error: '', busy: false, nodes, elsewhere, cloud: cloudRow(true), clouds, ...change });
+  await menu({});
+  assert.equal(await focused(), 'n2', 'newer states leave the keyboard where it is');
+  await popover.locator('[data-key="fix-n2"]').focus();
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await page.evaluate(() => (document.activeElement as HTMLElement).dataset.key), 'fix-n2', 'arrow keys on action buttons do not jump into the place list');
+  assert.match(await popover.locator('[data-node="n2"]').innerText(), /Confirm its fingerprint once[^]*Fix…/);
+  assert.match(await popover.locator('[data-place="n2"] .place-sub').getAttribute('title'), /never connected to me@office-pc/, 'the whole sentence is one hover away');
+  const tooWide = () => popover.evaluate((el) => [...el.querySelectorAll<HTMLElement>('button, div, p, .place-words')].filter((one) => one.scrollWidth > one.clientWidth + 1).map((one) => one.className));
+  assert.deepEqual(await tooWide(), [], 'nothing sticks out');
+  await menu({ cloud: cloudRow(false), current: { ...place, nodeId: 'n2', label: 'Office PC', platform: 'win32-x64', state: 'offline', problem: nodes[1].problem } });
+  assert.deepEqual(await tooWide(), [], 'disabled cloud and active problem node fit without overflow');
+  if (name === 'editor-dark' || name === 'sidebar-dark') await shoot(page, `popover-edge-${name}`, [popover]);
+  await menu({ current: place, busy: true, nodes: [nodes[0], { ...nodes[1], problem: '', code: '', busy: 'Setting up Clanker…' }, { id: 'n3', label: 'Mac mini in the workshop with a long name', host: 'workshop.local', platform: 'darwin-arm64', state: 'offline', busy: '', problem: '' }] });
+  assert.equal(await popover.locator('[data-place="cloud"]').isDisabled(), true, 'nothing moves during a turn');
+  assert.deepEqual(await tooWide(), [], 'a long name is shortened');
+  await shoot(page, `popover-busy-${name}`, [popover]);
+  await menu({ nodes: [], elsewhere: [], current: { ...place, nodeId: 'cloud', cloud: true } });
+  assert.equal(await popover.locator('[data-place="cloud"]').getAttribute('aria-current'), 'true');
+  await shoot(page, `popover-empty-${name}`, [popover]);
+  await popover.getByRole('button', { name: /Add a computer/ }).click();
+  assert.equal((await last('placeAction'))?.action, 'settings');
+  await send({ type: 'worktreePopover', current: null, worktrees: [] });
+  assert.equal(await popover.locator('.wt-pop-head').count(), 1, 'switching to worktrees clears the place menu');
+  await page.keyboard.press('Escape');
+  await chip.click();
+  await send({ type: 'placePopover', chatId: 'chat-1', current: null, available: true, error: '', busy: false, nodes, elsewhere, cloud: cloudRow(true), clouds });
+  assert.equal(await popover.locator('.place-head').count(), 1, 'switching back to places clears the worktree menu');
+  assert.equal(await popover.locator('.wt-pop-head').count(), 0);
   await popover.locator('[data-place="n1"]').click();
   assert.equal((await last('setPlace'))?.nodeId, 'n1');
   assert.equal(await popover.isVisible(), false, 'choosing closes the list');
@@ -165,6 +201,21 @@ async function scene(theme: 'dark' | 'light', width: number, sidebar: boolean) {
 }
 
 try {
-  await Promise.all([scene('dark', 980, false), scene('light', 980, false), scene('dark', 380, true)]);
+  // Verify Settings > Remote loads place-menu.css on its own without the place popover ever opening first.
+  const settingsFirst = async () => {
+    const { page, problems } = await openChat(browser, { width: 980, height: 760, scale: 1 });
+    const send = (data: any) => page.evaluate((msg: any) => window.dispatchEvent(new MessageEvent('message', { data: msg })), data);
+    await send({ type: 'openSettingsTab', tab: 'remote' });
+    await page.clock.runFor(400);
+    const card = page.locator('[data-role="computersCard"]');
+    await card.waitFor({ state: 'visible' });
+    await send({ type: 'remoteNodes', ...computers });
+    await page.waitForFunction(() => Boolean(document.querySelector<HTMLLinkElement>('link[data-lazy-key="placeMenuCss"]')?.sheet));
+    const tileBox = await card.locator('.place-tile').first().boundingBox();
+    assert.ok(tileBox && Math.round(tileBox.width) === 30 && Math.round(tileBox.height) === 30, `Settings computer tile styled without opening popover first (got ${JSON.stringify(tileBox)})`);
+    assert.deepEqual(problems, []);
+    await page.close();
+  };
+  await Promise.all([scene('dark', 980, false), scene('light', 980, false), scene('dark', 380, true), settingsFirst()]);
   console.log('remote-place-ui.mts PASS');
 } finally { await browser.close(); }

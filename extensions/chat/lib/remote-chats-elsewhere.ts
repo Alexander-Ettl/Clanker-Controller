@@ -21,7 +21,7 @@ async function chatsOn(nodes: any, nodeId: string, isHere: (chatId: string) => b
 
 /** The line in the list of places. */
 const elsewhereRow = (nodeId: string, label: string, count: number): Json => ({
-  id: PREFIX + nodeId, label: `${count === 1 ? 'One more chat' : `${count} more chats`} on ${label}`, host: 'Started on your phone or another computer', state: '', busy: '', problem: '',
+  id: PREFIX + nodeId, label: `${count === 1 ? 'One more chat' : `${count} more chats`} on ${label}`, host: 'Started on your phone or another computer', state: '', busy: '', problem: '', nodeId, count,
 });
 const elsewhereOf = (key: unknown): string => (typeof key === 'string' && key.startsWith(PREFIX) ? key.slice(PREFIX.length) : '');
 

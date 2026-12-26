@@ -4,7 +4,7 @@
 // or take them back, look at them, and answer a suggestion from somebody else.
 
 const { isUnreachable } = require('./remote-chat-run.ts');
-const { cloudRow, isGitHub, cloudPage } = require('./cloud-place.ts');
+const { CLOUDS, cloudRow, isGitHub, cloudPage } = require('./cloud-place.ts');
 const { chatsOn, elsewhereRow, elsewhereOf, chatItem } = require('./remote-chats-elsewhere.ts');
 
 type Json = Record<string, any>;
@@ -39,8 +39,8 @@ function popover(host: any, panel: any, github: boolean, elsewhere: Json[] = [])
   return {
     type: 'placePopover', chatId: run.chat.id, current: run.placeMessage().place,
     available: view.available, error: view.error, busy: Boolean(run.turn || run.starting),
-    nodes: view.nodes.map(({ id, label, host: address, state, busy, problem }: Json) => ({ id, label, host: address, state, busy, problem: problem?.text || '' })),
-    cloud: cloudRow(github),
+    nodes: view.nodes.map(({ id, label, host: address, platform, state, busy, problem }: Json) => ({ id, label, host: address, platform, state, busy, problem: problem?.text || '', code: problem?.code || '' })),
+    cloud: cloudRow(github), clouds: Object.keys(CLOUDS),
     elsewhere,
   };
 }

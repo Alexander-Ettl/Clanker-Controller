@@ -198,7 +198,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
 
     placeMessage() {
       const place = this.place;
-      return { type: 'chatPlace', chatId: this.chat.id, place: { nodeId: placeKey(place), label: this.cloud ? 'Cloud' : this.label, ...(this.cloud ? { cloud: true } : {}), notices: [...(this.queueNote ? [{ text: this.queueNote, working: true, actions: [] }] : []), ...(this.cloud ? cloudNotices(this.tasks, Boolean(this.turn)) : [])], state: this.online ? 'online' : this.link?.state || 'offline', problem: this.online ? '' : this.link?.error ? textOf(this.link.error) : this.problem, code: place.code !== false, running: Boolean(this.turn), branch: place.branch || '', result: place.result || null, applied: place.applied || null, suggestions: this.chat.suggestions || [] } };
+      return { type: 'chatPlace', chatId: this.chat.id, place: { nodeId: placeKey(place), label: this.cloud ? 'Cloud' : this.label, ...(this.cloud ? { cloud: true } : { platform: this.deps.remoteNodes?.get?.(place.nodeId)?.platform || '' }), notices: [...(this.queueNote ? [{ text: this.queueNote, working: true, actions: [] }] : []), ...(this.cloud ? cloudNotices(this.tasks, Boolean(this.turn)) : [])], state: this.online ? 'online' : this.link?.state || 'offline', problem: this.online ? '' : this.link?.error ? textOf(this.link.error) : this.problem, code: place.code !== false, running: Boolean(this.turn), branch: place.branch || '', result: place.result || null, applied: place.applied || null, suggestions: this.chat.suggestions || [] } };
     }
     postPlace() { this.post(this.placeMessage()); }
     redraw() { this.flushDelta(); for (const host of this.hosts) host.replay({ synced: true }); }

@@ -23,7 +23,6 @@ import {
   type WorktreePopoverPayload,
 } from './islands/worktree-popover';
 import {
-  mountPlacePopover,
   mountPlaceStrip,
 } from './islands/place';
 import { NO_INCREMENTAL, paragraphCut, stableCut } from './markdown/stable-cut';
@@ -52,7 +51,6 @@ export interface ClankerUiRuntime {
     unmount: typeof unmountWorktreePopover;
   };
   readonly place: {
-    popover: typeof mountPlacePopover;
     strip: typeof mountPlaceStrip;
   };
   readonly settingsPrompts: {
@@ -90,7 +88,6 @@ const runtime: ClankerUiRuntime = {
     unmount: unmountWorktreePopover,
   },
   place: {
-    popover: mountPlacePopover,
     strip: mountPlaceStrip,
   },
   settingsPrompts: {

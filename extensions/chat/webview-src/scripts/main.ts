@@ -87,7 +87,7 @@
     return {
       loadScriptOnce,
       loadStylesheetOnce,
-      ensureSettings: () => window.clankerLazy?.ensureSettings ? window.clankerLazy.ensureSettings() : group(['apiValue', 'modelPrompts', 'voiceHotkey', 'settings'], ['settingsCss']),
+      ensureSettings: () => window.clankerLazy?.ensureSettings ? window.clankerLazy.ensureSettings() : group(['apiValue', 'modelPrompts', 'voiceHotkey', 'settings'], ['settingsCss', 'placeMenuCss']),
       ensureKatex: () => window.clankerLazy?.ensureKatex ? window.clankerLazy.ensureKatex() : group(['katex'], ['katexCss']),
       ensureFeedback: () => window.clankerLazy?.ensureFeedback ? window.clankerLazy.ensureFeedback() : group(['feedback'], ['settingsCss', 'feedbackCss']),
       ensureGitTree: () => window.clankerLazy?.ensureGitTree ? window.clankerLazy.ensureGitTree() : group(['gitTree'], ['gitTreeCss']),
@@ -281,8 +281,8 @@
   projectBar.append(worktreeChip);
 
   // Where this chat runs. Hidden while there is nothing to choose: no project and no second computer.
-  const COMPUTER_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.9" y="2.8" width="12.2" height="8.2" rx="1.6"/><path d="M5.8 13.4h4.4M8 11v2.4"/></svg>';
-  const CLOUD_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.6 12.4a2.9 2.9 0 0 1-.3-5.8 3.9 3.9 0 0 1 7.5-.6 3.2 3.2 0 0 1-.3 6.4z"/></svg>';
+  const places = (window as any).ClankerPlaces; // place-menu.ts
+  const COMPUTER_SVG = places.icon('here');
   let chatPlace = null;
   let placeBusy = '';
   let placeDismissed = '';
@@ -292,6 +292,7 @@
   function openPlaceMenu(anchor) {
     if (isWorktreePopoverOpen() && worktreePopoverAnchor === anchor) { closeWorktreePopover({ returnFocus: false }); return; }
     worktreePopoverAnchor = anchor;
+    void lazyFallback.loadStylesheetOnce('placeMenuCss').catch(() => {});
     vscode.postMessage({ type: 'placeMenu' });
   }
   placeChip.addEventListener('click', (e) => { e.stopPropagation(); openPlaceMenu(placeChip); });
@@ -371,6 +372,7 @@
   function renderWorktreePopover(payload) {
     if (!payload || !window.ClankerUi?.worktreePopover?.mount) return;
     worktreePopover.setAttribute('aria-label', 'Git worktrees');
+    if (worktreePopover.dataset.kind === 'place') worktreePopover.replaceChildren();
     window.ClankerUi.worktreePopover.mount(worktreePopover, payload, {
       close: () => closeWorktreePopover(),
       postMessage: (msg) => vscode.postMessage(msg),
@@ -381,10 +383,13 @@
 
   /** The list of computers, in the same popover. `refresh`: newer states for one that is already open. */
   function renderPlacePopover(payload) {
-    if (!window.ClankerUi?.place) return;
     if (payload.refresh && !(isWorktreePopoverOpen() && worktreePopover.dataset.kind === 'place')) return;
+    void lazyFallback.loadStylesheetOnce('placeMenuCss').then(() => {
+      if (!HAS_CSS_ANCHOR && isWorktreePopoverOpen() && worktreePopover.dataset.kind === 'place') positionWorktreePopover();
+    }).catch(() => {});
     worktreePopover.setAttribute('aria-label', 'Run this chat on');
-    window.ClankerUi.place.popover(worktreePopover, payload, { close: () => closeWorktreePopover(), postMessage: (msg) => vscode.postMessage(msg) });
+    if (worktreePopover.dataset.kind !== 'place') window.ClankerUi?.worktreePopover?.unmount(); // the other menu's own nodes leave first
+    places.menu(worktreePopover, payload, { close: () => closeWorktreePopover(), postMessage: (msg) => vscode.postMessage(msg) });
     if (!payload.refresh) showAnchoredPopover('place');
   }
 
@@ -398,7 +403,7 @@
     } else {
       worktreePopover.hidden = false;
     }
-    const firstFocusable = worktreePopover.querySelector<HTMLElement>('input, button:not(:disabled)');
+    const firstFocusable = (kind === 'place' && worktreePopover.querySelector<HTMLElement>('[aria-current]')) || worktreePopover.querySelector<HTMLElement>('input, button:not(:disabled)');
     firstFocusable?.focus({ preventScroll: true });
   }
 
@@ -796,10 +801,9 @@
     for (const chip of [placeChip, projectAnchorPlace]) {
       chip.hidden = !place && !others && !cloud;
       chip.dataset.state = state;
-      if (Boolean(place?.cloud) !== (chip.dataset.cloud === 'true')) {
-        chip.dataset.cloud = String(Boolean(place?.cloud));
-        chip.querySelector('svg').outerHTML = place?.cloud ? CLOUD_SVG : COMPUTER_SVG;
-      }
+      const icon = places.iconName(place);
+      if (icon !== (chip.dataset.icon || 'here')) chip.querySelector('svg').outerHTML = places.icon(icon);
+      chip.dataset.icon = icon;
       chip.title = title;
       chip.setAttribute('aria-label', title);
       chip.querySelector('span').textContent = place?.label || '';

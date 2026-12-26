@@ -11848,6 +11848,8 @@ class ChatWindowHost {
     const mascotUri = mediaScript('clanker-mascot.js');
     const dotMatrixUri = mediaScript('dot-matrix.js');
     const modulesUri = mediaScript('modules-ui.js');
+    const placeMenuUri = mediaScript('place-menu.js');
+    const placeMenuStyleUri = mediaAsset('place-menu.css');
     const statusWordsUri = mediaScript('status-words.js');
     const iconsUri = mediaScript('agent-icons.js');
     const styleUri = mediaAsset('style.css');
@@ -11922,6 +11924,7 @@ class ChatWindowHost {
       investigationsCss: loopsStyleUri.toString(),
       scheduleTimer: timerUri.toString(),
       scheduleTimerCss: timerStyleUri.toString(),
+      placeMenuCss: placeMenuStyleUri.toString(),
       logViewer: logViewerUri.toString(),
       appsHub: appsHubUri.toString(),
       appsHubCss: appsHubStyleUri.toString(),
@@ -12039,6 +12042,7 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
   <script defer nonce="${nonce}" src="${mascotUri}"></script>
   <script defer nonce="${nonce}" src="${dotMatrixUri}"></script>
   <script defer nonce="${nonce}" src="${modulesUri}"></script>
+  <script defer nonce="${nonce}" src="${placeMenuUri}"></script>
   <script defer nonce="${nonce}" src="${statusWordsUri}"></script>
   <script defer nonce="${nonce}" src="${composerFeaturesUri}"></script>
   <script defer nonce="${nonce}" src="${composerMentionsUri}"></script>

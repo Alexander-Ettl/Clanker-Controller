@@ -92,7 +92,7 @@ function ToolLine({ node, tool }: { node: Computer; tool: Tool }) {
   const name = NAMES[tool.agent] || tool.agent;
   return (
     <span class="cs-comp-tool" data-tool={tool.agent}>
-      <i class={`place-dot${tool.signedIn === true ? ' is-online' : tool.signedIn === false ? ' is-offline' : ''}`} aria-hidden="true" />
+      <span class="cs-comp-logo" data-agent={tool.agent} dangerouslySetInnerHTML={{ __html: (window as any).AGENT_ICONS?.[tool.agent] || '' }} />
       <span title={tool.version ? `${name} ${tool.version}` : name}>{name}</span>
       {tool.signedIn === false
         ? <button class="cs-btn is-small" type="button" onClick={() => send('signIn', { nodeId: node.id, agent: tool.agent })}>Sign in…</button>
@@ -199,6 +199,7 @@ function PersonalPart({ node }: { node: Computer }) {
 }
 
 function ComputerRow({ node }: { node: Computer }) {
+  const places = (window as any).ClankerPlaces;
   const system = SYSTEMS[node.platform.replace(/-.*/, '')] || '';
   const agents = (node.tools || []).filter((tool) => tool.agent !== 'gh');
   const ready = !node.problem && agents.some((tool) => tool.signedIn !== false);
@@ -207,6 +208,7 @@ function ComputerRow({ node }: { node: Computer }) {
   return (
     <div class="cs-comp" data-computer={node.id}>
       <div class="cs-row cs-row-wrap">
+        <span dangerouslySetInnerHTML={{ __html: places.tile(places.iconName(node), node.problem && !node.busy ? 'problem' : node.state === 'online' ? 'online' : '') }} />
         <div class="cs-info">
           <span class="cs-title">{node.label}</span>
           <span class="cs-desc">{[node.host + (node.port ? `:${node.port}` : ''), system].filter(Boolean).join(' · ')}</span>

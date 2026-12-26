@@ -24,6 +24,7 @@ interface ClankerLazyAssets {
   investigationsCss?: string;
   scheduleTimer?: string;
   scheduleTimerCss?: string;
+  placeMenuCss?: string;
   logViewer?: string;
   chatFind?: string;
   uiBlocks?: string;

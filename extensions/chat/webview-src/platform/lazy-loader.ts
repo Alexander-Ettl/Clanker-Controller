@@ -20,6 +20,7 @@ export interface LazyAssetMap {
   investigationsCss?: string;
   scheduleTimer?: string;
   scheduleTimerCss?: string;
+  placeMenuCss?: string;
   logViewer?: string;
   chatFind?: string;
   uiBlocks?: string;
@@ -275,7 +276,7 @@ export async function ensureCadViewer(): Promise<Record<string, unknown> | null>
 
 export const ensureOfficeParsers = () => ensureBundle(() => window.officeParsers, ['officeParsers']);
 export const ensureGithubView = () => ensureBundle(() => window.ClankerGithubView, ['githubView'], ['githubViewCss']);
-export const ensureSettings = () => ensureBundle(() => window.initChatSettings, ['apiValue', 'modelPrompts', 'voiceHotkey', 'settings'], ['settingsCss'], { awaitStyles: false });
+export const ensureSettings = () => ensureBundle(() => window.initChatSettings, ['apiValue', 'modelPrompts', 'voiceHotkey', 'settings'], ['settingsCss', 'placeMenuCss'], { awaitStyles: false });
 export const ensureKatex = () => ensureBundle(() => window.katex, ['katex'], ['katexCss']);
 export const ensureFeedback = () => ensureBundle(() => window.initFeedback, ['feedback'], ['settingsCss', 'feedbackCss']);
 export const ensureGitTree = () => ensureBundle(() => window.initGitTree, ['gitTree'], ['gitTreeCss']);
