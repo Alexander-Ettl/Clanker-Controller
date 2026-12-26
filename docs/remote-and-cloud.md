@@ -22,10 +22,11 @@ A **hub** is Clanker's background service (`clankerd`) on a computer of yours: a
 What happens with your code:
 
 - The project must be a Git repository. Clanker sends its current state, uncommitted work included, and each chat gets its own worktree over there.
-- New files that look like secrets, files above 50 MB and nested repositories stay home, and you're told which. **What is committed travels**, as with any clone, even a committed `.env`; you're told about that too.
+- New files that look like secrets, uncommitted changes to such files, files above 50 MB and nested repositories stay home, and you're told which. **What is committed travels**, as with any clone, even a committed `.env`; you're told about that too.
 - Changes come back when you press **Apply**. Your own edits since then are kept, a conflict writes nothing, and **Undo** takes back only what was applied.
-- Moving a chat home brings its changes along. If they can't be fetched, the chat stays where it is and asks whether to move without them.
-- Deleting a chat removes its worktree over there. Files of the agent that Clanker never brings home, such as a new `.env`, are kept there in `~/.clanker/hub/kept/`, and you're told where.
+- Moving a chat home brings its changes along. If they can't be fetched, the chat stays where it is and asks whether to move without them. Waiting messages stay with it. After a move, the other computer starts nothing in that chat any more, not even from a phone.
+- Deleting a chat removes its worktree over there. Files of the agent that Clanker never brings home, such as a new `.env`, are kept there in `~/.clanker/hub/kept/`, and you're told where. After 30 days they and the chat's result are cleared away.
+- Both computers need Git 2.38 or newer.
 
 **Start again when that computer restarts** sets up a user service on Linux with systemd, or a task in your desktop session on Windows. In a container, add `~/.clanker/bin/clankerd hub start` to its start command.
 
@@ -49,7 +50,7 @@ A hub in a container with its own network needs the page's port (8377) published
 
 ## Inviting somebody
 
-Invite a person to single chats from the chat's menu. They see these chats without commands, file contents or project names. What they write is a **suggestion**: you read it, change it if you like, and send it as your own message. Nothing they do starts an agent.
+Invite a person to single chats from the chat's menu. They see the conversation, but not the commands, the files or the project's name. **What an agent quotes in its answer, they can read.** What they write is a **suggestion**: you read it, change it if you like, and send it as your own message. Nothing they do starts an agent. Guests don't see each other's suggestions, and a suggestion you accept always asks before it does something, also in a chat with full access.
 
 ## Slack and Teams
 
@@ -77,6 +78,33 @@ What to know before you close the lid:
 - The answer is written into the chat when this computer is awake again.
 - Uncommitted work isn't in a cloud, and Clanker says so.
 - The next provider starts from the branch the last one pushed. Changes by Codex stay in its cloud and in your folder, so the others don't see them.
+
+**Public repositories:** Claude, Gemini and Copilot answer with commits or a pull request, which everybody can read there. Clanker asks once per repository before the first message. Codex answers only in the chat.
+
+Codex and Claude have been tried with the real services. Gemini and Copilot have been tested only with stand-ins, so treat them as experimental.
+
+## Looking after a hub
+
+- **Is it well?** `~/.clanker/bin/clankerd hub health` says what is wrong and shows running chats and disk space.
+- **Copy:** `clankerd hub backup /path/to/empty/folder` works while the hub runs. `clankerd hub restore /path` sets up an empty hub from it. Sign-ins and the keys of Slack and Teams aren't in it.
+- **Updates:** a hub that is working takes the new version as soon as nothing runs. The connection is gone for a moment.
+- **A full disk:** below 500 MB of free space nothing new starts, and you're told.
+- **Record:** `~/.clanker/hub/record/` notes when agents started and ended, and which device answered or was added. It holds no messages.
+
+To set limits, create `~/.clanker/hub/rules.json`, or name another file in the variable `CLANKER_HUB_RULES`. Every entry is optional:
+
+| Entry | Meaning | Without it |
+|---|---|---|
+| `maxRunning` | agents at the same time; further messages wait their turn | 16 |
+| `maxDiskMb` | most space for chats and projects | no limit |
+| `minFreeMb` | space that always stays free | 500 |
+| `agents` | the tools that may be used, such as `["claude", "codex"]` | all |
+| `maxPermission` | the most an agent may do, such as `"ask"` | what the chat says |
+| `onlyHubFolders` | agents work only in the hub's own copies | off |
+| `promptCheck` | a command that gets every message and can refuse it | none |
+| `keepDeletedDays`, `keepRecordDays` | how long results of deleted chats and the record stay | 30, 365 |
+
+A file with a mistake in it stops new work until it is corrected. An agent runs as the same user as the hub, so these are limits for people, not a wall against an agent.
 
 ## Rules that protect your accounts
 

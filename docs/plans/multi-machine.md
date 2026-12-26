@@ -39,7 +39,7 @@ flowchart TD
 
 ## How it works
 
-- **One program everywhere.** The hub is the same `clankerd` that runs on a laptop. A "cloud" is a hub that never sleeps: a home server first, a hosted one later.
+- **One program everywhere.** The hub is the same `clankerd` that runs on a laptop. A "cloud" is a hub that never sleeps: a home server first, a hosted one later. Hosted means a virtual machine per customer, never several customers in one hub.
 - **One owner per chat.** Exactly one hub writes a chat; every other device shows it and sends commands to it. A chat moves to another hub only while it is idle. There is no merging of two diverged copies.
 - **Devices are remote controls.** A new device is paired with a one-time code or QR and gets its own key, which can be revoked on its own. A phone needs no provider login.
 - **What syncs:** skills and instructions, one way and only when switched on; Clanker's settings through VS Code's Settings Sync; the list of projects through the code that was sent. Code travels as Git objects over SSH, what is committed included. Provider logins, permissions and machine-specific paths do not sync.
@@ -65,7 +65,7 @@ These follow the published terms as read in December 2026. They are not legal ad
 3. Nobody uses another person's subscription. A colleague's message runs on the colleague's own agent.
 4. A message from a guest, Slack or Teams is a suggestion. The owner reads and sends it. There is no "always approve" and no automatic sending. No provider has confirmed this pattern in writing, so it is meant for occasional input on the owner's own work.
 5. Clanker never switches to a second account of the same provider to get around a limit. It may offer another provider.
-6. Hosting Clanker for customers waits for written answers from Anthropic and OpenAI, and for the data protection work in [EU compliance](../compliance-eu.md).
+6. Hosting Clanker for customers waits for written answers from the providers and for the data protection work in [EU compliance](../compliance-eu.md). How it would work: [Selling hosting](hosting.md).
 
 Sources: [Claude Code legal and compliance](https://code.claude.com/docs/en/legal-and-compliance) · [Anthropic consumer terms](https://www.anthropic.com/legal/consumer-terms) · [OpenAI EU terms](https://openai.com/policies/eu-terms-of-use/) · [Antigravity terms](https://antigravity.google/terms/). See also the [legal launch review](../legal-launch-review.md).
 
@@ -83,7 +83,7 @@ Sources: [Claude Code legal and compliance](https://code.claude.com/docs/en/lega
 4. **Home hub:** pairing, skills and phone access. Built.
 5. **Other machines and provider clouds**, with handoffs between them. Built.
 6. **Shared chats, Slack and Teams.** Built with guests who suggest; colleagues whose own agents work in the same chat are open.
-7. **Later:** hosted hub, own messenger.
+7. **Later:** [hosting](hosting.md), own messenger.
 
 Steps 4 to 7 are new product features and fall under `FREEZE-01`. Setting up machines for testing does not.
 
