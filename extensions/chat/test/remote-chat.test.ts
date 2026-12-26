@@ -312,6 +312,66 @@ scene('the buttons above the composer: both versions, undo, look, and leaving a 
   assert.equal(posts.findLast((message) => message.type === 'chatPlace').place, null);
 });
 
-test('with another computer', { skip: binary ? false : 'no clankerd with a hub is built here', concurrency: 7 }, async (t) => {
+scene('a guest reads one chat, suggests a message, and only the owner sends it', async (t) => {
+  const { world, manager, run, window, posts, notices, idle } = await chatOnServer(t);
+  const { handlePlaceMessage } = require('../lib/remote-place-actions.ts');
+  const { RemotePanel } = require('../lib/remote-panel.ts');
+  const panel = new RemotePanel({ nodes: world.nodes, fetchDaemon: async () => '', openTerminal: () => {}, confirmRemove: async () => true });
+  window.deps = { chatWindowManager: manager };
+  const told = [], listed = [], copied = [];
+  let settings = 0, choose = (items) => items[0], press = 'Open Settings';
+  const tools = {
+    panel, ask: async () => undefined, pick: async () => null, showDiff: async () => {}, openSettings: () => { settings++; },
+    choose: async (items) => { listed.push(items.map((item) => item.label)); return choose(items); }, input: async () => ' Sam ',
+    tell: async (text, detail, ...choices) => { told.push(`${text}\n${detail}`); return choices.find((choice) => choice === press); }, copy: async (text) => { copied.push(text); },
+  };
+  const guests = () => handlePlaceMessage(window, { type: 'placeAction', chatId: run.chat.id, action: 'guests' }, tools);
+  const web = (params) => run.link.call('clanker/hub.web', params);
+
+  await run.startTurn({ text: 'make the thing', modelId: claude() }, { origin: window });
+  await idle();
+  await guests();
+  assert.match(told[0], /Turn on “Phone and browser” for Home server/);
+  assert.equal(settings, 1, 'the page is off until the owner turns it on');
+
+  const { url } = await web({ action: 'set', enabled: true, reach: 'local', port: 0 });
+  press = 'Copy link';
+  await guests();
+  assert.deepEqual(copied, [told[1].match(/http:\S+/)[0]]);
+  assert.match(told[1], /Send this link to Sam/);
+  assert.equal(panel.statusOf(world.node.id).phone.invite, null, 'a guest’s link does not show up as a code for the owner’s phone');
+
+  let cookie = '';
+  const page = async (at, body) => {
+    const res = await fetch(url + at, body ? { method: 'POST', headers: { origin: url, 'x-clanker': '1', cookie }, body: JSON.stringify(body) } : { headers: { cookie } });
+    return { status: res.status, cookie: res.headers.get('set-cookie')?.split(';')[0], body: await res.json().catch(() => null) };
+  };
+  ({ cookie } = await page('/api/pair', { code: copied[0].split('pair=')[1], name: 'Phone' }));
+  const seen = await page(`/api/chats/${run.chat.id}`);
+  assert.equal(seen.status, 200);
+  assert.doesNotMatch(JSON.stringify(seen.body), /thing made|make thing/, 'no commands and no output');
+  assert.equal((await page(`/api/chats/${run.chat.id}/send`, { id: 'x1', text: 'do it now' })).status, 403);
+  assert.equal((await page(`/api/chats/${run.chat.id}/suggest`, { text: 'add a test' })).status, 200);
+
+  await until(() => run.chat.suggestions?.length, 'the suggestion');
+  const [suggestion] = run.placeMessage().place.suggestions;
+  assert.deepEqual([suggestion.from, suggestion.text], ['Sam', 'add a test']);
+  assert.doesNotMatch(world.read('input.log'), /add a test/, 'nothing runs before the owner says so');
+  await handlePlaceMessage(window, { type: 'decideSuggestion', chatId: run.chat.id, id: suggestion.id, accept: true }, tools);
+  await until(() => run.chat.messages.some((entry) => entry.role === 'user' && entry.text === 'add a test'), 'the message');
+  await idle();
+  assert.equal(run.chat.messages.findLast((entry) => entry.role === 'user').from, 'Sam');
+  assert.equal(world.read('input.log').split('"add a test"').length, 2, 'sent once');
+  assert.deepEqual(run.placeMessage().place.suggestions, []);
+
+  choose = (items) => items.find((item) => item.act === 'remove');
+  await guests();
+  assert.deepEqual(listed.at(-1), ['Invite somebody…', 'Sam']);
+  assert.match(notices().at(-1), /Sam no longer opens this chat/);
+  assert.equal((await page(`/api/chats/${run.chat.id}`)).status, 401);
+  assert.ok(posts.length);
+});
+
+test('with another computer', { skip: binary ? false : 'no clankerd with a hub is built here', concurrency: 8 }, async (t) => {
   await Promise.all(scenes.map(([name, run]) => t.test(name, run)));
 });

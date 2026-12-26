@@ -19550,7 +19550,7 @@
     return marker;
   }
 
-  function appendUserMessage(text: string, at: string | null = new Date().toISOString(), files: any[] = [], { scheduled = false, clientTurnId = null, background = false, contextHandoff = null, billingSwitch = null, reaction = null, autoSkill = null, importedShare = false }: { scheduled?: boolean; clientTurnId?: any; background?: boolean; contextHandoff?: any; billingSwitch?: any; reaction?: any; autoSkill?: any; importedShare?: boolean } = {}) {
+  function appendUserMessage(text: string, at: string | null = new Date().toISOString(), files: any[] = [], { scheduled = false, clientTurnId = null, background = false, contextHandoff = null, billingSwitch = null, reaction = null, autoSkill = null, importedShare = false, from = '' }: { scheduled?: boolean; clientTurnId?: any; background?: boolean; contextHandoff?: any; billingSwitch?: any; reaction?: any; autoSkill?: any; importedShare?: boolean; from?: string } = {}) {
     if (restoringHistory) {
       if (currentTurnEl?.classList.contains('is-waiting-question')) {
         currentTurnEl.classList.remove('is-waiting-question');
@@ -19617,6 +19617,7 @@
     const index = nextUserIndex++; // absolute position, including history not fetched yet
     const revert = iconAction(REVERT_ICON, 'Revert to here (forks the chat, message goes back to the composer)', () => { void requestRevertToMessage(index); });
     const { group } = buildUserMessageGroup(text, { at, files, extraActions: [revert], clientTurnId, reaction, autoSkill, importedShare, userIndex: index });
+    if (from) group.dataset.from = from; // written on another device, or by a guest and sent by the owner
     if (clientTurnId && restoreClientTurns) restoreClientTurns.set(clientTurnId, group);
     const turn = document.createElement('div');
     turn.className = restoringHistory ? 'turn is-restored' : 'turn';
@@ -25936,7 +25937,7 @@
           }
           if (!message.compact && isStandaloneContinuePrompt(message.text || '', message.files, { background: isBackgroundPrompt(message), importedShare: message.importedShare }) && findContinuableTurn()) {
             hiddenCompactTurn = false;
-            appendUserMessage(message.text || '', message.at || null, message.files, { scheduled: message.scheduled, clientTurnId: message.clientTurnId, background: false, contextHandoff: message.contextHandoff, billingSwitch: message.billingSwitch, reaction: message.reaction, autoSkill: message.autoSkill, importedShare: false });
+            appendUserMessage(message.text || '', message.at || null, message.files, { scheduled: message.scheduled, clientTurnId: message.clientTurnId, background: false, contextHandoff: message.contextHandoff, billingSwitch: message.billingSwitch, reaction: message.reaction, autoSkill: message.autoSkill, importedShare: false, from: message.from });
             anchor ||= currentTurnEl?.firstElementChild || null;
             endedAt = null;
             return;
@@ -25952,7 +25953,7 @@
             if (active) { currentTurnEl = null; currentAssistantBubble = null; }
             return;
           }
-          appendUserMessage(message.text || '', message.at || null, message.files, { scheduled: message.scheduled, clientTurnId: message.clientTurnId, background: isBackgroundPrompt(message), contextHandoff: message.contextHandoff, billingSwitch: message.billingSwitch, reaction: message.reaction, autoSkill: message.autoSkill, importedShare: message.importedShare });
+          appendUserMessage(message.text || '', message.at || null, message.files, { scheduled: message.scheduled, clientTurnId: message.clientTurnId, background: isBackgroundPrompt(message), contextHandoff: message.contextHandoff, billingSwitch: message.billingSwitch, reaction: message.reaction, autoSkill: message.autoSkill, importedShare: message.importedShare, from: message.from });
           anchor = currentTurnEl.firstElementChild; startedAt = message.at; endedAt = null;
         }
         else if (hiddenCompactTurn) return;

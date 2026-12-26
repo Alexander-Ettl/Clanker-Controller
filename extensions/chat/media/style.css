@@ -3984,6 +3984,7 @@ body:is(.vscode-light, .vscode-high-contrast-light) .welcome-preset-preview {
   filter: drop-shadow(var(--shadow-bubble));
   animation: msg-liquid-in 0.3s cubic-bezier(0.16, 1, 0.3, 1);
 }
+.msg-group-user[data-from]::before { content: attr(data-from); padding-right: 6px; font: 500 11px/1.4 var(--font-text); color: var(--text-secondary); }
 
 /* Light themes set --shadow-bubble to transparent; skip the no-op GPU filter layer on every bubble & resting history card. */
 body:is(.vscode-light, .vscode-high-contrast-light) :is(.msg-group-user, .history-card:not(.is-waiting):not(:hover)) {

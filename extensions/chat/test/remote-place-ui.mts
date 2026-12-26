@@ -47,7 +47,7 @@ async function scene(theme: 'dark' | 'light', width: number, sidebar: boolean) {
   const last = (type: string) => page.evaluate((name: string) => (window as any).sent.findLast((entry: any) => entry.type === name), type);
   if (theme === 'light') await lightTheme(page);
   const name = `${sidebar ? 'sidebar' : 'editor'}-${theme}`;
-  await send({ type: 'chatLoaded', chat: { id: 'chat-1', title: 'Header links', messages: [{ role: 'user', text: 'Fix the header links' }, { role: 'assistant', agent: 'claude', text: 'Done. Both links point to the new pages.' }] } });
+  await send({ type: 'chatLoaded', chat: { id: 'chat-1', title: 'Header links', messages: [{ role: 'user', text: 'Fix the header links' }, { role: 'assistant', agent: 'claude', text: 'Done. Both links point to the new pages.' }, { role: 'user', from: 'Kim', text: 'Could the menu also close with Escape?' }, { role: 'assistant', agent: 'claude', text: 'It does now.' }] } });
   await page.clock.runFor(200);
   const chip = page.locator('.place-chip:visible, .project-anchor-place:visible').first();
   const strip = page.locator('.place-strip');
@@ -68,6 +68,9 @@ async function scene(theme: 'dark' | 'light', width: number, sidebar: boolean) {
   const popover = page.locator('#worktreePopover');
   await popover.waitFor({ state: 'visible' });
   await shoot(page, `popover-${name}`, [popover, chip]);
+  const kim = page.locator('.msg-group-user[data-from="Kim"]');
+  assert.equal(await kim.count(), 1, 'a guest’s message carries the name');
+  await shoot(page, `from-${name}`, [kim]);
   await popover.locator('[data-place="n1"]').click();
   assert.equal((await last('setPlace'))?.nodeId, 'n1');
   assert.equal(await popover.isVisible(), false, 'choosing closes the list');

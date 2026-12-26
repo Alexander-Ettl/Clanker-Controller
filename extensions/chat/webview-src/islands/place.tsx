@@ -68,6 +68,7 @@ function PlacePopoverView({ payload, cb }: { payload: PlacePopoverPayload; cb: P
       <div class="wt-pop-head">
         <div class="wt-pop-title"><ComputerIcon /><span>Run this chat on</span></div>
         <div class="wt-pop-head-actions">
+          {currentId ? <button type="button" class="wt-pop-btn" onClick={act({ type: 'placeAction', action: 'guests' })}>Guests…</button> : null}
           <button type="button" class="wt-pop-btn" onClick={act({ type: 'placeAction', action: 'settings' })}>
             {payload.nodes.length ? 'Computers…' : 'Add a computer…'}
           </button>

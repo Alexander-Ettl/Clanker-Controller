@@ -15,6 +15,11 @@ interface Tools {
   /** Opens one file as it was sent and as it is now over there. */
   showDiff(root: string, base: string, result: string, change: Json, label: string): Promise<void>;
   openSettings(): void;
+  /** A list to choose from, a line to type, and a note with buttons: the editor's own. */
+  choose(items: Json[], title: string, hint: string): Promise<Json | undefined>;
+  input(title: string, hint: string): Promise<string | undefined>;
+  tell(text: string, detail: string, ...choices: string[]): Promise<string | undefined>;
+  copy(text: string): Promise<void>;
   panel: any;
 }
 
@@ -81,6 +86,58 @@ async function show(run: any, tools: Tools): Promise<void> {
   if (change) await tools.showDiff(got.root, got.base, got.result, change, run.label);
 }
 
+const HTTPS = /^https:/;
+
+function reachHint(web: Json, name: string): string {
+  if (web.publicUrl) return HTTPS.test(web.publicUrl) ? '' : 'The address is not encrypted. Use it only in a network you trust.';
+  if (web.reach === 'tailscale') return `${name} reaches the page through Tailscale: share this computer with them in Tailscale’s admin console first.`;
+  return web.reach === 'lan' ? `${name} has to be in the same network as that computer.` : 'The page answers only on that computer itself. Set an address for your devices in Settings first.';
+}
+
+/**
+ * Who else sees this one chat. A guest reads what was said, without commands and tool output, and suggests messages.
+ * Only the owner sends them, so nobody works through somebody else's subscription.
+ */
+async function guests(run: any, tools: Tools): Promise<void> {
+  const { nodeId } = run.chat.place;
+  const chatId = run.chat.id;
+  const hub = (request: Json): Promise<Json> => run.link.call('clanker/hub.web', request);
+  const web = await hub({ action: 'status' });
+  if (!web.running) {
+    const open = 'Open Settings';
+    if (await tools.tell(`Guests open this chat in their browser, on a page that ${run.label} serves.`, `Turn on “Phone and browser” for ${run.label} in Settings, Remote. Then invite somebody here.${web.problem ? `\n\n${web.problem}` : ''}`, open) === open) tools.openSettings();
+    return;
+  }
+  const all: Json[] = web.devices.filter((device: Json) => device.role === 'guest');
+  const here = all.filter((guest) => guest.chats?.includes(chatId));
+  const others = all.filter((guest) => !guest.chats?.includes(chatId));
+  const open: Json[] = web.invites.filter((invite: Json) => invite.role === 'guest' && invite.chats?.includes(chatId));
+  const picked = await tools.choose([
+    { label: 'Invite somebody…', act: 'new' },
+    ...here.map((guest) => ({ label: guest.name, description: 'reads and suggests · choose to remove', act: 'remove', guest })),
+    ...open.map((guest) => ({ label: guest.name || 'Invitation', description: 'invited, not opened yet · choose to take back', act: 'remove', guest })),
+    ...others.map((guest) => ({ label: guest.name, description: 'knows another chat · choose to share this one too', act: 'share', guest })),
+  ], 'Guests of this chat', 'A guest reads this chat and suggests messages. Only you send them.');
+  if (!picked) return;
+  const { guest } = picked;
+  if (picked.act === 'share') {
+    await hub({ action: 'change', id: guest.id, chats: [...(guest.chats || []), chatId] });
+    run.post({ type: 'notice', text: `${guest.name} can open this chat now.` });
+  } else if (picked.act === 'remove') {
+    const rest = (guest.chats || []).filter((id: string) => id !== chatId);
+    await hub(rest.length && here.includes(guest) ? { action: 'change', id: guest.id, chats: rest } : { action: 'remove', id: guest.id });
+    run.post({ type: 'notice', text: `${guest.name || 'The invitation'} no longer opens this chat.` });
+  } else {
+    const name = (await tools.input('Who do you invite?', 'A name. You see it next to their suggestions.'))?.trim();
+    if (!name) return;
+    const invite = await tools.panel.invite(nodeId, { role: 'guest', name, chats: [chatId] });
+    if (!invite?.url) throw new Error(tools.panel.statusOf(nodeId).phone.error || 'The invitation has no address yet. Set one in Settings, Remote.');
+    const copy = 'Copy link';
+    const hint = reachHint(web, name);
+    if (await tools.tell(`Send this link to ${name}: ${invite.url}`, `It opens this chat once, on one device, within 24 hours. ${name} sees what was said and that steps ran, but no commands and no output.${hint ? `\n\n${hint}` : ''}`, copy) === copy) await tools.copy(invite.url);
+  }
+}
+
 /** Returns false when the message is not about the place of a chat. */
 async function handlePlaceMessage(host: any, message: Json, tools: Tools): Promise<boolean> {
   const run = host.run;
@@ -99,6 +156,7 @@ async function handlePlaceMessage(host: any, message: Json, tools: Tools): Promi
       else if (message.action === 'apply') await apply(run, tools);
       else if (message.action === 'undo') await undo(run);
       else if (message.action === 'show') await show(run, tools);
+      else if (message.action === 'guests') await guests(run, tools);
     }
   } catch (error) {
     if (message.action !== 'retry') run.post({ type: 'notice', text: textOf(error) }); // a failed retry shows in the strip

@@ -1434,14 +1434,30 @@ impl HubChats {
             .filter(|t| !t.trim().is_empty())
             .or_else(|| taken["text"].as_str().map(str::to_owned))
             .unwrap_or_default();
+        // The message carries the name of who wrote it, not of who let it through.
+        let from = taken["from"].as_str().map(str::to_owned).or(params.by);
+        let chat_id = params.chat_id.clone();
         let sent = self.send(SendParams {
             chat_id: params.chat_id,
             id: params.id,
             text,
-            from: params.by,
+            from,
             ..SendParams::default()
-        })?;
-        Ok(json!({ "accepted": true, "state": sent.state }))
+        });
+        match sent {
+            Ok(sent) => Ok(json!({ "accepted": true, "state": sent.state })),
+            Err(error) => {
+                // It did not go out, so it waits for an answer again.
+                let mut chats = lock(&self.chats);
+                if let Ok(doc) = self.need(&mut chats, &chat_id) {
+                    list_mut(doc, "suggestions").push(taken);
+                    let rev = self.write(&chat_id, doc)?;
+                    drop(chats);
+                    self.changed(&chat_id, rev);
+                }
+                Err(error)
+            }
+        }
     }
 
     // --- What the agents do --------------------------------------------------------------------

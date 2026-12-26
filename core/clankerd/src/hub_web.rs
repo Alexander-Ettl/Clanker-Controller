@@ -584,6 +584,23 @@ impl HubWeb {
             .cloned()
     }
 
+    /// A chat left this hub. A later chat with the same id must not be open to its old guests.
+    pub fn chat_gone(&self, chat_id: &str) -> Result<(), RpcError> {
+        let mut saved = lock(&self.saved);
+        let mut next = saved.clone();
+        let forget = |chats: &mut Option<BTreeSet<String>>| {
+            let Some(chats) = chats else { return true };
+            !chats.remove(chat_id) || !chats.is_empty()
+        };
+        next.devices.retain_mut(|d| forget(&mut d.chats));
+        next.invites.retain_mut(|i| forget(&mut i.chats));
+        if next != *saved {
+            self.save(&mut next)?;
+            *saved = next;
+        }
+        Ok(())
+    }
+
     /// A device signs itself out.
     pub fn forget(&self, id: &str) -> Result<(), RpcError> {
         let mut saved = lock(&self.saved);

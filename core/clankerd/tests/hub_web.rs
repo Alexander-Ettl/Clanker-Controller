@@ -435,6 +435,22 @@ fn guests_viewers_and_other_pages_are_kept_in_their_place() {
     );
     assert_eq!(idea.status, 200, "{}", idea.body);
 
+    // Another guest loses access together with the chat.
+    chat(&mut owner, "short", "soon gone");
+    let other = world.device(
+        &mut owner,
+        json!({ "action": "invite", "role": "guest", "name": "Kim", "chats": ["short"] }),
+    );
+    assert!(wait_until(Duration::from_secs(10), || {
+        call(
+            &mut owner,
+            "clanker/hub.delete",
+            json!({ "chatId": "short" }),
+        )["ok"]
+            == true
+    }));
+    assert_eq!(world.get("/api/me", &other).status, 401);
+
     let viewer = world.device(&mut owner, json!({ "action": "invite", "role": "viewer" }));
     let seen = world.get("/api/chats/shared", &viewer);
     assert_eq!(seen.body["suggestions"][0]["from"], "Sam");

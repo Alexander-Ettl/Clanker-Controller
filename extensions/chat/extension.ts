@@ -8111,6 +8111,10 @@ class ChatWindowHost {
       panel: this.deps.remotePanel,
       openSettings: () => this.panel.webview.postMessage({ type: 'openSettingsTab', tab: 'remote' }),
       ask: (text: string, detail: string, ...choices: string[]) => vscode.window.showWarningMessage(text, { modal: true, detail }, ...choices),
+      tell: (text: string, detail: string, ...choices: string[]) => vscode.window.showInformationMessage(text, { modal: true, detail }, ...choices),
+      choose: (items: AnyRecord[], title: string, placeHolder: string) => vscode.window.showQuickPick(items as any[], { title, placeHolder }),
+      input: (title: string, placeHolder: string) => vscode.window.showInputBox({ title, placeHolder, ignoreFocusOut: true }),
+      copy: async (text: string) => { await vscode.env.clipboard.writeText(text); },
       pick: async (changes: AnyRecord[], title: string) => {
         const letter: AnyRecord = { added: 'A', deleted: 'D' };
         const picked: any = await vscode.window.showQuickPick(changes.map((change) => ({ label: `${letter[change.status] || 'M'}  ${change.path}`, change })), { title, placeHolder: 'Open a file as a diff' });

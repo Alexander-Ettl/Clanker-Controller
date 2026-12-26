@@ -27,9 +27,9 @@ Status: ☐ open · ◐ in progress · ☑ built and tested · ★ also proven o
 - ★ **4. A chat turn on another machine.** From the editor; survives a closed laptop; approvals; stop. Codex and Gemini on Windows and Linux, Claude on Linux
 - ☑ **5. One writer per chat.** The hub writes, devices ask; session id and text kept after a turn that ended without an editor
 - ★ **6. Editor UI.** Machines in Settings, "Run on" in the composer, result strip with apply, undo and conflicts
-- ☑ **7. Phone and browser.** Pairing, devices, roles, live chat, approvals, questions, queue, files, new chat; starts again after a reboot
-- ☐ **8. Guests.** Suggest only; the owner sends
-- ☐ **9. Provider clouds.** Codex, Claude, Copilot through their official commands
+- ★ **7. Phone and browser.** Pairing, devices, roles, live chat, approvals, questions, queue, files, new chat; starts again after a reboot
+- ☑ **8. Guests.** Invite somebody to one chat from the editor; they read and suggest, the owner sends
+- ◐ **9. Provider clouds.** Codex, Claude, Copilot through their official commands
 - ☐ **10. Handoff** between places with a briefing and the code
 - ☐ **11. Slack and Teams.** Notifications out, drafted tasks in
 - ☐ **12. Release check** on both machines with one command
@@ -51,6 +51,7 @@ Status: ☐ open · ◐ in progress · ☑ built and tested · ★ also proven o
 - 2026-12-26 · A spent limit or a lost sign-in arrives as an ordinary reply. The hub's queue now pauses on it, so waiting messages don't hammer an account that was told to stop.
 - 2026-12-26 · Existing behaviour, not changed: when Claude's process crashes after its first words, the reply ends without a note (`core/clanker-stream/src/claude.rs`).
 - 2026-12-26 · Browsers send cookies to every port of a computer. The page's cookie therefore carries the hub's own name, so two hubs on one computer don't sign each other out.
+- 2026-12-26 · Bug: a suggestion the owner accepted carried the owner's device as its author and vanished when sending failed. It now keeps the guest's name and waits again after a failure.
 
 ## Not done
 

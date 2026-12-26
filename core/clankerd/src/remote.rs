@@ -234,6 +234,7 @@ impl RemoteServices {
             METHOD_HUB_DELETE => {
                 let p: ChatParams = parse(params)?;
                 let done = chats.delete(&p.chat_id)?;
+                web.chat_gone(&p.chat_id)?;
                 code.remove(&p)?;
                 Ok(done)
             }
