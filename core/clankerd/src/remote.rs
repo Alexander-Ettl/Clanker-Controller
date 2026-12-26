@@ -257,7 +257,9 @@ impl RemoteServices {
     fn on_this_computer(&self, method: &str, params: Value) -> Result<Value, RpcError> {
         let broker = self.broker();
         match method {
-            METHOD_NODES_LIST => Ok(json!({ "nodes": broker.list()? })),
+            METHOD_NODES_LIST => Ok(
+                json!({ "nodes": broker.list()?, "version": env!("CARGO_PKG_VERSION"), "platform": crate::node_info::platform() }),
+            ),
             METHOD_NODES_SAVE => to_value(&broker.save(parse::<NodeRecord>(params)?)?),
             METHOD_NODES_REMOVE => {
                 let id = parse::<NodeParams>(params)?.node_id;

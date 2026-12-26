@@ -241,6 +241,55 @@ scene('Stop ends the turn over there and holds the queue', async (t) => {
   assert.deepEqual(notices(), []);
 });
 
-test('with another computer', { skip: binary ? false : 'no clankerd with a hub is built here', concurrency: 5 }, async (t) => {
+scene('the buttons above the composer: both versions, undo, look, and leaving a computer that is away', async (t) => {
+  const { world, repo, manager, run, window, posts, notices, idle } = await chatOnServer(t);
+  const { handlePlaceMessage } = require('../lib/remote-place-actions.ts');
+  const { RemotePanel } = require('../lib/remote-panel.ts');
+  const panel = new RemotePanel({ nodes: world.nodes, fetchDaemon: async () => '', openTerminal: () => {}, confirmRemove: async () => true });
+  window.deps = { chatWindowManager: manager };
+  const asked = [], shown = [];
+  let answer;
+  const tools = { panel, ask: async (text, detail, ...choices) => { asked.push(text); return answer === undefined ? undefined : choices.find((choice) => choice === answer); }, pick: async (list) => list[0], showDiff: async (...args) => { shown.push(args); }, openSettings: () => {} };
+  const press = (message) => handlePlaceMessage(window, { chatId: run.chat.id, ...message }, tools);
+  const mine = () => fs.readFileSync(path.join(repo, 'agent.txt'), 'utf8');
+
+  await until(() => run.online, 'the connection');
+  await press({ type: 'placeMenu' });
+  const menu = posts.findLast((message) => message.type === 'placePopover');
+  assert.deepEqual([menu.current.label, menu.nodes.map((node) => [node.label, node.state])], ['Home server', [['Home server', 'online']]]);
+
+  await run.startTurn({ text: 'make the thing', modelId: claude() }, { origin: window });
+  await idle();
+  await until(() => run.chat.place.result, 'the result');
+  await press({ type: 'placeAction', action: 'show' });
+  assert.deepEqual([shown[0][0], shown[0][3].path, shown[0][3].status], [repo, 'agent.txt', 'added']);
+
+  fs.writeFileSync(path.join(repo, 'agent.txt'), 'my own words\n');
+  await press({ type: 'placeAction', action: 'apply' });
+  assert.match(asked.at(-1), /^One file was changed both here and on Home server/);
+  assert.equal(mine(), 'my own words\n', 'closing the question changes nothing');
+  answer = 'Bring both versions';
+  await press({ type: 'placeAction', action: 'apply' });
+  assert.match(mine(), /<<<<<<<[^]*my own words[^]*made by the agent/);
+  assert.equal(window.run.placeMessage().place.result.applied, true);
+  await press({ type: 'placeAction', action: 'undo' });
+  assert.equal(mine(), 'my own words\n');
+
+  // Going home asks the same question.
+  answer = undefined;
+  await press({ type: 'setPlace', nodeId: null });
+  assert.equal(window.run, run, 'the chat stays when the question is closed');
+  world.cut({ down: true });
+  await until(() => !run.online, 'the loss');
+  answer = 'Move anyway';
+  await press({ type: 'setPlace', nodeId: null });
+  assert.match(asked.at(-1), /cannot be reached/);
+  assert.equal(window.run.chat.place, undefined);
+  assert.equal(mine(), 'my own words\n');
+  assert.deepEqual(notices(), []);
+  assert.equal(posts.findLast((message) => message.type === 'chatPlace').place, null);
+});
+
+test('with another computer', { skip: binary ? false : 'no clankerd with a hub is built here', concurrency: 6 }, async (t) => {
   await Promise.all(scenes.map(([name, run]) => t.test(name, run)));
 });

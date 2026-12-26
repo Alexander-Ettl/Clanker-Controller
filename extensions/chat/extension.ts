@@ -984,6 +984,7 @@ const CtlSocketServer = lazyCtor(getCtlSocketMod, 'CtlSocketServer');
 const clankerCtl = lazyProxy(() => require('./lib/clanker-ctl.ts'));
 const clankerSecret = lazyProxy(() => require('./lib/clanker-secret.ts'));
 const getRemoteGatewayMod = lazyMod(() => require('./lib/remote-gateway.ts'));
+const getRemotePlaceActionsMod = lazyMod(() => require('./lib/remote-place-actions.ts'));
 const createRemoteGateway = lazyFn(getRemoteGatewayMod, 'createRemoteGateway');
 const detectBindTargets = lazyFn(getRemoteGatewayMod, 'detectBindTargets');
 const compactionPolicy = lazyProxy(() => require('./lib/compaction-policy.ts'));
@@ -3018,7 +3019,7 @@ class ChatRun {
 
   /** The extension owns the queue; closing or switching a webview never stops it. */
   /** Where this chat runs; the composer shows it. */
-  placeMessage(): AnyRecord { return { type: 'chatPlace', chatId: this.chat.id, place: null }; }
+  placeMessage(): AnyRecord { return { type: 'chatPlace', chatId: this.chat.id, place: null, others: this.deps.remoteNodes?.known?.length || 0 }; }
   queueState() { return { turns: this.queue.filter((next) => next.queued), paused: this.queuePaused, ...(this.queueOrder.length ? { order: this.queueOrder } : {}) }; }
   _rawDaemonClient() {
     const engine = this.streamEngine;
@@ -6191,7 +6192,7 @@ let RemoteChatRunClass: typeof ChatRun | null = null;
 /** The run of a chat on another computer (lib/remote-chat-run.ts), given what it needs from here. */
 function remoteChatRun(): typeof ChatRun {
   return RemoteChatRunClass ||= require('./lib/remote-chat-run.ts').makeRemoteChatRun(ChatRun, {
-    modelOption, defaultModel, permissionFor: (run, option) => permissionFor(run.deps.getModelSettings?.(), option, run.deps.getPermissionMode?.() || 'fullAccess'),
+    modelOption, defaultModel, promptAllowed, permissionFor: (run, option) => permissionFor(run.deps.getModelSettings?.(), option, run.deps.getPermissionMode?.() || 'fullAccess'),
     favoriteAgents: () => favoriteAgents(null),
     attachments: (run, list) => safeAttachmentPaths(run.deps, list),
     agentName: (agent) => providers.get(agent)?.name || '',
@@ -8097,8 +8098,31 @@ class ChatWindowHost {
         break;
       }
       // The Chat Settings popup (fleet, Telegram, tunnel, site setup, ...): the launcher's handler answers, into this window.
+      // Which computer this chat runs on, and what to do with the work done there.
+      case 'placeMenu': case 'setPlace': case 'placeAction': case 'decideSuggestion':
+        if (this.deps.remotePanel) void getRemotePlaceActionsMod().handlePlaceMessage(this, message, this.placeTools());
+        break;
       default: this.settingsPane?.handleMessage(message); break;
     }
+  }
+
+  placeTools(): AnyRecord {
+    return {
+      panel: this.deps.remotePanel,
+      openSettings: () => this.panel.webview.postMessage({ type: 'openSettingsTab', tab: 'remote' }),
+      ask: (text: string, detail: string, ...choices: string[]) => vscode.window.showWarningMessage(text, { modal: true, detail }, ...choices),
+      pick: async (changes: AnyRecord[], title: string) => {
+        const letter: AnyRecord = { added: 'A', deleted: 'D' };
+        const picked: any = await vscode.window.showQuickPick(changes.map((change) => ({ label: `${letter[change.status] || 'M'}  ${change.path}`, change })), { title, placeHolder: 'Open a file as a diff' });
+        return picked?.change;
+      },
+      showDiff: async (root: string, base: string, result: string, change: AnyRecord, label: string) => {
+        const side = (commit: string, missing: boolean) => (missing
+          ? vscode.Uri.from({ scheme: turnDiff.SCHEME, authority: 'empty', path: `/${change.path}` })
+          : vscode.Uri.from({ scheme: turnDiff.SCHEME, path: `/${change.path}`, query: turnDiff.snapshotQuery(root, commit, change.path) }));
+        await vscode.commands.executeCommand('vscode.diff', side(base, change.status === 'added'), side(result, change.status === 'deleted'), `${change.path} (sent ↔ ${label})`, { preview: true });
+      },
+    };
   }
 
   /** Answers an approval or question card; the other windows showing this chat settle theirs the way this one did (`message.settled`). */
@@ -12068,6 +12092,7 @@ class ChatWindowManager {
     if (this.daemonServiceClient && this.daemonServiceClient !== next) {
       try { this.daemonServiceClient.setCtlForwardHandler?.(null); } catch { /* ignore */ }
     }
+    if (next?.supportsService?.('nodes', 1) && this.deps.remotePanel?.loaded === false) void this.deps.remotePanel.load();
     // Keyed on the client we restored for, not on "client changed": a first attach can come before the
     // welcome (supportsService false), and later re-attaches of that same client must still restore.
     if (next && next !== this.bridgeRestoredFor && next.supportsService?.('agentBridge', 1) && this.deps.sessionDir
@@ -13328,7 +13353,7 @@ class ChatWindowManager {
    * Moves a chat to another computer, or back here (`nodeId` null). The conversation comes along. The code follows with the
    * next message, or is brought here when the chat comes back.
    */
-  async setChatPlace(chatId: string, nodeId: string | null, { withoutChanges = false }: { withoutChanges?: boolean } = {}) {
+  async setChatPlace(chatId: string, nodeId: string | null, { withoutChanges = false, marks = false }: { withoutChanges?: boolean; marks?: boolean } = {}) {
     const run = this.runFor(chatId);
     if (!run) throw new Error('This chat is no longer available.');
     if ((run.chat.place?.nodeId || null) === (nodeId || null)) return run;
@@ -13337,7 +13362,7 @@ class ChatWindowManager {
     const node = nodeId ? this.deps.remoteNodes?.get(nodeId) : null;
     if (nodeId && !node) throw new Error('This computer is no longer in the list.');
     const waiting = run.queue.map(({ hubKey: _told, ...turn }) => turn);
-    if (run.chat.place) await run.leave({ withoutChanges });
+    if (run.chat.place) await run.leave({ withoutChanges, marks });
     const hosts = [...run.hosts];
     if (node) run.chat.place = { nodeId: node.id, label: node.label, opened: false, since: Date.now() };
     else delete run.chat.place;
@@ -14480,6 +14505,11 @@ class LauncherViewProvider {
       ...extra,
     });
   }
+  /** The other computers: in Settings > Remote, and for the chip that says where a chat runs. */
+  postRemoteNodes() {
+    const panel = this.chatHost?.deps?.remotePanel || this.deps.chatWindowManager.deps.remotePanel;
+    if (panel) this.view?.webview.postMessage({ type: 'remoteNodes', ...panel.view() });
+  }
   broadcastRemoteGateway(extra = {}) {
     this.postRemoteGateway(extra);
     for (const host of this.deps.chatWindowManager?.hosts || []) {
@@ -14810,6 +14840,12 @@ class LauncherViewProvider {
       case 'resetCliCache': refreshBinaries(); void this.pushFleet(); break;
       case 'configureTelegram': void this.deps.configureTelegram?.().then(() => this.pushFleet()); break;
       case 'requestRemoteGateway': this.postRemoteGateway(); break;
+      case 'remoteNodeAction': {
+        const panel = this.deps.chatWindowManager.deps.remotePanel;
+        if (message.action === 'list') this.postRemoteNodes();
+        void panel?.act(message);
+        break;
+      }
       case 'startRemoteGateway': {
         const gw = this.deps.remoteGateway;
         if (!gw) break;
@@ -17485,9 +17521,20 @@ function activate(context: import('vscode').ExtensionContext) {
   const { RemoteNodes } = require('./lib/remote-nodes.ts');
   const remoteNodes = new RemoteNodes();
   context.subscriptions.push(remoteNodes);
+  const { RemotePanel, daemonFor } = require('./lib/remote-panel.ts');
+  const remotePanel = new RemotePanel({
+    nodes: remoteNodes,
+    connect: () => chatWindowManager?.connectDaemonServiceClient({ timeoutMs: 5000 }),
+    fetchDaemon: (platform: string) => daemonFor(platform, {
+      binDir: path.join(__dirname, 'bin'), cacheDir: path.join(context.globalStorageUri.fsPath, 'remote-builds'),
+      downloads: moduleHost?.modules.policy().downloads !== false,
+    }),
+    openTerminal: (name: string, program: string, args: string[]) => vscode.window.createTerminal({ name, shellPath: program, shellArgs: args }).show(),
+    confirmRemove: async (label: string) => (await vscode.window.showWarningMessage(`Remove ${label} from the list?`, { modal: true, detail: 'Chats that run there cannot be reached from here any more. Nothing is deleted on that computer.' }, 'Remove')) === 'Remove',
+  });
   chatWindowManager = new ChatWindowManager(context.extensionUri, {
     secrets: context.secrets,
-    remoteNodes, sessionManager, chatStore, projects, postTurnStore, workspaceSync, defaultProjectId, cliAccounts, geminiApiKeys, knowledge, voiceCapture, voiceDir, workspaceDir, sessionDir: SESSION_DIR, attachmentsDir, vendorAssetCache, cadSceneCache, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, getCostMeter: () => costMeter, codexCommands, codexThreadTitles, codexChatSync, slashCommands, schedulerQueue, notifySchedulerQueue, onQueueResumed: (chatId) => void watchdog?.tick(chatId), renameChat, getEditorTheme: () => editorTheme, getActiveEditorFile: (dir) => activeEditorTracker.forWorkspace(dir), notify, notifyHistory, onActivityChanged: () => syncActivityIndicators(), onDaemonDrainChanged: () => onDaemonSynced?.(), onTelegramEvent, keepAwake, livePreview, livePreviewWatch, stageManager,
+    remoteNodes, remotePanel, sessionManager, chatStore, projects, postTurnStore, workspaceSync, defaultProjectId, cliAccounts, geminiApiKeys, knowledge, voiceCapture, voiceDir, workspaceDir, sessionDir: SESSION_DIR, attachmentsDir, vendorAssetCache, cadSceneCache, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, getCostMeter: () => costMeter, codexCommands, codexThreadTitles, codexChatSync, slashCommands, schedulerQueue, notifySchedulerQueue, onQueueResumed: (chatId) => void watchdog?.tick(chatId), renameChat, getEditorTheme: () => editorTheme, getActiveEditorFile: (dir) => activeEditorTracker.forWorkspace(dir), notify, notifyHistory, onActivityChanged: () => syncActivityIndicators(), onDaemonDrainChanged: () => onDaemonSynced?.(), onTelegramEvent, keepAwake, livePreview, livePreviewWatch, stageManager,
     authGate, checkOnline,
     // Which scheduling mode (usage reset, timer, calendar) the clock starts with: the one used last, kept for good.
     getScheduleMode: () => context.globalState.get('scheduleMode', 'reset'),
@@ -18909,6 +18956,11 @@ function activate(context: import('vscode').ExtensionContext) {
     composerLayoutStore: { get: () => context.globalState.get('composerLayout', null), set: (value) => void context.globalState.update('composerLayout', value) },
   };
   launcher = new LauncherViewProvider(context.extensionUri, launcherDeps);
+  remotePanel.on('changed', () => {
+    launcher?.postRemoteNodes();
+    for (const host of chatWindowManager.hosts) if (host.settingsPane && host.settingsPane !== launcher) host.settingsPane.postRemoteNodes();
+    for (const run of chatWindowManager.runs.values()) run.post(run.placeMessage());
+  });
   chatWindowManager.launcherDeps = launcherDeps; // the chat windows' Chat Settings popup runs on the same handlers
   setImmediate(() => launcher.postSkills());
   context.subscriptions.push(vscode.window.registerUriHandler({

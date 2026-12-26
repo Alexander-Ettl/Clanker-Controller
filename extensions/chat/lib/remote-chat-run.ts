@@ -163,7 +163,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
 
     placeMessage() {
       const place = this.place;
-      return { type: 'chatPlace', chatId: this.chat.id, place: { nodeId: place.nodeId, label: this.label, state: this.online ? 'online' : this.link?.state || 'offline', problem: this.online ? '' : this.link?.error ? textOf(this.link.error) : this.problem, code: place.code !== false, branch: place.branch || '', result: place.result || null, applied: place.applied || null, suggestions: this.chat.suggestions || [] } };
+      return { type: 'chatPlace', chatId: this.chat.id, place: { nodeId: place.nodeId, label: this.label, state: this.online ? 'online' : this.link?.state || 'offline', problem: this.online ? '' : this.link?.error ? textOf(this.link.error) : this.problem, code: place.code !== false, running: Boolean(this.turn), branch: place.branch || '', result: place.result || null, applied: place.applied || null, suggestions: this.chat.suggestions || [] } };
     }
     postPlace() { this.post(this.placeMessage()); }
     redraw() { this.flushDelta(); for (const host of this.hosts) host.replay({ synced: true }); }
@@ -187,6 +187,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       this.turnAgent = reply.agent || null;
       this.turnModelId = reply.modelId || null;
       this.turn = { agentId: reply.agent, modelLabel: reply.modelLabel, startedAt: Date.parse(reply.at) || Date.now(), remote: this.place.label };
+      this.postPlace();
       this.deps.notifyHistory?.();
       return reply;
     }
@@ -257,6 +258,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       this.chat.lastRunAt = new Date().toISOString();
       this.chat.taskState = h.taskState(this.chat.messages);
       this.save();
+      this.postPlace();
       if (!interrupted && !this.queue.length && reply) this.deps.notify?.(reply.agent, h.lastText(reply, this.chat.messages), this.chat.title, { chime: true });
     }
 
@@ -635,10 +637,11 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       }
     }
 
-    async applyResult(): Promise<Json> {
+    /** `marks`: files that were changed on both sides are written too, with both versions marked in them. */
+    async applyResult({ marks = false }: Json = {}): Promise<Json> {
       const result = await this.lookAtResult();
       if (!result) return { applied: false, conflicts: [], message: `There are no changes on ${this.label} to bring here.` };
-      const done = await this.deps.remoteNodes.call('clanker/nodes.applyCode', this.codeParams());
+      const done = await this.deps.remoteNodes.call('clanker/nodes.applyCode', { ...this.codeParams(), ...(marks ? { marks } : {}) });
       if (done.applied) {
         this.chat.place = { ...this.place, applied: { commit: result.commit, count: result.count, at: Date.now() }, result: { ...result, applied: true } };
         this.save();
@@ -658,7 +661,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
     }
 
     /** The chat goes somewhere else: nothing may start over there any more, and the work done there comes here. */
-    async leave({ withoutChanges = false }: Json = {}) {
+    async leave({ withoutChanges = false, marks = false }: Json = {}) {
       if (withoutChanges) {
         if (this.online) await this.link.call('clanker/hub.update', { chatId: this.chat.id, remove: this.hubQueue.order }).catch(() => {});
         return;
@@ -668,8 +671,8 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       if (this.turn) throw new Error(`A turn is running on ${this.label}. Stop it or wait for it.`);
       if (this.hubQueue.order.length) await this.link.call('clanker/hub.update', { chatId: this.chat.id, remove: this.hubQueue.order });
       if (!this.place.code || this.place.result?.applied) return;
-      const done = await this.applyResult();
-      if (done.conflicts?.length) throw Object.assign(new Error(`${done.conflicts.length === 1 ? 'One file was' : `${done.conflicts.length} files were`} changed both here and on ${this.label}: ${done.conflicts.slice(0, 5).join(', ')}.`), { code: 'CONFLICTS', conflicts: done.conflicts });
+      const done = await this.applyResult({ marks });
+      if (!done.applied && done.conflicts?.length) throw Object.assign(new Error(`${done.conflicts.length === 1 ? 'One file was' : `${done.conflicts.length} files were`} changed both here and on ${this.label}: ${done.conflicts.slice(0, 5).join(', ')}.`), { code: 'CONFLICTS', conflicts: done.conflicts });
     }
 
     async decideSuggestion({ id, accept, text }: Json) {

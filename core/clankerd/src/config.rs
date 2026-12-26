@@ -37,6 +37,7 @@ Commands:
   clankerd hub status       Say whether the hub is running
   clankerd hub stop         Stop the hub once its running turns are finished
   clankerd link             Used by other computers over SSH; joins them to the hub
+  clankerd sign-in <TOOL>   Start the sign-in of claude, codex, copilot, grok or gh on this computer
 
   -V, --version             Print version JSON and exit
   -h, --help                Print this help";

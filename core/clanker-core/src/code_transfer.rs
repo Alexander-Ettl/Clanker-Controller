@@ -397,23 +397,7 @@ pub fn snapshot(dir: &Path, message: &str) -> Result<Snapshot> {
             });
         }
     }
-    let mut args = vec!["commit-tree", tree.as_str(), "-m", message];
-    if let Some(head) = &head {
-        args.extend(["-p", head.as_str()]);
-    }
-    let commit = git_with(
-        &root,
-        &args,
-        &[
-            ("GIT_AUTHOR_NAME", "Clanker"),
-            ("GIT_AUTHOR_EMAIL", "clanker@localhost"),
-            ("GIT_COMMITTER_NAME", "Clanker"),
-            ("GIT_COMMITTER_EMAIL", "clanker@localhost"),
-        ],
-        None,
-    )?
-    .trim()
-    .to_owned();
+    let commit = loose_commit(&root, &tree, message, head.as_deref())?;
     Ok(Snapshot {
         commit,
         tree,
@@ -775,91 +759,126 @@ pub struct ApplyOutcome {
     pub applied: bool,
     #[serde(default)]
     pub changed: Vec<FileChange>,
-    /// Files changed in both places in ways that don't fit together. Nothing was written.
+    /// Files changed in both places in ways that don't fit together. Unless `applied`, nothing was written.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub conflicts: Vec<String>,
-    /// The folder as it was before, for undo.
+    /// What [`undo_apply`] needs to take it back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undo: Option<String>,
 }
 
+/// A commit that belongs to no branch.
+fn loose_commit(root: &Path, tree: &str, message: &str, parent: Option<&str>) -> Result<String> {
+    let mut args = vec!["commit-tree", tree, "-m", message];
+    if let Some(parent) = parent {
+        args.extend(["-p", parent]);
+    }
+    let env = [
+        ("GIT_AUTHOR_NAME", "Clanker"),
+        ("GIT_AUTHOR_EMAIL", "clanker@localhost"),
+        ("GIT_COMMITTER_NAME", "Clanker"),
+        ("GIT_COMMITTER_EMAIL", "clanker@localhost"),
+    ];
+    Ok(git_with(root, &args, &env, None)?.trim().to_owned())
+}
+
+/// `ours` with the changes between `base` and `theirs`, as a tree. Files that don't fit together are
+/// listed; the tree has them with conflict marks (a binary file stays as in `ours`).
+fn merged_tree(root: &Path, base: &str, ours: &str, theirs: &str) -> Result<(String, Vec<String>)> {
+    let tree_of = |commit: &str| git(root, &["rev-parse", &format!("{commit}^{{tree}}")]);
+    if tree_of(base)? == tree_of(ours)? {
+        return Ok((tree_of(theirs)?, Vec::new())); // the usual case, and one an older Git can do too
+    }
+    let merge_base = format!("--merge-base={base}");
+    let out = run(
+        root,
+        &[
+            "merge-tree",
+            "--write-tree",
+            "--name-only",
+            "--no-messages",
+            "-z",
+            &merge_base,
+            ours,
+            theirs,
+        ],
+        &[],
+        None,
+    )?;
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let mut fields = nul_list(&text).into_iter();
+    let tree = fields.next().unwrap_or_default().trim().to_owned();
+    match out.code {
+        0 => Ok((tree, Vec::new())),
+        1 => {
+            let conflicts: BTreeSet<String> = fields.collect();
+            Ok((tree, conflicts.into_iter().collect()))
+        }
+        _ => fail(format!("Git could not combine the changes: {}", out.stderr)),
+    }
+}
+
 /// Brings the changes between `base` and `result` into the folder, keeping edits made here meanwhile.
-/// All or nothing: one conflicting file means no file is written.
-pub fn apply_result(dir: &Path, base: &str, result: &str, undo_ref: &str) -> Result<ApplyOutcome> {
+///
+/// All or nothing: one conflicting file means no file is written. With `marks` the files that conflict
+/// are written too, with the usual conflict marks in them, and listed in the outcome.
+///
+/// `undo_ref` then names the folder as it is afterwards, with the folder as it was before as parent.
+pub fn apply_result(
+    dir: &Path,
+    base: &str,
+    result: &str,
+    undo_ref: &str,
+    marks: bool,
+) -> Result<ApplyOutcome> {
     check_commit(base)?;
     check_commit(result)?;
     check_ref(undo_ref)?;
     let root = repo_root(dir)?;
     let here = snapshot(&root, "Clanker: folder before remote changes")?;
-    let base_tree = git(&root, &["rev-parse", &format!("{base}^{{tree}}")])?;
-    let merged = if here.tree == base_tree {
-        git(&root, &["rev-parse", &format!("{result}^{{tree}}")])?
-    } else {
-        let merge_base = format!("--merge-base={base}");
-        let out = run(
-            &root,
-            &[
-                "merge-tree",
-                "--write-tree",
-                "--name-only",
-                "--no-messages",
-                "-z",
-                &merge_base,
-                &here.commit,
-                result,
-            ],
-            &[],
-            None,
-        )?;
-        let text = String::from_utf8_lossy(&out.stdout).into_owned();
-        let mut fields = nul_list(&text).into_iter();
-        let tree = fields.next().unwrap_or_default().trim().to_owned();
-        match out.code {
-            0 => tree,
-            1 => {
-                let conflicts: BTreeSet<String> = fields.collect();
-                return Ok(ApplyOutcome {
-                    applied: false,
-                    changed: Vec::new(),
-                    conflicts: conflicts.into_iter().collect(),
-                    undo: None,
-                });
-            }
-            _ => return fail(format!("Git could not combine the changes: {}", out.stderr)),
-        }
-    };
-    let outcome = write_tree_over(&root, &here, &merged)?;
-    if outcome.applied && !outcome.changed.is_empty() {
-        git(&root, &["update-ref", undo_ref, &here.commit])?;
+    let (merged, conflicts) = merged_tree(&root, base, &here.commit, result)?;
+    if !conflicts.is_empty() && !marks {
         return Ok(ApplyOutcome {
-            undo: Some(here.commit),
-            ..outcome
+            applied: false,
+            changed: Vec::new(),
+            conflicts,
+            undo: None,
         });
+    }
+    let mut outcome = write_tree_over(&root, &here, &merged)?;
+    if outcome.applied {
+        outcome.conflicts = conflicts;
+        if !outcome.changed.is_empty() {
+            let after = loose_commit(
+                &root,
+                &merged,
+                "Clanker: folder after remote changes",
+                Some(&here.commit),
+            )?;
+            git(&root, &["update-ref", undo_ref, &after])?;
+            outcome.undo = Some(after);
+        }
     }
     Ok(outcome)
 }
 
-/// Puts the folder back to `undo`, unless a file it would touch changed since `expected`.
-pub fn undo_apply(dir: &Path, undo: &str, applied_changes: &[String]) -> Result<ApplyOutcome> {
-    check_commit(undo)?;
+/// Takes back what [`apply_result`] changed and keeps everything edited since. A file that was edited in
+/// the same place since then is a conflict, and nothing is written.
+pub fn undo_apply(dir: &Path, applied: &str) -> Result<ApplyOutcome> {
+    check_commit(applied)?;
     let root = repo_root(dir)?;
+    let before = git(&root, &["rev-parse", "--verify", &format!("{applied}^1")])?;
     let here = snapshot(&root, "Clanker: folder before undo")?;
-    let undo_tree = git(&root, &["rev-parse", &format!("{undo}^{{tree}}")])?;
-    let touched: BTreeSet<&str> = applied_changes.iter().map(String::as_str).collect();
-    let others: Vec<String> = changes_between_trees(&root, &here.tree, &undo_tree)?
-        .into_iter()
-        .map(|c| c.path)
-        .filter(|p| !touched.contains(p.as_str()))
-        .collect();
-    if !others.is_empty() {
+    let (tree, conflicts) = merged_tree(&root, applied, &here.commit, &before)?;
+    if !conflicts.is_empty() {
         return Ok(ApplyOutcome {
             applied: false,
             changed: Vec::new(),
-            conflicts: others,
+            conflicts,
             undo: None,
         });
     }
-    write_tree_over(&root, &here, &undo_tree)
+    write_tree_over(&root, &here, &tree)
 }
 
 fn changes_between_trees(root: &Path, from: &str, to: &str) -> Result<Vec<FileChange>> {
@@ -1086,6 +1105,7 @@ mod tests {
             &snap.commit,
             &result.commit,
             "refs/clanker/chat/undo",
+            false,
         )
         .unwrap();
         assert!(done.applied, "{done:?}");
@@ -1102,11 +1122,20 @@ mod tests {
             "no commit is made in the user's branch"
         );
 
-        let files: Vec<String> = done.changed.iter().map(|c| c.path.clone()).collect();
-        let undone = undo_apply(&here.0, &done.undo.unwrap(), &files).unwrap();
-        assert!(undone.applied);
-        assert_eq!(here.read("a.txt"), "one\ntwo\nthree\nfour\nFIVE\n");
+        // An edit on another line and one in another file stay; one on a line that came from there stops the undo.
+        here.write("later.txt", "later\n");
+        here.write("a.txt", "one more\ntwo\nthree\nfour\nFIVE\n");
+        let applied = done.undo.unwrap();
+        let stopped = undo_apply(&here.0, &applied).unwrap();
+        assert!(!stopped.applied);
+        assert_eq!(stopped.conflicts, ["a.txt"]);
+        assert!(here.has("sub/added.txt"));
+        here.write("a.txt", "ONE\ntwo\nthree\nfour\nfive again\n");
+        let undone = undo_apply(&here.0, &applied).unwrap();
+        assert!(undone.applied, "{undone:?}");
+        assert_eq!(here.read("a.txt"), "one\ntwo\nthree\nfour\nfive again\n");
         assert!(here.has("gone.txt") && !here.has("sub"));
+        assert_eq!(here.read("later.txt"), "later\n");
     }
 
     #[test]
@@ -1122,10 +1151,23 @@ mod tests {
             &snap.commit,
             &result.commit,
             "refs/clanker/chat/undo",
+            false,
         )
         .unwrap();
         assert!(!done.applied);
         assert_eq!(done.conflicts, ["a.txt"]);
+        assert_eq!(here.read("a.txt"), "user\n");
+        assert!(!here.has("other.txt"));
+
+        // Asked for, both versions are written, and it can be taken back.
+        let undo = "refs/clanker/chat/undo";
+        let done = apply_result(&here.0, &snap.commit, &result.commit, undo, true).unwrap();
+        assert!(done.applied);
+        assert_eq!(done.conflicts, ["a.txt"]);
+        let text = here.read("a.txt");
+        assert!(text.contains("<<<<<<<") && text.contains("user\n") && text.contains("agent\n"));
+        assert_eq!(here.read("other.txt"), "other\n");
+        assert!(undo_apply(&here.0, &done.undo.unwrap()).unwrap().applied);
         assert_eq!(here.read("a.txt"), "user\n");
         assert!(!here.has("other.txt"));
     }
@@ -1144,6 +1186,7 @@ mod tests {
             &snap.commit,
             &result.commit,
             "refs/clanker/chat/undo",
+            false,
         )
         .unwrap();
         assert!(!done.applied);

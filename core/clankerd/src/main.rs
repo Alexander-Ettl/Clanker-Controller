@@ -134,6 +134,11 @@ fn main() -> ExitCode {
         return ExitCode::from(u8::try_from(clankerd::dots_cli::run(&args[1..])).unwrap_or(1));
     }
 
+    if args.first().map(String::as_str) == Some("sign-in") {
+        let agent = args.get(1).map_or("", String::as_str);
+        return ExitCode::from(u8::try_from(clankerd::sign_in::run(agent)).unwrap_or(1));
+    }
+
     if let Some(command @ ("hub" | "link")) = args.first().map(String::as_str) {
         return run_hub_command(command, &args[1..]);
     }

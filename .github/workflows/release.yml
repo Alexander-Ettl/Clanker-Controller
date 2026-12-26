@@ -162,6 +162,12 @@ jobs:
           node scripts/package-marketplace.mts --publisher "$PUBLISHER" --only chat --no-bin --stage "$RUNNER_TEMP/clanker-publish"
           node scripts/package-marketplace.mts --publisher "$PUBLISHER" --only theme --stage "$RUNNER_TEMP/clanker-publish"
 
+      # A chat can run on a computer with another system: the extension gets that build from this release (bin/manifest.json has its hash).
+      - name: Name the background service builds for other computers
+        run: |
+          cp "$RUNNER_TEMP/clanker-bin/linux-x64/clankerd" "$RUNNER_TEMP/clanker-publish/out/clankerd-linux-x64"
+          cp "$RUNNER_TEMP/clanker-bin/win32-x64/clankerd.exe" "$RUNNER_TEMP/clanker-publish/out/clankerd-win32-x64.exe"
+
       - name: Smoke-test packaged ai-chat-panel VSIXs
         run: |
           version=$(node -p "require('./extensions/chat/package.json').version")
@@ -175,13 +181,14 @@ jobs:
           path: |
             ${{ runner.temp }}/clanker-publish/out/*.vsix
             ${{ runner.temp }}/clanker-publish/out/*.tgz
+            ${{ runner.temp }}/clanker-publish/out/clankerd-*
 
       # The published packages download their optional modules from this release, so the release has to be there first.
       - name: Attach to the GitHub release
         if: github.ref_type == 'tag'
         # A re-run of a tag (to publish what an earlier run could not) finds the release already there: add the files to it.
         run: |
-          files=("$RUNNER_TEMP"/clanker-publish/out/*.vsix "$RUNNER_TEMP"/clanker-publish/out/clanker-module-*.tgz)
+          files=("$RUNNER_TEMP"/clanker-publish/out/*.vsix "$RUNNER_TEMP"/clanker-publish/out/clanker-module-*.tgz "$RUNNER_TEMP"/clanker-publish/out/clankerd-*)
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
             gh release edit "$GITHUB_REF_NAME" --notes-file "docs/release-notes/${GITHUB_REF_NAME}.md"

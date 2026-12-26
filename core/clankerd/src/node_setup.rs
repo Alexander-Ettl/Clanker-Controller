@@ -11,7 +11,7 @@ use std::thread;
 use std::time::Duration;
 
 use clanker_protocol::RpcError;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::nodes::{explain_ssh_failure, NodeRecord, ERR_LINK, ERR_UNREACHABLE};
 
@@ -176,10 +176,14 @@ pub fn install(
         .map(std::path::PathBuf::from)
         .or(own)
         .ok_or_else(|| {
-            RpcError::new(
-                ERR_NO_BINARY,
-                format!("This computer has no Clanker build for {platform}."),
-            )
+            // The editor can fetch the build and try again; the platform tells it which one.
+            RpcError {
+                data: Some(json!({ "platform": platform })),
+                ..RpcError::new(
+                    ERR_NO_BINARY,
+                    format!("This computer has no Clanker build for {platform}."),
+                )
+            }
         })?;
     let bytes = std::fs::read(&file).map_err(|e| {
         RpcError::new(

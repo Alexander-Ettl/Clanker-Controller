@@ -248,6 +248,7 @@ interface DaemonHandshakeCacheEntry {
 }
 
 interface ClankerdClientError extends Error {
+  data?: unknown;
   code: string;
   cause?: unknown;
 }
@@ -1757,10 +1758,9 @@ class ClankerdClient extends EventEmitter {
           pending.resolve(frame.result);
         } else {
           const errObj = typeof frame.error === 'object' && frame.error ? frame.error : undefined;
-          pending.reject(makeClientError(
-            errObj?.message || 'clankerd command failed',
-            errObj?.code || 'DAEMON_COMMAND_ERROR',
-          ));
+          const failure = makeClientError(errObj?.message || 'clankerd command failed', errObj?.code || 'DAEMON_COMMAND_ERROR');
+          if (errObj?.data !== undefined) failure.data = errObj.data;
+          pending.reject(failure);
         }
       }
       return;

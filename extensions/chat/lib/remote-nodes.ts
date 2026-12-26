@@ -173,6 +173,8 @@ class RemoteLink extends EventEmitter {
 class RemoteNodes extends EventEmitter {
   links: Map<string, RemoteLink> = new Map();
   known: RemoteNode[] = [];
+  /** Of the daemon on this computer; the others should run the same. */
+  version = '';
   localClient: () => any;
   makeClient: (options: Json) => any;
 
@@ -193,7 +195,9 @@ class RemoteNodes extends EventEmitter {
   }
 
   async list(): Promise<RemoteNode[]> {
-    this.known = (await this.call('clanker/nodes.list')).nodes || [];
+    const { nodes, version } = await this.call('clanker/nodes.list');
+    this.known = nodes || [];
+    this.version = version || '';
     return this.known;
   }
 

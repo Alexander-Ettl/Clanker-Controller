@@ -5001,3 +5001,15 @@ body.vscode-light .cs-up-quota.is-limited {
   color: var(--text-tertiary);
   background: rgb(var(--ink) / 0.06);
 }
+
+/* Settings > Remote > Computers (webview-src/islands/settings-computers.tsx). */
+.cs-comp + .cs-comp, .cs-comp + .cs-actions, .cs-comp + .cs-comp-form { border-top: 1px solid rgb(var(--ink) / 0.055); }
+.cs-comp-problem, .cs-comp-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 0 16px 12px; }
+.cs-comp-problem .cs-desc { flex: 1 1 220px; color: var(--fg-amber); }
+.cs-comp-tool { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; font: 500 12px var(--font-text); color: var(--text-primary); }
+.cs-comp-tool small { font: 450 11.5px var(--font-text); color: var(--text-secondary); }
+.cs-comp-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px; padding: 14px 16px; }
+.cs-comp-form > :is(.cs-desc, .cs-comp-actions) { grid-column: 1 / -1; margin: 0; padding: 0; }
+.cs-comp-field { display: grid; gap: 6px; min-width: 0; }
+.cs-comp + .cs-actions { padding-top: 12px; }
+.cs-comp .cs-ractions { flex-wrap: wrap; }

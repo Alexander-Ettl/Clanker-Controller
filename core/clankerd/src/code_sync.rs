@@ -38,6 +38,9 @@ pub struct SyncParams {
     pub chat_id: String,
     #[serde(default)]
     pub name: String,
+    /// Applying: write files that conflict too, with conflict marks.
+    #[serde(default)]
+    pub marks: bool,
 }
 
 impl SyncParams {
@@ -250,20 +253,15 @@ fn stored(root: &Path, params: &SyncParams) -> Result<(String, String), RpcError
 pub fn apply(params: &SyncParams) -> Result<Value, RpcError> {
     let root = code::repo_root(&params.check()?).map_err(code_err)?;
     let (base, result) = stored(&root, params)?;
-    to_value(&code::apply_result(&root, &base, &result, &params.undo_ref()).map_err(code_err)?)
+    let undo = params.undo_ref();
+    to_value(&code::apply_result(&root, &base, &result, &undo, params.marks).map_err(code_err)?)
 }
 
 pub fn undo(params: &SyncParams) -> Result<Value, RpcError> {
     let root = code::repo_root(&params.check()?).map_err(code_err)?;
-    let before = code::resolve_ref(&root, &params.undo_ref())
+    let applied = code::resolve_ref(&root, &params.undo_ref())
         .map_err(|_| RpcError::new(ERR_CODE, "There is nothing to undo."))?;
-    let (base, result) = stored(&root, params)?;
-    let touched: Vec<String> = code::changes(&root, &base, &result)
-        .map_err(code_err)?
-        .into_iter()
-        .map(|c| c.path)
-        .collect();
-    let done = code::undo_apply(&root, &before, &touched).map_err(code_err)?;
+    let done = code::undo_apply(&root, &applied).map_err(code_err)?;
     if done.applied {
         let _ = code::delete_ref(&root, &params.undo_ref());
     }
@@ -277,6 +275,6 @@ pub fn diff(params: &SyncParams) -> Result<Value, RpcError> {
     let (text, truncated) =
         code::diff_text(&root, &base, &result, 2 * 1024 * 1024).map_err(code_err)?;
     Ok(
-        json!({ "base": base, "result": result, "changes": changes, "diff": text, "truncated": truncated }),
+        json!({ "root": root, "base": base, "result": result, "changes": changes, "diff": text, "truncated": truncated }),
     )
 }

@@ -1641,7 +1641,8 @@
 
 
     <div class="cs-pane" data-pane="remote" role="tabpanel" hidden>
-      <div class="cs-pane-head"><h3 class="cs-pane-title">Remote</h3><p class="cs-pane-sub">Mobile continuity over LAN or Tailscale, Telegram approvals, and Cloudflare tunnels.</p></div>
+      <div class="cs-pane-head"><h3 class="cs-pane-title">Remote</h3><p class="cs-pane-sub">Run chats on your other computers, and reach your chats from your phone.</p></div>
+      <div class="cs-grp" data-role="computersGroup"></div>
       <div class="cs-grp" data-role="remoteGatewayGroup">
         <div class="cs-grp-head"><span class="cs-grp-title">Mobile Continuity</span></div>
         <section class="cs-card" data-role="remoteGatewayCard">
@@ -7404,6 +7405,20 @@
     $('dictAI').addEventListener('click', () => vscode.postMessage({ type: 'voiceDictionaryWithAI' }));
     $('dictClearScanned').addEventListener('click', () => vscode.postMessage({ type: 'voiceDictionaryClearScanned', ...(dictScope === SCOPE_ALL ? {} : { projectId: dictScope }) }));
 
+    // ---------- Computers a chat can run on ----------
+    let computersMounted = false;
+    let computersPayload = null;
+    deferPaneRender('remote', 'mountComputers', () => {
+      if (computersMounted || !window.ClankerSettingsComputers) return;
+      computersMounted = true;
+      if (computersPayload) window.ClankerSettingsComputers.updateSettingsComputers(computersPayload);
+      window.ClankerSettingsComputers.mountSettingsComputers($('computersGroup'), { postMessage: (msg) => vscode.postMessage(msg) });
+    });
+    function remoteNodes(payload) {
+      computersPayload = payload;
+      if (computersMounted) window.ClankerSettingsComputers.updateSettingsComputers(payload);
+    }
+
     // ---------- Mobile Continuity Local Gateway (SERVER-01) ----------
     const rgGroupEl = $('remoteGatewayGroup');
     const useRemoteIsland = Boolean(rgGroupEl && window.ClankerUi?.settingsRemote?.mount);
@@ -11552,7 +11567,7 @@
       if (msg?.error) probeState.error = msg.error;
       renderProbeUi();
     };
-    return { modules, typingPrefs, fleet, resets, quotas, cliStatus, cliConnections, geminiApiKeyError, geminiApiKeyRefreshed, showTab, syncSidebarControls, voice, hotkeyConflicts, hotkeyProbeHit, hotkeyProbeEnded, micDevices, micTestState, micTestChunk, stopMicTest, projectIcons, postTurnSettings, focusPostTurn, remoteGateway, acpAgents, acpProbeResult, skills, skillEntry, openSkill, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, videoPresets, videoHarnessDocResult, videoRoutineInstalled, voiceDictionary, groqResult, customProviderResult, settingsFileResult, repairResult, routingResult, apiValue, usageHistory, secureRecipientsList, secureRecipientsError, secureKeygenResult, secureDecryptFilePicked, secureDecryptResult, clearSecureDialogs, secretDropState, secretDropError, policyHook: renderPolicyHook,
+    return { modules, typingPrefs, fleet, resets, quotas, cliStatus, cliConnections, geminiApiKeyError, geminiApiKeyRefreshed, showTab, syncSidebarControls, voice, hotkeyConflicts, hotkeyProbeHit, hotkeyProbeEnded, micDevices, micTestState, micTestChunk, stopMicTest, projectIcons, postTurnSettings, focusPostTurn, remoteGateway, remoteNodes, acpAgents, acpProbeResult, skills, skillEntry, openSkill, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, videoPresets, videoHarnessDocResult, videoRoutineInstalled, voiceDictionary, groqResult, customProviderResult, settingsFileResult, repairResult, routingResult, apiValue, usageHistory, secureRecipientsList, secureRecipientsError, secureKeygenResult, secureDecryptFilePicked, secureDecryptResult, clearSecureDialogs, secretDropState, secretDropError, policyHook: renderPolicyHook,
       localDecision(payload) {
         if (!payload) return;
         renderDecisionEngine({

@@ -22,6 +22,10 @@ import {
   type WorktreePopoverCallbacks,
   type WorktreePopoverPayload,
 } from './islands/worktree-popover';
+import {
+  mountPlacePopover,
+  mountPlaceStrip,
+} from './islands/place';
 import { NO_INCREMENTAL, paragraphCut, stableCut } from './markdown/stable-cut';
 import { showConfirmDialog } from './platform/confirm-dialog';
 import { detectWebviewFeatures, type WebviewFeatures } from './platform/features';
@@ -46,6 +50,10 @@ export interface ClankerUiRuntime {
   readonly worktreePopover: {
     mount: (container: HTMLElement, payload: WorktreePopoverPayload, callbacks: WorktreePopoverCallbacks) => void;
     unmount: typeof unmountWorktreePopover;
+  };
+  readonly place: {
+    popover: typeof mountPlacePopover;
+    strip: typeof mountPlaceStrip;
   };
   readonly settingsPrompts: {
     mount: (promptListEl: HTMLElement, retiredListEl: HTMLElement | null, props: SettingsPromptsProps) => void;
@@ -80,6 +88,10 @@ const runtime: ClankerUiRuntime = {
   worktreePopover: {
     mount: mountWorktreePopover,
     unmount: unmountWorktreePopover,
+  },
+  place: {
+    popover: mountPlacePopover,
+    strip: mountPlaceStrip,
   },
   settingsPrompts: {
     mount: mountSettingsModelPrompts,

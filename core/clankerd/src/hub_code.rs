@@ -334,9 +334,14 @@ impl HubCode {
                 });
             }
             let undo = format!("refs/clanker/{}/undo", params.chat_id);
-            let done: ApplyOutcome =
-                code::apply_result(Path::new(&place.dir), &place.base, &params.commit, &undo)
-                    .map_err(code_err)?;
+            let done: ApplyOutcome = code::apply_result(
+                Path::new(&place.dir),
+                &place.base,
+                &params.commit,
+                &undo,
+                false,
+            )
+            .map_err(code_err)?;
             if done.applied {
                 place.base = params.commit;
                 place.head = params.head;

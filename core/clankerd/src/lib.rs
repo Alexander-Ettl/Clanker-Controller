@@ -46,6 +46,7 @@ pub mod remote;
 pub mod remote_gateway;
 pub mod routine_orchestrator;
 pub mod services;
+pub mod sign_in;
 pub mod signals;
 pub mod state;
 pub mod transport;
