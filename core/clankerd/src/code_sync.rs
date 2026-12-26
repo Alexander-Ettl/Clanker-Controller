@@ -176,6 +176,9 @@ pub fn send(link: &mut NodeLink, params: &SyncParams) -> Result<Value, RpcError>
         "conflicts": done.conflicts,
         "skipped": snap.skipped,
         "branch": snap.branch,
+        "uncommitted": snap.head.as_deref() != Some(snap.commit.as_str()),
+        "pushed": snap.head.as_deref().is_some_and(|h| code::is_pushed(&root, h, false)),
+        "onDefaultBranch": snap.head.as_deref().is_some_and(|h| code::is_pushed(&root, h, true)),
         "bytes": sent,
     }))
 }

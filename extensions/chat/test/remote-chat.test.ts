@@ -13,13 +13,18 @@ const { mergeMessages, showSnapshot, messagesForHub, planQueue, queueFromHub, qu
 
 const load = Module._load;
 let ChatWindowManager;
+/** What the stand-in for Claude's terminal prints. */
+let terminalSession = '';
 try {
   Module._load = function (request, ...args) {
     if (request !== 'vscode') return load.call(this, request, ...args);
     return {
       ViewColumn: { Beside: -2 }, Uri: { joinPath: (...parts) => parts.join('/'), file: (p) => p }, env: { language: 'en' },
       workspace: { isTrusted: true, getConfiguration: () => ({ get: (_key, fallback) => fallback }) },
-      window: { showInformationMessage: () => {} },
+      window: {
+        showInformationMessage: () => {}, onDidCloseTerminal: () => ({ dispose() {} }), showInputBox: async () => '',
+        createTerminal: () => ({ show() {}, shellIntegration: { executeCommand: () => ({ async *read() { yield terminalSession ? `View: https://claude.ai/code/${terminalSession}` : 'No, exit'; } }) } }),
+      },
     };
   };
   ({ ChatWindowManager } = require('../extension.ts'));
@@ -271,7 +276,7 @@ scene('the buttons above the composer: both versions, undo, look, and leaving a 
   window.deps = { chatWindowManager: manager };
   const asked = [], shown = [];
   let answer;
-  const tools = { panel, ask: async (text, detail, ...choices) => { asked.push(text); return answer === undefined ? undefined : choices.find((choice) => choice === answer); }, pick: async (list) => list[0], showDiff: async (...args) => { shown.push(args); }, openSettings: () => {} };
+  const tools = { panel, origin: async () => '', ask: async (text, detail, ...choices) => { asked.push(text); return answer === undefined ? undefined : choices.find((choice) => choice === answer); }, pick: async (list) => list[0], showDiff: async (...args) => { shown.push(args); }, openSettings: () => {} };
   const press = (message) => handlePlaceMessage(window, { chatId: run.chat.id, ...message }, tools);
   const mine = () => fs.readFileSync(path.join(repo, 'agent.txt'), 'utf8');
 
@@ -279,6 +284,7 @@ scene('the buttons above the composer: both versions, undo, look, and leaving a 
   await press({ type: 'placeMenu' });
   const menu = posts.findLast((message) => message.type === 'placePopover');
   assert.deepEqual([menu.current.label, menu.nodes.map((node) => [node.label, node.state])], ['Home server', [['Home server', 'online']]]);
+  assert.deepEqual(menu.clouds, [], 'a project that is not on GitHub is not offered a cloud');
 
   await run.startTurn({ text: 'make the thing', modelId: claude() }, { origin: window });
   await idle();
@@ -372,6 +378,106 @@ scene('a guest reads one chat, suggests a message, and only the owner sends it',
   assert.ok(posts.length);
 });
 
-test('with another computer', { skip: binary ? false : 'no clankerd with a hub is built here', concurrency: 8 }, async (t) => {
+const CLOUD_CODEX = `#!/bin/sh
+case "$1" in --version) echo "codex-cli 0.180.0"; exit 0 ;; login) exit 0 ;; esac
+printf '%s\n' "$*" >> "$HOME/codex.log"
+input=$(cat)
+echo '{"type":"thread.started","thread_id":"6b2f1b92-9454-83eb-bdbf-8dddd377206f"}'
+echo '{"type":"turn.started"}'
+case "$input" in
+  *"as a patch"*) printf '%s' '{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"~~~~~~patch\\ndiff --git a/made.txt b/made.txt\\nnew file mode 100644\\nindex 0000000000000000000000000000000000000000..fa95caf7410473f81cee3fa1929025d796b5d3f0\\n--- /dev/null\\n+++ b/made.txt\\n@@ -0,0 +1 @@\\n+pelican\\n~~~~~~"}}'; echo ;;
+  *) echo '{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"Done in the cloud."}}' ;;
+esac
+echo '{"type":"turn.completed","usage":{"input_tokens":0,"output_tokens":0}}'
+`;
+const CLOUD_CLAUDE = `#!/bin/sh
+case "$1" in --version) echo "2.1.358 (Claude Code)"; exit 0 ;; auth) echo '{"loggedIn": true}'; exit 0 ;; esac
+cat >> "$HOME/claude-input.log"
+echo '{"ok":true,"session_id":"session_01H5WNSAQCy19m72DDsXCdJw","url":"https://claude.ai/code/session_01H5WNSAQCy19m72DDsXCdJw"}'
+`;
+const pressIn = (window, world, extra = {}) => {
+  const { handlePlaceMessage } = require('../lib/remote-place-actions.ts');
+  const { RemotePanel } = require('../lib/remote-panel.ts');
+  const panel = new RemotePanel({ nodes: world.nodes, fetchDaemon: async () => '', openTerminal: () => {}, confirmRemove: async () => true });
+  const tools = { panel, ask: async () => undefined, openSettings: () => {}, origin: async () => 'https://github.com/me/project.git', ...extra };
+  return (message) => handlePlaceMessage(window, { chatId: window.run.chat.id, ...message }, tools);
+};
+
+scene('a chat works in Codex’s cloud and its changes come here after a check', async (t) => {
+  const { world, repo, manager, window, posts, notices, idle } = await chatOnServer(t);
+  world.github(repo);
+  world.tool('codex', CLOUD_CODEX);
+  window.deps = { chatWindowManager: manager };
+  const asked = [];
+  const press = pressIn(window, world, { ask: async (text) => { asked.push(text); } });
+  await press({ type: 'placeMenu' });
+  const menu = posts.findLast((message) => message.type === 'placePopover');
+  assert.deepEqual(menu.clouds.map((row) => row.id), ['cloud:claude', 'cloud:codex', 'cloud:copilot']);
+  await press({ type: 'setPlace', nodeId: 'cloud:codex' });
+  assert.deepEqual(notices(), []);
+  const { run } = window;
+  assert.equal(run.placeMessage().place.nodeId, 'cloud:codex');
+  assert.equal(require('../lib/model-catalog.ts').MODEL_CATALOG.find((model) => model.id === run.chat.modelId)?.agent, 'codex', 'a model that works there is chosen');
+
+  fs.writeFileSync(path.join(repo, 'a.txt'), 'one\nonly here\n');
+  await assert.rejects(run.startTurn({ text: 'go', modelId: claude() }, { origin: window }), /Choose a model of Codex/);
+  await run.startTurn({ text: 'go', modelId: run.chat.modelId }, { origin: window });
+  await idle(run);
+  assert.equal(run.chat.messages.findLast((entry) => entry.role === 'assistant').text, 'Done in the cloud.');
+  assert.match(notices().at(-1), /It does not see your uncommitted changes/);
+  const log = fs.readFileSync(path.join(world.laptop, 'codex.log'), 'utf8');
+  assert.match(log, /^exec --cloud --json -m \S+/);
+  assert.doesNotMatch(world.read('input.log'), /go/, 'the other computer has nothing to do with it');
+
+  await until(() => run.placeMessage().place.notice?.actions?.[0]?.action === 'cloudFetch', 'the offer to get the changes');
+  await press({ type: 'setPlace', nodeId: null });
+  assert.match(asked.at(-1), /keeps its latest changes in its cloud/);
+  assert.equal(window.run, run, 'the chat stays when the question is closed');
+  await press({ type: 'placeAction', action: 'cloudFetch' });
+  await until(() => run.chat.place.result, 'the changes');
+  assert.deepEqual(run.chat.place.result.files.map((file) => file.path), ['made.txt']);
+  assert.equal(run.placeMessage().place.notice, null);
+  await press({ type: 'placeAction', action: 'apply' });
+  assert.equal(fs.readFileSync(path.join(repo, 'made.txt'), 'utf8'), 'pelican\n');
+  assert.equal(fs.readFileSync(path.join(repo, 'a.txt'), 'utf8'), 'one\nonly here\n');
+  await press({ type: 'setPlace', nodeId: null });
+  assert.equal(window.run.chat.place, undefined);
+});
+
+scene('Claude’s cloud starts in a terminal, and the answer comes back through GitHub', async (t) => {
+  const { world, repo, manager, window, posts, idle } = await chatOnServer(t);
+  const bare = world.github(repo);
+  world.tool('claude', CLOUD_CLAUDE);
+  window.deps = { chatWindowManager: manager };
+  const opened = [];
+  const press = pressIn(window, world, { openPage: async (url) => { opened.push(url); } });
+  await press({ type: 'setPlace', nodeId: 'cloud:claude' });
+  const { run } = window;
+  await assert.rejects(run.startTurn({ text: 'fix it', modelId: run.chat.modelId }, { origin: window }), /your message was not sent/);
+  assert.equal(world.nodes.get('local').label, 'This computer');
+  terminalSession = 'session_01H5WNSAQCy19m72DDsXCdJw';
+  await run.startTurn({ text: 'fix it', modelId: run.chat.modelId }, { origin: window });
+  await idle(run);
+  await until(() => run.placeMessage().place.notice?.strong === 'Claude is working in its cloud.', 'the state');
+  const input = fs.readFileSync(path.join(world.laptop, 'claude-input.log'), 'utf8');
+  assert.match(input, /A test project\.[^]*fix it[^]*push it to the branch `(claude\/clanker-\w+)`/, 'Claude knows what was said before');
+  await press({ type: 'placeAction', action: 'cloudOpen' });
+  assert.deepEqual(opened, ['https://claude.ai/code/session_01H5WNSAQCy19m72DDsXCdJw']);
+
+  const { git } = require('./remote-world.ts');
+  const work = path.join(world.dir, 'elsewhere');
+  git(world.dir, 'clone', '-q', bare, work);
+  fs.writeFileSync(path.join(work, 'fixed.txt'), 'yes\n');
+  git(work, 'add', '-A');
+  git(work, 'commit', '-q', '-m', 'Fixed the button.');
+  git(work, 'push', '-q', 'origin', `HEAD:${/`(claude\/[\w-]+)`/.exec(input)[1]}`);
+  await until(() => run.chat.place.result, 'the answer');
+  assert.equal(run.chat.messages.findLast((entry) => entry.role === 'assistant').text, 'Fixed the button.');
+  assert.deepEqual(run.chat.place.result.files.map((file) => file.path), ['fixed.txt']);
+  assert.equal(run.placeMessage().place.notice, null);
+  assert.ok(posts.length);
+});
+
+test('with another computer', { skip: binary ? false : 'no clankerd with a hub is built here', concurrency: 10 }, async (t) => {
   await Promise.all(scenes.map(([name, run]) => t.test(name, run)));
 });

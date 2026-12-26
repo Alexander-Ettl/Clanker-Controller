@@ -6200,9 +6200,12 @@ function remoteChatRun(): typeof ChatRun {
     taskState,
     finishThought,
     log,
+    startClaudeSession: (run, title) => require('./lib/cloud-place.ts').startClaudeSession(vscode, { cwd: run.deps.workspaceDir, title }),
     promptFor: (run, text, option, message) => {
       if (/^\/[a-z]/i.test(text)) return text; // a command goes to its tool as typed
       const replies = getQueuedReplyMod().resolveQueuedReplyReferences(text, run.chat.messages);
+      // These answer with a commit or a pull request; the notes about this app's display would end up there.
+      if (['claude', 'copilot'].includes(run.chat.place?.cloud)) return [message.context, replies.promptPrefix, replies.text].filter(Boolean).join('\n\n');
       const first = !run.chat.messages.some((entry) => entry.role === 'assistant');
       const visuals = getPromptInjectionsMod().resolveGenerativeUiBundle(promptInjectionsSnapshot(), { freshSession: first, turnIndex: run.chat.messages.filter((entry) => entry.role === 'user').length, visualCueText: '', targetedUiHint: '' });
       return [message.context, message.planMode ? PLAN_MODE_PREFIX : '', replies.promptPrefix, visuals.capabilitiesNote,
@@ -8115,6 +8118,12 @@ class ChatWindowHost {
       choose: (items: AnyRecord[], title: string, placeHolder: string) => vscode.window.showQuickPick(items as any[], { title, placeHolder }),
       input: (title: string, placeHolder: string) => vscode.window.showInputBox({ title, placeHolder, ignoreFocusOut: true }),
       copy: async (text: string) => { await vscode.env.clipboard.writeText(text); },
+      openPage: async (url: string) => { await vscode.env.openExternal(vscode.Uri.parse(url)); },
+      origin: (run: AnyRecord) => new Promise<string>((resolve) => {
+        const dir = run.deps.projects?.get(run.chat.projectId) || run.chat.projectRoot ? run.deps.workspaceDir : '';
+        if (!dir) { resolve(''); return; }
+        require('node:child_process').execFile('git', ['config', '--get', 'remote.origin.url'], { cwd: dir, windowsHide: true, timeout: 5000 }, (error: unknown, out: string) => resolve(error ? '' : String(out).trim()));
+      }),
       pick: async (changes: AnyRecord[], title: string) => {
         const letter: AnyRecord = { added: 'A', deleted: 'D' };
         const picked: any = await vscode.window.showQuickPick(changes.map((change) => ({ label: `${letter[change.status] || 'M'}  ${change.path}`, change })), { title, placeHolder: 'Open a file as a diff' });
@@ -13360,15 +13369,18 @@ class ChatWindowManager {
   async setChatPlace(chatId: string, nodeId: string | null, { withoutChanges = false, marks = false }: { withoutChanges?: boolean; marks?: boolean } = {}) {
     const run = this.runFor(chatId);
     if (!run) throw new Error('This chat is no longer available.');
-    if ((run.chat.place?.nodeId || null) === (nodeId || null)) return run;
+    const { cloudOf, placeKey } = require('./lib/cloud-place.ts');
+    if (placeKey(run.chat.place) === (nodeId || null)) return run;
     if (run.turn || run.starting) throw new Error('A chat can move when nothing is running in it. Stop the turn or wait for it.');
     if (run.remote) throw new Error('End Remote Control first.');
-    const node = nodeId ? this.deps.remoteNodes?.get(nodeId) : null;
+    // A provider's cloud is reached through the hub of this computer, with the sign-ins that are here.
+    const cloud = cloudOf(nodeId);
+    const node = nodeId ? this.deps.remoteNodes?.get(cloud ? 'local' : nodeId) : null;
     if (nodeId && !node) throw new Error('This computer is no longer in the list.');
     const waiting = run.queue.map(({ hubKey: _told, ...turn }) => turn);
     if (run.chat.place) await run.leave({ withoutChanges, marks });
     const hosts = [...run.hosts];
-    if (node) run.chat.place = { nodeId: node.id, label: node.label, opened: false, since: Date.now() };
+    if (node) run.chat.place = { nodeId: node.id, label: cloud?.label || node.label, ...(cloud ? { cloud: cloud.id } : {}), opened: false, since: Date.now() };
     else delete run.chat.place;
     delete run.chat.suggestions;
     run.queue = waiting;
@@ -13380,6 +13392,12 @@ class ChatWindowManager {
     this.runs.delete(chatId);
     const next = this.runFor(chatId);
     for (const host of hosts) host.attach(next);
+    if (cloud && modelOption(next.chat.modelId)?.agent !== cloud.agent) {
+      next.chat.modelId = defaultModel(cloud.agent)?.id || 'auto';
+      next.save();
+      for (const host of hosts) host.selectModel?.(next.chat.modelId);
+      next.post({ type: 'setActive', modelId: next.chat.modelId });
+    }
     this.deps.notifyHistory?.();
     return next;
   }

@@ -621,6 +621,35 @@ pub fn remote_tip(repo: &Path, branch: Option<&str>) -> Result<Option<String>> {
         .map(str::to_owned))
 }
 
+/// Whether `commit` is part of a branch that was pushed to (or fetched from) `origin`; with `main_only`, of its
+/// default branch. Uses what this repository knows, without asking the network.
+pub fn is_pushed(repo: &Path, commit: &str, main_only: bool) -> bool {
+    let contains = |pattern: &str| {
+        git(
+            repo,
+            &[
+                "for-each-ref",
+                "--count=1",
+                "--format=%(refname)",
+                &format!("--contains={commit}"),
+                pattern,
+            ],
+        )
+        .is_ok_and(|s| !s.is_empty())
+    };
+    is_commit_id(commit)
+        && if main_only
+            && git_ok(
+                repo,
+                &["rev-parse", "-q", "--verify", "refs/remotes/origin/HEAD"],
+            )
+        {
+            contains("refs/remotes/origin/HEAD")
+        } else {
+            contains("refs/remotes/origin/")
+        }
+}
+
 /// Never opens a window to ask for a password.
 const QUIET: [(&str, &str); 2] = [
     ("SSH_ASKPASS_REQUIRE", "never"),

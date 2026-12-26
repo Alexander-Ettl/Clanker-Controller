@@ -35,6 +35,9 @@ const RETRY_MS = [1_000, 2_000, 5_000, 10_000, 30_000, 60_000];
 /** Trying again does not help until somebody changes something. */
 const NEEDS_PERSON = new Set(['NODE_UNKNOWN', 'NODE_INVALID', 'NODE_SSH_SIGN_IN', 'NODE_HOST_KEY', 'NODE_NOT_INSTALLED', 'NODE_VERSION']);
 
+/** The hub of this very computer. The daemon knows it without an entry in the list. */
+const LOCAL_NODE = Object.freeze({ id: 'local', label: 'This computer', host: '' });
+
 const codeOf = (error: unknown): string => String((error as { code?: unknown } | null)?.code || '');
 const linkError = (message: string): Error => Object.assign(new Error(message), { code: 'NODE_LINK' });
 const asError = (error: unknown): Error => (error instanceof Error ? error : new Error(String(error)));
@@ -202,7 +205,7 @@ class RemoteNodes extends EventEmitter {
     return this.known;
   }
 
-  get(nodeId: string): RemoteNode | null { return this.known.find((node) => node.id === nodeId) || null; }
+  get(nodeId: string): RemoteNode | null { return nodeId === LOCAL_NODE.id ? LOCAL_NODE : this.known.find((node) => node.id === nodeId) || null; }
 
   async save(node: Partial<RemoteNode>): Promise<RemoteNode> {
     const saved = await this.call('clanker/nodes.save', node);

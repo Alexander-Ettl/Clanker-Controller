@@ -7,6 +7,7 @@ import path from 'node:path';
 import { chromium } from 'playwright';
 import { openChat } from './ui-tester/boot.mts';
 
+const { cloudRows, cloudNotice, CLOUDS } = createRequire(import.meta.url)('../lib/cloud-place.ts');
 const outDir = path.resolve(process.env.REMOTE_PLACE_OUT || 'out/ui-review/remote-place');
 fs.mkdirSync(outDir, { recursive: true });
 
@@ -63,8 +64,9 @@ async function scene(theme: 'dark' | 'light', width: number, sidebar: boolean) {
   await page.clock.runFor(100);
   await chip.click();
   assert.equal((await last('placeMenu'))?.type, 'placeMenu');
+  const clouds = cloudRows();
   const nodes = computers.nodes.map((node) => ({ id: node.id, label: node.label, host: node.host, state: node.state, busy: '', problem: node.problem?.text || '' }));
-  await send({ type: 'placePopover', chatId: 'chat-1', current: null, available: true, error: '', busy: false, nodes });
+  await send({ type: 'placePopover', chatId: 'chat-1', current: null, available: true, error: '', busy: false, nodes, clouds });
   const popover = page.locator('#worktreePopover');
   await popover.waitFor({ state: 'visible' });
   await shoot(page, `popover-${name}`, [popover, chip]);
@@ -95,6 +97,16 @@ async function scene(theme: 'dark' | 'light', width: number, sidebar: boolean) {
   await send({ type: 'chatPlace', chatId: 'chat-1', place: { ...place, state: 'offline', problem: 'The connection timed out.' } });
   assert.match(await strip.innerText(), /Home server cannot be reached\. The connection timed out\./);
   await shoot(page, `offline-${name}`, [strip, page.locator('.composer')]);
+
+  const inCloud = (id: string, task: any) => ({ ...place, nodeId: `cloud:${id}`, label: CLOUDS[id].label, cloud: id, notice: cloudNotice(CLOUDS[id], task, false) });
+  await send({ type: 'chatPlace', chatId: 'chat-1', place: inCloud('codex', { since: 1 }) });
+  await shoot(page, `codex-${name}`, [strip, chip]);
+  await strip.getByRole('button', { name: 'Get changes' }).click();
+  assert.equal((await last('placeAction'))?.action, 'cloudFetch');
+  await send({ type: 'chatPlace', chatId: 'chat-1', place: inCloud('claude', { since: 1, waiting: true, url: 'https://claude.ai/code/session_x' }) });
+  await shoot(page, `claude-${name}`, [strip, chip]);
+  await strip.getByRole('button', { name: 'Check now' }).click();
+  assert.equal((await last('placeAction'))?.action, 'cloudLook');
 
   await send({ type: 'openSettingsTab', tab: 'remote' });
   await page.clock.runFor(400);

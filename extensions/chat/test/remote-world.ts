@@ -69,9 +69,12 @@ cd '${home}'
 case "$*" in *' link') run="exec $*" ;; *) run="$*" ;; esac
 exec env -i HOME='${home}' PATH=/usr/bin:/bin sh -c "$run"
 `);
+  // This computer's own hub and its tools, for chats in a provider's cloud: never the real ones.
+  const laptop = path.join(dir, 'laptop');
+  fs.mkdirSync(laptop, { recursive: true });
   const endpoint = path.join(dir, 'd.sock');
   const daemon = spawn(binary, ['--socket', endpoint, '--idle-timeout-ms', '0'], {
-    env: { ...process.env, CLANKERD_TOKEN: TOKEN, CLANKER_SSH: path.join(dir, 'ssh'), CLANKER_NODES_FILE: path.join(dir, 'nodes.json') },
+    env: { ...process.env, HOME: laptop, PATH: '/usr/bin:/bin', CLANKER_CLOUD_LOOK_MS: '60', CLANKERD_TOKEN: TOKEN, CLANKER_SSH: path.join(dir, 'ssh'), CLANKER_NODES_FILE: path.join(dir, 'nodes.json') },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   await new Promise((resolve) => daemon.stdout.once('data', resolve));
@@ -80,7 +83,19 @@ exec env -i HOME='${home}' PATH=/usr/bin:/bin sh -c "$run"
   await client.connect();
   const nodes = new RemoteNodes({ localClient: () => (client.isReady ? client : null) });
   const world = {
-    dir, home, nodes, client,
+    dir, home, laptop, nodes, client,
+    /** Puts a stand-in for a vendor's command on this computer. */
+    tool: (name, body) => script(path.join(laptop, '.local', 'bin', name), body),
+    /** Gives the project an address on GitHub, which is a folder here. */
+    github: (repo) => {
+      const bare = path.join(dir, 'github', 'me', 'project.git');
+      fs.mkdirSync(bare, { recursive: true });
+      git(bare, 'init', '-q', '--bare', '-b', 'main');
+      git(repo, 'push', '-q', bare, 'main');
+      git(repo, 'remote', 'add', 'origin', 'https://github.com/me/project.git');
+      fs.writeFileSync(path.join(laptop, '.gitconfig'), `[user]\nname = T\nemail = t@example.com\n[url "${path.join(dir, 'github')}/"]\ninsteadOf = https://github.com/\n`);
+      return bare;
+    },
     read: (name) => { try { return fs.readFileSync(path.join(home, name), 'utf8'); } catch { return ''; } },
     go: () => fs.writeFileSync(path.join(home, 'go'), ''),
     /** The network drops. With `down`, it stays gone until `up`. */
@@ -104,7 +119,7 @@ exec env -i HOME='${home}' PATH=/usr/bin:/bin sh -c "$run"
     nodes.dispose();
     client.shutdownNow();
     daemon.kill('SIGTERM');
-    try { process.kill(JSON.parse(fs.readFileSync(path.join(home, '.clanker', 'hub', 'daemon.json'), 'utf8')).pid, 'SIGTERM'); } catch { /* it never started */ }
+    for (const at of [home, laptop]) try { process.kill(JSON.parse(fs.readFileSync(path.join(at, '.clanker', 'hub', 'daemon.json'), 'utf8')).pid, 'SIGTERM'); } catch { /* it never started */ }
     await new Promise((resolve) => setTimeout(resolve, 50));
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });

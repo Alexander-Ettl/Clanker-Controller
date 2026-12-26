@@ -848,6 +848,7 @@ impl HubChats {
                 list_mut(doc, "messages").push(message);
                 // Somebody else took part, so the agents' own sessions no longer know everything.
                 doc.remove("sessions");
+                doc.remove("cloud");
                 dirty = true;
             }
         }
@@ -1680,6 +1681,7 @@ impl HubChats {
                         task.busy = None;
                         match got {
                             Ok((seen, base, conflicts)) => {
+                                task.fetched = Some(task.since);
                                 task.seen = seen.or(task.seen.take());
                                 task.base = base.or(task.base.take());
                                 task.note = conflicts;

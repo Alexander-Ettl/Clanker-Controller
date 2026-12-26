@@ -105,6 +105,9 @@ pub struct CloudTask {
     /// When the last message went out.
     #[serde(default)]
     pub since: u64,
+    /// `since` of the last message whose changes were fetched, for a cloud that keeps them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fetched: Option<u64>,
     /// What Clanker is doing with the cloud right now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub busy: Option<String>,
@@ -124,6 +127,7 @@ impl CloudTask {
             seen: None,
             waiting: false,
             since: 0,
+            fetched: None,
             busy: None,
             note: None,
         }

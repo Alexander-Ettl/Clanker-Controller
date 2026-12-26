@@ -4,6 +4,7 @@
 // or take them back, look at them, and answer a suggestion from somebody else.
 
 const { isUnreachable } = require('./remote-chat-run.ts');
+const { cloudRows, isGitHub, cloudPage } = require('./cloud-place.ts');
 
 type Json = Record<string, any>;
 
@@ -20,6 +21,9 @@ interface Tools {
   input(title: string, hint: string): Promise<string | undefined>;
   tell(text: string, detail: string, ...choices: string[]): Promise<string | undefined>;
   copy(text: string): Promise<void>;
+  /** The project's address on the server its code comes from, or ''. */
+  origin(run: any): Promise<string>;
+  openPage(url: string): Promise<void>;
   panel: any;
 }
 
@@ -28,13 +32,14 @@ const textOf = (error: unknown): string => String((error as Error)?.message || e
 const files = (count: number): string => (count === 1 ? 'One file' : `${count} files`);
 const names = (list: string[]): string => list.slice(0, 5).join(', ') + (list.length > 5 ? ` and ${list.length - 5} more` : '');
 
-function popover(host: any, panel: any): Json {
+function popover(host: any, panel: any, github: boolean): Json {
   const run = host.run;
   const view = panel.view();
   return {
     type: 'placePopover', chatId: run.chat.id, current: run.placeMessage().place,
     available: view.available, error: view.error, busy: Boolean(run.turn || run.starting),
     nodes: view.nodes.map(({ id, label, host: address, state, busy, problem }: Json) => ({ id, label, host: address, state, busy, problem: problem?.text || '' })),
+    clouds: github ? cloudRows() : [],
   };
 }
 
@@ -49,6 +54,11 @@ async function setPlace(host: any, nodeId: string | null, tools: Tools): Promise
     try { await manager.setChatPlace(chatId, nodeId, options); } finally { busy(''); }
   };
   try { await move(); } catch (error) {
+    if (codeOf(error) === 'CLOUD_KEEPS') {
+      const without = 'Move without them';
+      if (await tools.ask(textOf(error), 'Get them first with “Get changes” above the message field. Without them the chat moves with the words only; the changes stay in Codex’s cloud.', without) === without) await move({ withoutChanges: true });
+      return;
+    }
     if (codeOf(error) === 'CONFLICTS') {
       const both = 'Bring both versions';
       const without = 'Move without the changes';
@@ -145,9 +155,10 @@ async function handlePlaceMessage(host: any, message: Json, tools: Tools): Promi
   if (!run || (message.chatId && message.chatId !== run.chat.id)) return true;
   try {
     if (message.type === 'placeMenu') {
-      host.panel.webview.postMessage(popover(host, tools.panel));
+      const github = isGitHub(await tools.origin(run));
+      host.panel.webview.postMessage(popover(host, tools.panel, github));
       await tools.panel.load();
-      if (host.run === run) host.panel.webview.postMessage({ ...popover(host, tools.panel), refresh: true });
+      if (host.run === run) host.panel.webview.postMessage({ ...popover(host, tools.panel, github), refresh: true });
     } else if (message.type === 'setPlace') await setPlace(host, message.nodeId ? String(message.nodeId) : null, tools);
     else if (message.type === 'decideSuggestion') await run.decideSuggestion?.({ id: String(message.id || ''), accept: message.accept === true, text: message.text ? String(message.text) : '' });
     else if (message.action === 'settings') tools.openSettings();
@@ -156,6 +167,9 @@ async function handlePlaceMessage(host: any, message: Json, tools: Tools): Promi
       else if (message.action === 'apply') await apply(run, tools);
       else if (message.action === 'undo') await undo(run);
       else if (message.action === 'show') await show(run, tools);
+      else if (message.action === 'cloudFetch') await run.askCloud('fetch');
+      else if (message.action === 'cloudLook') await run.askCloud('look');
+      else if (message.action === 'cloudOpen') { const page = cloudPage(run.chat.place.task?.url); if (page) await tools.openPage(page); }
       else if (message.action === 'guests') await guests(run, tools);
     }
   } catch (error) {

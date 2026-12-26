@@ -15,6 +15,8 @@ export interface PlaceInfo {
   result: { commit: string; count: number; files: PlaceChange[]; applied?: boolean } | null;
   applied: { commit: string; count: number } | null;
   suggestions: Array<{ id: string; text: string; from?: string }>;
+  /** What a provider's cloud is doing, in the host's words. */
+  notice?: { strong?: string; text: string; working?: boolean; actions: Array<{ action: string; label: string; accent?: boolean }> } | null;
 }
 
 export interface PlaceNode { id: string; label: string; host: string; state: string; busy: string; problem: string }
@@ -25,6 +27,7 @@ export interface PlacePopoverPayload {
   error: string;
   busy: boolean;
   nodes: PlaceNode[];
+  clouds: PlaceNode[];
 }
 
 export interface PlaceCallbacks {
@@ -76,7 +79,7 @@ function PlacePopoverView({ payload, cb }: { payload: PlacePopoverPayload; cb: P
       </div>
       <div class="wt-pop-list">
         {row(null, 'This computer', 'Works in your project folder', '')}
-        {payload.nodes.map((node) => row(node.id, node.label, node.busy || node.problem || node.host, node.problem ? 'offline' : node.state === 'online' ? 'online' : ''))}
+        {[...payload.nodes, ...payload.clouds].map((node) => row(node.id, node.label, node.busy || node.problem || node.host, node.problem ? 'offline' : node.state === 'online' ? 'online' : ''))}
       </div>
       {payload.busy || payload.error || !payload.nodes.length ? (
         <div class="place-pop-note">
@@ -109,14 +112,14 @@ export function stripRows(state: PlaceStripState): number {
   if (!place) return 0;
   const down = place.state === 'offline' && place.problem ? 1 : 0;
   const result = place.result && !place.running && dismissed !== place.result.commit ? 1 : 0;
-  return down + result + (place.suggestions?.length || 0);
+  return down + result + (place.notice ? 1 : 0) + (place.suggestions?.length || 0);
 }
 
 function PlaceStripView({ state, cb, onDismiss }: { state: PlaceStripState; cb: PlaceCallbacks; onDismiss: (commit: string) => void }) {
   const { place, busy, dismissed } = state;
   if (busy) return <div class="place-row" role="status"><i class="place-dot is-connecting" aria-hidden="true" /><span class="place-text">{busy}</span></div>;
   if (!place) return null;
-  const { result } = place;
+  const { result, notice } = place;
   const act = (action: string) => () => cb.postMessage({ type: 'placeAction', action });
   const added = result?.files.reduce((sum, file) => sum + (file.added || 0), 0) || 0;
   const removed = result?.files.reduce((sum, file) => sum + (file.removed || 0), 0) || 0;
@@ -127,6 +130,13 @@ function PlaceStripView({ state, cb, onDismiss }: { state: PlaceStripState; cb: 
           <i class="place-dot is-offline" aria-hidden="true" />
           <span class="place-text"><b>{place.label} cannot be reached.</b> {place.problem}</span>
           <span class="place-actions"><button type="button" class="wt-pop-btn" onClick={act('retry')}>Try again</button></span>
+        </div>
+      ) : null}
+      {notice ? (
+        <div class="place-row" data-row="cloud" role="status">
+          {notice.working ? <i class="place-dot is-connecting" aria-hidden="true" /> : null}
+          <span class="place-text"><b>{notice.strong}</b> {notice.text}</span>
+          <span class="place-actions">{notice.actions.map((item) => <button type="button" class={`wt-pop-btn${item.accent ? ' is-accent' : ''}`} onClick={act(item.action)}>{item.label}</button>)}</span>
         </div>
       ) : null}
       {(place.suggestions || []).map((entry) => (

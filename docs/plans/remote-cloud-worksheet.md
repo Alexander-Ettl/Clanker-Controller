@@ -15,6 +15,9 @@ Alexander asked for steps 3 to 6 of the plan to be built in one long unattended 
 | Which tools and logins? | The hub finds its own `claude`, `codex` and so on. A client can't send a program path, an environment or an account folder | A login never travels, and a paired device can't run any program it likes |
 | Who writes the chat? | Only the hub that runs it. Devices send requests (`clanker/hub.send`, `hub.stop`, `hub.approve`), the hub writes and tells every device the new revision | There is nothing to merge, and a device can't send a program path or a login. This replaced the first idea, refusing outdated saves |
 | How does a phone connect? | The hub's own web page, over Tailscale, paired with a one-time code. Each device has its own key and role | One phone can be revoked alone. A guest can only suggest |
+| Who hands work to a provider cloud? | The hub of this computer, which clients reach without SSH | Queue, phone, guests and code transfer work there as for any other chat, and nothing had to be built twice |
+| How do changes come out of Codex’s cloud? | The same thread prints a patch with the full hashes of every file; Clanker applies it and compares the hashes | There is no command for it since 0.175. A patch with one wrong character is refused |
+| How does Claude answer from its cloud? | It pushes to a branch Clanker names, with the answer as commit message; the hub asks GitHub for that branch | Uses only documented steps. Its transcript can’t be read by a script |
 | How is a provider cloud used? | Only through the vendor's own command, on a machine where you are signed in | Rule 1 of the plan |
 
 ## Steps
@@ -29,7 +32,7 @@ Status: ☐ open · ◐ in progress · ☑ built and tested · ★ also proven o
 - ★ **6. Editor UI.** Machines in Settings, "Run on" in the composer, result strip with apply, undo and conflicts
 - ★ **7. Phone and browser.** Pairing, devices, roles, live chat, approvals, questions, queue, files, new chat; starts again after a reboot
 - ☑ **8. Guests.** Invite somebody to one chat from the editor; they read and suggest, the owner sends
-- ◐ **9. Provider clouds.** Codex, Claude, Copilot through their official commands
+- ★ **9. Provider clouds.** Codex (proven end to end), Claude (start in a terminal and messages proven; the answer through a branch tested with a stand-in), Copilot (tested with a stand-in)
 - ☐ **10. Handoff** between places with a briefing and the code
 - ☐ **11. Slack and Teams.** Notifications out, drafted tasks in
 - ☐ **12. Release check** on both machines with one command
@@ -52,6 +55,11 @@ Status: ☐ open · ◐ in progress · ☑ built and tested · ★ also proven o
 - 2026-12-26 · Existing behaviour, not changed: when Claude's process crashes after its first words, the reply ends without a note (`core/clanker-stream/src/claude.rs`).
 - 2026-12-26 · Browsers send cookies to every port of a computer. The page's cookie therefore carries the hub's own name, so two hubs on one computer don't sign each other out.
 - 2026-12-26 · Bug: a suggestion the owner accepted carried the owner's device as its author and vanished when sending failed. It now keeps the guest's name and waits again after a failure.
+- 2026-12-26 · Codex Cloud streams like a local run, with model and effort, and starts from GitHub’s default branch. Without a GitHub origin its workspace is empty and read-only.
+- 2026-12-26 · Stopping `codex exec --cloud` only stops the listening. The step goes on in the cloud, and the stop button says so.
+- 2026-12-26 · `claude --cloud` refuses to start outside a terminal and asks there before it trusts a folder or uploads a repository. Clanker opens a visible terminal and types no answers.
+- 2026-12-26 · Claude’s cloud may push to any branch (its documentation), so Clanker can name the branch the answer comes on.
+- 2026-12-26 · `agy --remote-agent` answers “does not support --print yet”. The plan’s sentence stands: Antigravity runs on your own machines.
 
 ## Not done
 

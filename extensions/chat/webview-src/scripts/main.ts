@@ -8408,7 +8408,7 @@
     { id: 'extensions', label: 'Apps & MCP…', icon: PLUS_ICONS.plugin, run: () => openAppsHub(),
       sub: () => { const ext: { mcps?: any[]; plugins?: any[] } = plusCatalog.extensions || {}; return (ext.mcps?.length || ext.plugins?.length) ? `${ext.mcps?.length || 0} MCP · ${ext.plugins?.length || 0} plugins` : ''; } },
     { id: 'worktree', label: 'Git worktree…', icon: PLUS_ICONS.branch, run: () => vscode.postMessage({ type: 'worktreeMenu' }) },
-    { id: 'place', label: 'Run on another computer…', icon: COMPUTER_SVG, run: () => openPlaceMenu([projectAnchorPlace, placeChip].find((chip) => chip.isConnected && !chip.hidden && chip.offsetParent) || attachBtn) },
+    { id: 'place', label: 'Run somewhere else…', icon: COMPUTER_SVG, run: () => openPlaceMenu([projectAnchorPlace, placeChip].find((chip) => chip.isConnected && !chip.hidden && chip.offsetParent) || attachBtn) },
     { id: 'parallelSplit', label: 'Parallel split / Routine…', icon: PLUS_ICONS.branch, run: () => routineUI?.openSplitPopover(attachBtn, promptInput.value.trim() ? [promptInput.value.trim()] : []) },
     { id: 'manageSkills', label: 'Manage skills & icons…', icon: PLUS_ICONS.sliders, run: openSkillSettings, sub: () => (plusCatalog.skills?.length ? String(plusCatalog.skills.length) : '') },
   ];
