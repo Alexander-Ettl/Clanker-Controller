@@ -457,6 +457,8 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       const skipped = this.cloud ? [] : (done.skipped || []).map((item: Json) => item.path || item);
       if (done.conflicts?.length) this.post({ type: 'notice', text: `${done.conflicts.length === 1 ? 'One file was' : `${done.conflicts.length} files were`} changed both here and on ${this.label}, so your newest edits were not sent: ${done.conflicts.slice(0, 5).join(', ')}. Bring the changes here first.` });
       else if (skipped.length && !this.place.code) this.post({ type: 'notice', text: `Not sent to ${this.label}, because they are secret, very large or their own repository: ${skipped.slice(0, 6).join(', ')}${skipped.length > 6 ? ` and ${skipped.length - 6} more` : ''}.` });
+      const committed: string[] = this.cloud ? [] : done.committedSecrets || [];
+      if (committed.length) this.post({ type: 'notice', text: `Sent to ${this.label} as part of the repository, although the name looks like a secret: ${committed.slice(0, 6).join(', ')}${committed.length > 6 ? ` and ${committed.length - 6} more` : ''}. Whoever can clone the repository has ${committed.length === 1 ? 'it' : 'them'} too.` });
       this.chat.place = { ...this.place, code: true, cwd: done.cwd, branch: done.place?.branch, sentAt: Date.now() };
     }
 
@@ -471,7 +473,9 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
     /** Claude starts a session only from a terminal. After that, messages go out from here. */
     async startInTerminal(text: string) {
       if (this.cloud?.id !== 'claude' || this.place.task?.id) return;
-      const session = await h.startClaudeSession(this, this.chat.title || text.split('\n')[0]);
+      // A title somebody wrote in Slack or Teams is not for the agent.
+      const title = this.place.borrowedTitle ? '' : this.chat.title;
+      const session = await h.startClaudeSession(this, title || text.split('\n')[0]);
       if (!session) throw new Error('No session was started in Claude’s cloud, so your message was not sent.');
       const { cloud } = await this.link.call('clanker/hub.cloud', { chatId: this.chat.id, action: 'join', session });
       this.chat.place = { ...this.place, task: cloud };

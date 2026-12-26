@@ -31,14 +31,14 @@ const chatItem = (card: Json, where = ''): Json => ({
   detail: String(card.preview || '').slice(0, 140),
 });
 
-/** The project here with the same history. Several folders can hold it; then the name decides. */
+/** The project here with the same history. Several folders can hold it, or a fork of it; then the name decides. */
 async function projectHere(nodes: any, projects: Json[], place: Json): Promise<Json | null> {
   const withFolder = projects.filter((project) => project.root);
   if (!withFolder.length) return null;
   const { projects: found } = await nodes.call('clanker/nodes.projects', { dirs: withFolder.map((project) => project.root) });
   const same = new Set((found || []).filter((one: Json) => one.project === place.project).map((one: Json) => one.dir));
   const fits = withFolder.filter((project) => same.has(project.root));
-  return fits.find((project) => project.name === place.name) || fits[0] || null;
+  return fits.find((project) => project.name === place.name) || (fits.length === 1 ? fits[0] : null);
 }
 
 /** Everything the hub knows about the chat, in this editor's form. The hub stays the one that writes it. */
@@ -53,7 +53,7 @@ async function chatFrom({ nodes, node, chatId, projects, blank }: { nodes: any; 
     ...(there.chat.modelId ? { modelId: there.chat.modelId } : {}),
     place: {
       nodeId: node.id, label: node.label, opened: true, since: Date.now(), code: usable,
-      ...(title ? { title } : {}), ...(there.place ? { cwd: there.place.dir, branch: there.place.branch } : {}),
+      ...(title ? { title } : {}), ...(there.chat.titleBorrowed ? { borrowedTitle: true } : {}), ...(there.place ? { cwd: there.place.dir, branch: there.place.branch } : {}),
     },
   };
   mergeMessages(chat, messages, there.running?.turnId || null);

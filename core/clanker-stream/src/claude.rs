@@ -2173,7 +2173,12 @@ fn sanitize_session_name(raw: &str) -> String {
     let ws = MULTI_WS.get_or_init(|| Regex::new(r"\s+").unwrap());
     let step1 = bad.replace_all(raw, " ");
     let step2 = ws.replace_all(&step1, " ");
-    step2.trim().chars().take(120).collect()
+    // Behind `--name` it must not look like an option of its own.
+    step2
+        .trim_matches(|c: char| c.is_whitespace() || c == '-')
+        .chars()
+        .take(120)
+        .collect()
 }
 
 fn value_to_id(val: Option<&Value>) -> String {

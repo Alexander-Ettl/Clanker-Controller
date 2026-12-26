@@ -355,7 +355,10 @@ pub fn say(
 /// The branch on GitHub that has exactly the commit the person works on.
 fn pushed_branch(dir: &Path, head: Option<&str>) -> Option<String> {
     let head = head?;
-    code::remote_branches_at(dir, head).ok()?.into_iter().next()
+    code::remote_branches_at(dir, head)
+        .ok()?
+        .into_iter()
+        .find(|name| code::is_branch_name(dir, name))
 }
 
 fn copilot_session(url: &str) -> Option<String> {

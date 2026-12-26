@@ -138,8 +138,12 @@ async function chatOnServer(t) {
 const claude = () => require('../lib/model-catalog.ts').MODEL_CATALOG.find((model) => model.agent === 'claude').id;
 
 scene('a chat moves to another computer, works there and brings its changes home', async (t) => {
-  const { world, repo, manager, run, window, posts, idle } = await chatOnServer(t);
+  const { world, repo, manager, run, window, posts, notices, idle } = await chatOnServer(t);
   assert.equal(window.run, run, 'the window shows the moved chat');
+  fs.writeFileSync(path.join(repo, 'test.env'), 'KEY=0\n');
+  const git = (...args) => require('node:child_process').execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args]);
+  git('add', '-f', 'test.env');
+  git('commit', '-qm', 'a secret by mistake');
   fs.writeFileSync(path.join(repo, 'a.txt'), 'one\nnot committed\n');
   fs.writeFileSync(path.join(repo, '.env'), 'KEY=1\n');
   await run.startTurn({ text: 'make the thing', modelId: claude(), clientTurnId: 'c1' }, { origin: window });
@@ -151,6 +155,8 @@ scene('a chat moves to another computer, works there and brings its changes home
   assert.equal(run.chat.messages[4].event.output, 'thing made');
   assert.equal(reply.inProgress, undefined);
   assert.match(world.read('input.log'), /A test project\./, 'the agent there knows what was said here');
+  assert.ok(notices().some((text) => /^Not sent .*: \.env\.$/.test(text)), notices().join('\n'));
+  assert.ok(notices().some((text) => /^Sent .*part of the repository.*: test\.env\./.test(text)), notices().join('\n'));
   assert.ok(posts.some((message) => message.type === 'delta') && posts.some((message) => message.type === 'turn_complete'));
 
   await until(() => run.chat.place.result, 'the result');

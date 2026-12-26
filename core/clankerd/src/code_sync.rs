@@ -18,7 +18,7 @@ use crate::agent_bridge_events::{b64_decode, b64_encode};
 use crate::frames::ERR_INVALID_PARAMS;
 use crate::hub_code::{
     code_err, to_value, GetParams, KnownResult, PrepareParams, PrepareResult, PutParams,
-    ResultInfo, CHUNK, ERR_CODE,
+    ResultInfo, CHUNK, ERR_CODE, MAX_UPLOAD,
 };
 use crate::nodes::NodeLink;
 
@@ -200,9 +200,15 @@ pub fn send(link: &mut NodeLink, params: &SyncParams) -> Result<Value, RpcError>
         .chain(sub)
         .collect::<Vec<_>>()
         .join(separator);
+    let committed = if done.created {
+        code::committed_secrets(&root, &snap.commit)
+    } else {
+        Vec::new()
+    };
     Ok(json!({
         "place": done.place,
         "cwd": cwd,
+        "committedSecrets": committed,
         "created": done.created,
         "conflicts": done.conflicts,
         "skipped": snap.skipped,
@@ -223,9 +229,11 @@ pub fn fetch(link: &mut NodeLink, params: &SyncParams) -> Result<Value, RpcError
         json!({ "chatId": params.chat_id, "have": have }),
     )?)?;
     let mut bundle = None;
+    if info.size > MAX_UPLOAD {
+        return Err(RpcError::new(ERR_CODE, "The result is too large to fetch."));
+    }
     if let Some(id) = &info.download {
-        let path =
-            std::env::temp_dir().join(format!("clanker-download-{}-{id}", std::process::id()));
+        let path = code::temp_file("download");
         let received = download(link, id, info.size, &path);
         if let Err(e) = received {
             let _ = fs::remove_file(&path);
@@ -270,8 +278,14 @@ fn download(link: &mut NodeLink, id: &str, size: u64, path: &Path) -> Result<(),
             .and_then(b64_decode)
             .filter(|b| !b.is_empty())
             .ok_or_else(|| RpcError::new(ERR_CODE, "The download stopped early."))?;
-        file.write_all(&bytes).map_err(code_err)?;
         offset += bytes.len() as u64;
+        if offset > size {
+            return Err(RpcError::new(
+                ERR_CODE,
+                "The download is longer than announced.",
+            ));
+        }
+        file.write_all(&bytes).map_err(code_err)?;
     }
     Ok(())
 }

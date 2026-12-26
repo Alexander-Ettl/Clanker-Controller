@@ -11,6 +11,7 @@ use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -22,6 +23,16 @@ use crate::process::env::current_cli_env;
 const GIT_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// A new untracked file above this stays behind: it is almost always a build product or a dataset.
 pub const MAX_UNTRACKED_BYTES: u64 = 50 * 1024 * 1024;
+
+/// Moving code runs nothing that belongs to a repository or to the user's Git setup.
+const NO_HOOKS: [&str; 4] = [
+    "-c",
+    "core.hooksPath=/dev/null",
+    "-c",
+    "core.fsmonitor=false",
+];
+/// How often [`apply_result`] starts over because somebody keeps saving files.
+const APPLY_TRIES: usize = 4;
 
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -62,7 +73,8 @@ fn run(cwd: &Path, args: &[&str], extra: &[(&str, &str)], stdin: Option<&[u8]>) 
         env.insert((*key).to_owned(), (*value).to_owned());
     }
     let mut cmd = Command::new("git");
-    cmd.args(args)
+    cmd.args(NO_HOOKS)
+        .args(args)
         .current_dir(cwd)
         .env_clear()
         .envs(&env)
@@ -188,8 +200,37 @@ fn check_commit(id: &str) -> Result<()> {
     }
 }
 
-fn temp_file(label: &str) -> PathBuf {
-    std::env::temp_dir().join(format!(
+/// A folder for bundles and indexes that no other user of this computer can look into.
+fn private_dir() -> PathBuf {
+    let base = std::env::temp_dir();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+        // SAFETY: `geteuid` has no preconditions and cannot fail.
+        let me = unsafe { libc::geteuid() };
+        let mut dir = base.join(format!("clanker-code-{me}"));
+        for _ in 0..4 {
+            let made = fs::DirBuilder::new().mode(0o700).create(&dir).is_ok();
+            let ours = fs::symlink_metadata(&dir)
+                .is_ok_and(|m| m.is_dir() && m.uid() == me && m.mode() & 0o077 == 0);
+            if made || ours {
+                return dir;
+            }
+            // Somebody else has that name. What follows cannot be guessed beforehand.
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos());
+            dir = base.join(format!("clanker-code-{me}-{}-{now}", std::process::id()));
+        }
+        dir.join("missing")
+    }
+    #[cfg(not(unix))]
+    base // belongs to the user already
+}
+
+/// A new name for a file that nobody else can read.
+pub fn temp_file(label: &str) -> PathBuf {
+    private_dir().join(format!(
         "clanker-{label}-{}-{}",
         std::process::id(),
         SEQ.fetch_add(1, Ordering::Relaxed)
@@ -252,6 +293,10 @@ pub fn looks_secret(path: &str) -> bool {
                 | "_netrc"
                 | ".pypirc"
                 | ".git-credentials"
+                | ".htpasswd"
+                | ".dockercfg"
+                | ".dockerconfigjson"
+                | "kubeconfig"
                 | "credentials"
                 | "credentials.json"
                 | "auth.json"
@@ -410,6 +455,19 @@ pub fn snapshot(dir: &Path, message: &str) -> Result<Snapshot> {
     })
 }
 
+/// Files in `commit` that look like secrets. They are part of the repository, so they travel with it.
+pub fn committed_secrets(repo: &Path, commit: &str) -> Vec<String> {
+    if !is_commit_id(commit) {
+        return Vec::new();
+    }
+    let all = git(repo, &["ls-tree", "-r", "-z", "--name-only", commit]).unwrap_or_default();
+    nul_list(&all)
+        .into_iter()
+        .filter(|path| looks_secret(path))
+        .take(50)
+        .collect()
+}
+
 /// Which of `commits` this repository already has, in the given order.
 pub fn known_commits(repo: &Path, commits: &[String]) -> Vec<String> {
     commits
@@ -537,44 +595,72 @@ pub fn delete_ref(repo: &Path, name: &str) -> Result<()> {
 
 pub fn ensure_bare_repo(path: &Path) -> Result<()> {
     if path.join("HEAD").is_file() {
-        return Ok(());
+        return split_settings(path);
     }
     fs::create_dir_all(path)
         .map_err(|e| CodeError(format!("cannot create {}: {e}", path.display())))?;
     git(path, &["init", "-q", "--bare", "."])?;
     // Snapshots hang under refs/clanker only; an automatic clean-up must not drop one in use.
     git(path, &["config", "gc.auto", "0"])?;
-    git(path, &["config", "core.longpaths", "true"]).map(|_| ())
+    git(path, &["config", "core.longpaths", "true"])?;
+    split_settings(path)
 }
 
-/// Commit identity and origin for work done in the hub's copy. A password inside the URL stays home.
-pub fn configure_repo(repo: &Path, name: Option<&str>, email: Option<&str>, origin: Option<&str>) {
+/// Lets every worktree of the hub's copy have settings of its own.
+fn split_settings(repo: &Path) -> Result<()> {
+    if git(repo, &["config", "--get", "extensions.worktreeConfig"]).is_ok_and(|v| v == "true") {
+        return Ok(());
+    }
+    git(repo, &["config", "extensions.worktreeConfig", "true"])?;
+    // Left where it is, this would count for the worktrees too.
+    git(repo, &["config", "--worktree", "core.bare", "true"])?;
+    for key in [
+        "core.bare",
+        "user.name",
+        "user.email",
+        "remote.origin.url",
+        "remote.origin.fetch",
+    ] {
+        let _ = git(repo, &["config", "--local", "--unset-all", key]);
+    }
+    Ok(())
+}
+
+/// Commit identity and origin for work done in a chat's worktree. A password inside the URL stays home.
+///
+/// They count for this worktree only: a project and its fork begin with the same commit and share one copy
+/// here, and a push must not end up in the other one.
+pub fn configure_worktree(
+    dir: &Path,
+    name: Option<&str>,
+    email: Option<&str>,
+    origin: Option<&str>,
+) {
     let clean = |s: Option<&str>| {
         s.map(str::trim)
             .filter(|s| !s.is_empty() && !s.starts_with('-') && !s.contains(['\n', '\r', '\0']))
             .map(str::to_owned)
     };
-    if let Some(v) = clean(name) {
-        let _ = git(repo, &["config", "user.name", &v]);
-    }
-    if let Some(v) = clean(email) {
-        let _ = git(repo, &["config", "user.email", &v]);
-    }
-    if let Some(v) = clean(origin).and_then(|v| public_remote(&v)) {
-        let _ = git(repo, &["config", "remote.origin.url", &v]);
-        let _ = git(
-            repo,
-            &[
-                "config",
-                "remote.origin.fetch",
-                "+refs/heads/*:refs/remotes/origin/*",
-            ],
-        );
-    }
+    let set = |key: &str, value: Option<String>| {
+        let _ = match value {
+            Some(value) => git(dir, &["config", "--worktree", key, &value]),
+            None => git(dir, &["config", "--worktree", "--unset-all", key]),
+        };
+    };
+    set("user.name", clean(name));
+    set("user.email", clean(email));
+    let origin = clean(origin).and_then(|v| public_remote(&v));
+    let fetch = origin
+        .is_some()
+        .then(|| "+refs/heads/*:refs/remotes/origin/*".to_owned());
+    set("remote.origin.url", origin);
+    set("remote.origin.fetch", fetch);
 }
 
 /// Only addresses that mean the same thing on another computer, without the login part.
 pub fn public_remote(url: &str) -> Option<String> {
+    // A token can also stand behind the path.
+    let url = url.split(['?', '#']).next().unwrap_or(url);
     if let Some((scheme, rest)) = url.split_once("://") {
         if !matches!(scheme, "https" | "ssh" | "git" | "http") {
             return None;
@@ -597,11 +683,13 @@ pub fn public_remote(url: &str) -> Option<String> {
 
 /// `owner/name` when `url` is a repository on GitHub.
 pub fn github_repo(url: &str) -> Option<String> {
-    let rest = url
-        .split_once("github.com")
-        .filter(|(before, _)| before.is_empty() || before.ends_with(['/', '@', '.']))?
-        .1;
-    let path = rest.strip_prefix([':', '/'])?.trim_end_matches('/');
+    let url = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let host_end = url.find(['/', ':'])?;
+    let host = url[..host_end].rsplit('@').next()?.to_ascii_lowercase();
+    if !matches!(host.as_str(), "github.com" | "www.github.com") {
+        return None;
+    }
+    let path = url[host_end + 1..].trim_end_matches('/');
     let path = path.strip_suffix(".git").unwrap_or(path);
     let (owner, name) = path.split_once('/')?;
     let plain = |s: &str| {
@@ -613,8 +701,16 @@ pub fn github_repo(url: &str) -> Option<String> {
     (plain(owner) && plain(name)).then(|| format!("{owner}/{name}"))
 }
 
+pub fn is_branch_name(repo: &Path, name: &str) -> bool {
+    !name.starts_with('-') && git_ok(repo, &["check-ref-format", "--branch", name])
+}
+
 /// Asks `origin` which commit a branch, or `HEAD`, is at. `None` when there is no such branch.
 pub fn remote_tip(repo: &Path, branch: Option<&str>) -> Result<Option<String>> {
+    // `ls-remote` reads `*` as "any branch"; no branch can be called that.
+    if branch.is_some_and(|b| !is_branch_name(repo, b)) {
+        return fail("That is not a valid branch name.");
+    }
     let name = branch.map_or_else(|| "HEAD".to_owned(), |b| format!("refs/heads/{b}"));
     let text = git_with(repo, &["ls-remote", "origin", &name], &QUIET, None)?;
     Ok(text
@@ -676,7 +772,7 @@ pub fn remote_branches_at(repo: &Path, commit: &str) -> Result<Vec<String>> {
 pub fn fetch_tip(repo: &Path, branch: Option<&str>, ref_name: &str) -> Result<String> {
     check_ref(ref_name)?;
     let from = match branch {
-        Some(branch) if git_ok(repo, &["check-ref-format", "--branch", branch]) => {
+        Some(branch) if is_branch_name(repo, branch) => {
             format!("refs/heads/{branch}")
         }
         Some(_) => return fail("That is not a valid branch name."),
@@ -808,7 +904,7 @@ pub fn prepare_worktree(
     if dir.join(".git").exists() {
         return Ok(false);
     }
-    if !git_ok(repo, &["check-ref-format", "--branch", branch]) {
+    if !is_branch_name(repo, branch) {
         return fail("That is not a valid branch name.");
     }
     if let Some(parent) = dir.parent() {
@@ -1002,12 +1098,20 @@ fn merged_tree(root: &Path, base: &str, ours: &str, theirs: &str) -> Result<(Str
     }
 }
 
+/// Only one change of a folder at a time.
+fn folder_lock(root: &Path) -> Arc<Mutex<()>> {
+    static LOCKS: Mutex<BTreeMap<PathBuf, Arc<Mutex<()>>>> = Mutex::new(BTreeMap::new());
+    let mut locks = LOCKS.lock().unwrap_or_else(PoisonError::into_inner);
+    Arc::clone(locks.entry(root.to_path_buf()).or_default())
+}
+
 /// Brings the changes between `base` and `result` into the folder, keeping edits made here meanwhile.
 ///
 /// All or nothing: one conflicting file means no file is written. With `marks` the files that conflict
 /// are written too, with the usual conflict marks in them, and listed in the outcome.
 ///
-/// `undo_ref` then names the folder as it is afterwards, with the folder as it was before as parent.
+/// `undo_ref` then names the folder as it is afterwards, with the folder as it was before as parent. It is
+/// there before the first file changes, so a computer that goes off halfway can still take all of it back.
 pub fn apply_result(
     dir: &Path,
     base: &str,
@@ -1019,31 +1123,61 @@ pub fn apply_result(
     check_commit(result)?;
     check_ref(undo_ref)?;
     let root = repo_root(dir)?;
-    let here = snapshot(&root, "Clanker: folder before remote changes")?;
-    let (merged, conflicts) = merged_tree(&root, base, &here.commit, result)?;
-    if !conflicts.is_empty() && !marks {
-        return Ok(ApplyOutcome {
-            applied: false,
-            changed: Vec::new(),
-            conflicts,
-            undo: None,
+    let guard = folder_lock(&root);
+    let _guard = guard.lock().unwrap_or_else(PoisonError::into_inner);
+    let earlier = resolve_ref(&root, undo_ref).ok();
+    let mut here = snapshot(&root, "Clanker: folder before remote changes")?;
+    for _ in 0..APPLY_TRIES {
+        let (merged, conflicts) = merged_tree(&root, base, &here.commit, result)?;
+        if !conflicts.is_empty() && !marks {
+            return Ok(in_the_way(conflicts));
+        }
+        let changed = changes(&root, &here.tree, &merged)?;
+        let blocked = blocked_by_other_files(&root, &changed);
+        if !blocked.is_empty() {
+            return Ok(in_the_way(blocked));
+        }
+        if changed.is_empty() {
+            return Ok(ApplyOutcome {
+                applied: true,
+                changed,
+                conflicts,
+                undo: None,
+            });
+        }
+        let after = loose_commit(
+            &root,
+            &merged,
+            "Clanker: folder after remote changes",
+            Some(&here.commit),
+        )?;
+        git(&root, &["update-ref", undo_ref, &after])?;
+        let done = still_the_same(&root, &here).and_then(|newer| match newer {
+            Some(newer) => Ok(Some(newer)),
+            None => write_or_restore(&root, &here, &merged, &changed).map(|()| None),
         });
-    }
-    let mut outcome = write_tree_over(&root, &here, &merged)?;
-    if outcome.applied {
-        outcome.conflicts = conflicts;
-        if !outcome.changed.is_empty() {
-            let after = loose_commit(
-                &root,
-                &merged,
-                "Clanker: folder after remote changes",
-                Some(&here.commit),
-            )?;
-            git(&root, &["update-ref", undo_ref, &after])?;
-            outcome.undo = Some(after);
+        match done {
+            Ok(None) => {
+                return Ok(ApplyOutcome {
+                    applied: true,
+                    changed,
+                    conflicts,
+                    undo: Some(after),
+                });
+            }
+            other => {
+                // Nothing of it is in the folder, so there is nothing to undo either.
+                let _ = match &earlier {
+                    Some(earlier) => git(&root, &["update-ref", undo_ref, earlier]).map(|_| ()),
+                    None => delete_ref(&root, undo_ref),
+                };
+                if let Some(newer) = other? {
+                    here = newer;
+                }
+            }
         }
     }
-    Ok(outcome)
+    fail("Files in this folder keep changing. Try again when nothing is writing to it.")
 }
 
 /// Takes back what [`apply_result`] changed and keeps everything edited since. A file that was edited in
@@ -1051,47 +1185,141 @@ pub fn apply_result(
 pub fn undo_apply(dir: &Path, applied: &str) -> Result<ApplyOutcome> {
     check_commit(applied)?;
     let root = repo_root(dir)?;
+    let guard = folder_lock(&root);
+    let _guard = guard.lock().unwrap_or_else(PoisonError::into_inner);
     let before = git(&root, &["rev-parse", "--verify", &format!("{applied}^1")])?;
-    let here = snapshot(&root, "Clanker: folder before undo")?;
-    let (tree, conflicts) = merged_tree(&root, applied, &here.commit, &before)?;
-    if !conflicts.is_empty() {
+    let mut here = snapshot(&root, "Clanker: folder before undo")?;
+    for _ in 0..APPLY_TRIES {
+        let (tree, conflicts) = merged_tree(&root, applied, &here.commit, &before)?;
+        if !conflicts.is_empty() {
+            return Ok(in_the_way(conflicts));
+        }
+        let changed = changes(&root, &here.tree, &tree)?;
+        let blocked = blocked_by_other_files(&root, &changed);
+        if !blocked.is_empty() {
+            return Ok(in_the_way(blocked));
+        }
+        if let Some(newer) = still_the_same(&root, &here)? {
+            here = newer;
+            continue;
+        }
+        write_or_restore(&root, &here, &tree, &changed)?;
         return Ok(ApplyOutcome {
-            applied: false,
-            changed: Vec::new(),
-            conflicts,
+            applied: true,
+            changed,
+            conflicts: Vec::new(),
             undo: None,
         });
     }
-    write_tree_over(&root, &here, &tree)
+    fail("Files in this folder keep changing. Try again when nothing is writing to it.")
 }
 
-fn changes_between_trees(root: &Path, from: &str, to: &str) -> Result<Vec<FileChange>> {
-    changes(root, from, to)
+fn in_the_way(conflicts: Vec<String>) -> ApplyOutcome {
+    ApplyOutcome {
+        applied: false,
+        changed: Vec::new(),
+        conflicts,
+        undo: None,
+    }
 }
 
-fn write_tree_over(root: &Path, here: &Snapshot, tree: &str) -> Result<ApplyOutcome> {
-    let changed = changes_between_trees(root, &here.tree, tree)?;
-    // A new file must not replace one that the snapshot left out (ignored, secret or too large).
-    let blocked: Vec<String> = changed
+/// Whether nothing stands at `path`, or only a folder whose files all go.
+fn gives_way(root: &Path, path: &str, gone: &BTreeSet<&str>) -> bool {
+    let at = root.join(path);
+    match fs::symlink_metadata(&at) {
+        Err(_) => true,
+        Ok(meta) if meta.is_dir() => fs::read_dir(&at).is_ok_and(|entries| {
+            entries.flatten().all(|entry| {
+                let name = entry.file_name();
+                let inside = format!("{path}/{}", name.to_string_lossy());
+                gone.contains(inside.as_str())
+                    || (entry.file_type().is_ok_and(|t| t.is_dir())
+                        && gives_way(root, &inside, gone))
+            })
+        }),
+        Ok(_) => false,
+    }
+}
+
+/// A new file must not replace one that the snapshot left out (ignored, secret or too large).
+fn blocked_by_other_files(root: &Path, changed: &[FileChange]) -> Vec<String> {
+    let gone: BTreeSet<&str> = changed
         .iter()
-        .filter(|c| c.status == "added" && fs::symlink_metadata(root.join(&c.path)).is_ok())
-        .map(|c| c.path.clone())
+        .filter(|c| c.status == "deleted")
+        .map(|c| c.path.as_str())
         .collect();
-    if !blocked.is_empty() {
-        return Ok(ApplyOutcome {
-            applied: false,
-            changed: Vec::new(),
-            conflicts: blocked,
-            undo: None,
-        });
+    let mut blocked = BTreeSet::new();
+    for change in changed.iter().filter(|c| c.status == "added") {
+        if !gives_way(root, &change.path, &gone) {
+            blocked.insert(change.path.clone());
+        }
+        // Git would also clear away a file that stands where a folder has to be.
+        for (end, _) in change.path.match_indices('/') {
+            let folder = &change.path[..end];
+            let other = fs::symlink_metadata(root.join(folder)).is_ok_and(|m| !m.is_dir());
+            if other && !gone.contains(folder) {
+                blocked.insert(folder.to_owned());
+            }
+        }
     }
+    blocked.into_iter().collect()
+}
+
+/// `None` when nobody saved a file since `here` was taken, otherwise the folder as it is now.
+fn still_the_same(root: &Path, here: &Snapshot) -> Result<Option<Snapshot>> {
+    let now = snapshot(root, "Clanker: folder before remote changes")?;
+    Ok((now.tree != here.tree || now.head != here.head).then_some(now))
+}
+
+/// Changes the files from `here` to `tree`. When that breaks off, they go back to how they were.
+fn write_or_restore(
+    root: &Path,
+    here: &Snapshot,
+    tree: &str,
+    changed: &[FileChange],
+) -> Result<()> {
+    let Err(problem) = write_files(root, tree, changed) else {
+        return Ok(());
+    };
+    // Only what did change: a file that could not be written cannot be written back either.
+    let back = snapshot(root, "Clanker: folder after a problem")
+        .and_then(|now| changes(root, &now.tree, &here.tree))
+        .map(|all| {
+            let ours: BTreeSet<&str> = changed.iter().map(|c| c.path.as_str()).collect();
+            all.into_iter()
+                .filter(|c| ours.contains(c.path.as_str()))
+                .collect::<Vec<_>>()
+        })
+        .and_then(|back| write_files(root, &here.tree, &back));
+    match back {
+        Ok(()) => fail(format!("{problem} Nothing was changed.")),
+        Err(e) => fail(format!(
+            "{problem} Some files were changed already and could not be put back: {e} The folder as it was is kept as commit {}.",
+            here.commit
+        )),
+    }
+}
+
+fn write_files(root: &Path, tree: &str, changed: &[FileChange]) -> Result<()> {
     for change in changed.iter().filter(|c| c.status == "deleted") {
         let rel = Path::new(&change.path);
         if rel.components().any(|c| !matches!(c, Component::Normal(_))) {
             return fail("Refusing a path outside the project.");
         }
+        // Through a link the file would be one somewhere else.
+        let linked = rel
+            .ancestors()
+            .skip(1)
+            .filter(|p| !p.as_os_str().is_empty())
+            .any(|p| fs::symlink_metadata(root.join(p)).is_ok_and(|m| m.is_symlink()));
+        if linked {
+            return fail(format!(
+                "Refusing to delete {} through a link.",
+                change.path
+            ));
+        }
         fs::remove_file(root.join(rel))
-            .map_err(|e| CodeError(format!("cannot remove {}: {e}", change.path)))?;
+            .map_err(|e| CodeError(format!("Cannot remove {}: {e}.", change.path)))?;
         // Git does not keep empty folders, so neither does this.
         let mut parent = rel.parent();
         while let Some(dir) = parent.filter(|p| !p.as_os_str().is_empty()) {
@@ -1106,27 +1334,23 @@ fn write_tree_over(root: &Path, here: &Snapshot, tree: &str) -> Result<ApplyOutc
         .filter(|c| c.status != "deleted")
         .map(|c| c.path.as_str())
         .collect();
-    if !write.is_empty() {
-        let index = TempIndex(temp_file("index"));
-        let index_path = index.path();
-        let env = [("GIT_INDEX_FILE", index_path.as_str())];
-        git_with(root, &["read-tree", tree], &env, None)?;
-        let mut list = write.join("\0").into_bytes();
-        list.push(0);
-        // checkout-index applies line-ending settings and refuses to write through a symlinked folder.
-        git_with(
-            root,
-            &["checkout-index", "-f", "-z", "--stdin"],
-            &env,
-            Some(&list),
-        )?;
+    if write.is_empty() {
+        return Ok(());
     }
-    Ok(ApplyOutcome {
-        applied: true,
-        changed,
-        conflicts: Vec::new(),
-        undo: None,
-    })
+    let index = TempIndex(temp_file("index"));
+    let index_path = index.path();
+    let env = [("GIT_INDEX_FILE", index_path.as_str())];
+    git_with(root, &["read-tree", tree], &env, None)?;
+    let mut list = write.join("\0").into_bytes();
+    list.push(0);
+    // checkout-index applies line-ending settings and refuses to write through a symlinked folder.
+    git_with(
+        root,
+        &["checkout-index", "-f", "-z", "--stdin"],
+        &env,
+        Some(&list),
+    )
+    .map(|_| ())
 }
 
 #[cfg(test)]
@@ -1200,6 +1424,8 @@ mod tests {
         for url in [
             "https://gitlab.com/owner/repo",
             "https://notgithub.com/owner/repo",
+            "https://example.com/github.com/owner/repo",
+            "https://github.com.example.com/owner/repo",
             "https://github.com/owner",
             "https://github.com/owner/re po",
             "git@github.com:-x/repo",
@@ -1235,7 +1461,6 @@ mod tests {
         let bundle = create_bundle(&from.0, &snap.commit, &[]).unwrap().unwrap();
         import_bundle(&repo, Some(&bundle), &snap.commit, "refs/clanker/chat/base").unwrap();
         let _ = fs::remove_file(bundle);
-        configure_repo(&repo, Some("Test"), Some("test@example.com"), None);
         let work = hub.0.join("work");
         assert!(prepare_worktree(
             &repo,
@@ -1245,6 +1470,7 @@ mod tests {
             snap.head.as_deref()
         )
         .unwrap());
+        configure_worktree(&work, Some("Test"), Some("test@example.com"), None);
         (hub, work, snap)
     }
 
@@ -1390,6 +1616,126 @@ mod tests {
         assert_eq!(here.read("later.txt"), "later\n");
     }
 
+    const UNDO: &str = "refs/clanker/chat/undo";
+
+    #[cfg(unix)]
+    #[test]
+    fn a_change_that_breaks_off_is_taken_back() {
+        use std::os::unix::fs::PermissionsExt;
+        // SAFETY: `geteuid` has no preconditions and cannot fail.
+        if unsafe { libc::geteuid() } == 0 {
+            return; // nothing is read-only for root
+        }
+        let here = laptop();
+        here.write("locked/file.txt", "before\n");
+        let (_hub, work, snap) = send(&here);
+        fs::remove_file(work.join("gone.txt")).unwrap();
+        fs::write(work.join("a.txt"), "agent\n").unwrap();
+        fs::write(work.join("locked/file.txt"), "agent\n").unwrap();
+        let result = bring_back(&work, &here, &snap);
+        let locked = here.0.join("locked");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+        let done = apply_result(&here.0, &snap.commit, &result.commit, UNDO, false);
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        let problem = done.unwrap_err().0;
+        assert!(problem.ends_with("Nothing was changed."), "{problem}");
+        assert!(here.has("gone.txt"));
+        assert_eq!(here.read("a.txt"), "one\ntwo\nthree\nfour\nfive\n");
+        assert_eq!(here.read("locked/file.txt"), "before\n");
+        assert!(resolve_ref(&here.0, UNDO).is_err());
+
+        // Now that nothing is in the way it works, and the point to go back to is there.
+        let done = apply_result(&here.0, &snap.commit, &result.commit, UNDO, false).unwrap();
+        assert_eq!(resolve_ref(&here.0, UNDO).ok(), done.undo);
+        // A computer that went off halfway: one file is not written yet.
+        here.write("a.txt", "one\ntwo\nthree\nfour\nfive\n");
+        assert!(undo_apply(&here.0, &done.undo.unwrap()).unwrap().applied);
+        assert!(here.has("gone.txt"));
+        assert_eq!(here.read("locked/file.txt"), "before\n");
+    }
+
+    #[test]
+    fn a_secret_that_was_committed_is_named() {
+        let from = laptop();
+        from.write("server/.env", "KEY=1\n");
+        assert!(committed_secrets(&from.0, &snapshot(&from.0, "s").unwrap().commit).is_empty());
+        git(&from.0, &["add", "-f", "server/.env"]).unwrap();
+        git(&from.0, &["commit", "-qm", "oops"]).unwrap();
+        let snap = snapshot(&from.0, "s").unwrap();
+        assert_eq!(committed_secrets(&from.0, &snap.commit), ["server/.env"]);
+    }
+
+    #[test]
+    fn a_secret_file_does_not_give_way_to_a_folder() {
+        let here = laptop();
+        let (_hub, work, snap) = send(&here);
+        fs::create_dir_all(work.join("local.env")).unwrap();
+        fs::write(work.join("local.env/readme.txt"), "agent\n").unwrap();
+        here.write("local.env", "KEY=1\n");
+        let result = bring_back(&work, &here, &snap);
+        let done = apply_result(&here.0, &snap.commit, &result.commit, UNDO, false).unwrap();
+        assert!(!done.applied);
+        assert_eq!(done.conflicts, ["local.env"]);
+        assert_eq!(here.read("local.env"), "KEY=1\n");
+    }
+
+    #[test]
+    fn a_file_can_become_a_folder() {
+        let here = laptop();
+        let (_hub, work, snap) = send(&here);
+        fs::remove_file(work.join("gone.txt")).unwrap();
+        fs::create_dir_all(work.join("gone.txt")).unwrap();
+        fs::write(work.join("gone.txt/new.txt"), "agent\n").unwrap();
+        let result = bring_back(&work, &here, &snap);
+        let done = apply_result(&here.0, &snap.commit, &result.commit, UNDO, false).unwrap();
+        assert!(done.applied, "{done:?}");
+        assert_eq!(here.read("gone.txt/new.txt"), "agent\n");
+        assert!(undo_apply(&here.0, &done.undo.unwrap()).unwrap().applied);
+        assert_eq!(here.read("gone.txt"), "bye\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hooks_do_not_run_and_other_people_cannot_look() {
+        use std::os::unix::fs::PermissionsExt;
+        let here = laptop();
+        let hook = here.0.join(".git/hooks/reference-transaction");
+        fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        fs::write(&hook, "#!/bin/sh\ntouch hook-ran\n").unwrap();
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        let (_hub, _work, snap) = send(&here);
+        import_bundle(&here.0, None, &snap.commit, "refs/clanker/chat/base").unwrap();
+        assert!(!here.has("hook-ran") && !here.has(".git/hook-ran"));
+        let mode = fs::metadata(private_dir()).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0);
+    }
+
+    /// A fork begins with the same commit, so both use one copy on the hub.
+    #[test]
+    fn a_project_and_its_fork_keep_their_own_origin() {
+        let from = laptop();
+        let (hub, one, snap) = send(&from);
+        let repo = hub.0.join("repo.git");
+        let two = hub.0.join("two");
+        prepare_worktree(&repo, &two, "clanker/two", &snap.commit, None).unwrap();
+        let url = |who: &str| format!("https://github.com/{who}/project.git");
+        configure_worktree(&one, Some("One"), None, Some(&url("one")));
+        configure_worktree(&two, Some("Two"), None, Some(&url("two")));
+        ensure_bare_repo(&repo).unwrap();
+        for (dir, who) in [(&one, "one"), (&two, "two")] {
+            let identity = read_identity(dir);
+            assert_eq!(identity.origin, Some(url(who)));
+            assert_eq!(
+                identity.name.map(|n| n.to_lowercase()).as_deref(),
+                Some(who)
+            );
+            git(dir, &["status", "--porcelain"]).unwrap();
+        }
+        configure_worktree(&two, None, None, None);
+        assert_eq!(read_identity(&two).origin, None);
+        assert_eq!(read_identity(&one).origin, Some(url("one")));
+    }
+
     #[test]
     fn a_conflict_writes_nothing() {
         let here = laptop();
@@ -1505,6 +1851,10 @@ mod tests {
         assert_eq!(
             public_remote("https://me:token@github.com/o/r.git").as_deref(),
             Some("https://github.com/o/r.git")
+        );
+        assert_eq!(
+            public_remote("https://git.example.com/o/r.git?private_token=x#y").as_deref(),
+            Some("https://git.example.com/o/r.git")
         );
         assert_eq!(
             public_remote("git@github.com:o/r.git").as_deref(),

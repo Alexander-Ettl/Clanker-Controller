@@ -21,7 +21,7 @@ function imageCopy(state, c) {
   const file=routedImages(state.attachments).find(f=>fs.existsSync(f));
   if (!file) return Promise.resolve(null);
   if (process.platform!=='win32' || /\.webp$/i.test(file)) return require('./image-shrink.ts').shrinkImage(file,{width:c.image_width,maxBytes:c.image_bytes});
-  return new Promise(resolve=>execFile('powershell.exe',['-NoProfile','-NonInteractive','-File',path.join(extensionRoot(),'lib','routing-image.ps1'),'-Source',file,'-Width',String(c.image_width),'-MaxBytes',String(c.image_bytes)],{windowsHide:true,timeout:4500,maxBuffer:300000},(err,out)=>resolve(err?null:out.trim())));
+  return new Promise(resolve=>execFile('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',path.join(extensionRoot(),'lib','routing-image.ps1'),'-Source',file,'-Width',String(c.image_width),'-MaxBytes',String(c.image_bytes)],{windowsHide:true,timeout:4500,maxBuffer:300000},(err,out)=>resolve(err?null:out.trim())));
 }
 function compactSource(chat) {
   const messages=chat.messages||[];

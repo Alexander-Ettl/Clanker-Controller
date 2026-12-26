@@ -20,7 +20,7 @@ case "$1" in
   auth) echo '{"loggedIn": true}'; exit 0 ;;
 esac
 input=$(head -n 1)
-printf '%s\n' "$input" >> "$HOME/input.log"
+printf '%s\n' "$*" "$input" >> "$HOME/input.log"
 echo '{"type":"system","subtype":"init","session_id":"session-1","model":"sonnet"}'
 case "$input" in *break-down*) exit 3 ;; esac
 echo '{"type":"assistant","message":{"content":[{"type":"text","text":"The menu closes <now> & stays closed."}]}}'
@@ -386,6 +386,10 @@ fn addresses_and_tokens_are_checked_and_a_lost_token_is_reported() {
             "hooks.slack.com",
         ),
         (
+            json!({ "action": "add", "kind": "slack", "webhook": "https://hooks.slack.com:x@127.0.0.1/x" }),
+            "hooks.slack.com",
+        ),
+        (
             json!({ "action": "add", "kind": "teams", "webhook": "http://x.api.powerplatform.com/x" }),
             "Teams workflow",
         ),
@@ -512,9 +516,18 @@ fn a_call_from_teams_needs_a_fresh_signature_and_counts_once() {
     let chat = card["id"].clone();
     let doc = world.ok("clanker/hub.chat", json!({ "chatId": chat }))["chat"].clone();
     assert_eq!(doc["suggestions"][0]["from"], "Robin (Teams)");
-    world.ok(
-        "clanker/hub.decide",
-        json!({ "chatId": chat, "id": doc["suggestions"][0]["id"], "accept": true }),
-    );
-    world.slack.heard("“fix the <menu>” is done.");
+    let decide = |text: &str| json!({ "chatId": chat, "id": doc["suggestions"][0]["id"], "accept": true, "text": text });
+    let empty = world.call("clanker/hub.decide", decide("  "));
+    assert_eq!(empty["ok"], false, "a cleared field sends nothing: {empty}");
+    world.card(|c| c["suggestions"] == 2);
+    // The words from the channel reach the agent in no way, also not as the name of its session.
+    world.ok("clanker/hub.decide", decide("repair it"));
+    world.slack.heard("“repair it” is done.");
+    assert!(world.started().contains("repair it"));
+    assert!(!world.started().contains("menu"), "{}", world.started());
+
+    // Kept on disk, so that a hub that starts again still knows the call.
+    let file = std::fs::read_to_string(world.home.join(".clanker/hub/channels.json")).unwrap();
+    let saved: Value = serde_json::from_str(&file).unwrap();
+    assert_eq!(saved["taken"][0][0], "c1");
 }

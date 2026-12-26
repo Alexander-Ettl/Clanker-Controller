@@ -54,11 +54,20 @@ pub fn is_pong(line: &[u8]) -> bool {
     line.starts_with(b"{\"clankerPong\"")
 }
 
+/// Above the limit of a frame (16 MiB), so that a longer one is refused where it says why.
+const MAX_RAW_LINE: u64 = 32 * 1024 * 1024;
+
 /// Reads one line including its newline. `None` at the end of the stream.
 pub fn read_raw_line(reader: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
     let mut line = Vec::new();
-    if reader.read_until(b'\n', &mut line)? == 0 {
+    if io::Read::take(&mut *reader, MAX_RAW_LINE).read_until(b'\n', &mut line)? == 0 {
         return Ok(None);
+    }
+    if line.len() as u64 == MAX_RAW_LINE && !line.ends_with(b"\n") {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the other side sent a line without an end",
+        ));
     }
     Ok(Some(line))
 }

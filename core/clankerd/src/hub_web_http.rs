@@ -5,9 +5,9 @@
 //! A page follows a chat over one event stream. The hub sends what changed since the last message, so a
 //! phone that was asleep reconnects and is right again without replaying anything.
 
-use std::collections::BTreeMap;
-use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::collections::{BTreeMap, HashMap};
+use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -38,7 +38,11 @@ const MAX_HEADERS: usize = 64;
 const MAX_BODY: usize = 512 * 1024;
 const MAX_CALL: usize = 256 * 1024;
 const MAX_FILE: usize = 25 * 1024 * 1024;
+/// Requests of paired devices, and separately everybody else's, who therefore cannot take their places.
 const MAX_CONNECTIONS: usize = 128;
+const MAX_STRANGERS: usize = 48;
+/// Open pages of one device.
+const MAX_PAGES: usize = 12;
 const HEAD_TIME: Duration = Duration::from_secs(15);
 const BODY_TIME: Duration = Duration::from_secs(120);
 const FLUSH: Duration = Duration::from_millis(150);
@@ -185,16 +189,38 @@ fn feed(web: &HubWeb, notes: &broadcast::Sender<Note>, stopping: &AtomicBool) {
     }
 }
 
-struct Seat(Arc<AtomicUsize>);
+/// How many connections each kind of caller has open.
+#[derive(Default)]
+struct Places(Mutex<HashMap<String, usize>>);
+
+impl Places {
+    fn take(self: &Arc<Self>, kind: String, limit: usize) -> Option<Seat> {
+        let mut all = lock(&self.0);
+        let count = all.entry(kind.clone()).or_default();
+        if *count >= limit {
+            return None;
+        }
+        *count += 1;
+        Some(Seat(Arc::clone(self), kind))
+    }
+}
+
+struct Seat(Arc<Places>, String);
 
 impl Drop for Seat {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
+        let mut all = lock(&self.0 .0);
+        if let Some(count) = all.get_mut(&self.1) {
+            *count -= 1;
+            if *count == 0 {
+                all.remove(&self.1);
+            }
+        }
     }
 }
 
 async fn listen(web: Arc<HubWeb>, status: Arc<Mutex<Status>>, notes: broadcast::Sender<Note>) {
-    let connections = Arc::new(AtomicUsize::new(0));
+    let places = Arc::new(Places::default());
     loop {
         let problem = match web.listen_address() {
             Ok(wanted) => match TcpListener::bind(wanted).await {
@@ -204,7 +230,7 @@ async fn listen(web: Arc<HubWeb>, status: Arc<Mutex<Status>>, notes: broadcast::
                         port,
                         problem: None,
                     };
-                    accept(&web, &listener, wanted, &connections, &notes).await;
+                    accept(&web, &listener, wanted, &places, &notes).await;
                     "The network address of this computer changed.".to_owned()
                 }
                 Err(e) => format!("Port {} cannot be used: {e}", wanted.port()),
@@ -224,7 +250,7 @@ async fn accept(
     web: &Arc<HubWeb>,
     listener: &TcpListener,
     bound: SocketAddr,
-    connections: &Arc<AtomicUsize>,
+    places: &Arc<Places>,
     notes: &broadcast::Sender<Note>,
 ) {
     let mut recheck = tokio::time::interval(RECHECK);
@@ -236,17 +262,14 @@ async fn accept(
                 }
             }
             accepted = listener.accept() => match accepted {
-                Ok((stream, _)) => {
-                    let seat = Seat(Arc::clone(connections));
-                    if connections.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
-                        drop(seat);
+                Ok((stream, from)) => {
+                    let Some(seat) = places.take(String::new(), MAX_STRANGERS) else {
                         continue;
-                    }
-                    let (web, notes) = (Arc::clone(web), notes.clone());
+                    };
+                    let (web, notes, places) = (Arc::clone(web), notes.clone(), Arc::clone(places));
                     tokio::spawn(async move {
-                        let _seat = seat;
                         let _ = stream.set_nodelay(true);
-                        let _ = handle(stream, web, notes).await;
+                        let _ = handle(stream, from.ip(), web, notes, places, seat).await;
                     });
                 }
                 Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
@@ -343,10 +366,15 @@ impl Reply {
             head.push_str(&format!("Set-Cookie: {cookie}\r\n"));
         }
         head.push_str("\r\n");
-        stream.write_all(head.as_bytes()).await?;
-        stream.write_all(&self.body).await?;
-        stream.flush().await?;
-        stream.shutdown().await
+        // Somebody who never reads must not keep one of the few places.
+        timeout(BODY_TIME, async {
+            stream.write_all(head.as_bytes()).await?;
+            stream.write_all(&self.body).await?;
+            stream.flush().await?;
+            stream.shutdown().await
+        })
+        .await
+        .map_err(|_| std::io::Error::from(std::io::ErrorKind::TimedOut))?
     }
 }
 
@@ -415,6 +443,7 @@ async fn read_body(
     reader: &mut BufReader<TcpStream>,
     request: &Request,
     limit: usize,
+    time: Duration,
 ) -> std::io::Result<Result<Vec<u8>, Reply>> {
     if !request.header("transfer-encoding").is_empty() {
         return Ok(Err(Reply::error(400, "BAD_REQUEST", "Unsupported body.")));
@@ -431,7 +460,7 @@ async fn read_body(
     }
     let mut body = Vec::with_capacity(length.min(64 * 1024));
     let mut rest = reader.take(length as u64);
-    timeout(BODY_TIME, rest.read_to_end(&mut body))
+    timeout(time, rest.read_to_end(&mut body))
         .await
         .map_err(|_| std::io::Error::from(std::io::ErrorKind::TimedOut))??;
     if body.len() < length {
@@ -448,7 +477,7 @@ async fn call_from_teams(
     id: String,
 ) -> std::io::Result<()> {
     let reply = if request.method == "POST" {
-        match read_body(&mut reader, request, MAX_CALL).await? {
+        match read_body(&mut reader, request, MAX_CALL, HEAD_TIME).await? {
             Ok(body) => {
                 let signature = request.header("authorization").to_owned();
                 tokio::task::spawn_blocking(move || match web.channels.get() {
@@ -471,8 +500,11 @@ async fn call_from_teams(
 
 async fn handle(
     stream: TcpStream,
+    from: IpAddr,
     web: Arc<HubWeb>,
     notes: broadcast::Sender<Note>,
+    places: Arc<Places>,
+    mut seat: Seat,
 ) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream);
     let head = timeout(HEAD_TIME, read_head(&mut reader))
@@ -488,6 +520,14 @@ async fn handle(
     };
     if let Some(id) = request.path.strip_prefix("/in/teams/") {
         return call_from_teams(reader, web, &request, id.to_owned()).await;
+    }
+    if !web.is_our_name(request.header("host")) {
+        let reply = Reply::error(
+            421,
+            "WRONG_NAME",
+            "This name is not set as the address of this page. The owner can change that in the editor.",
+        );
+        return reply.send(&mut reader.into_inner()).await;
     }
     if !request.path.starts_with("/api/") {
         return static_file(&request).send(&mut reader.into_inner()).await;
@@ -509,6 +549,17 @@ async fn handle(
         let reply = Reply::error(401, "NOT_PAIRED", "This device is not paired.");
         return reply.send(&mut reader.into_inner()).await;
     }
+    if let Some(device) = &device {
+        let place = match request.path.as_str() {
+            "/api/events" => places.take(format!("page {}", device.id), MAX_PAGES),
+            _ => places.take("call".into(), MAX_CONNECTIONS),
+        };
+        let Some(place) = place else {
+            let reply = Reply::error(503, "BUSY", "Too many open pages. Close some of them.");
+            return reply.send(&mut reader.into_inner()).await;
+        };
+        seat = place;
+    }
     if let (Some(device), "/api/events") = (&device, request.path.as_str()) {
         let chat = request.query.get("chat").cloned();
         return follow(reader.into_inner(), web, notes, device.clone(), chat).await;
@@ -519,13 +570,20 @@ async fn handle(
     } else {
         MAX_BODY
     };
-    let body = match read_body(&mut reader, &request, limit).await? {
+    let time = if device.is_some() {
+        BODY_TIME
+    } else {
+        HEAD_TIME
+    };
+    let body = match read_body(&mut reader, &request, limit, time).await? {
         Ok(body) => body,
         Err(reply) => return reply.send(&mut reader.into_inner()).await,
     };
     let reply = tokio::task::spawn_blocking(move || {
+        // The owner may have removed the device, or taken a chat back, while the request came in.
+        let device = device.and_then(|device| web.still_there(&device.id));
         let answered = match device {
-            _ if pairing => pair(&web, &request, &body),
+            _ if pairing => pair(&web, from, &request, &body),
             Some(device) => api(&web, &device, &request, body),
             None => return Reply::error(401, "NOT_PAIRED", "This device is not paired."),
         };
@@ -533,7 +591,9 @@ async fn handle(
     })
     .await
     .unwrap_or_else(|_| Reply::error(500, "INTERNAL", "Something went wrong on the hub."));
-    reply.send(&mut reader.into_inner()).await
+    let sent = reply.send(&mut reader.into_inner()).await;
+    drop(seat);
+    sent
 }
 
 fn static_file(request: &Request) -> Reply {
@@ -586,9 +646,9 @@ fn cookie_line(web: &HubWeb, request: &Request, value: &str, age: u64) -> String
     )
 }
 
-fn pair(web: &HubWeb, request: &Request, body: &[u8]) -> Result<Reply, Reply> {
+fn pair(web: &HubWeb, from: IpAddr, request: &Request, body: &[u8]) -> Result<Reply, Reply> {
     let body: PairBody = read(body)?;
-    let (device, cookie) = web.pair(&body.code, &body.name)?;
+    let (device, cookie) = web.pair(from, &body.code, &body.name)?;
     let mut reply = Reply::json(200, &me(&device));
     reply.cookie = Some(cookie_line(web, request, &cookie, COOKIE_AGE));
     Ok(reply)
@@ -944,6 +1004,9 @@ fn tools_view(message: &Value, guest: bool) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// Messages of the tools can name folders of the owner's computer.
+const GUEST_ERROR: &str = "The agent stopped with an error.";
+
 fn message_view(message: &Value, guest: bool) -> Value {
     let mut view = pick(
         message,
@@ -962,6 +1025,9 @@ fn message_view(message: &Value, guest: bool) -> Value {
             "durationMs",
         ],
     );
+    if guest && view.contains_key("error") {
+        view.insert("error".into(), json!(GUEST_ERROR));
+    }
     let tools = tools_view(message, guest);
     if !tools.is_empty() {
         view.insert("tools".into(), json!(tools));
@@ -1090,7 +1156,12 @@ impl Told {
         } else {
             live.waiting.iter().map(waiting_view).collect()
         };
-        let rest = json!({ "thought": thought, "waiting": waiting, "error": live.reply["error"] });
+        let error = match &live.reply["error"] {
+            Value::Null => Value::Null,
+            _ if guest => json!(GUEST_ERROR),
+            error => error.clone(),
+        };
+        let rest = json!({ "thought": thought, "waiting": waiting, "error": error });
         if rest != self.rest {
             for (key, value) in rest.as_object().into_iter().flatten() {
                 if self.rest.get(key) != Some(value) {
@@ -1222,6 +1293,7 @@ async fn follow(
         live: true,
     };
     let mut last = Instant::now();
+    let mut looked = Instant::now();
     let mut last_list: Option<Instant> = None;
     let mut wait = Duration::ZERO;
     let mut silent = [0u8; 256];
@@ -1229,6 +1301,8 @@ async fn follow(
         tokio::select! {
             note = notes.recv() => {
                 match note {
+                    // Not even the moment something happens elsewhere is anything for a guest.
+                    Ok(Note::Chat(id) | Note::Live(id, _)) if !page.device.sees(&id) => {}
                     Ok(Note::Chat(id)) => {
                         due.list = true;
                         due.chat |= page.chat.as_deref() == Some(&*id);
@@ -1243,7 +1317,7 @@ async fn follow(
                     Err(broadcast::error::RecvError::Closed) => return Ok(()),
                 }
                 wait = if due.chat || due.live {
-                    FLUSH.saturating_sub(last.elapsed())
+                    FLUSH.saturating_sub(looked.elapsed())
                 } else if due.list {
                     last_list.map_or(Duration::ZERO, |at| LIST_FLUSH.saturating_sub(at.elapsed()))
                 } else {
@@ -1252,9 +1326,7 @@ async fn follow(
                 continue;
             }
             // The page never writes here: anything but silence means it is gone.
-            got = from_page.read(&mut silent) => {
-                if matches!(got, Ok(0) | Err(_)) { return Ok(()); }
-            }
+            _ = from_page.read(&mut silent) => return Ok(()),
             () = tokio::time::sleep(wait) => {}
         }
         let list_now = due.list && last_list.is_none_or(|at| at.elapsed() >= LIST_FLUSH);
@@ -1277,9 +1349,18 @@ async fn follow(
         .await
         .map_err(std::io::Error::other)?;
         page = back;
+        looked = Instant::now();
         let ended = text.is_none();
         let text = match text {
             None => "event: signedout\ndata: {}\n\n".to_owned(),
+            Some(text) if text.is_empty() && last.elapsed() < KEEPALIVE => {
+                wait = if due.list {
+                    LIST_FLUSH
+                } else {
+                    KEEPALIVE.saturating_sub(last.elapsed())
+                };
+                continue;
+            }
             Some(text) if text.is_empty() => ": still here\n\n".to_owned(),
             Some(text) => text,
         };

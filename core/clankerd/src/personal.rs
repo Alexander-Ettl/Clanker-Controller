@@ -4,13 +4,13 @@
 //! What was written or changed over there is never overwritten, and turning it off takes back only what
 //! was placed. Settings, permissions, hooks and sign-ins stay where they are.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 use clanker_core::chat_store::write_atomic;
-use clanker_core::code_transfer::looks_secret;
+use clanker_core::code_transfer::{looks_secret, temp_file};
 use clanker_core::process::locate;
 use clanker_protocol::RpcError;
 use serde::{Deserialize, Serialize};
@@ -124,7 +124,7 @@ fn hash_of(path: &Path) -> Option<String> {
 pub fn collect(home: &Path) -> (Vec<Item>, Vec<PathBuf>) {
     let mut found = Collected::default();
     for root in ROOTS {
-        found.add(&home.join(root), root.to_owned(), 0);
+        found.add(&home.join(root), root.to_owned(), 0, None);
     }
     (found.items, found.sources)
 }
@@ -138,8 +138,16 @@ struct Collected {
 }
 
 impl Collected {
-    fn add(&mut self, at: &Path, path: String, depth: usize) {
-        // Follows links: over there the skill has to be complete.
+    /// `skill`: the real folder of the skill this belongs to.
+    fn add(&mut self, at: &Path, path: String, depth: usize, skill: Option<&Path>) {
+        // Follows links: a skill is often one, and over there it has to be complete. Links inside a skill
+        // lead only to its own files, because whoever wrote the skill made them.
+        let Ok(real) = fs::canonicalize(at) else {
+            return;
+        };
+        if skill.is_some_and(|skill| !real.starts_with(skill)) || is_private(&real) {
+            return;
+        }
         let Ok(meta) = fs::metadata(at) else { return };
         let Some(name) = at.file_name().and_then(|n| n.to_str()) else {
             return;
@@ -156,8 +164,9 @@ impl Collected {
                 .filter_map(|e| e.file_name().into_string().ok())
                 .collect();
             names.sort();
+            let skill = skill.or_else(|| (depth > 0).then_some(real.as_path()));
             for name in names {
-                self.add(&at.join(&name), format!("{path}/{name}"), depth + 1);
+                self.add(&at.join(&name), format!("{path}/{name}"), depth + 1, skill);
             }
             return;
         }
@@ -165,6 +174,7 @@ impl Collected {
             || meta.len() > MAX_FILE
             || self.total + meta.len() > MAX_TOTAL
             || looks_secret(&path)
+            || looks_secret(&real.to_string_lossy())
             || !is_allowed(&path)
         {
             return;
@@ -191,6 +201,16 @@ fn is_program(meta: &fs::Metadata, _bytes: &[u8]) -> bool {
 #[cfg(not(unix))]
 fn is_program(_meta: &fs::Metadata, bytes: &[u8]) -> bool {
     bytes.starts_with(b"#!")
+}
+
+/// Folders that hold keys and sign-ins, whatever their files are called.
+fn is_private(real: &Path) -> bool {
+    real.components().any(|part| {
+        matches!(
+            part.as_os_str().to_str(),
+            Some(".ssh" | ".gnupg" | ".aws" | ".azure" | ".kube" | ".docker" | "gcloud")
+        )
+    })
 }
 
 /// Only names below the known folders, written so that they mean the same on every system.
@@ -490,14 +510,12 @@ pub fn send(link: &mut NodeLink, take: bool) -> Result<Value, RpcError> {
         METHOD_HUB_PERSONAL,
         json!({ "action": "offer", "source": source, "take": take, "files": files }),
     )?;
-    let wanted: Vec<String> = serde_json::from_value(offer["wanted"].clone()).map_err(code_err)?;
+    let wanted: BTreeSet<String> =
+        serde_json::from_value(offer["wanted"].clone()).map_err(code_err)?;
+    let wanted: Vec<String> = wanted.into_iter().collect();
     let mut upload_id = None;
     if !wanted.is_empty() {
-        let pack = std::env::temp_dir().join(format!(
-            "clanker-personal-{}-{}",
-            std::process::id(),
-            now_unix_ms()
-        ));
+        let pack = temp_file("personal");
         let packed = pack_files(&pack, &files, &sources, &wanted);
         let sent = packed.and_then(|()| upload(link, &pack));
         let _ = fs::remove_file(&pack);

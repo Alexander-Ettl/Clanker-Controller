@@ -50,6 +50,9 @@ const LOOK_LIMIT: Duration = Duration::from_secs(48 * 3600);
 /// Tests shorten the pause between two looks with this.
 const LOOK_ENV: &str = "CLANKER_CLOUD_LOOK_MS";
 
+/// Marks a chat whose title was written by somebody in a channel.
+const BORROWED: &str = "titleBorrowed";
+
 /// One message to an agent, and how to run it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -151,6 +154,9 @@ pub struct OpenParams {
     pub cwd: Option<String>,
     #[serde(default)]
     pub project: Option<String>,
+    /// Somebody else wrote the title. It is for the owner's list only, until the owner sends something.
+    #[serde(skip)]
+    pub borrowed_title: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -843,10 +849,16 @@ impl HubChats {
         for (key, value) in [("title", &params.title), ("project", &params.project)] {
             if let Some(value) = value.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
                 if text_of(doc, key) != Some(value) {
+                    if key == "title" {
+                        doc.remove(BORROWED);
+                    }
                     doc.insert(key.into(), json!(value));
                     dirty = true;
                 }
             }
+        }
+        if created && params.borrowed_title {
+            doc.insert(BORROWED.into(), json!(true));
         }
         if let Some(cwd) = &params.cwd {
             if text_of(doc, "cwd") != Some(cwd) {
@@ -906,6 +918,18 @@ impl HubChats {
         Self::check_id(&params.id).map_err(|_| bad("invalid message id"))?;
         if params.text.trim().is_empty() && params.attachments.is_empty() {
             return Err(bad("The message is empty."));
+        }
+        // Both end up on a command line and in settings given there.
+        let plain = |value: &Option<String>, more: &str, limit: usize| {
+            value.as_deref().is_none_or(|v| {
+                v.len() <= limit
+                    && !v.starts_with('-')
+                    && v.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || more.contains(c))
+            })
+        };
+        if !plain(&params.model, "-_.:/@+[]() ", 160) || !plain(&params.effort, "-_", 40) {
+            return Err(bad("This model cannot be chosen."));
         }
         if let Some(agent) = &params.agent {
             if locate::command_name(agent).is_none() {
@@ -1131,11 +1155,17 @@ impl HubChats {
                 command[key] = json!(value);
             }
         }
-        if text_of(doc, "title").is_none() {
+        // The title goes to the agent as the name of its session, so it has to be the owner's.
+        let borrowed = doc.remove(BORROWED).is_some();
+        if borrowed || text_of(doc, "title").is_none() {
             let title = params
                 .title
                 .clone()
+                .filter(|_| !borrowed)
                 .unwrap_or_else(|| short_title(&params.text));
+            if borrowed {
+                doc.remove("title");
+            }
             if !title.is_empty() {
                 doc.insert("title".into(), json!(title));
             }
@@ -1297,6 +1327,7 @@ impl HubChats {
         if let Some(title) = params.title.as_deref().map(short_title) {
             if !title.is_empty() {
                 doc.insert("title".into(), json!(title));
+                doc.remove(BORROWED);
             }
         }
         if let Some(archived) = params.archived {
@@ -1509,6 +1540,10 @@ impl HubChats {
 
     /// The owner sends a suggestion as their own message, or puts it aside.
     pub fn decide(&self, params: DecideParams) -> Result<Value, RpcError> {
+        // Whoever cleared the field did not mean the text that was there before.
+        if params.accept && params.text.as_deref().is_some_and(|t| t.trim().is_empty()) {
+            return Err(bad("The message is empty."));
+        }
         let mut chats = lock(&self.chats);
         let doc = self.need(&mut chats, &params.chat_id)?;
         let suggestions = list_mut(doc, "suggestions");
@@ -1524,7 +1559,6 @@ impl HubChats {
         }
         let text = params
             .text
-            .filter(|t| !t.trim().is_empty())
             .or_else(|| taken["text"].as_str().map(str::to_owned))
             .unwrap_or_default();
         // The message carries the name of who wrote it, not of who let it through.
@@ -1889,7 +1923,8 @@ impl HubChats {
         };
         let part = answer.commit.as_deref().or(task.id.as_deref());
         let id = format!("cloud-{}", part.map_or("end", |c| &c[..c.len().min(16)]));
-        if !list(doc, "messages").iter().any(|m| id_is(m, &id)) {
+        let known = list(doc, "messages").iter().any(|m| id_is(m, &id));
+        if !known {
             let mut reply = json!({
                 "id": id, "role": "assistant", "text": answer.text, "agent": task.provider.agent(),
                 "at": now_iso_utc(), "fromCloud": true,
@@ -1901,7 +1936,10 @@ impl HubChats {
             }
             list_mut(doc, "messages").push(reply);
         }
-        now.waiting = now.since > task.since;
+        // An answer whose changes come in only now is not the answer to what was said since.
+        if !known || answer.commit.is_none() {
+            now.waiting = now.since > task.since;
+        }
         now.branch = answer.branch.or(now.branch);
         match taken {
             Ok((seen, base, note)) => {
@@ -1910,13 +1948,15 @@ impl HubChats {
                 now.note = note;
             }
             Err(e) => {
-                // Said once. The branch on GitHub still has the work.
-                now.seen = answer.commit.or(now.seen);
+                // Not marked as seen, so the next look tries again: something may only have been in the way.
                 now.note = Some(format!(
                     "The answer is here, its changes are not: {}",
                     e.message
                 ));
             }
+        }
+        if known && task_of(doc).as_ref() == Some(&now) {
+            return; // the same problem as at the last look
         }
         doc.insert("cloud".into(), json!(now));
         let rev = self.write(chat_id, doc);

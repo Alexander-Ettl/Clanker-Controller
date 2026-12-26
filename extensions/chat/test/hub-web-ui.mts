@@ -207,8 +207,16 @@ try {
   await wide.locator('.card', { hasText: 'Header links' }).click();
   await wide.getByText('Sam suggests').waitFor();
   await shoot(wide, 'wide-light');
-  await wide.getByLabel('Suggested message').fill('Link the logo to the start page');
-  await wide.getByRole('button', { name: 'Send as my message' }).click();
+  // Clearing the field must not send what was there, and a second suggestion must not undo the rewording.
+  const idea = wide.locator('.idea', { hasText: 'Sam suggests' }).first();
+  await idea.getByLabel('Suggested message').fill(' ');
+  assert.equal(await idea.getByRole('button', { name: 'Send as my message' }).isDisabled(), true);
+  await idea.getByLabel('Suggested message').fill('Link the logo to the start page');
+  await guest.getByLabel('Suggestion', { exact: true }).fill('And a darker footer?');
+  await guest.getByRole('button', { name: 'Send suggestion' }).click();
+  await wide.locator('.idea').nth(1).waitFor();
+  assert.equal(await idea.getByLabel('Suggested message').inputValue(), 'Link the logo to the start page');
+  await idea.getByRole('button', { name: 'Send as my message' }).click();
   await wide.locator('.msg.user', { hasText: 'Link the logo to the start page' }).waitFor();
   await guest.locator('.msg.user', { hasText: 'Link the logo to the start page' }).waitFor();
 
@@ -216,6 +224,7 @@ try {
   const { devices } = await call('clanker/hub.web', { action: 'status' });
   await call('clanker/hub.web', { action: 'remove', id: devices.find((d: any) => d.name === 'My phone').id });
   await phone.getByText('Connect this device').waitFor();
+  assert.deepEqual(await phone.evaluate(() => Object.keys(localStorage)), [], 'nothing stays for the next person');
   assert.equal((await phone.context().cookies()).length > 0 && (await phone.request.get(`${url}/api/me`)).status(), 401);
   assert.deepEqual(problems, []);
   console.log(`PASS hub web page (screenshots in ${path.relative(process.cwd(), outDir)})`);

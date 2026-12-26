@@ -14,9 +14,12 @@ class Failure extends Error {
 }
 
 const app = document.getElementById('app') as HTMLElement;
+/** What this browser keeps. It belongs to one pairing: the next person on the same phone finds nothing of it. */
 const store = {
-  get(key: string): string { try { return localStorage.getItem(`clanker.${key}`) || ''; } catch { return ''; } },
-  set(key: string, value: string): void { try { if (value) localStorage.setItem(`clanker.${key}`, value); else localStorage.removeItem(`clanker.${key}`); } catch { /* private window */ } },
+  key: (key: string): string => `clanker.${me?.device.id || ''}.${key}`,
+  get(key: string): string { try { return localStorage.getItem(store.key(key)) || ''; } catch { return ''; } },
+  set(key: string, value: string): void { try { if (value) localStorage.setItem(store.key(key), value); else localStorage.removeItem(store.key(key)); } catch { /* private window */ } },
+  forget(): void { try { for (const key of Object.keys(localStorage)) if (key.startsWith('clanker.')) localStorage.removeItem(key); } catch { /* private window */ } },
 };
 
 let me: Me | null = null;
@@ -34,6 +37,8 @@ let offline = false;
 const folds: Folds = new Set();
 const outgoing = new Map<string, Outgoing[]>();
 const attached = new Map<string, { path: string; name: string }[]>();
+/** Suggestions the owner is rewriting, by their id. */
+const edits = new Map<string, string>();
 
 async function call<T>(path: string, body?: unknown): Promise<T> {
   let res: Response;
@@ -68,6 +73,8 @@ function deviceName(): string {
 function signedOut(): void {
   source?.close();
   source = null;
+  store.forget();
+  attached.clear(); edits.clear(); outgoing.clear();
   me = null; cards = null; chat = null; live = null; liveMessage = null; waiting = [];
   drawPairing('');
 }
@@ -314,7 +321,8 @@ function drawHead(): void {
   const title = chat?.title || card?.title || 'Chat';
   document.title = title;
   const running = Boolean(chat?.running);
-  const sub = [chat?.project, chat?.modelLabel || (chat?.agent ? agentName(chat.agent) : '')].filter(Boolean).join(' · ');
+  // Given in the editor, and it goes on counting for what is sent from here.
+  const sub = [chat?.permissionMode === 'fullAccess' ? 'Full access' : '', chat?.project, chat?.modelLabel || (chat?.agent ? agentName(chat.agent) : '')].filter(Boolean).join(' · ');
   const now = JSON.stringify([title, sub, running, chat?.hasCode, Boolean(chat)]);
   if (page.stop) page.stop.hidden = !running;
   if (drawn.get(page.head) === now) return;
@@ -391,11 +399,13 @@ function drawExtra(): void {
   }
   for (const idea of suggestions) {
     const own = !isOwner();
-    const field = h('textarea', { rows: 1, value: idea.text, 'aria-label': 'Suggested message', oninput: () => { field.style.height = 'auto'; field.style.height = `${field.scrollHeight}px`; } });
-    const decide = (accept: boolean): void => { call(`chats/${id}/decide`, { id: idea.id, accept, ...(accept ? { text: field.value } : {}) }).catch(say); };
+    const field = h('textarea', { rows: 1, value: edits.get(idea.id) ?? idea.text, 'aria-label': 'Suggested message', oninput: () => { edits.set(idea.id, field.value); accept.disabled = !field.value.trim(); field.style.height = 'auto'; field.style.height = `${field.scrollHeight}px`; } });
+    const decide = (accepted: boolean): void => { call(`chats/${id}/decide`, { id: idea.id, accept: accepted, ...(accepted ? { text: field.value } : {}) }).then(() => edits.delete(idea.id), say); };
+    const accept = button('Send as my message', () => decide(true), 'primary');
+    accept.disabled = !field.value.trim();
     parts.push(h('section', { class: 'idea' }, h('h2', null, icon('bulb'), idea.from ? `${idea.from} suggests` : 'Suggested', h('time', null, ago(idea.at || ''))),
       own ? h('p', null, idea.text) : field,
-      own ? h('p', { class: 'note' }, 'Waiting for the owner.') : h('div', { class: 'row' }, button('Dismiss', () => decide(false)), button('Send as my message', () => decide(true), 'primary'))));
+      own ? h('p', { class: 'note' }, 'Waiting for the owner.') : h('div', { class: 'row' }, button('Dismiss', () => decide(false)), accept)));
     if (!own) requestAnimationFrame(() => { field.style.height = `${field.scrollHeight}px`; });
   }
   // Typing in a suggestion must survive a redraw that has nothing to do with it.

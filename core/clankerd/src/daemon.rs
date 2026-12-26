@@ -37,7 +37,7 @@ use crate::hub::{
     lock, ApprovalDisposition, ChannelReader, DrainPoll, Hub, IdlePoll, MuxInput, RouterWriter,
     CLIENT_QUEUE_FRAMES, HOST_REQ_TIMEOUT,
 };
-use crate::remote::{is_remote_rpc, RemoteServices};
+use crate::remote::{is_for_a_hub, is_remote_rpc, RemoteServices};
 use crate::routine_orchestrator::RoutineOrchestrator;
 use crate::services::ServicePool;
 use crate::signals;
@@ -601,6 +601,17 @@ fn serve_connection(conn: Conn, ctx: &ConnCtx) {
                 Inbound::ServiceReq { id, method, params } => {
                     rejects = 0;
                     ctx.hub.touch();
+                    // Everything else could name programs and variables of its own. On a hub only the hub does.
+                    if ctx.remote.hub().is_some() && !is_for_a_hub(&method) {
+                        let frame = encode(&Envelope::err_res(
+                            id,
+                            RpcError::new("HUB_ONLY", "Use the clanker/hub requests on a hub."),
+                        ));
+                        if out.try_send(frame).is_err() {
+                            break;
+                        }
+                        continue;
+                    }
                     if is_hub_queue_rpc(&method) {
                         if !handle_queue_rpc(ctx, &out, id, &method, params) {
                             break;

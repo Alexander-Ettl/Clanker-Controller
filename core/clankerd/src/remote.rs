@@ -65,6 +65,13 @@ const MAX_CALLS: usize = 16;
 const ERR_BUSY: &str = "SERVICE_BUSY";
 const ERR_NOT_A_HUB: &str = "NOT_A_HUB";
 
+/// What a hub answers. It is no broker for further computers either.
+pub fn is_for_a_hub(method: &str) -> bool {
+    ["clanker/hub.", "clanker/code."]
+        .iter()
+        .any(|p| method.starts_with(p))
+}
+
 pub fn is_remote_rpc(method: &str) -> bool {
     ["clanker/nodes.", "clanker/hub.", "clanker/code."]
         .iter()

@@ -480,6 +480,39 @@ fn guests_viewers_and_other_pages_are_kept_in_their_place() {
         ));
         assert_eq!(reply.status, 403, "{headers}");
     }
+    // A web page whose own name points to this computer.
+    let reply = world.ask(
+        "POST /api/pair HTTP/1.1\r\nHost: evil.example\r\nOrigin: http://evil.example\r\nX-Clanker: 1\r\nContent-Length: 0\r\n\r\n",
+    );
+    assert_eq!(reply.status, 421);
+    // The event stream only goes one way.
+    let mut stream = world.raw(&format!(
+        "GET /api/events HTTP/1.1\r\nHost: {}\r\nCookie: {guest}\r\n\r\n",
+        world.address
+    ));
+    let mut first = [0u8; 64];
+    stream.read_exact(&mut first).unwrap();
+    stream.write_all(b"more").unwrap();
+    let started = std::time::Instant::now();
+    let _ = stream.read_to_end(&mut Vec::new());
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "it ends instead of answering"
+    );
+    // Removed while its request is still on the way.
+    let mut late = world.raw(&format!(
+        "POST /api/chats/shared/send HTTP/1.1\r\nHost: {0}\r\nX-Clanker: 1\r\nCookie: {own}\r\nContent-Length: {1}\r\n\r\n",
+        world.address,
+        body.len()
+    ));
+    std::thread::sleep(Duration::from_millis(200));
+    let id = own.split_once('=').unwrap().1.split_once('.').unwrap().0;
+    ok(&mut owner, json!({ "action": "remove", "id": id }));
+    late.write_all(body.as_bytes()).unwrap();
+    let mut answer = String::new();
+    late.read_to_string(&mut answer).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 401"), "{answer}");
+    let own = world.device(&mut owner, json!({ "action": "invite", "role": "owner" }));
     // Nothing on the page's side reaches the settings.
     assert_eq!(world.post("/api/web", &own, &json!({})).status, 404);
 }

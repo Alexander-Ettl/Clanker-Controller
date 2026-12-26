@@ -25,7 +25,7 @@ use crate::state::now_unix_ms;
 pub const ERR_CODE: &str = "CODE_TRANSFER";
 /// Raw bytes per frame; base64 makes 5.6 MB of it, well under the 16 MiB frame limit.
 pub const CHUNK: usize = 4 * 1024 * 1024;
-const MAX_UPLOAD: u64 = 4 * 1024 * 1024 * 1024;
+pub const MAX_UPLOAD: u64 = 4 * 1024 * 1024 * 1024;
 const MAX_ATTACHMENT: u64 = 100 * 1024 * 1024;
 
 pub(crate) fn code_err(e: impl std::fmt::Display) -> RpcError {
@@ -361,17 +361,21 @@ impl HubCode {
             let _ = fs::remove_file(file);
         }
         imported.map_err(code_err)?;
-        code::configure_repo(
-            &repo,
-            params.user_name.as_deref(),
-            params.user_email.as_deref(),
-            params.origin.as_deref(),
-        );
+
+        let configure = |dir: &str| {
+            code::configure_worktree(
+                Path::new(dir),
+                params.user_name.as_deref(),
+                params.user_email.as_deref(),
+                params.origin.as_deref(),
+            );
+        };
 
         if let Some(mut place) = self
             .place(&params.chat_id)
             .filter(|p| p.project == params.project && Path::new(&p.dir).join(".git").exists())
         {
+            configure(&place.dir);
             if place.base == params.commit {
                 return Ok(PrepareResult {
                     place,
@@ -389,8 +393,8 @@ impl HubCode {
             )
             .map_err(code_err)?;
             if done.applied {
-                place.base = params.commit;
-                place.head = params.head;
+                place.base.clone_from(&params.commit);
+                place.head.clone_from(&params.head);
                 place.updated_at = now_unix_ms();
                 self.save_place(&place)?;
             }
@@ -410,7 +414,7 @@ impl HubCode {
             .collect();
         let place = Place {
             chat_id: params.chat_id.clone(),
-            project: params.project,
+            project: params.project.clone(),
             name: params
                 .name
                 .chars()
@@ -419,8 +423,8 @@ impl HubCode {
                 .collect(),
             dir: dir.to_string_lossy().into_owned(),
             branch: format!("clanker/{short}"),
-            base: params.commit,
-            head: params.head,
+            base: params.commit.clone(),
+            head: params.head.clone(),
             updated_at: now_unix_ms(),
         };
         code::prepare_worktree(
@@ -431,6 +435,7 @@ impl HubCode {
             place.head.as_deref(),
         )
         .map_err(code_err)?;
+        configure(&place.dir);
         self.save_place(&place)?;
         Ok(PrepareResult {
             place,
@@ -439,17 +444,26 @@ impl HubCode {
         })
     }
 
+    /// Records what the agent left in the chat's worktree.
+    fn keep_result(&self, place: &Place) -> Result<code::Snapshot, RpcError> {
+        let guard = self.project_lock(&place.project);
+        let _guard = lock(&guard);
+        let snap = code::snapshot(Path::new(&place.dir), "Clanker: result").map_err(code_err)?;
+        let name = format!("refs/clanker/{}/result", place.chat_id);
+        code::import_bundle(&self.repo(&place.project), None, &snap.commit, &name)
+            .map_err(code_err)?;
+        Ok(snap)
+    }
+
     /// Records what the agent left in the chat's worktree and gets it ready for download.
     pub fn result(&self, params: ChatParams) -> Result<ResultInfo, RpcError> {
         let place = self
             .place(&params.chat_id)
             .ok_or_else(|| RpcError::new(ERR_CODE, "This chat has no code on this computer."))?;
+        let snap = self.keep_result(&place)?;
         let guard = self.project_lock(&place.project);
         let _guard = lock(&guard);
         let repo = self.repo(&place.project);
-        let snap = code::snapshot(Path::new(&place.dir), "Clanker: result").map_err(code_err)?;
-        let name = format!("refs/clanker/{}/result", params.chat_id);
-        code::import_bundle(&repo, None, &snap.commit, &name).map_err(code_err)?;
         let changes = code::changes(&repo, &place.base, &snap.commit).map_err(code_err)?;
         let mut info = ResultInfo {
             place,
@@ -530,10 +544,10 @@ impl HubCode {
         let Some(place) = self.place(&params.chat_id) else {
             return Ok(json!({ "removed": false }));
         };
-        let _ = self.result(ChatParams {
-            chat_id: params.chat_id.clone(),
-            have: vec![],
-        });
+        // Without that copy the agent's work would be gone, so the worktree stays when it cannot be made.
+        if Path::new(&place.dir).join(".git").exists() {
+            self.keep_result(&place)?;
+        }
         let guard = self.project_lock(&place.project);
         let _guard = lock(&guard);
         code::remove_worktree(&self.repo(&place.project), Path::new(&place.dir))

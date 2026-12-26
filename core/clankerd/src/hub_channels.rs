@@ -21,6 +21,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use clanker_core::chat_store::write_json_atomic;
+use clanker_core::cost::parse_iso_timestamp_ms;
 use clanker_protocol::RpcError;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -58,6 +59,7 @@ const MAX_ANSWER: usize = 2_500;
 const MAX_OPEN: usize = 20;
 /// Teams signs its calls; one that is older than this was recorded and sent again.
 const TEAMS_AGE: u64 = 10 * 60 * 1000;
+const MAX_TAKEN: usize = 1_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -136,6 +138,9 @@ struct Thread {
 struct Saved {
     channels: Vec<Channel>,
     threads: Vec<Thread>,
+    /// Calls from Teams that were taken, and until when one of them could be sent again.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    taken: Vec<(String, u64)>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -190,8 +195,6 @@ pub struct HubChannels {
     saved: Mutex<Saved>,
     problems: Mutex<HashMap<String, String>>,
     names: Mutex<HashMap<String, String>>,
-    /// Calls from Teams that were taken, against sending one again.
-    taken: Mutex<Vec<(String, u64)>>,
     out: Mutex<Sender<News>>,
     api: String,
     local: bool,
@@ -426,7 +429,6 @@ impl HubChannels {
             saved: Mutex::new(saved),
             problems: Mutex::default(),
             names: Mutex::default(),
-            taken: Mutex::default(),
             out: Mutex::new(tx),
             local: stand_in.is_some(),
             api: stand_in.unwrap_or_else(|| SLACK_API.to_owned()),
@@ -643,14 +645,14 @@ impl HubChannels {
                 .bytes()
                 .all(|b| b.is_ascii_graphic() && !b"\"\\<>".contains(&b));
         let rest = url.strip_prefix("https://").unwrap_or("");
-        let host = rest
-            .split(['/', '?', '#'])
-            .next()
-            .unwrap_or("")
-            .split(':')
-            .next()
-            .unwrap_or("")
-            .to_ascii_lowercase();
+        // Anything before an `@` would be a name, and the real address would come after it.
+        let place = rest.split(['/', '?', '#']).next().unwrap_or("");
+        let (host, port) = place.split_once(':').unwrap_or((place, "443"));
+        let host = host.to_ascii_lowercase();
+        let clean = clean
+            && !place.contains('@')
+            && !port.is_empty()
+            && port.bytes().all(|b| b.is_ascii_digit());
         let fits = match kind {
             Kind::Slack => host == "hooks.slack.com" || host == "hooks.slack-gov.com",
             // Power Automate has one host name per region and company.
@@ -896,19 +898,32 @@ impl HubChannels {
         let now = now_unix_ms();
         let call = message["id"].as_str().unwrap_or("").to_owned();
         let sent = message["timestamp"].as_str().unwrap_or("");
-        let (early, late) = (now.saturating_sub(TEAMS_AGE), now + TEAMS_AGE);
-        let stamp = |ms: u64| iso(i64::try_from(ms).unwrap_or(0));
-        // Both are ISO times in UTC, so they compare as text up to the second.
-        let fresh = sent
-            .get(..19)
-            .is_some_and(|s| s >= &stamp(early)[..19] && s <= &stamp(late)[..19]);
-        {
-            let mut taken = lock(&self.taken);
-            taken.retain(|(_, at)| *at + 2 * TEAMS_AGE > now);
-            if call.is_empty() || !fresh || taken.iter().any(|(id, _)| *id == call) {
-                return refused;
+        let sent = Some(sent)
+            .filter(|s| s.is_ascii())
+            .and_then(parse_iso_timestamp_ms)
+            .and_then(|ms| u64::try_from(ms).ok());
+        if call.is_empty() || sent.is_none_or(|sent| sent.abs_diff(now) > TEAMS_AGE) {
+            return refused;
+        }
+        // On disk before anything comes of it: after a restart the same call must not count again.
+        let new = self.change(|saved| {
+            saved.taken.retain(|(_, until)| *until > now);
+            if saved.taken.iter().any(|(id, _)| *id == call) {
+                return Ok(false);
             }
-            taken.push((call.clone(), now));
+            if saved.taken.len() >= MAX_TAKEN {
+                return Err(fail("Too many messages at once."));
+            }
+            saved.taken.push((call.clone(), now + 2 * TEAMS_AGE));
+            Ok(true)
+        });
+        match new {
+            Ok(true) => {}
+            Ok(false) => return refused,
+            Err(_) => {
+                let text = "This could not be noted. Try again later.";
+                return (200, json!({ "type": "message", "text": text }));
+            }
         }
         let place = message["conversation"]["id"].as_str().unwrap_or("");
         let place = clean(if place.is_empty() { &call } else { place }, 300);
@@ -1017,6 +1032,7 @@ impl HubChannels {
         self.chats.open(OpenParams {
             chat_id: chat_id.clone(),
             title: Some(cut(text.lines().next().unwrap_or(text), 60)),
+            borrowed_title: true,
             project,
             ..OpenParams::default()
         })?;

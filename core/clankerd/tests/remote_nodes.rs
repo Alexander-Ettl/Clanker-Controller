@@ -545,6 +545,27 @@ fn a_message_cannot_bring_a_program_or_a_sign_in() {
         json!({ "chatId": "d", "id": "m1", "text": "hi", "agent": world.home.join("other/claude") }),
     );
     assert!(!world.home.join("other-ran").exists(), "{named}");
+    for (key, value) in [
+        ("model", "--settings=x"),
+        ("effort", "high\" -c x=\"y"),
+        ("effort", "-x"),
+    ] {
+        let mut message = json!({ "chatId": "e", "id": "m1", "text": "hi", "agent": "claude" });
+        message[key] = json!(value);
+        assert_eq!(call(&mut remote, "clanker/hub.send", message)["ok"], false);
+    }
+    // The requests an editor makes on its own computer can name programs. A hub takes none of them.
+    for method in [
+        "clanker/routine.start",
+        "clanker/queue.sync",
+        "clanker/ctl.issue_token",
+        "clanker/nodes.save",
+        "clanker/nodes.sendFile",
+        "clanker/chats.save",
+    ] {
+        let refused = call(&mut remote, method, json!({ "chatId": "c" }));
+        assert_eq!(refused["error"]["code"], "HUB_ONLY", "{method}: {refused}");
+    }
 }
 
 /// The user's own skills and instructions: there, up to date, never over somebody else's words, and gone again.
@@ -580,6 +601,12 @@ fn skills_go_along_and_leave_what_is_there_alone() {
     ] {
         write(&here, private, "private\n");
     }
+    write(&here, "notes/key.txt", "private\n");
+    std::os::unix::fs::symlink(
+        here.join("notes/key.txt"),
+        here.join("elsewhere/plot/harmless.md"),
+    )
+    .unwrap();
     write(there, ".codex/AGENTS.md", "written on the server\n");
 
     let done = ok(

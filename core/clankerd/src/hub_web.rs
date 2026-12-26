@@ -4,7 +4,7 @@
 //! It then holds a key of its own, of which the hub keeps only a hash, so one lost phone is removed
 //! without touching the others. The page itself is served by `hub_web_http`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -35,6 +35,18 @@ const GUEST_CODE: u64 = 24 * 60 * MINUTE;
 const SEEN_STEP: u64 = 5 * MINUTE;
 /// Wrong codes per minute, from everybody together. A code has 50 bits.
 const MAX_TRIES: u32 = 20;
+const MAX_TRIES_ALL: u32 = 200;
+/// Names that only a home network, a company's own or Tailscale gives out.
+const LOCAL_NAMES: [&str; 8] = [
+    ".ts.net",
+    ".local",
+    ".lan",
+    ".home",
+    ".home.arpa",
+    ".internal",
+    ".localhost",
+    ".fritz.box",
+];
 const MAX_DEVICES: usize = 100;
 /// Without 0, 1, I, L, O and U, which people mix up when they type.
 const CODE_ALPHABET: &[u8; 30] = b"23456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -162,7 +174,8 @@ pub struct HubWeb {
     pub tools: Arc<ToolCache>,
     saved: Mutex<Saved>,
     server: Mutex<Option<WebServer>>,
-    tries: Mutex<(Instant, u32)>,
+    tries: Mutex<HashMap<IpAddr, u32>>,
+    tries_since: Mutex<Instant>,
     /// Slack and Teams, which know this page and are known to it.
     pub channels: OnceLock<Arc<HubChannels>>,
 }
@@ -275,7 +288,8 @@ impl HubWeb {
             tools,
             saved: Mutex::new(saved),
             server: Mutex::new(None),
-            tries: Mutex::new((Instant::now(), 0)),
+            tries: Mutex::default(),
+            tries_since: Mutex::new(Instant::now()),
             channels: OnceLock::new(),
         })
     }
@@ -539,20 +553,51 @@ impl HubWeb {
         format!("clanker_{}", &home[..8])
     }
 
+    /// Counted per address, so that one that keeps guessing does not lock out the others.
+    fn may_try(&self, from: IpAddr) -> bool {
+        let mut since = lock(&self.tries_since);
+        let mut tries = lock(&self.tries);
+        if since.elapsed() > Duration::from_secs(60) {
+            *since = Instant::now();
+            tries.clear();
+        }
+        if tries.values().sum::<u32>() >= MAX_TRIES_ALL {
+            return false;
+        }
+        let count = tries.entry(from).or_default();
+        *count += 1;
+        *count <= MAX_TRIES
+    }
+
+    /// Whether a page under this name can be ours. A web page of somebody else can make its own name point
+    /// to this computer, but it cannot use an address, a name of the local network or the owner's own name.
+    pub fn is_our_name(&self, host: &str) -> bool {
+        let name = |text: &str| {
+            let text = text.trim_end_matches('.').to_ascii_lowercase();
+            match text.strip_prefix('[') {
+                Some(v6) => v6.split(']').next().unwrap_or("").to_owned(),
+                None => text.split(':').next().unwrap_or("").to_owned(),
+            }
+        };
+        let host = name(host);
+        if host.is_empty() || host.parse::<IpAddr>().is_ok() || !host.contains('.') {
+            return true;
+        }
+        LOCAL_NAMES.iter().any(|end| host.ends_with(end))
+            || lock(&self.saved)
+                .public_url
+                .as_deref()
+                .and_then(|url| url.split_once("://"))
+                .is_some_and(|(_, rest)| name(rest) == host)
+    }
+
     /// Redeems a code. Returns what the device keeps: `<id>.<key>`.
-    pub fn pair(&self, code: &str, name: &str) -> Result<(Device, String), RpcError> {
-        {
-            let mut tries = lock(&self.tries);
-            if tries.0.elapsed() > Duration::from_secs(60) {
-                *tries = (Instant::now(), 0);
-            }
-            if tries.1 >= MAX_TRIES {
-                return Err(RpcError::new(
-                    "TOO_MANY",
-                    "Too many wrong codes. Wait a minute.",
-                ));
-            }
-            tries.1 += 1;
+    pub fn pair(&self, from: IpAddr, code: &str, name: &str) -> Result<(Device, String), RpcError> {
+        if !self.may_try(from) {
+            return Err(RpcError::new(
+                "TOO_MANY",
+                "Too many wrong codes. Wait a minute.",
+            ));
         }
         let wanted = hash(&clean_code(code));
         let now = now_unix_ms();
@@ -588,7 +633,7 @@ impl HubWeb {
         self.save(&mut next)?;
         *saved = next;
         drop(saved);
-        lock(&self.tries).1 = 0;
+        lock(&self.tries).remove(&from);
         let cookie = format!("{}.{key}", device.id);
         Ok((device, cookie))
     }
