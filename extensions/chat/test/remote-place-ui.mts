@@ -18,6 +18,7 @@ const computers = {
   available: true, loaded: true, error: '', sshHosts: ['home-server', 'office-pc'],
   nodes: [
     { id: 'n1', label: 'Home server', host: 'home-server', port: null, identityFile: '', platform: 'linux-x64', busy: '', checkedAt: 1, state: 'online', problem: null, version: '0.5.7', update: true,
+      personal: { on: true, busy: false, error: '', there: 214, kept: ['.codex/AGENTS.md', '.claude/skills/plot/SKILL.md'] },
       tools: [{ agent: 'claude', version: '2.1.358', signedIn: true }, { agent: 'codex', version: '0.180.0', signedIn: false }, { agent: 'gemini', version: '1.6.4' }] },
     { id: 'n2', label: 'Office PC', host: 'me@office-pc', port: 2222, identityFile: '~/.ssh/id_ed25519', platform: 'win32-x64', busy: '', checkedAt: 0, state: 'offline', version: '', update: false, tools: null,
       problem: { code: 'NODE_HOST_KEY', text: 'This computer has never connected to me@office-pc. Run "ssh me@office-pc" once in a terminal, check the fingerprint and confirm it.' } },
@@ -120,6 +121,10 @@ async function scene(theme: 'dark' | 'light', width: number, sidebar: boolean) {
   await shoot(page, `settings-${name}`, [card]);
   await card.locator('[data-tool="codex"] button').click();
   assert.deepEqual(await last('remoteNodeAction'), { type: 'remoteNodeAction', action: 'signIn', nodeId: 'n1', agent: 'codex' });
+  const personal = card.locator('[data-role="personal"]');
+  assert.match(await personal.innerText(), /214 files are there[^]*2 files are different there and were left alone, such as \.codex\/AGENTS\.md/);
+  await personal.getByRole('switch').click();
+  assert.deepEqual(await last('remoteNodeAction'), { type: 'remoteNodeAction', action: 'personal', nodeId: 'n1', on: false });
   await card.locator('[data-role="addComputer"]').click();
   await card.locator('input[name="host"]').fill('me@new-box');
   await shoot(page, `form-${name}`, [card.locator('form')]);

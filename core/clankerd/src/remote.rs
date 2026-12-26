@@ -28,6 +28,7 @@ use crate::hub_web::{HubWeb, METHOD_HUB_WEB};
 use crate::node_info::{hub_info, ToolCache};
 use crate::node_setup;
 use crate::nodes::{NodeBroker, NodeRecord};
+use crate::personal::{self, METHOD_HUB_PERSONAL};
 
 pub const METHOD_NODES_LIST: &str = "clanker/nodes.list";
 pub const METHOD_NODES_SAVE: &str = "clanker/nodes.save";
@@ -42,6 +43,7 @@ pub const METHOD_NODES_DIFF_CODE: &str = "clanker/nodes.diffCode";
 pub const METHOD_NODES_APPLY_CODE: &str = "clanker/nodes.applyCode";
 pub const METHOD_NODES_UNDO_CODE: &str = "clanker/nodes.undoCode";
 pub const METHOD_NODES_PROJECTS: &str = "clanker/nodes.projects";
+pub const METHOD_NODES_PERSONAL: &str = "clanker/nodes.personal";
 pub const METHOD_NODES_SEND_FILE: &str = "clanker/nodes.sendFile";
 pub const METHOD_HUB_INFO: &str = "clanker/hub.info";
 pub const METHOD_HUB_CHATS: &str = "clanker/hub.chats";
@@ -73,6 +75,15 @@ pub fn is_remote_rpc(method: &str) -> bool {
 #[serde(rename_all = "camelCase")]
 struct NodeParams {
     node_id: String,
+}
+
+/// Without `on`: bring it up to date if it is on.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PersonalParams {
+    node_id: String,
+    #[serde(default)]
+    on: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -268,6 +279,7 @@ impl RemoteServices {
             }
             METHOD_HUB_WEB => web.handle(params),
             METHOD_HUB_CHANNELS => channels.handle(params),
+            METHOD_HUB_PERSONAL => personal::handle(code, params),
             METHOD_HUB_CLOUD => chats.cloud(parse(params)?),
             METHOD_HUB_DECIDE => chats.decide(parse(params)?),
             METHOD_CODE_KNOWN => to_value(&code.known(parse(params)?)?),
@@ -287,6 +299,41 @@ impl RemoteServices {
                 code.remove(&p)
             }
             _ => Err(unknown(method)),
+        }
+    }
+
+    /// The user's skills and instructions on that computer: turned on or off, or brought up to date.
+    fn personal(&self, p: &PersonalParams) -> Result<Value, RpcError> {
+        let broker = self.broker();
+        let remember = |on: bool| broker.set_personal(&p.node_id, on);
+        if !p.on.unwrap_or(broker.get(&p.node_id)?.personal) {
+            // Off counts at once, even when that computer cannot be reached to tidy up.
+            remember(false)?;
+            let done = match p.on {
+                Some(_) => personal::take_away(&mut broker.connect(&p.node_id)?),
+                None => Ok(json!({})),
+            };
+            return match done {
+                Err(e) if e.code != personal::ERR_OTHER_SOURCE => Err(e),
+                Ok(mut done) => {
+                    done["on"] = json!(false);
+                    Ok(done)
+                }
+                Err(_) => Ok(json!({ "on": false })),
+            };
+        }
+        match personal::send(&mut broker.connect(&p.node_id)?, p.on.is_some()) {
+            Ok(mut done) => {
+                remember(true)?;
+                done["on"] = json!(true);
+                Ok(done)
+            }
+            // Another computer took over since. Two of them would undo each other's files for ever.
+            Err(e) if e.code == personal::ERR_OTHER_SOURCE => {
+                remember(false)?;
+                Err(e)
+            }
+            Err(e) => Err(e),
         }
     }
 
@@ -311,6 +358,7 @@ impl RemoteServices {
                 let node = node_setup::install(&broker.get(&p.node_id)?, &p.binaries)?;
                 to_value(&broker.save(node)?)
             }
+            METHOD_NODES_PERSONAL => self.personal(&parse(params)?),
             METHOD_NODES_PROJECTS => Ok(code_sync::project_keys(&parse(params)?)),
             METHOD_NODES_SEND_CODE => {
                 let p: SyncParams = parse(params)?;

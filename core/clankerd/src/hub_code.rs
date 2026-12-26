@@ -268,6 +268,21 @@ impl HubCode {
         }
     }
 
+    /// The content of a finished upload, which is gone afterwards.
+    pub fn take_upload(&self, id: &str, limit: u64) -> Result<Vec<u8>, RpcError> {
+        let path = self.upload_path(id)?;
+        let size = fs::metadata(&path)
+            .map_err(|_| bad("unknown upload"))?
+            .len();
+        let bytes = if size > limit {
+            Err(bad("the upload is too large"))
+        } else {
+            fs::read(&path).map_err(code_err)
+        };
+        let _ = fs::remove_file(&path);
+        bytes
+    }
+
     fn new_upload(&self) -> Result<(String, PathBuf), RpcError> {
         self.sweep_uploads();
         let id = Token::generate().map_err(code_err)?.expose()[..32].to_owned();

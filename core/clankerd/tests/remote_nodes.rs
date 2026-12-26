@@ -88,6 +88,7 @@ impl World {
             .env("CLANKER_SSH", dir.join("ssh"))
             .env("CLANKER_NODES_FILE", dir.join("nodes.json"))
             .env("LAPTOP_SECRET", "1")
+            .env("HOME", dir.join("laptop-home"))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .spawn()
@@ -544,4 +545,133 @@ fn a_message_cannot_bring_a_program_or_a_sign_in() {
         json!({ "chatId": "d", "id": "m1", "text": "hi", "agent": world.home.join("other/claude") }),
     );
     assert!(!world.home.join("other-ran").exists(), "{named}");
+}
+
+/// The user's own skills and instructions: there, up to date, never over somebody else's words, and gone again.
+#[test]
+fn skills_go_along_and_leave_what_is_there_alone() {
+    let world = World::new();
+    let mut client = world.local();
+    let node = world.installed(&mut client);
+    let here = world.dir.join("laptop-home");
+    let there = &world.home;
+    let write = |base: &Path, name: &str, text: &str| {
+        let at = base.join(name);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, text).unwrap();
+    };
+    let read = |name: &str| std::fs::read_to_string(there.join(name)).ok();
+    write(&here, ".claude/CLAUDE.md", "be brief\n");
+    write(&here, ".codex/AGENTS.md", "mine\n");
+    write(&here, "elsewhere/plot/SKILL.md", "how to plot\n");
+    script(&here.join("elsewhere/plot/run.sh"), "#!/bin/sh\n");
+    std::fs::create_dir_all(here.join(".claude/skills")).unwrap();
+    std::os::unix::fs::symlink(
+        here.join("elsewhere/plot"),
+        here.join(".claude/skills/plot"),
+    )
+    .unwrap();
+    for private in [
+        ".codex/auth.json",
+        ".claude/settings.json",
+        ".claude/.credentials.json",
+        ".claude/skills/plot/.env",
+        ".claude/skills/plot/node_modules/x.js",
+    ] {
+        write(&here, private, "private\n");
+    }
+    write(there, ".codex/AGENTS.md", "written on the server\n");
+
+    let done = ok(
+        &mut client,
+        "clanker/nodes.personal",
+        json!({ "nodeId": node, "on": true }),
+    );
+    assert_eq!(
+        (&done["written"], &done["kept"]),
+        (&json!(3), &json!([".codex/AGENTS.md"])),
+        "{done}"
+    );
+    assert_eq!(read(".claude/CLAUDE.md").unwrap(), "be brief\n");
+    assert_eq!(
+        read(".claude/skills/plot/SKILL.md").unwrap(),
+        "how to plot\n"
+    );
+    assert_eq!(read(".codex/AGENTS.md").unwrap(), "written on the server\n");
+    let mode = std::fs::metadata(there.join(".claude/skills/plot/run.sh")).unwrap();
+    assert_eq!(mode.permissions().mode() & 0o100, 0o100);
+    for private in [
+        ".codex/auth.json",
+        ".claude/settings.json",
+        ".claude/.credentials.json",
+        ".claude/skills/plot/.env",
+        ".claude/skills/plot/node_modules",
+    ] {
+        assert!(!there.join(private).exists(), "{private}");
+    }
+    let list = ok(&mut client, "clanker/nodes.list", json!({}));
+    assert_eq!(list["nodes"][0]["personal"], true);
+
+    // Later: one changed here, one changed there, one deleted here.
+    write(&here, ".claude/CLAUDE.md", "be brief and kind\n");
+    write(there, ".claude/skills/plot/SKILL.md", "improved there\n");
+    write(&here, "elsewhere/plot/SKILL.md", "changed here\n");
+    std::fs::remove_file(here.join("elsewhere/plot/run.sh")).unwrap();
+    let again = json!({ "nodeId": node });
+    let done = ok(&mut client, "clanker/nodes.personal", again.clone());
+    assert_eq!(done["written"], 1, "{done}");
+    assert_eq!(read(".claude/CLAUDE.md").unwrap(), "be brief and kind\n");
+    assert_eq!(
+        read(".claude/skills/plot/SKILL.md").unwrap(),
+        "improved there\n"
+    );
+    assert!(read(".claude/skills/plot/run.sh").is_none());
+    assert_eq!(
+        ok(&mut client, "clanker/nodes.personal", again)["written"],
+        0
+    );
+
+    // A name must stay below the known folders, and a link on the way is not followed.
+    let (mut remote, _) = world.remote(&mut client, &node);
+    for path in [
+        "../x",
+        ".ssh/authorized_keys",
+        ".claude/skills/../../x",
+        ".claude/settings.json",
+        ".claude/skills/a\\b",
+        ".codex/skills/auth.json",
+    ] {
+        let file = json!({ "path": path, "sha256": "0", "size": 1 });
+        let refused = call(
+            &mut remote,
+            "clanker/hub.personal",
+            json!({ "action": "offer", "source": "s", "take": true, "files": [file] }),
+        );
+        assert_eq!(refused["ok"], false, "{path}");
+    }
+    std::os::unix::fs::symlink(there.join("other"), there.join(".agents")).unwrap();
+    write(&here, ".agents/skills/a/SKILL.md", "a\n");
+    let done = ok(
+        &mut client,
+        "clanker/nodes.personal",
+        json!({ "nodeId": node }),
+    );
+    assert!(done["kept"]
+        .as_array()
+        .unwrap()
+        .contains(&json!(".agents/skills/a/SKILL.md")));
+    assert!(!there.join("other").exists());
+
+    let done = ok(
+        &mut client,
+        "clanker/nodes.personal",
+        json!({ "nodeId": node, "on": false }),
+    );
+    assert_eq!(done["on"], false);
+    assert!(read(".claude/CLAUDE.md").is_none());
+    assert_eq!(
+        read(".claude/skills/plot/SKILL.md").unwrap(),
+        "improved there\n"
+    );
+    assert_eq!(read(".codex/AGENTS.md").unwrap(), "written on the server\n");
 }

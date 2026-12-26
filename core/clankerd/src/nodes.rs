@@ -64,6 +64,9 @@ pub struct NodeRecord {
     /// `linux-x64`, `win32-x64` and so on, learned during setup.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platform: Option<String>,
+    /// The user's skills and instructions go along to that machine (`personal.rs`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub personal: bool,
     #[serde(default)]
     pub created_at: u64,
 }
@@ -644,6 +647,7 @@ impl NodeBroker {
                 .find(|n| n.id == node.id)
                 .map_or_else(now_unix_ms, |n| n.created_at);
         }
+        node.personal = nodes.iter().any(|n| n.id == node.id && n.personal);
         match nodes.iter_mut().find(|n| n.id == node.id) {
             Some(slot) => *slot = node.clone(),
             None => nodes.push(node.clone()),
@@ -654,6 +658,20 @@ impl NodeBroker {
             open.remove(&node.id);
         }
         Ok(node)
+    }
+
+    /// Not part of `save`: the connections to that machine stay as they are.
+    pub fn set_personal(&self, id: &str, on: bool) -> Result<(), RpcError> {
+        let _guard = lock(&self.write);
+        let mut nodes = self.list()?;
+        if let Some(node) = nodes.iter_mut().find(|n| n.id == id && n.personal != on) {
+            node.personal = on;
+            self.store(nodes)?;
+        }
+        if let Some(open) = lock(&self.open).get_mut(id) {
+            open.node.personal = on;
+        }
+        Ok(())
     }
 
     pub fn remove(&self, id: &str) -> Result<bool, RpcError> {

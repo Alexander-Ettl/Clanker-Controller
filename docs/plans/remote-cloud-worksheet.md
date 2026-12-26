@@ -36,8 +36,9 @@ Status: ☐ open · ◐ in progress · ☑ built and tested · ★ also proven o
 - ★ **9. Provider clouds.** Codex (proven end to end), Claude (start in a terminal and messages proven; the answer through a branch tested with a stand-in), Copilot (tested with a stand-in)
 - ☑ **10. Handoff.** Any place to any other with the conversation and the code; a chat started on the phone opens in the editor; deleting or moving a chat tidies up over there
 - ☑ **11. Slack and Teams.** News when a chat is done or waits; a mention becomes a draft that only the owner starts; tested with stand-ins for both services
-- ☐ **12. Release check** on both machines with one command
+- ◐ **12. Release check** on several computers with one command: code, tests, hub and VS Code pass on two Linux computers; Windows still open
 - ☑ **13. Account safety.** A test for each rule of the plan; the Google Cloud warm-up, which stored a Codex sign-in in a bucket, can no longer be set up or prolonged, only paused and removed
+- ★ **13b. Skills and instructions.** A switch per computer: personal skills, `CLAUDE.md` and `AGENTS.md` go there and stay current. Nothing written over there is overwritten; off takes back only what was placed
 - ☐ **14. Review and docs.** Council on the security design, full suites on three systems
 
 ## Findings
@@ -69,6 +70,8 @@ Status: ☐ open · ◐ in progress · ☑ built and tested · ★ also proven o
 - 2026-12-26 · The Google Cloud warm-up copied a separate Codex sign-in into a storage bucket and refreshed it there, which breaks rules 1 and 2. A running one is left alone, its owner is told once, and it ends by itself within 30 days because prolonging is gone.
 - 2026-12-26 · Nine existing files read a provider's sign-in file on this computer, to show the account or the plan. None sends it anywhere. `test/account-rules.test.ts` names them and fails when a tenth appears.
 - 2026-12-26 · The code transfer held back `auth.json` but not the sign-in files of Antigravity and Gemini CLI. Now it does.
+- 2026-12-26 · The plan promised that skills and settings sync, and no step covered it. Clanker's own settings already travel with VS Code's Settings Sync, so step 13b covers skills and instructions, and leaves permissions, hooks and `settings.json` out.
+- 2026-12-26 · The release check found two faults of this branch: a test that did not know the phone page's config, and VS Code looking for the visible Wayland desktop instead of the hidden one.
 
 ## Rules and their tests
 

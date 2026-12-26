@@ -20,13 +20,18 @@ interface NodeStatus {
   info: Json | null;
   checkedAt: number;
   phone: Phone;
+  personal: Personal;
 }
+
+/** The user's own skills and instructions on that computer. `kept`: files that are different over there and stay so. */
+interface Personal { busy: boolean; error: string; there: number | null; kept: string[]; at: number }
 
 /** The page of that computer for phones and browsers. `web` is what the hub says about it. */
 interface Phone { web: Json | null; autostart: Json | null; invite: Json | null; busy: boolean; error: string }
 
 const RELEASES = 'https://github.com/Alexander-Ettl/Clanker-Controller/releases/download';
 const INVITE_POLL_MS = 2500;
+const PERSONAL_FRESH_MS = 10 * 60_000;
 const AGENT_RE = /^(claude|codex|gemini|copilot|grok|gh)$/;
 const codeOf = (error: unknown): string => String((error as { code?: unknown } | null)?.code || '');
 const textOf = (error: unknown): string => String((error as Error)?.message || error).split('\n')[0];
@@ -87,13 +92,16 @@ class RemotePanel extends EventEmitter {
     this.connect = connect;
     this.channelTools = channelTools;
     this.setMaxListeners(0);
-    nodes.on('state', () => this.emit('changed'));
+    nodes.on('state', (id: string, state: string) => {
+      if (state === 'online' && this.nodes.get(id)?.personal && Date.now() - this.statusOf(id).personal.at > PERSONAL_FRESH_MS) void this.personal(id);
+      this.emit('changed');
+    });
     nodes.on('changed', () => this.emit('changed'));
   }
 
   statusOf(id: string): NodeStatus {
     let status = this.status.get(id);
-    if (!status) this.status.set(id, status = { busy: '', problem: null, info: null, checkedAt: 0, phone: { web: null, autostart: null, invite: null, busy: false, error: '' } });
+    if (!status) this.status.set(id, status = { busy: '', problem: null, info: null, checkedAt: 0, phone: { web: null, autostart: null, invite: null, busy: false, error: '' }, personal: { busy: false, error: '', there: null, kept: [], at: 0 } });
     return status;
   }
 
@@ -109,12 +117,12 @@ class RemotePanel extends EventEmitter {
       error: this.error,
       sshHosts: sshHosts(),
       nodes: this.nodes.known.map((node: Json) => {
-        const { busy, problem, info, checkedAt, phone } = this.statusOf(node.id);
+        const { busy, problem, info, checkedAt, phone, personal } = this.statusOf(node.id);
         const link = this.nodes.links.get(node.id);
         return {
           id: node.id, label: node.label, host: node.host, port: node.port || null, identityFile: node.identityFile || '', platform: info?.platform || node.platform || '',
           busy, checkedAt, state: link?.state || 'offline', problem: problem || (link?.error && link.state === 'offline' ? { code: codeOf(link.error), text: textOf(link.error) } : null),
-          phone, tools: info?.tools || null, version: info?.version || '', update: Boolean(info?.version && this.nodes.version && info.version !== this.nodes.version),
+          phone, personal: { on: node.personal === true, busy: personal.busy, error: personal.error, there: personal.there, kept: personal.kept }, tools: info?.tools || null, version: info?.version || '', update: Boolean(info?.version && this.nodes.version && info.version !== this.nodes.version),
         };
       }),
     };
@@ -183,6 +191,24 @@ class RemotePanel extends EventEmitter {
     if (!node || !await this.confirmRemove(node.label)) return;
     await this.nodes.remove(id);
     this.status.delete(id);
+    this.emit('changed');
+  }
+
+  /** Turns the user's skills and instructions there on or off. Without `on`: brings them up to date. */
+  async personal(id: string, on?: boolean): Promise<void> {
+    const { personal } = this.statusOf(id);
+    if (personal.busy || !this.nodes.get(id)) return;
+    Object.assign(personal, { busy: true, error: '', at: Date.now() });
+    this.emit('changed');
+    try {
+      const done = await this.nodes.call('clanker/nodes.personal', { nodeId: id, ...(on === undefined ? {} : { on }) });
+      Object.assign(personal, { there: done.there ?? null, kept: done.kept || [] });
+    } catch (error) {
+      personal.at = 0;
+      personal.error = codeOf(error) === 'UNKNOWN_METHOD' ? 'The version of Clanker on that computer is too old for this. Update it first.' : textOf(error);
+    }
+    await this.nodes.list().catch(() => {});
+    personal.busy = false;
     this.emit('changed');
   }
 
@@ -278,6 +304,7 @@ class RemotePanel extends EventEmitter {
         case 'phoneInviteClose': await this.closeInvite(id); break;
         case 'phoneRemove': await this.phone(id, async (link, phone) => { phone.web = await link.call('clanker/hub.web', { action: 'remove', id: String(message.device || '') }); }); break;
         case 'phoneAutostart': await this.phone(id, async (link, phone) => { phone.autostart = await link.call('clanker/hub.autostart', { on: message.on === true }); }); break;
+        case 'personal': await this.personal(id, message.on === true); break;
         case 'channels': if (this.nodes.get(id) && this.channelTools) await require('./remote-channels.ts').manageChannels(this.nodes.link(id), this.nodes.get(id).label, this.channelTools); break;
         case 'terminal': this.terminal(id); break;
         case 'signIn': this.terminal(id, String(message.agent || '')); break;

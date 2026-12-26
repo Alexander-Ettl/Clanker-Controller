@@ -125,3 +125,30 @@ test('a phone is invited with a code that disappears once it was used', async (t
   await panel.act({ action: 'phone', nodeId: 'n1' });
   assert.match(phone().error, /too old/);
 });
+
+test('skills and instructions go along when asked, and are refreshed when that computer connects', async () => {
+  const nodes = fakeNodes({ check: () => ({ on: true, there: 12, kept: ['.codex/AGENTS.md'] }) });
+  nodes.known = [{ id: 'n1', label: 'Office', host: 'office' }, { id: 'n2', label: 'Other', host: 'other', personal: true }];
+  const { panel } = panelOf(nodes);
+  const row = (id) => panel.view().nodes.find((node) => node.id === id).personal;
+  assert.deepEqual(row('n1'), { on: false, busy: false, error: '', there: null, kept: [] });
+  nodes.emit('state', 'n1', 'online');
+  assert.equal(nodes.calls.length, 0, 'nothing is copied before it was turned on');
+  nodes.known[0].personal = true;
+  await panel.act({ action: 'personal', nodeId: 'n1', on: true });
+  assert.deepEqual(row('n1'), { on: true, busy: false, error: '', there: 12, kept: ['.codex/AGENTS.md'] });
+  nodes.emit('state', 'n1', 'online');
+  assert.equal(nodes.calls.length, 1, 'just done, so not again');
+  nodes.emit('state', 'n2', 'online');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(nodes.calls.length, 2);
+  assert.equal(row('n2').there, 12);
+});
+
+test('a computer with an older Clanker says so instead of failing silently', async () => {
+  const nodes = fakeNodes({ check: () => { throw fail('UNKNOWN_METHOD', 'unknown method'); } });
+  nodes.known = [{ id: 'n1', label: 'Office', host: 'office' }];
+  const { panel } = panelOf(nodes);
+  await panel.act({ action: 'personal', nodeId: 'n1', on: true });
+  assert.match(panel.view().nodes[0].personal.error, /Update it first/);
+});

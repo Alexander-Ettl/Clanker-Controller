@@ -16,8 +16,11 @@ interface Phone {
   error: string;
 }
 
+interface Personal { on: boolean; busy: boolean; error: string; there: number | null; kept: string[] }
+
 interface Computer {
   phone?: Phone;
+  personal?: Personal;
   id: string;
   label: string;
   host: string;
@@ -177,6 +180,24 @@ function PhonePart({ node }: { node: Computer }) {
   );
 }
 
+function PersonalPart({ node }: { node: Computer }) {
+  const { on, busy, error, there, kept } = node.personal!;
+  const title = 'Use my skills and instructions there';
+  const state = busy ? (on ? 'Updating…' : 'One moment…') : !on || there === null ? 'Copies your personal skills, CLAUDE.md and AGENTS.md there and keeps them current. Settings, permissions and sign-ins stay here.'
+    : `${there} ${there === 1 ? 'file is' : 'files are'} there and up to date.`;
+  return (
+    <div class="cs-row" data-role="personal">
+      <span class="cs-info">
+        <span class="cs-title">{title}</span>
+        <span class="cs-desc" role="status">{state}</span>
+        {on && !busy && kept.length ? <span class="cs-desc" title={kept.join('\n')}>{kept.length === 1 ? `${kept[0]} is different there and was left alone.` : `${kept.length} files are different there and were left alone, such as ${kept[0]}.`}</span> : null}
+        {error ? <span class="cs-desc is-error" role="alert">{error}</span> : null}
+      </span>
+      <button class="cs-switch" type="button" role="switch" aria-checked={on} aria-label={title} disabled={busy} onClick={() => send('personal', { nodeId: node.id, on: !on })} />
+    </div>
+  );
+}
+
 function ComputerRow({ node }: { node: Computer }) {
   const system = SYSTEMS[node.platform.replace(/-.*/, '')] || '';
   const agents = (node.tools || []).filter((tool) => tool.agent !== 'gh');
@@ -206,6 +227,7 @@ function ComputerRow({ node }: { node: Computer }) {
       ) : null}
       {node.tools?.length ? <div class="cs-comp-tools">{node.tools.map((tool) => <ToolLine key={tool.agent} node={node} tool={tool} />)}</div> : null}
       {node.tools ? <>
+        {node.personal ? <PersonalPart node={node} /> : null}
         <PhonePart node={node} />
         <div class="cs-row cs-comp-channels">
           <span class="cs-info"><span class="cs-title">Slack and Teams</span><span class="cs-desc">Hear when a chat is done. Mentions wait here as drafts until you send them.</span></span>
