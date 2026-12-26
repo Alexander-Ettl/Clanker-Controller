@@ -138,7 +138,7 @@ struct Thread {
 struct Saved {
     channels: Vec<Channel>,
     threads: Vec<Thread>,
-    /// Calls from Teams that were taken, and until when one of them could be sent again.
+    /// Messages that were taken and could come by a second time, and until when.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     taken: Vec<(String, u64)>,
 }
@@ -196,6 +196,7 @@ pub struct HubChannels {
     problems: Mutex<HashMap<String, String>>,
     names: Mutex<HashMap<String, String>>,
     out: Mutex<Sender<News>>,
+    drafting: Mutex<()>,
     api: String,
     local: bool,
     look: Duration,
@@ -427,6 +428,7 @@ impl HubChannels {
             web: Arc::downgrade(web),
             chats: Arc::clone(&web.chats),
             saved: Mutex::new(saved),
+            drafting: Mutex::new(()),
             problems: Mutex::default(),
             names: Mutex::default(),
             out: Mutex::new(tx),
@@ -649,10 +651,7 @@ impl HubChannels {
         let place = rest.split(['/', '?', '#']).next().unwrap_or("");
         let (host, port) = place.split_once(':').unwrap_or((place, "443"));
         let host = host.to_ascii_lowercase();
-        let clean = clean
-            && !place.contains('@')
-            && !port.is_empty()
-            && port.bytes().all(|b| b.is_ascii_digit());
+        let clean = clean && !place.contains('@') && port == "443";
         let fits = match kind {
             Kind::Slack => host == "hooks.slack.com" || host == "hooks.slack-gov.com",
             // Power Automate has one host name per region and company.
@@ -756,7 +755,10 @@ impl HubChannels {
                 .as_str()
                 .unwrap_or("");
             // It goes into the next address, and only these characters belong into one.
-            if next.is_empty() || page["has_more"] != true {
+            let clean = next
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"=-_".contains(&b));
+            if next.is_empty() || !clean || page["has_more"] != true {
                 break;
             }
             next.replace('=', "%3D").clone_into(&mut cursor);
@@ -845,14 +847,12 @@ impl HubChannels {
                     Ok(())
                 })
                 .map_err(|e| e.message)?;
-                // A reply that was also shown in the channel is read in its thread.
-                let twice = thread.is_none()
-                    && place != ts
-                    && lock(&self.saved)
-                        .threads
-                        .iter()
-                        .any(|t| t.channel == channel.id && t.thread == place);
-                if !person || twice || !text.contains(&mention) {
+                if !person || !text.contains(&mention) {
+                    continue;
+                }
+                // A reply that was also shown in the channel comes by twice, here and in its thread.
+                let shown = message["subtype"].as_str() == Some("thread_broadcast");
+                if shown && !self.is_new(&format!("{}:{ts}", channel.id), THREAD_LIFE)? {
                     continue;
                 }
                 let name = self.slack_name(token, message["user"].as_str().unwrap_or(""));
@@ -866,6 +866,23 @@ impl HubChannels {
             }
         }
         Ok(())
+    }
+
+    /// Notes a message so that it counts once, also after a restart.
+    fn is_new(&self, call: &str, keep: u64) -> Result<bool, String> {
+        let now = now_unix_ms();
+        self.change(|saved| {
+            saved.taken.retain(|(_, until)| *until > now);
+            if saved.taken.iter().any(|(id, _)| id == call) {
+                return Ok(false);
+            }
+            if saved.taken.len() >= MAX_TAKEN {
+                return Err(fail("Too many messages at once."));
+            }
+            saved.taken.push((call.to_owned(), now + keep));
+            Ok(true)
+        })
+        .map_err(|e| e.message)
     }
 
     // --- Teams -----------------------------------------------------------------------------------
@@ -906,18 +923,7 @@ impl HubChannels {
             return refused;
         }
         // On disk before anything comes of it: after a restart the same call must not count again.
-        let new = self.change(|saved| {
-            saved.taken.retain(|(_, until)| *until > now);
-            if saved.taken.iter().any(|(id, _)| *id == call) {
-                return Ok(false);
-            }
-            if saved.taken.len() >= MAX_TAKEN {
-                return Err(fail("Too many messages at once."));
-            }
-            saved.taken.push((call.clone(), now + 2 * TEAMS_AGE));
-            Ok(true)
-        });
-        match new {
+        match self.is_new(&call, 2 * TEAMS_AGE) {
             Ok(true) => {}
             Ok(false) => return refused,
             Err(_) => {
@@ -974,6 +980,8 @@ impl HubChannels {
             .web
             .upgrade()
             .ok_or_else(|| fail("The hub is shutting down."))?;
+        // Teams calls several times at once; two calls in one thread belong into one chat.
+        let _one_by_one = lock(&self.drafting);
         let open: BTreeSet<String> = lock(&self.saved)
             .threads
             .iter()
@@ -1026,13 +1034,21 @@ impl HubChannels {
             random_hex(12).map_err(|e| fail(e.to_string()))?
         );
         let project = match &channel.project {
-            Some(key) => Some(web.prepare_project(&chat_id, key)?.name),
+            Some(key) => {
+                let known = web.code.projects().into_iter().find(|p| p.project == *key);
+                Some(
+                    known
+                        .ok_or_else(|| fail("This project is no longer on the hub."))?
+                        .name,
+                )
+            }
             None => None,
         };
         self.chats.open(OpenParams {
             chat_id: chat_id.clone(),
             title: Some(cut(text.lines().next().unwrap_or(text), 60)),
             borrowed_title: true,
+            wants_code: channel.project.clone(),
             project,
             ..OpenParams::default()
         })?;

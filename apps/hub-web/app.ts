@@ -70,12 +70,17 @@ function deviceName(): string {
   return kind;
 }
 
-function signedOut(): void {
+/** Nothing of whoever used this browser before stays. */
+function clearAll(): void {
   source?.close();
   source = null;
   store.forget();
   attached.clear(); edits.clear(); outgoing.clear();
   me = null; cards = null; chat = null; live = null; liveMessage = null; waiting = [];
+}
+
+function signedOut(): void {
+  clearAll();
   drawPairing('');
 }
 
@@ -90,7 +95,9 @@ function drawPairing(code: string, problem = ''): void {
     submit.disabled = true;
     note.textContent = '';
     try {
-      me = await call<Me>('pair', { code: codeField.value, name: nameField.value });
+      const next = await call<Me>('pair', { code: codeField.value, name: nameField.value });
+      clearAll();
+      me = next;
       history.replaceState(null, '', '#/');
       begin();
     } catch (error) { note.textContent = (error as Error).message; submit.disabled = false; }
@@ -271,7 +278,7 @@ function composer(id: string): { box: HTMLElement; field: HTMLTextAreaElement | 
     const text = field.value.trim();
     if (!text) return;
     send.disabled = true;
-    try { await call(`chats/${id}/suggest`, { text }); clear(); toast('Sent to the owner. It goes out when they accept it.'); } catch (error) { say(error); check(); }
+    try { await call(`chats/${id}/suggest`, { text }); if (field.value.trim() === text) clear(); else check(); toast('Sent to the owner. It goes out when they accept it.'); } catch (error) { say(error); check(); }
   };
   const drawFiles = (): void => {
     files.replaceChildren(...(attached.get(id) || []).map((f) => h('button', { type: 'button', class: 'chip', 'aria-label': `Remove ${f.name}`, onclick: () => { attached.set(id, (attached.get(id) || []).filter((x) => x !== f)); drawFiles(); check(); } }, icon('clip'), f.name, icon('close'))));
@@ -399,7 +406,7 @@ function drawExtra(): void {
   }
   for (const idea of suggestions) {
     const own = !isOwner();
-    const field = h('textarea', { rows: 1, value: edits.get(idea.id) ?? idea.text, 'aria-label': 'Suggested message', oninput: () => { edits.set(idea.id, field.value); accept.disabled = !field.value.trim(); field.style.height = 'auto'; field.style.height = `${field.scrollHeight}px`; } });
+    const field = h('textarea', { rows: 1, data: { idea: idea.id }, value: edits.get(idea.id) ?? idea.text, 'aria-label': 'Suggested message', oninput: () => { edits.set(idea.id, field.value); accept.disabled = !field.value.trim(); field.style.height = 'auto'; field.style.height = `${field.scrollHeight}px`; } });
     const decide = (accepted: boolean): void => { call(`chats/${id}/decide`, { id: idea.id, accept: accepted, ...(accepted ? { text: field.value } : {}) }).then(() => edits.delete(idea.id), say); };
     const accept = button('Send as my message', () => decide(true), 'primary');
     accept.disabled = !field.value.trim();
@@ -412,7 +419,11 @@ function drawExtra(): void {
   const now = JSON.stringify([queue, suggestions, queuePaused, outgoing.get(id)]);
   if (drawn.get(page.extra) === now) return;
   drawn.set(page.extra, now);
+  const before = document.activeElement instanceof HTMLTextAreaElement ? document.activeElement : null;
+  const [from, to] = before ? [before.selectionStart, before.selectionEnd] : [0, 0];
   page.extra.replaceChildren(...parts);
+  const again = before?.dataset.idea ? page.extra.querySelector<HTMLTextAreaElement>(`[data-idea="${CSS.escape(before.dataset.idea)}"]`) : null;
+  if (again && again !== before) { again.focus({ preventScroll: true }); again.setSelectionRange(from, to); }
 }
 
 function drawAsks(): void {
@@ -499,7 +510,8 @@ async function newChat(): Promise<void> {
   if (location.hash !== '#/new') return;
   const ready = start.tools.filter((t) => t.signedIn !== false);
   const known = (c: Choice): boolean => ready.some((t) => t.agent === c.agent && (!c.model || !t.models.length || t.models.includes(c.model)));
-  const choices = [...start.used.filter(known), ...ready.map((t): Choice => ({ agent: t.agent })).filter((c) => !start.used.some((u) => u.agent === c.agent))];
+  const used = start.used.filter(known);
+  const choices = [...used, ...ready.map((t): Choice => ({ agent: t.agent })).filter((c) => !used.some((u) => u.agent === c.agent))];
   if (!choices.length) { body.replaceChildren(h('p', { class: 'empty' }, 'No agent is signed in on this computer. Sign in from the editor, under Settings, Remote.')); return; }
   const agent = h('select', null, choices.map((c, n) => h('option', { value: String(n) }, c.modelLabel || (c.model ? `${agentName(c.agent)} · ${c.model}` : `${agentName(c.agent)}, its own default model`))));
   const project = h('select', null, start.projects.map((p) => h('option', { value: p.project }, `${p.name || 'Project'} · code from ${ago(p.updatedAt) === 'now' ? 'just now' : `${ago(p.updatedAt)} ago`}`)), h('option', { value: '' }, 'No project'));
@@ -557,6 +569,7 @@ window.addEventListener('hashchange', route);
 window.setInterval(() => { if (!document.hidden) drawList(); }, 60_000);
 if (/^#pair=/.test(location.hash)) route();
 else call<Me>('me').then((got) => { me = got; begin(); }, (error: Failure) => {
-  if (error.code !== 'OFFLINE') return;
-  app.replaceChildren(h('div', { class: 'pair' }, h('h1', null, 'The hub cannot be reached'), h('p', null, 'Is Tailscale on, and is the computer running?'), button('Try again', () => location.reload(), 'primary')));
+  if (error.code === 'NOT_PAIRED') return; // the page for a code is there already
+  const offline = error.code === 'OFFLINE';
+  app.replaceChildren(h('div', { class: 'pair' }, h('h1', null, offline ? 'The hub cannot be reached' : 'This did not work'), h('p', null, offline ? 'Is Tailscale on, and is the computer running?' : error.message), button('Try again', () => location.reload(), 'primary')));
 });

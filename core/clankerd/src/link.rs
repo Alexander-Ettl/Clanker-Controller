@@ -131,18 +131,26 @@ pub fn connect_or_start(home: &HubHome) -> Result<(BufReader<Conn>, Conn, Value)
                 > 0;
             // Only the last client may replace the hub: others would lose their connection.
             let others = welcome.get("clients").and_then(Value::as_u64).unwrap_or(1) > 0;
-            if same || busy || others {
+            let ending = welcome.get("draining") == Some(&json!(true));
+            if busy || (!ending && (same || others)) {
                 return Ok((reader, conn, welcome));
             }
-            let _ = send_drain(&mut conn);
-            drop((reader, conn));
-            let deadline = Instant::now() + START_TIMEOUT;
-            while Conn::connect(&state.endpoint).map(|c| c.shutdown()).is_ok()
-                && Instant::now() < deadline
-            {
-                thread::sleep(Duration::from_millis(50));
+            if !ending {
+                let _ = send_drain(&mut conn);
             }
         }
+    }
+    // One that is just ending still holds the address, and a new one would give up. It gets time to go.
+    let endpoint = home.endpoint().map_err(|e| e.to_string())?;
+    let deadline = Instant::now() + START_TIMEOUT;
+    while answers(&endpoint) && Instant::now() < deadline {
+        // Somebody else may have started the new one in the meantime.
+        if let Some(Ok((reader, conn, welcome))) = home.read_state().as_ref().map(connect) {
+            if welcome.get("draining") != Some(&json!(true)) {
+                return Ok((reader, conn, welcome));
+            }
+        }
+        thread::sleep(Duration::from_millis(50));
     }
     home.spawn_detached()
         .map_err(|e| format!("cannot start the hub: {e}"))?;
@@ -153,6 +161,10 @@ pub fn connect_or_start(home: &HubHome) -> Result<(BufReader<Conn>, Conn, Value)
         )
     })?;
     connect(&state)
+}
+
+fn answers(endpoint: &str) -> bool {
+    Conn::connect(endpoint).map(|c| c.shutdown()).is_ok()
 }
 
 fn write_stdout(out: &Mutex<io::Stdout>, bytes: &[u8]) -> bool {

@@ -13380,6 +13380,8 @@ class ChatWindowManager {
     const waiting = run.queue.map(({ hubKey: _told, ...turn }) => turn);
     if (run.chat.place) await run.leave({ withoutChanges, marks });
     const hosts = [...run.hosts];
+    // Nothing was sent yet: what somebody wrote in Slack or Teams is not the owner's title.
+    if (run.chat.place?.borrowedTitle && !run.chat.messages.length) delete run.chat.title;
     if (node) run.chat.place = { nodeId: node.id, label: cloud?.label || node.label, ...(cloud ? { cloud: cloud.id } : {}), opened: false, since: Date.now() };
     else delete run.chat.place;
     delete run.chat.suggestions;
@@ -17565,7 +17567,7 @@ function activate(context: import('vscode').ExtensionContext) {
   context.subscriptions.push(remoteNodes);
   const { RemotePanel, daemonFor } = require('./lib/remote-panel.ts');
   const { HubCleanup } = require('./lib/remote-chats-elsewhere.ts');
-  const hubCleanup = new HubCleanup({ nodes: remoteNodes, file: path.join(SESSION_DIR, 'deleted-on-other-computers.json'), log });
+  const hubCleanup = new HubCleanup({ nodes: remoteNodes, file: path.join(SESSION_DIR, 'deleted-on-other-computers.json'), log, tell: (text: string) => { void vscode.window.showInformationMessage(text); } });
   const remotePanel = new RemotePanel({
     channelTools: {
       choose: (items: AnyRecord[], title: string, placeHolder: string) => vscode.window.showQuickPick(items as any[], { title, placeHolder, ignoreFocusOut: true }),

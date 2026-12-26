@@ -77,4 +77,5 @@ test('the row above the composer says what to do next', () => {
   assert.equal(cloudNotice(CLOUDS.codex, { since: 5, busy: 'Getting…' }, false).working, true);
   assert.deepEqual(actions(cloudNotice(CLOUDS.claude, { since: 5, waiting: true, url: 'u' }, false)), ['cloudOpen', 'cloudLook']);
   assert.equal(cloudNotice(CLOUDS.claude, { since: 5, url: 'u' }, false), null);
+  assert.deepEqual(actions(cloudNotice(CLOUDS.claude, { since: 5, url: 'u', note: 'A file is in the way.', unmerged: true }, false)), ['cloudOpen', 'cloudLook']);
 });

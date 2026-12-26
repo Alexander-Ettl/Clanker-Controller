@@ -289,6 +289,39 @@ fn a_code_works_once_and_a_device_can_be_removed() {
 }
 
 #[test]
+fn whoever_only_holds_connections_open_locks_nobody_out() {
+    let (world, mut owner) = World::new();
+    let phone = world.device(&mut owner, json!({ "action": "invite", "role": "owner" }));
+    chat(&mut owner, "chat-1", "hello");
+    let guest = world.device(
+        &mut owner,
+        json!({ "action": "invite", "role": "guest", "chats": ["chat-1"] }),
+    );
+    let silent: Vec<TcpStream> = (0..100).map(|_| world.raw("GET / HTTP/1.1\r\n")).collect();
+    let slow: Vec<TcpStream> = (0..80)
+        .map(|_| {
+            world.raw(&format!(
+                "POST /api/chats/chat-1/suggest HTTP/1.1\r\nHost: {0}\r\nOrigin: http://{0}\r\nX-Clanker: 1\r\nCookie: {guest}\r\nContent-Length: 9999\r\n\r\n",
+                world.address
+            ))
+        })
+        .collect();
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(world.get("/api/me", &phone).status, 200);
+    assert_eq!(world.get("/", "").status, 200);
+    assert_eq!(world.get("/api/me", &guest).status, 503, "its own places");
+    drop((silent, slow));
+
+    // Which name was asked for has to be said, once.
+    for head in ["", "Host: \r\n"] {
+        let mut stream = world.raw(&format!("GET /api/me HTTP/1.1\r\n{head}\r\n"));
+        let mut answer = String::new();
+        std::io::Read::read_to_string(&mut stream, &mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 421 "), "{answer}");
+    }
+}
+
+#[test]
 fn a_phone_follows_a_running_chat_and_continues_it() {
     let (world, mut owner) = World::new();
     let phone = world.device(

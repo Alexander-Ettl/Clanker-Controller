@@ -52,6 +52,10 @@ impl HubHome {
     pub fn work(&self) -> PathBuf {
         self.0.join("work")
     }
+    /// Files of deleted chats that were in no result, see `HubCode::remove`.
+    pub fn kept(&self) -> PathBuf {
+        self.0.join("kept")
+    }
     pub fn places(&self) -> PathBuf {
         self.0.join("places")
     }

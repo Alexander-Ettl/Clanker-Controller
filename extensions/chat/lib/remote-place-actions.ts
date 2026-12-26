@@ -106,6 +106,11 @@ async function setPlace(host: any, nodeId: string | null, tools: Tools): Promise
       if (choice) await move(choice === both ? { marks: true } : { withoutChanges: true });
       return;
     }
+    if (codeOf(error) === 'NOT_BROUGHT') {
+      const without = 'Move without the changes';
+      if (await tools.ask(textOf(error), `Without them the chat moves with the words only; the changes stay on ${label}.`, without) === without) await move({ withoutChanges: true });
+      return;
+    }
     if (!run.chat.place || !isUnreachable(error) && !/^NODE_/.test(codeOf(error))) throw error;
     const without = 'Move anyway';
     if (await tools.ask(`${label} cannot be reached.`, `What the agent changed there since the last time cannot be brought here now. It stays on ${label}, and a turn that runs there goes on.`, without) === without) await move({ withoutChanges: true });

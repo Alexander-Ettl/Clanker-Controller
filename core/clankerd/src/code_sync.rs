@@ -151,7 +151,7 @@ pub fn send(link: &mut NodeLink, params: &SyncParams) -> Result<Value, RpcError>
         METHOD_CODE_KNOWN,
         json!({ "project": project, "chatId": params.chat_id, "commits": commits }),
     )?)?;
-    let bundle = code::create_bundle(&root, &snap.commit, &known.known).map_err(code_err)?;
+    let bundle = code::create_bundle(&root, &[&snap.commit], &known.known).map_err(code_err)?;
     let mut sent = 0;
     let upload_id = match &bundle {
         Some(file) => {
@@ -177,6 +177,7 @@ pub fn send(link: &mut NodeLink, params: &SyncParams) -> Result<Value, RpcError>
             origin: who.origin,
         })?,
     )?)?;
+    let before = code::resolve_ref(&root, &params.base_ref()).ok();
     // Keep the sent state here too: the result is compared with it, even after a clean-up.
     if done.conflicts.is_empty() {
         code::import_bundle(&root, None, &snap.commit, &params.base_ref()).map_err(code_err)?;
@@ -200,11 +201,11 @@ pub fn send(link: &mut NodeLink, params: &SyncParams) -> Result<Value, RpcError>
         .chain(sub)
         .collect::<Vec<_>>()
         .join(separator);
-    let committed = if done.created {
-        code::committed_secrets(&root, &snap.commit)
-    } else {
-        Vec::new()
-    };
+    let mut committed = code::committed_secrets(&root, &snap.commit);
+    if let Some(before) = before.filter(|_| !done.created) {
+        let told = code::committed_secrets(&root, &before);
+        committed.retain(|path| !told.contains(path));
+    }
     Ok(json!({
         "place": done.place,
         "cwd": cwd,
@@ -223,7 +224,10 @@ pub fn send(link: &mut NodeLink, params: &SyncParams) -> Result<Value, RpcError>
 pub fn fetch(link: &mut NodeLink, params: &SyncParams) -> Result<Value, RpcError> {
     let root = code::repo_root(&params.check()?).map_err(code_err)?;
     let here = code::snapshot(&root, "Clanker: view").map_err(code_err)?;
-    let have = code::recent_commits(&root, &here.commit, 400).map_err(code_err)?;
+    // Not the state of the folder with its uncommitted work: a computer that named it as the common start
+    // could replace that work without a conflict.
+    let have = code::recent_commits(&root, here.head.as_deref().unwrap_or(&here.commit), 400)
+        .map_err(code_err)?;
     let info: ResultInfo = from_value(link.call(
         METHOD_CODE_RESULT,
         json!({ "chatId": params.chat_id, "have": have }),

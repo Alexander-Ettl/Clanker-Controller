@@ -38,13 +38,20 @@ const MAX_HEADERS: usize = 64;
 const MAX_BODY: usize = 512 * 1024;
 const MAX_CALL: usize = 256 * 1024;
 const MAX_FILE: usize = 25 * 1024 * 1024;
-/// Requests of paired devices, and separately everybody else's, who therefore cannot take their places.
-const MAX_CONNECTIONS: usize = 128;
+/// Connections that have not said yet who they are: together, and from one address of the network.
+const MAX_NEW: usize = 512;
+const MAX_NEW_FROM_ONE: usize = 32;
+/// Requests of one paired device, of everybody else together, and from Teams. Each has its own places, so
+/// none can take those of another.
+const MAX_CALLS: usize = 48;
 const MAX_STRANGERS: usize = 48;
+const MAX_TEAMS: usize = 32;
 /// Open pages of one device.
 const MAX_PAGES: usize = 12;
 const HEAD_TIME: Duration = Duration::from_secs(15);
 const BODY_TIME: Duration = Duration::from_secs(120);
+/// An answer up to this size is sent within `HEAD_TIME`, whoever asked.
+const SMALL: usize = 256 * 1024;
 const FLUSH: Duration = Duration::from_millis(150);
 const LIST_FLUSH: Duration = Duration::from_millis(900);
 const KEEPALIVE: Duration = Duration::from_secs(20);
@@ -263,13 +270,23 @@ async fn accept(
             }
             accepted = listener.accept() => match accepted {
                 Ok((stream, from)) => {
-                    let Some(seat) = places.take(String::new(), MAX_STRANGERS) else {
+                    let from = from.ip();
+                    // A proxy on this computer brings everybody from the same address.
+                    let one = if from.is_loopback() {
+                        MAX_NEW
+                    } else {
+                        MAX_NEW_FROM_ONE
+                    };
+                    let seats = places
+                        .take("new".into(), MAX_NEW)
+                        .zip(places.take(format!("new {from}"), one));
+                    let Some(seat) = seats else {
                         continue;
                     };
                     let (web, notes, places) = (Arc::clone(web), notes.clone(), Arc::clone(places));
                     tokio::spawn(async move {
                         let _ = stream.set_nodelay(true);
-                        let _ = handle(stream, from.ip(), web, notes, places, seat).await;
+                        let _ = handle(stream, from, web, notes, places, seat).await;
                     });
                 }
                 Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
@@ -367,7 +384,12 @@ impl Reply {
         }
         head.push_str("\r\n");
         // Somebody who never reads must not keep one of the few places.
-        timeout(BODY_TIME, async {
+        let time = if self.body.len() > SMALL {
+            BODY_TIME
+        } else {
+            HEAD_TIME
+        };
+        timeout(time, async {
             stream.write_all(head.as_bytes()).await?;
             stream.write_all(&self.body).await?;
             stream.flush().await?;
@@ -429,11 +451,19 @@ async fn read_head(reader: &mut BufReader<TcpStream>) -> std::io::Result<Head> {
         if let Some((name, value)) = text.split_once(':') {
             let name = name.trim().to_ascii_lowercase();
             let value = value.trim();
-            // Two different lengths for one body are how requests are smuggled past a proxy.
-            if name == "content-length" && request.headers.contains_key(&name) {
-                return Ok(Head::Gone);
+            match request.headers.get_mut(&name) {
+                // Two different lengths for one body are how requests are smuggled past a proxy.
+                Some(_) if matches!(&*name, "content-length" | "transfer-encoding" | "host") => {
+                    return Ok(Head::Gone);
+                }
+                Some(more) if name == "cookie" => {
+                    more.push_str("; ");
+                    more.push_str(value);
+                }
+                _ => {
+                    request.headers.insert(name, value.to_owned());
+                }
             }
-            request.headers.insert(name, value.to_owned());
         }
     }
     Ok(Head::TooLarge)
@@ -504,7 +534,7 @@ async fn handle(
     web: Arc<HubWeb>,
     notes: broadcast::Sender<Note>,
     places: Arc<Places>,
-    mut seat: Seat,
+    arrived: (Seat, Seat),
 ) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream);
     let head = timeout(HEAD_TIME, read_head(&mut reader))
@@ -518,7 +548,25 @@ async fn handle(
             return reply.send(&mut reader.into_inner()).await;
         }
     };
-    if let Some(id) = request.path.strip_prefix("/in/teams/") {
+    // Whoever sent a whole request makes room at the door.
+    let from_teams = request.path.strip_prefix("/in/teams/");
+    let device = request
+        .cookie(&web.cookie_name())
+        .and_then(|cookie| web.device(cookie));
+    let place = match &device {
+        _ if from_teams.is_some() => places.take("teams".into(), MAX_TEAMS),
+        Some(device) if request.path == "/api/events" => {
+            places.take(format!("page {}", device.id), MAX_PAGES)
+        }
+        Some(device) => places.take(format!("call {}", device.id), MAX_CALLS),
+        None => places.take("stranger".into(), MAX_STRANGERS),
+    };
+    drop(arrived);
+    let Some(_seat) = place else {
+        let reply = Reply::error(503, "BUSY", "Too many open pages. Close some of them.");
+        return reply.send(&mut reader.into_inner()).await;
+    };
+    if let Some(id) = from_teams {
         return call_from_teams(reader, web, &request, id.to_owned()).await;
     }
     if !web.is_our_name(request.header("host")) {
@@ -541,24 +589,10 @@ async fn handle(
         let reply = Reply::error(403, "ORIGIN", "This request came from another web page.");
         return reply.send(&mut reader.into_inner()).await;
     }
-    let device = request
-        .cookie(&web.cookie_name())
-        .and_then(|cookie| web.device(cookie));
     let pairing = post && request.path == "/api/pair";
     if device.is_none() && !pairing {
         let reply = Reply::error(401, "NOT_PAIRED", "This device is not paired.");
         return reply.send(&mut reader.into_inner()).await;
-    }
-    if let Some(device) = &device {
-        let place = match request.path.as_str() {
-            "/api/events" => places.take(format!("page {}", device.id), MAX_PAGES),
-            _ => places.take("call".into(), MAX_CONNECTIONS),
-        };
-        let Some(place) = place else {
-            let reply = Reply::error(503, "BUSY", "Too many open pages. Close some of them.");
-            return reply.send(&mut reader.into_inner()).await;
-        };
-        seat = place;
     }
     if let (Some(device), "/api/events") = (&device, request.path.as_str()) {
         let chat = request.query.get("chat").cloned();
@@ -570,7 +604,7 @@ async fn handle(
     } else {
         MAX_BODY
     };
-    let time = if device.is_some() {
+    let time = if limit == MAX_FILE {
         BODY_TIME
     } else {
         HEAD_TIME
@@ -591,9 +625,7 @@ async fn handle(
     })
     .await
     .unwrap_or_else(|_| Reply::error(500, "INTERNAL", "Something went wrong on the hub."));
-    let sent = reply.send(&mut reader.into_inner()).await;
-    drop(seat);
-    sent
+    reply.send(&mut reader.into_inner()).await
 }
 
 fn static_file(request: &Request) -> Reply {
@@ -647,6 +679,12 @@ fn cookie_line(web: &HubWeb, request: &Request, value: &str, age: u64) -> String
 }
 
 fn pair(web: &HubWeb, from: IpAddr, request: &Request, body: &[u8]) -> Result<Reply, Reply> {
+    // Behind a proxy on this computer, the last address in this header is the one the proxy saw.
+    let said = request.header("x-forwarded-for").rsplit(',').next();
+    let from = said
+        .filter(|_| from.is_loopback())
+        .and_then(|ip| ip.trim().parse().ok())
+        .unwrap_or(from);
     let body: PairBody = read(body)?;
     let (device, cookie) = web.pair(from, &body.code, &body.name)?;
     let mut reply = Reply::json(200, &me(&device));
@@ -933,7 +971,7 @@ fn new_chat(web: &HubWeb, device: &Device, body: NewBody) -> Result<Reply, Reply
     }
     if let Some(key) = body.project.filter(|p| !p.is_empty()) {
         // The same request twice, after a lost answer, finds its own folder again.
-        let place = web.prepare_project(&chat_id, &key)?;
+        let place = web.code.prepare_known(&chat_id, &key)?;
         params.cwd = Some(place.dir);
         web.chats.open(OpenParams {
             chat_id: chat_id.clone(),
@@ -1205,6 +1243,8 @@ struct Page {
     device: Device,
     chat: Option<String>,
     told: Told,
+    /// The chat as it was sent last.
+    shown: Option<Value>,
     list: Option<Value>,
 }
 
@@ -1245,9 +1285,14 @@ impl Page {
                 last: Some(LAST_MESSAGES),
             });
             match got {
+                // Also asked after too much news at once, which can come from chats this device does not see.
                 Ok(got) => {
-                    add("chat", &chat_view(&self.device, &got));
-                    self.told = Told::default();
+                    let view = chat_view(&self.device, &got);
+                    if self.shown.as_ref() != Some(&view) {
+                        add("chat", &view);
+                        self.shown = Some(view);
+                        self.told = Told::default();
+                    }
                 }
                 Err(_) => add("gone", &json!({ "chatId": chat_id })),
             }
@@ -1285,6 +1330,7 @@ async fn follow(
         device,
         chat,
         told: Told::default(),
+        shown: None,
         list: None,
     };
     let mut due = Due {

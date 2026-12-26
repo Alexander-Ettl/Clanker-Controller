@@ -76,6 +76,13 @@ pub struct Place {
     pub head: Option<String>,
     #[serde(default)]
     pub updated_at: u64,
+    /// Whose commits they are and where the code comes from, for a further chat about the same project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_email: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -342,6 +349,27 @@ impl HubCode {
     }
 
     /// Puts a chat's code in place, or brings the sender's newer edits into the existing worktree.
+    /// The project as the hub knows it, for a chat that was not started from a folder on another computer.
+    pub fn prepare_known(&self, chat_id: &str, key: &str) -> Result<Place, RpcError> {
+        let known = self
+            .projects()
+            .into_iter()
+            .find(|p| p.project == key)
+            .ok_or_else(|| RpcError::new("NO_PROJECT", "This project is no longer on the hub."))?;
+        let prepared = self.prepare(PrepareParams {
+            project: known.project,
+            name: known.name,
+            chat_id: chat_id.to_owned(),
+            commit: known.base,
+            head: known.head,
+            user_name: known.user_name,
+            user_email: known.user_email,
+            origin: known.origin,
+            ..PrepareParams::default()
+        })?;
+        Ok(prepared.place)
+    }
+
     pub fn prepare(&self, params: PrepareParams) -> Result<PrepareResult, RpcError> {
         check_key(&params.project)?;
         check_chat(&params.chat_id)?;
@@ -395,6 +423,9 @@ impl HubCode {
             if done.applied {
                 place.base.clone_from(&params.commit);
                 place.head.clone_from(&params.head);
+                place.user_name.clone_from(&params.user_name);
+                place.user_email.clone_from(&params.user_email);
+                place.origin = params.origin.as_deref().and_then(code::public_remote);
                 place.updated_at = now_unix_ms();
                 self.save_place(&place)?;
             }
@@ -426,6 +457,9 @@ impl HubCode {
             base: params.commit.clone(),
             head: params.head.clone(),
             updated_at: now_unix_ms(),
+            user_name: params.user_name.clone(),
+            user_email: params.user_email.clone(),
+            origin: params.origin.as_deref().and_then(code::public_remote),
         };
         code::prepare_worktree(
             &repo,
@@ -473,9 +507,9 @@ impl HubCode {
             download: None,
             size: 0,
         };
-        if let Some(file) =
-            code::create_bundle(&repo, &snap.commit, &params.have).map_err(code_err)?
-        {
+        // Another computer than the one that sent the code may not have the state it is compared with.
+        let wanted = [snap.commit.as_str(), info.place.base.as_str()];
+        if let Some(file) = code::create_bundle(&repo, &wanted, &params.have).map_err(code_err)? {
             let (id, path) = self.new_upload()?;
             let moved = fs::rename(&file, &path)
                 .or_else(|_| fs::copy(&file, &path).map(|_| ()))
@@ -545,15 +579,42 @@ impl HubCode {
             return Ok(json!({ "removed": false }));
         };
         // Without that copy the agent's work would be gone, so the worktree stays when it cannot be made.
+        let mut kept = Vec::new();
         if Path::new(&place.dir).join(".git").exists() {
-            self.keep_result(&place)?;
+            let snap = self.keep_result(&place)?;
+            kept = self.put_aside(&place, &snap.skipped)?;
         }
         let guard = self.project_lock(&place.project);
         let _guard = lock(&guard);
         code::remove_worktree(&self.repo(&place.project), Path::new(&place.dir))
             .map_err(code_err)?;
         let _ = fs::remove_file(self.place_file(&params.chat_id));
-        Ok(json!({ "removed": true }))
+        let dir = self.home.kept().join(&params.chat_id);
+        Ok(json!({ "removed": true, "kept": kept, "keptIn": (!kept.is_empty()).then_some(dir) }))
+    }
+
+    /// Moves files that no result contains (large, secret, their own repository) out of a worktree that goes.
+    fn put_aside(&self, place: &Place, files: &[SkippedFile]) -> Result<Vec<String>, RpcError> {
+        let to = self.home.kept().join(&place.chat_id);
+        let mut kept = Vec::new();
+        for file in files {
+            let path = file.path.trim_end_matches('/');
+            let from = Path::new(&place.dir).join(path);
+            if fs::symlink_metadata(&from).is_err() {
+                continue;
+            }
+            let at = to.join(path);
+            if let Some(parent) = at.parent() {
+                fs::create_dir_all(parent).map_err(code_err)?;
+            }
+            fs::rename(&from, &at).map_err(|e| {
+                code_err(format!(
+                    "{path} cannot be kept, so nothing was deleted: {e}"
+                ))
+            })?;
+            kept.push(path.to_owned());
+        }
+        Ok(kept)
     }
 
     /// Turns an upload into an attachment the agent can open.

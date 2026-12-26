@@ -122,7 +122,10 @@ fn hash_of(path: &Path) -> Option<String> {
 
 /// Everything on this computer that may go along, and where each file is read from.
 pub fn collect(home: &Path) -> (Vec<Item>, Vec<PathBuf>) {
-    let mut found = Collected::default();
+    let mut found = Collected {
+        home: fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf()),
+        ..Collected::default()
+    };
     for root in ROOTS {
         found.add(&home.join(root), root.to_owned(), 0, None);
     }
@@ -131,6 +134,7 @@ pub fn collect(home: &Path) -> (Vec<Item>, Vec<PathBuf>) {
 
 #[derive(Default)]
 struct Collected {
+    home: PathBuf,
     items: Vec<Item>,
     /// Where each item is read from; a skill is often a link into another folder.
     sources: Vec<PathBuf>,
@@ -145,7 +149,7 @@ impl Collected {
         let Ok(real) = fs::canonicalize(at) else {
             return;
         };
-        if skill.is_some_and(|skill| !real.starts_with(skill)) || is_private(&real) {
+        if skill.is_some_and(|skill| !real.starts_with(skill)) || is_private(&self.home, &real) {
             return;
         }
         let Ok(meta) = fs::metadata(at) else { return };
@@ -203,14 +207,39 @@ fn is_program(_meta: &fs::Metadata, bytes: &[u8]) -> bool {
     bytes.starts_with(b"#!")
 }
 
-/// Folders that hold keys and sign-ins, whatever their files are called.
-fn is_private(real: &Path) -> bool {
-    real.components().any(|part| {
-        matches!(
-            part.as_os_str().to_str(),
-            Some(".ssh" | ".gnupg" | ".aws" | ".azure" | ".kube" | ".docker" | "gcloud")
-        )
-    })
+/// Folders that hold keys and sign-ins, whatever their files are called. A link can lead there.
+fn is_private(home: &Path, real: &Path) -> bool {
+    if home.starts_with(real) {
+        return true; // the home folder itself, or one above it
+    }
+    let parts: Vec<&str> = real
+        .components()
+        .filter_map(|part| part.as_os_str().to_str())
+        .collect();
+    let has = |names: &[&str]| parts.iter().any(|part| names.contains(part));
+    let next = |a: &str| parts.iter().skip_while(|part| **part != a).nth(1);
+    if has(&[
+        ".ssh",
+        ".gnupg",
+        ".aws",
+        ".azure",
+        ".kube",
+        ".docker",
+        ".password-store",
+        "gcloud",
+    ]) || next(".config").is_some_and(|name| *name == "gh")
+        || next("AppData").is_some_and(|_| has(&["GitHub CLI"]))
+        // Its modules bring skills. The rest is chats, addresses of channels and keys of devices.
+        || (has(&[".clanker"]) && next(".clanker") != Some(&"modules"))
+    {
+        return true;
+    }
+    // Next to their skills, the agents keep sign-ins and conversations.
+    has(&[".claude", ".codex", ".copilot", ".gemini", ".grok"])
+        && !ROOTS.iter().any(|root| {
+            let root = home.join(root);
+            real.starts_with(fs::canonicalize(&root).unwrap_or(root))
+        })
 }
 
 /// Only names below the known folders, written so that they mean the same on every system.
@@ -556,4 +585,38 @@ fn pack_files(
         std::io::copy(&mut file, &mut out).map_err(code_err)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_link_does_not_lead_to_keys_and_conversations() {
+        let home = temp_file("personal");
+        let real = |path: &str| home.join(path);
+        for private in [
+            "",
+            ".ssh/x",
+            ".config/gh/hosts.yml",
+            ".clanker/hub/channels.json",
+            ".clanker",
+            ".claude/settings.json",
+            ".claude/projects/chat",
+            ".codex",
+            ".gemini/google_accounts.json",
+        ] {
+            assert!(is_private(&home, &real(private)), "{private}");
+        }
+        assert!(is_private(&home, home.parent().unwrap()));
+        for own in [
+            ".claude/skills/plot",
+            ".claude/CLAUDE.md",
+            ".clanker/modules/drawings/1.0.0/skills/drawings",
+            "dev/skills/plot",
+            ".config/clanker/plot",
+        ] {
+            assert!(!is_private(&home, &real(own)), "{own}");
+        }
+    }
 }

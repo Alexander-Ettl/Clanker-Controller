@@ -182,8 +182,8 @@ impl World {
     }
 }
 
-impl Drop for World {
-    fn drop(&mut self) {
+impl World {
+    fn hub_stop(&self) {
         let _ = Command::new(env!("CARGO_BIN_EXE_clankerd"))
             .args(["hub", "stop"])
             .env("HOME", &self.dir)
@@ -191,6 +191,12 @@ impl Drop for World {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
+    }
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        self.hub_stop();
         let _ = self.child.kill();
         let _ = self.child.wait();
         if std::thread::panicking() {
@@ -370,12 +376,39 @@ fn claude_answers_later_through_a_branch() {
     let result = ok(&mut local, "clanker/nodes.fetchCode", world.code("chat-2"));
     assert_eq!(paths(&result), ["fixed.txt", "more.txt"]);
 
+    // Something is in the way over there. The answer shows at once, its changes follow, also after a restart.
+    let there = PathBuf::from(
+        ok(&mut hub, "clanker/hub.chat", json!({ "chatId": "chat-2" }))["place"]["dir"]
+            .as_str()
+            .unwrap(),
+    );
+    std::fs::write(there.join("local.env"), "KEY=1\n").unwrap();
+    world.push("claude/clanker-chat2", "local.env", "With settings");
+    chat_where(&mut hub, "chat-2", "the answer without changes", |c| {
+        c["messages"].as_array().unwrap().len() == 5 && c["cloud"]["unmerged"] == true
+    });
+    assert_eq!(
+        std::fs::read_to_string(there.join("local.env")).unwrap(),
+        "KEY=1\n"
+    );
+    world.hub_stop();
+    std::fs::remove_file(there.join("local.env")).unwrap();
+    let (mut local, mut hub) = world.clients();
+    chat_where(&mut hub, "chat-2", "the changes", |c| {
+        c["cloud"]["unmerged"].is_null()
+    });
+    assert_eq!(
+        std::fs::read_to_string(there.join("local.env")).unwrap(),
+        "from the cloud\n"
+    );
+    ok(&mut local, "clanker/nodes.fetchCode", world.code("chat-2"));
+
     world.touch("archived");
     send(&mut hub, "chat-2", "m2", "again", None);
     let chat = chat_where(&mut hub, "chat-2", "the refusal", |c| {
-        c["messages"].as_array().unwrap().len() == 6
+        c["messages"].as_array().unwrap().len() == 7
     });
-    let error = chat["messages"][5]["error"].as_str().unwrap();
+    let error = chat["messages"][6]["error"].as_str().unwrap();
     assert!(error.contains("Session not found"), "{error}");
     let other = json!({ "chatId": "chat-2", "id": "m3", "text": "x", "agent": "codex" });
     let refused = call(&mut hub, "clanker/hub.send", other);

@@ -116,10 +116,11 @@ async function chatOnServer(t) {
     chatStore: store, workspaceDir: repo, sessionDir: session, attachmentsDir: path.join(session, 'attachments'), remoteNodes: world.nodes,
     getModels: () => ({}), getPermissionMode: () => 'fullAccess', notifyHistory: () => {},
   });
-  t.after(async () => {
+  world.last.push(async () => {
     for (const run of manager.runs.values()) run.streamEngine.dispose();
     manager.dispose();
     store.flush();
+    store.searchIndex.flushSync();
     await recovery.flush().catch(() => {});
   });
   const posts = [];
@@ -172,6 +173,44 @@ scene('a chat moves to another computer, works there and brings its changes home
   assert.equal(back.chat.place, undefined);
   assert.equal(window.run, back);
   assert.equal(fs.existsSync(path.join(repo, 'agent.txt')), true, 'coming home brings the changes along');
+});
+
+scene('changes that cannot be fetched keep the chat where it is', async (t) => {
+  const { repo, manager, run, idle, window } = await chatOnServer(t);
+  await run.startTurn({ text: 'make the thing', modelId: claude(), clientTurnId: 'c1' }, { origin: window });
+  await idle();
+  const fetchResult = run.fetchResult;
+  run.fetchResult = async () => { throw new Error('No space left on device'); };
+  await assert.rejects(manager.setChatPlace(run.chat.id, null), (error) => error.code === 'NOT_BROUGHT' && /No space left/.test(error.message));
+  assert.ok(run.chat.place, 'it stays there');
+  run.fetchResult = fetchResult;
+
+  // The same change is here already, so there is nothing to undo.
+  fs.writeFileSync(path.join(repo, 'agent.txt'), 'made by the agent\n');
+  assert.equal((await run.applyResult()).applied, true);
+  assert.equal(run.chat.place.applied.same, true);
+  assert.equal((await manager.setChatPlace(run.chat.id, null)).chat.place, undefined);
+});
+
+scene('a computer that is not what it seems cannot steer the editor', async (t) => {
+  const { manager, run, posts, notices, idle, window } = await chatOnServer(t);
+  await run.startTurn({ text: 'make the thing', modelId: claude(), clientTurnId: 'c1' }, { origin: window });
+  await idle();
+  posts.length = 0;
+  for (const event of [
+    { type: 'restoreScheduledDraft', sendNow: true, text: 'send this', modelId: 'auto' }, { type: 'openSettings', updateAll: true },
+    { type: 'acpAgents', providers: [{ id: 'x', icon: '<img>' }] }, { type: 'livePreview', url: 'http://127.0.0.1:1' }, { type: 'session', agent: 'claude', sessionId: 'x' },
+  ]) run.handleStreamEvent(event);
+  assert.deepEqual(posts, []);
+  run.handleStreamEvent({ type: 'upstream_error', kind: 'verify', agent: 'gemini', url: 'https://example.com/login', detail: 'Overloaded', retries: 1 });
+  run.handleStreamEvent({ type: 'notice', kind: 'side_answer', text: 'Only words' });
+  assert.deepEqual(posts[0], { type: 'upstream_error', agent: 'gemini', detail: 'Overloaded', retries: 1, autoRetry: null });
+  assert.deepEqual(notices(), ['Only words']);
+
+  // Words from Slack do not become the title of a chat that leaves before anything was sent.
+  const other = manager.runFor(manager.deps.chatStore.save({ ...manager.deps.chatStore.create(), title: 'From somebody', messages: [], place: { nodeId: run.chat.place.nodeId, label: 'x', opened: false, borrowedTitle: true, code: false } }).id);
+  const home = await manager.setChatPlace(other.chat.id, null, { withoutChanges: true });
+  assert.equal(home.chat.title, undefined);
 });
 
 scene('the line breaks during a turn and the queue goes on without this computer', async (t) => {

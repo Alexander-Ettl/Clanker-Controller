@@ -146,6 +146,13 @@ impl StandIn {
         talk.messages.push((thread.to_owned(), message));
     }
 
+    fn shows_again(&self, thread: &str, ts: &str, text: &str) {
+        let message = json!({ "type": "message", "subtype": "thread_broadcast", "user": "U0KIM", "text": text, "ts": ts, "thread_ts": thread });
+        let mut talk = self.talk.lock().unwrap();
+        talk.messages.push((String::new(), message.clone()));
+        talk.messages.push((thread.to_owned(), message));
+    }
+
     /// Waits for a post that contains `text` and returns it.
     fn heard(&self, text: &str) -> (String, String, Value) {
         let mut found = None;
@@ -268,12 +275,76 @@ impl World {
     }
 }
 
+impl World {
+    /// Brings a small project to the hub, as another computer does it. Returns its key.
+    fn project(&mut self) -> String {
+        let repo = self.home.join("project");
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+        let sh = |line: &str| {
+            let out = Command::new("sh")
+                .args(["-c", line])
+                .current_dir(&repo)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        };
+        sh("git init -q -b main && git add -A && git -c user.name=T -c user.email=t@example.com commit -qm start && git bundle create -q ../bundle HEAD");
+        let commit = sh("git rev-parse HEAD");
+        let data = sh("base64 -w0 ../bundle");
+        let put = self.ok(
+            "clanker/code.put",
+            json!({ "upload": "", "offset": 0, "data": data }),
+        );
+        let key = commit[..20].to_owned();
+        self.ok("clanker/code.prepare", json!({ "project": key, "name": "project", "chatId": "first", "upload": put["upload"], "commit": commit, "head": commit }));
+        key
+    }
+}
+
 impl Drop for World {
     fn drop(&mut self) {
         let _ = self.hub.kill();
         let _ = self.hub.wait();
         let _ = std::fs::remove_dir_all(&self.home);
     }
+}
+
+#[test]
+fn a_task_from_slack_gets_the_code_when_the_owner_accepts_it() {
+    let mut world = World::new();
+    let key = world.project();
+    world.slack.says("", "100.000100", "from before");
+    world.channels(json!({ "action": "add", "kind": "slack", "name": "#web", "token": "xoxb-1-abc", "channel": "https://team.slack.com/archives/C0WEB", "project": key }));
+    world.slack.says("", "200.000100", "<@U0BOT> first");
+    world.slack.says("", "200.000200", "<@U0BOT> second");
+    let first = world.card(|c| c["title"] == "first");
+    let second = world.card(|c| c["title"] == "second");
+    assert_eq!(first["project"], "project");
+    let work = |id: &Value| {
+        world
+            .home
+            .join(".clanker/hub/work")
+            .join(&key)
+            .join(id.as_str().unwrap())
+    };
+    let (a, b) = (work(&first["id"]), work(&second["id"]));
+    assert!(!a.exists() && !b.exists(), "nothing was decided yet");
+    for (card, accept) in [(&first, true), (&second, false)] {
+        let doc = world.ok("clanker/hub.chat", json!({ "chatId": card["id"] }));
+        world.ok(
+            "clanker/hub.decide",
+            json!({ "chatId": card["id"], "id": doc["chat"]["suggestions"][0]["id"], "accept": accept }),
+        );
+    }
+    assert_eq!(std::fs::read_to_string(a.join("a.txt")).unwrap(), "one\n");
+    assert!(!b.exists());
+    world.slack.heard("is done.");
 }
 
 #[test]
@@ -316,6 +387,13 @@ fn a_mention_in_slack_waits_for_the_owner_and_the_thread_hears_the_end() {
         "clanker/hub.decide",
         json!({ "chatId": id, "id": first["id"], "accept": true }),
     );
+    // A reply that is also shown in the channel comes by there and in the thread, and counts once.
+    world
+        .slack
+        .shows_again("200.000200", "200.000500", "<@U0BOT> and in print");
+    world.card(|c| c["suggestions"] == 2);
+    std::thread::sleep(Duration::from_millis(700));
+    world.card(|c| c["suggestions"] == 2);
     let (_, _, body) = world.slack.heard("is done.");
     assert_eq!(body["thread_ts"], "200.000200");
     assert!(

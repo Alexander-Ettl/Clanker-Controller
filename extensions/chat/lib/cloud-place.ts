@@ -40,7 +40,7 @@ function cloudNotice(cloud: Cloud, task: Json | null, running: boolean): Json | 
     return { strong: task.note ? '' : 'Codex keeps its changes in its cloud.', text: task.note || 'It costs a short turn to get them.', actions: [{ action: 'cloudFetch', label: 'Get changes', accent: true }] };
   }
   if (task.waiting) return { strong: `${cloud.name} is working in its cloud.`, text: task.note || '', actions: [...open, { action: 'cloudLook', label: 'Check now' }] };
-  return task.note ? { text: task.note, actions: open } : null;
+  return task.note ? { text: task.note, actions: [...open, ...(task.unmerged ? [{ action: 'cloudLook', label: 'Try again' }] : [])] } : null;
 }
 
 /** Only the two pages a cloud's work is on. */

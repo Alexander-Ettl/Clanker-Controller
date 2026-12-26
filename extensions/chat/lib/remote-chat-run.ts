@@ -34,9 +34,10 @@ interface Helpers {
   log: { warn(...args: unknown[]): void };
 }
 
-/** The local events about this computer's own accounts, processes and folders. Another computer's do not belong there. */
-const OWN_COMPUTER_ONLY = new Set(['session', 'rate_limits', 'api_cap', 'api_key_spend', 'turn_bases', 'diagnostic', 'codexWriterWait',
-  'remote_prompt', 'remote_state', 'daemon_stalled', 'daemon_recovered', 'context_reset', 'dots_worktree', 'reattached', 'available_commands']);
+/** What a turn on another computer can tell. Everything else is about this computer's accounts, processes and folders, or steers the editor. */
+const FROM_THERE = new Set(['delta', 'thought', 'tool_start', 'tool_progress', 'tool_end', 'plan', 'usage', 'provider_notice', 'reaction',
+  'approval_required', 'approval_cancelled', 'question_required', 'turn_complete', 'error',
+  'subagent_start', 'subagent_event', 'subagent_end', 'subagent_status']);
 /** The connection is the problem, not the message: keep the message and send it later. */
 const LATER = new Set(['NO_DAEMON', 'NODE_UNREACHABLE', 'NODE_LINK', 'DAEMON_DISCONNECTED', 'DAEMON_CLOSED', 'DAEMON_NOT_WRITABLE', 'DAEMON_NO_ENDPOINT', 'DAEMON_CONNECT_FAILED', 'DAEMON_TIMEOUT', 'SERVICE_BUSY', 'CHAT_IO']);
 
@@ -212,7 +213,10 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
     }
 
     handleStreamEvent(event: Json) {
-      if (OWN_COMPUTER_ONLY.has(event.type)) return;
+      if (event.type === 'notice') { if (event.text) this.post({ type: 'notice', text: String(event.text) }); return; }
+      // Its addresses and sign-in buttons are for the accounts of this computer.
+      if (event.type === 'upstream_error') { this.post({ type: 'upstream_error', agent: event.agent, detail: String(event.detail || ''), retries: Number(event.retries) || 0, autoRetry: null }); return; }
+      if (!FROM_THERE.has(event.type)) return;
       if (event.type === 'turn_complete') { this.turnEnded(event); return; }
       if (event.type === 'error') {
         const text = String(event.message || '').trim();
@@ -221,7 +225,6 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
         super.handleStreamEvent({ type: 'delta', agent: this.turnAgent, text: `${this.activeAssistantMessage.text ? '\n\n' : ''}${name} error: ${text}` });
         return;
       }
-      if (event.type === 'upstream_error') { this.post({ ...event, autoRetry: null }); return; }
       if (event.type === 'delta' && event.agyQuotaError) event = { ...event, agyQuotaError: undefined };
       super.handleStreamEvent(event);
     }
@@ -693,16 +696,19 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
     codeParams() { return { nodeId: this.place.nodeId, dir: this.deps.workspaceDir, chatId: this.chat.id }; }
 
     /** Fetches what changed over there. Your folder stays as it is until you bring the changes in. */
+    async fetchResult() {
+      const got = await this.deps.remoteNodes.call('clanker/nodes.fetchCode', this.codeParams());
+      const files = (got.changes || []).map((change: Json) => ({ path: change.path, status: change.status, added: change.added, removed: change.removed }));
+      const same = this.place.applied?.commit === got.result;
+      this.chat.place = { ...this.place, result: files.length ? { commit: got.result, count: files.length, files: files.slice(0, 200), at: Date.now(), applied: same } : null };
+      this.save();
+      this.postPlace();
+      return { result: this.place.result, skipped: (got.skipped || []).map((item: Json) => item.path || item) as string[] };
+    }
+
+    /** The same, when nobody asked for it. */
     async lookAtResult() {
-      try {
-        const got = await this.deps.remoteNodes.call('clanker/nodes.fetchCode', this.codeParams());
-        const files = (got.changes || []).map((change: Json) => ({ path: change.path, status: change.status, added: change.added, removed: change.removed }));
-        const same = this.place.applied?.commit === got.result;
-        this.chat.place = { ...this.place, result: files.length ? { commit: got.result, count: files.length, files: files.slice(0, 200), at: Date.now(), applied: same } : null };
-        this.save();
-        this.postPlace();
-        return this.place.result;
-      } catch (error) {
+      try { return (await this.fetchResult()).result; } catch (error) {
         h.log.warn('remote', `Could not fetch the changes of chat ${this.chat.id}: ${textOf(error)}`);
         return null;
       }
@@ -710,11 +716,13 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
 
     /** `marks`: files that were changed on both sides are written too, with both versions marked in them. */
     async applyResult({ marks = false }: Json = {}): Promise<Json> {
-      const result = await this.lookAtResult();
+      const { result, skipped } = await this.fetchResult();
+      if (skipped.length) this.post({ type: 'notice', text: `Not brought here from ${this.label}, because they are secret, very large or their own repository: ${skipped.slice(0, 6).join(', ')}${skipped.length > 6 ? ` and ${skipped.length - 6} more` : ''}.` });
       if (!result) return { applied: false, conflicts: [], message: `There are no changes on ${this.label} to bring here.` };
+      if (result.applied) return { applied: true, conflicts: [] };
       const done = await this.deps.remoteNodes.call('clanker/nodes.applyCode', { ...this.codeParams(), ...(marks ? { marks } : {}) });
       if (done.applied) {
-        this.chat.place = { ...this.place, applied: { commit: result.commit, count: result.count, at: Date.now() }, result: { ...result, applied: true } };
+        this.chat.place = { ...this.place, applied: { commit: result.commit, count: result.count, at: Date.now(), ...(done.undo ? {} : { same: true }) }, result: { ...result, applied: true } };
         this.save();
       }
       this.postPlace();
@@ -755,8 +763,8 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       if (this.hubQueue.order.length) await this.link.call('clanker/hub.update', { chatId: this.chat.id, remove: this.hubQueue.order });
       const { task } = this.place;
       if (this.place.cloud === 'codex' && task?.since && task.fetched !== task.since) throw Object.assign(new Error('Codex keeps its latest changes in its cloud.'), { code: 'CLOUD_KEEPS' });
-      if (!this.place.code || this.place.result?.applied) return;
-      const done = await this.applyResult({ marks });
+      if (!this.place.code) return;
+      const done = await this.applyResult({ marks }).catch((error: Error) => { throw Object.assign(new Error(`The changes on ${this.label} could not be brought here: ${textOf(error)}`), { code: 'NOT_BROUGHT' }); });
       if (!done.applied && done.conflicts?.length) throw Object.assign(new Error(`${done.conflicts.length === 1 ? 'One file was' : `${done.conflicts.length} files were`} changed both here and on ${this.label}: ${done.conflicts.slice(0, 5).join(', ')}.`), { code: 'CONFLICTS', conflicts: done.conflicts });
     }
 

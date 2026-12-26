@@ -273,8 +273,15 @@ impl RemoteServices {
                     return done;
                 }
                 web.chat_gone(&p.chat_id)?;
-                code.remove(&p)?;
-                done
+                let gone = code.remove(&p)?;
+                done.map(|mut done| {
+                    for key in ["kept", "keptIn"] {
+                        if !gone[key].is_null() {
+                            done[key] = gone[key].clone();
+                        }
+                    }
+                    done
+                })
             }
             METHOD_HUB_STOP => chats.stop(&parse::<ChatParams>(params)?.chat_id),
             METHOD_HUB_APPROVE => chats.approve(parse(params)?),

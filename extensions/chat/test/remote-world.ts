@@ -84,6 +84,8 @@ exec env -i HOME='${home}' PATH=/usr/bin:/bin sh -c "$run"
   const nodes = new RemoteNodes({ localClient: () => (client.isReady ? client : null) });
   const world = {
     dir, home, laptop, nodes, client,
+    /** What still has to end before the folder goes. */
+    last: [] as (() => unknown)[],
     /** Puts a stand-in for a vendor's command on this computer. */
     tool: (name, body) => script(path.join(laptop, '.local', 'bin', name), body),
     /** Gives the project an address on GitHub, which is a folder here. */
@@ -101,7 +103,7 @@ exec env -i HOME='${home}' PATH=/usr/bin:/bin sh -c "$run"
     /** The network drops. With `down`, it stays gone until `up`. */
     cut: ({ down = false } = {}) => {
       if (down) fs.writeFileSync(path.join(dir, 'down'), '');
-      for (const pid of fs.readFileSync(path.join(dir, 'ssh.pids'), 'utf8').split('\n').filter(Boolean)) { try { process.kill(Number(pid), 'SIGKILL'); } catch { /* ended */ } }
+      for (const pid of (fs.existsSync(path.join(dir, 'ssh.pids')) ? fs.readFileSync(path.join(dir, 'ssh.pids'), 'utf8') : '').split('\n').filter(Boolean)) { try { process.kill(Number(pid), 'SIGKILL'); } catch { /* ended */ } }
       fs.writeFileSync(path.join(dir, 'ssh.pids'), '');
     },
     up: () => fs.rmSync(path.join(dir, 'down'), { force: true }),
@@ -118,9 +120,17 @@ exec env -i HOME='${home}' PATH=/usr/bin:/bin sh -c "$run"
   t.after(async () => {
     nodes.dispose();
     client.shutdownNow();
+    const ended = new Promise((resolve) => daemon.once('exit', resolve));
     daemon.kill('SIGTERM');
-    for (const at of [home, laptop]) try { process.kill(JSON.parse(fs.readFileSync(path.join(at, '.clanker', 'hub', 'daemon.json'), 'utf8')).pid, 'SIGTERM'); } catch { /* it never started */ }
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await ended;
+    // A connection that is still being made would start the hub again.
+    world.cut({ down: true });
+    for (const at of [home, laptop]) {
+      let pid = 0;
+      try { pid = JSON.parse(fs.readFileSync(path.join(at, '.clanker', 'hub', 'daemon.json'), 'utf8')).pid; } catch { continue; /* it never started */ }
+      await until(() => { try { process.kill(pid, 'SIGTERM'); return false; } catch { return true; } }, 'the hub to end');
+    }
+    for (const last of world.last) await last();
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
   const node = await nodes.save({ label: 'Home server', host: 'hub' });

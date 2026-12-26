@@ -13,7 +13,8 @@ export interface PlaceInfo {
   code: boolean;
   running?: boolean;
   result: { commit: string; count: number; files: PlaceChange[]; applied?: boolean } | null;
-  applied: { commit: string; count: number } | null;
+  /** `same`: the folder had these changes already, so there is nothing to undo. */
+  applied: { commit: string; count: number; same?: boolean } | null;
   suggestions: Array<{ id: string; text: string; from?: string }>;
   /** What a provider's cloud is doing, in the host's words. */
   notice?: { strong?: string; text: string; working?: boolean; actions: Array<{ action: string; label: string; accent?: boolean }> } | null;
@@ -157,7 +158,7 @@ function PlaceStripView({ state, cb, onDismiss }: { state: PlaceStripState; cb: 
           <span class="place-actions">
             <button type="button" class="wt-pop-btn" onClick={act('show')}>Show</button>
             {result.applied
-              ? <button type="button" class="wt-pop-btn" onClick={act('undo')}>Undo</button>
+              ? (place.applied?.same ? null : <button type="button" class="wt-pop-btn" onClick={act('undo')}>Undo</button>)
               : <button type="button" class="wt-pop-btn is-accent" onClick={act('apply')}>Bring here</button>}
             <button type="button" class="wt-pop-mini" aria-label="Hide" title="Hide" onClick={() => onDismiss(result.commit)}>×</button>
           </span>

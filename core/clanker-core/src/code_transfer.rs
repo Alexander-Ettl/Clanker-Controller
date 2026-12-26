@@ -308,6 +308,7 @@ pub fn looks_secret(path: &str) -> bool {
                 | "secrets.yaml"
                 | "secrets.yml"
                 | "secrets.toml"
+                | "google_accounts.json"
         )
 }
 
@@ -431,6 +432,41 @@ pub fn snapshot(dir: &Path, message: &str) -> Result<Snapshot> {
             Some(&list),
         )?;
     }
+    // A new secret that was already staged is as new as one that was not.
+    if let Some(head) = &head {
+        let new = git_with(
+            &root,
+            &[
+                "diff-index",
+                "--cached",
+                "--name-only",
+                "--diff-filter=A",
+                "--no-renames",
+                "-z",
+                head,
+            ],
+            &env,
+            None,
+        )?;
+        let secret: Vec<String> = nul_list(&new)
+            .into_iter()
+            .filter(|path| looks_secret(path))
+            .collect();
+        if !secret.is_empty() {
+            let mut list = secret.join("\0").into_bytes();
+            list.push(0);
+            git_with(
+                &root,
+                &["update-index", "--force-remove", "-z", "--stdin"],
+                &env,
+                Some(&list),
+            )?;
+            skipped.extend(secret.into_iter().map(|path| SkippedFile {
+                path,
+                reason: "secret".to_owned(),
+            }));
+        }
+    }
     let tree = git_with(&root, &["write-tree"], &env, None)?
         .trim()
         .to_owned();
@@ -508,21 +544,30 @@ pub fn recent_commits(repo: &Path, tip: &str, limit: usize) -> Result<Vec<String
     Ok(all)
 }
 
-/// Packs `commit` and everything the receiver lacks. `None`: it already has the commit.
-pub fn create_bundle(repo: &Path, commit: &str, have: &[String]) -> Result<Option<PathBuf>> {
-    check_commit(commit)?;
+/// Packs `commits` and everything the receiver lacks. `None`: it already has all of them.
+pub fn create_bundle(repo: &Path, commits: &[&str], have: &[String]) -> Result<Option<PathBuf>> {
     let have = known_commits(repo, have);
-    if have.iter().any(|id| id == commit) {
+    let mut names = Vec::new();
+    for commit in commits {
+        check_commit(commit)?;
+        if !have.iter().any(|id| id == commit) {
+            let name = format!(
+                "refs/clanker/outgoing/{}-{}",
+                std::process::id(),
+                SEQ.fetch_add(1, Ordering::Relaxed)
+            );
+            names.push((name, *commit));
+        }
+    }
+    if names.is_empty() {
         return Ok(None);
     }
-    let name = format!(
-        "refs/clanker/outgoing/{}-{}",
-        std::process::id(),
-        SEQ.fetch_add(1, Ordering::Relaxed)
-    );
-    git(repo, &["update-ref", &name, commit])?;
+    let mut list = String::new();
+    for (name, commit) in &names {
+        git(repo, &["update-ref", name, commit])?;
+        list.push_str(&format!("{name}\n"));
+    }
     let file = temp_file("bundle");
-    let mut list = format!("{name}\n");
     for id in &have {
         list.push_str(&format!("^{id}\n"));
     }
@@ -532,7 +577,9 @@ pub fn create_bundle(repo: &Path, commit: &str, have: &[String]) -> Result<Optio
         &[],
         Some(list.as_bytes()),
     );
-    let _ = git(repo, &["update-ref", "-d", &name]);
+    for (name, _) in &names {
+        let _ = git(repo, &["update-ref", "-d", name]);
+    }
     match made {
         Ok(_) => Ok(Some(file)),
         Err(e) => {
@@ -1458,7 +1505,9 @@ mod tests {
         let repo = hub.0.join("repo.git");
         ensure_bare_repo(&repo).unwrap();
         let snap = snapshot(&from.0, "snap").unwrap();
-        let bundle = create_bundle(&from.0, &snap.commit, &[]).unwrap().unwrap();
+        let bundle = create_bundle(&from.0, &[&snap.commit], &[])
+            .unwrap()
+            .unwrap();
         import_bundle(&repo, Some(&bundle), &snap.commit, "refs/clanker/chat/base").unwrap();
         let _ = fs::remove_file(bundle);
         let work = hub.0.join("work");
@@ -1477,7 +1526,7 @@ mod tests {
     fn bring_back(work: &Path, to: &Dir, snap: &Snapshot) -> Snapshot {
         let result = snapshot(work, "result").unwrap();
         let have = recent_commits(&to.0, &snap.commit, 50).unwrap();
-        let bundle = create_bundle(work, &result.commit, &have).unwrap();
+        let bundle = create_bundle(work, &[&result.commit], &have).unwrap();
         import_bundle(
             &to.0,
             bundle.as_deref(),
@@ -1655,6 +1704,26 @@ mod tests {
     }
 
     #[test]
+    fn a_staged_secret_is_as_new_as_any_other() {
+        let from = laptop();
+        from.write(".env", "KEY=1\n");
+        from.write("later.env", "KEY=1\n");
+        from.write("new.txt", "new\n");
+        git(&from.0, &["add", ".env", "new.txt"]).unwrap();
+        git(&from.0, &["add", "-N", "later.env"]).unwrap();
+        let snap = snapshot(&from.0, "x").unwrap();
+        let skipped: Vec<&str> = snap.skipped.iter().map(|s| s.path.as_str()).collect();
+        assert_eq!(skipped, [".env", "later.env"]);
+        let files = git(&from.0, &["ls-tree", "-r", "--name-only", &snap.commit]).unwrap();
+        assert!(
+            files.contains("new.txt") && !files.contains(".env"),
+            "{files}"
+        );
+        let staged = git(&from.0, &["diff", "--cached", "--name-only"]).unwrap();
+        assert_eq!(staged, ".env\nnew.txt", "the user's index is as it was");
+    }
+
+    #[test]
     fn a_secret_that_was_committed_is_named() {
         let from = laptop();
         from.write("server/.env", "KEY=1\n");
@@ -1808,12 +1877,18 @@ mod tests {
         git(&from.0, &["add", "-A"]).unwrap();
         git(&from.0, &["commit", "-qm", "big"]).unwrap();
         let first = snapshot(&from.0, "s").unwrap();
-        let full = create_bundle(&from.0, &first.commit, &[]).unwrap().unwrap();
-        from.write("small.txt", "x\n");
-        let second = snapshot(&from.0, "s").unwrap();
-        let part = create_bundle(&from.0, &second.commit, std::slice::from_ref(&first.commit))
+        let full = create_bundle(&from.0, &[&first.commit], &[])
             .unwrap()
             .unwrap();
+        from.write("small.txt", "x\n");
+        let second = snapshot(&from.0, "s").unwrap();
+        let part = create_bundle(
+            &from.0,
+            &[&second.commit],
+            std::slice::from_ref(&first.commit),
+        )
+        .unwrap()
+        .unwrap();
         let (a, b) = (
             fs::metadata(&full).unwrap().len(),
             fs::metadata(&part).unwrap().len(),
@@ -1821,7 +1896,7 @@ mod tests {
         assert!(b * 20 < a, "full {a}, incremental {b}");
         assert!(create_bundle(
             &from.0,
-            &second.commit,
+            &[&second.commit],
             std::slice::from_ref(&second.commit)
         )
         .unwrap()
@@ -1843,7 +1918,7 @@ mod tests {
         ] {
             assert!(import_bundle(&from.0, None, &head, bad).is_err(), "{bad}");
         }
-        assert!(create_bundle(&from.0, "--all", &[]).is_err());
+        assert!(create_bundle(&from.0, &["--all"], &[]).is_err());
     }
 
     #[test]

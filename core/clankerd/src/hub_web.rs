@@ -22,7 +22,7 @@ use crate::frames::ERR_INVALID_PARAMS;
 use crate::hub::lock;
 use crate::hub_channels::HubChannels;
 use crate::hub_chats::HubChats;
-use crate::hub_code::{HubCode, Place, PrepareParams};
+use crate::hub_code::HubCode;
 use crate::hub_web_http::WebServer;
 use crate::node_info::ToolCache;
 use crate::state::now_unix_ms;
@@ -362,24 +362,6 @@ impl HubWeb {
     }
 
     /// Gives a chat its own folder of a project that is on this hub, as the project was last sent here.
-    pub fn prepare_project(&self, chat_id: &str, key: &str) -> Result<Place, RpcError> {
-        let known = self
-            .code
-            .projects()
-            .into_iter()
-            .find(|p| p.project == key)
-            .ok_or_else(|| RpcError::new("NO_PROJECT", "This project is no longer on the hub."))?;
-        let prepared = self.code.prepare(PrepareParams {
-            project: known.project,
-            name: known.name,
-            chat_id: chat_id.to_owned(),
-            commit: known.base,
-            head: known.head,
-            ..PrepareParams::default()
-        })?;
-        Ok(prepared.place)
-    }
-
     fn save(&self, saved: &mut Saved) -> Result<(), RpcError> {
         let now = now_unix_ms();
         saved.invites.retain(|i| i.expires_at > now);
@@ -573,22 +555,27 @@ impl HubWeb {
     /// to this computer, but it cannot use an address, a name of the local network or the owner's own name.
     pub fn is_our_name(&self, host: &str) -> bool {
         let name = |text: &str| {
-            let text = text.trim_end_matches('.').to_ascii_lowercase();
+            let text = text.to_ascii_lowercase();
             match text.strip_prefix('[') {
                 Some(v6) => v6.split(']').next().unwrap_or("").to_owned(),
-                None => text.split(':').next().unwrap_or("").to_owned(),
+                None => text.split([':', '/']).next().unwrap_or("").to_owned(),
             }
         };
         let host = name(host);
-        if host.is_empty() || host.parse::<IpAddr>().is_ok() || !host.contains('.') {
+        if host.is_empty() {
+            return false;
+        }
+        if host.parse::<IpAddr>().is_ok() || !host.contains('.') {
             return true;
         }
+        // A dot at the end only says that the name is complete.
+        let host = host.trim_end_matches('.');
         LOCAL_NAMES.iter().any(|end| host.ends_with(end))
             || lock(&self.saved)
                 .public_url
                 .as_deref()
                 .and_then(|url| url.split_once("://"))
-                .is_some_and(|(_, rest)| name(rest) == host)
+                .is_some_and(|(_, rest)| name(rest).trim_end_matches('.') == host)
     }
 
     /// Redeems a code. Returns what the device keeps: `<id>.<key>`.

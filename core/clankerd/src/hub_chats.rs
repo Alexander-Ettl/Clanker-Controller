@@ -52,6 +52,7 @@ const LOOK_ENV: &str = "CLANKER_CLOUD_LOOK_MS";
 
 /// Marks a chat whose title was written by somebody in a channel.
 const BORROWED: &str = "titleBorrowed";
+const WANTS_CODE: &str = "wantsCode";
 
 /// One message to an agent, and how to run it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -157,6 +158,9 @@ pub struct OpenParams {
     /// Somebody else wrote the title. It is for the owner's list only, until the owner sends something.
     #[serde(skip)]
     pub borrowed_title: bool,
+    /// The project whose code this chat gets once the owner sends the first message.
+    #[serde(skip)]
+    pub wants_code: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -860,6 +864,9 @@ impl HubChats {
         if created && params.borrowed_title {
             doc.insert(BORROWED.into(), json!(true));
         }
+        if let Some(key) = params.wants_code.as_ref().filter(|_| created) {
+            doc.insert(WANTS_CODE.into(), json!(key));
+        }
         if let Some(cwd) = &params.cwd {
             if text_of(doc, "cwd") != Some(cwd) {
                 let cwd = self.check_cwd(cwd)?;
@@ -958,6 +965,7 @@ impl HubChats {
 
     pub fn send(&self, params: SendParams) -> Result<SendResult, RpcError> {
         self.check_message(&params)?;
+        self.bring_code(&params.chat_id)?;
         let mut chats = lock(&self.chats);
         if self.load(&mut chats, &params.chat_id)?.is_none() {
             chats.insert(
@@ -1003,6 +1011,21 @@ impl HubChats {
             state: SendState::Started,
             turn_id: Some(turn_id),
         })
+    }
+
+    /// A task from Slack or Teams takes up no space before the owner accepts it.
+    fn bring_code(&self, chat_id: &str) -> Result<(), RpcError> {
+        let key = {
+            let mut chats = lock(&self.chats);
+            self.load(&mut chats, chat_id)?
+                .and_then(|doc| text_of(doc, WANTS_CODE).map(str::to_owned))
+        };
+        let Some(key) = key else { return Ok(()) };
+        self.code.prepare_known(chat_id, &key)?;
+        let mut chats = lock(&self.chats);
+        let doc = self.need(&mut chats, chat_id)?;
+        doc.remove(WANTS_CODE);
+        self.write(chat_id, doc).map(|_| ())
     }
 
     fn wait_in_line(
@@ -1353,6 +1376,9 @@ impl HubChats {
             }
         }
         for new in params.put.into_iter().flatten() {
+            if new.chat_id != params.chat_id {
+                return Err(bad("The message belongs to another chat."));
+            }
             self.check_message(&new)?;
             if let Some(item) = list_mut(doc, "queue")
                 .iter_mut()
@@ -1843,7 +1869,7 @@ impl HubChats {
                 continue;
             };
             if let (Some(id), Some(task)) = (text_of(&doc, "id"), task_of(&doc)) {
-                if task.waiting || task.busy.is_some() {
+                if task.waiting || task.unmerged || task.busy.is_some() {
                     lock(&self.looks).insert(id.to_owned(), Instant::now());
                 }
             }
@@ -1943,12 +1969,14 @@ impl HubChats {
         now.branch = answer.branch.or(now.branch);
         match taken {
             Ok((seen, base, note)) => {
+                now.unmerged = false;
                 now.seen = seen.or(now.seen);
                 now.base = base.or(now.base);
                 now.note = note;
             }
             Err(e) => {
                 // Not marked as seen, so the next look tries again: something may only have been in the way.
+                now.unmerged = true;
                 now.note = Some(format!(
                     "The answer is here, its changes are not: {}",
                     e.message
@@ -2099,7 +2127,11 @@ impl HubChats {
             }
         }
         if turn.cloud.is_some() {
-            if let (Some(session), Some(mut task)) = (&snapshot.session_id, task_of(doc)) {
+            let session = snapshot
+                .session_id
+                .as_ref()
+                .filter(|id| cloud::is_task_id(id));
+            if let (Some(session), Some(mut task)) = (session, task_of(doc)) {
                 task.id = Some(session.clone());
                 doc.insert("cloud".into(), json!(task));
             }

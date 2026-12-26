@@ -102,6 +102,9 @@ pub struct CloudTask {
     /// An answer is expected.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waiting: bool,
+    /// The answer is in the chat, but its changes could not be merged yet. Tried again until they are.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unmerged: bool,
     /// When the last message went out.
     #[serde(default)]
     pub since: u64,
@@ -126,6 +129,7 @@ impl CloudTask {
             base: None,
             seen: None,
             waiting: false,
+            unmerged: false,
             since: 0,
             fetched: None,
             busy: None,
@@ -364,8 +368,17 @@ fn pushed_branch(dir: &Path, head: Option<&str>) -> Option<String> {
 fn copilot_session(url: &str) -> Option<String> {
     let id = url.rsplit('/').next()?;
     let id = id.split(['?', '#']).next()?;
-    (id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
+    (id.len() == 36 && is_task_id(id) && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
         .then(|| id.to_owned())
+}
+
+/// It becomes an argument of a command, where a leading `-` would make it an option.
+pub fn is_task_id(id: &str) -> bool {
+    id.len() <= 128
+        && id.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// An answer that arrived.
@@ -617,6 +630,12 @@ mod tests {
         let url = format!("https://github.com/o/r/pull/7/agent-sessions/{copilot}");
         assert_eq!(copilot_session(&url).as_deref(), Some(copilot));
         assert_eq!(copilot_session("https://github.com/o/r/pull/7"), None);
+        let dashes = format!("https://github.com/o/r/{}", "-".repeat(36));
+        assert_eq!(copilot_session(&dashes), None);
+        assert!(is_task_id("task_e_6b2f1b4f") && is_task_id(id));
+        for option in ["--config=x", "-c", "", "a b", "a/../b"] {
+            assert!(!is_task_id(option), "{option}");
+        }
     }
 
     #[test]

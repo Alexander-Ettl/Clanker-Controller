@@ -65,10 +65,12 @@ class HubCleanup {
   nodes: any;
   file: string;
   log: { warn(...args: unknown[]): void };
+  tell: (text: string) => void;
   waitMs = 500;
   removing: Map<string, Promise<void>> = new Map();
 
-  constructor({ nodes, file, log = { warn() {} } }: { nodes: any; file: string; log?: { warn(...args: unknown[]): void } }) {
+  constructor({ nodes, file, log = { warn() {} }, tell = () => {} }: { nodes: any; file: string; log?: { warn(...args: unknown[]): void }; tell?: (text: string) => void }) {
+    this.tell = tell;
     this.nodes = nodes;
     this.file = file;
     this.log = log;
@@ -116,7 +118,11 @@ class HubCleanup {
       const link = this.nodes.link(nodeId);
       for (let tries = 0; ; tries++) {
         if (!this.waiting()[nodeId]?.includes(chatId)) return;
-        try { await link.call('clanker/hub.delete', { chatId }); break; } catch (error) {
+        try {
+          const { kept = [], keptIn = '' } = await link.call('clanker/hub.delete', { chatId }) || {};
+          if (kept.length) this.tell(`The chat is deleted on ${this.nodes.get(nodeId)?.label || 'the other computer'}. ${kept.length === 1 ? 'One file' : `${kept.length} files`} of it that never came here (secret, very large or their own repository) ${kept.length === 1 ? 'was' : 'were'} kept there in ${keptIn}.`);
+          break;
+        } catch (error) {
           if (codeOf(error) === 'CHAT_UNKNOWN') break;
           if (codeOf(error) !== 'CHAT_RUNNING' || tries >= STOP_TRIES) throw error;
           if (!tries) await link.call('clanker/hub.stop', { chatId });

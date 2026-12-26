@@ -215,6 +215,7 @@ try {
   await guest.getByLabel('Suggestion', { exact: true }).fill('And a darker footer?');
   await guest.getByRole('button', { name: 'Send suggestion' }).click();
   await wide.locator('.idea').nth(1).waitFor();
+  assert.equal(await idea.getByLabel('Suggested message').evaluate((node) => node === document.activeElement), true, 'typing goes on');
   assert.equal(await idea.getByLabel('Suggested message').inputValue(), 'Link the logo to the start page');
   await idea.getByRole('button', { name: 'Send as my message' }).click();
   await wide.locator('.msg.user', { hasText: 'Link the logo to the start page' }).waitFor();

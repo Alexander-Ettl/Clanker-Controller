@@ -151,7 +151,13 @@ const tidy = () => {
   const pids = new Set([enginePid]);
   try { pids.add(Number(JSON.parse(fs.readFileSync(path.join(runtimeDir, 'clankerd/session.json'), 'utf8')).pid)); } catch { /* none was started */ }
   for (const pid of pids) if (pid) try { process.kill(pid); } catch { /* it ended with the editor */ }
-  fs.rmSync(sandbox, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  // Windows holds on to the files of a process for a moment after it ended. What is left then says nothing about the package.
+  for (let tries = 0; ; tries++) {
+    try { fs.rmSync(sandbox, { recursive: true, force: true }); return; } catch (error) {
+      if (tries >= 40) { log(`left behind: ${sandbox} (${(error as NodeJS.ErrnoException).code})`); return; }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+    }
+  }
 };
 let enginePid = 0;
 let browser;

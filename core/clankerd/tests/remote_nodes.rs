@@ -339,6 +339,36 @@ fn code_goes_there_an_agent_works_and_the_result_comes_back() {
     );
     assert!(there.join("app/agent.txt").exists());
 
+    // A second computer with its own clone never had the uncommitted state this began with.
+    let clone = world.dir.join("second");
+    git(
+        &world.dir,
+        &[
+            "clone",
+            "-q",
+            &repo.to_string_lossy(),
+            &clone.to_string_lossy(),
+        ],
+    );
+    let second = json!({ "nodeId": node, "dir": clone, "chatId": "chat-1", "name": "project" });
+    let got = ok(&mut client, "clanker/nodes.fetchCode", second.clone());
+    assert_eq!(got["changes"][0]["path"], "app/agent.txt", "{got}");
+    let applied = ok(&mut client, "clanker/nodes.applyCode", second);
+    assert_eq!(applied["applied"], true, "{applied}");
+    assert!(clone.join("app/agent.txt").exists());
+
+    // Deleting the chat keeps what no result contains.
+    std::fs::write(there.join("app/made.env"), "KEY=1\n").unwrap();
+    let gone = ok(
+        &mut remote,
+        "clanker/hub.delete",
+        json!({ "chatId": "chat-1" }),
+    );
+    assert_eq!(gone["kept"], json!(["app/made.env"]), "{gone}");
+    assert!(!there.exists());
+    let kept = Path::new(gone["keptIn"].as_str().unwrap()).join("app/made.env");
+    assert_eq!(std::fs::read_to_string(kept).unwrap(), "KEY=1\n");
+
     // Nothing of the laptop's environment reached the agent.
     let leaks = std::fs::read_to_string(world.home.join("leak.log")).unwrap();
     assert!(leaks.lines().all(|l| l == "0"), "{leaks}");
