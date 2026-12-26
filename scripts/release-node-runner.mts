@@ -144,12 +144,16 @@ async function editor(): Promise<string> {
   if (!vsix) throw new Skip('no package was given (--vsix)');
   const list = [path.join('extensions', 'chat', 'test', 'vscode-smoke.mts'), '--vsix', path.join(dir, vsix), '--out', path.join(dir, 'smoke')];
   let file = process.execPath;
+  const env = { ...process.env };
   if (process.platform === 'linux') {
     if (cp.spawnSync('xvfb-run', ['--help'], { stdio: 'ignore' }).error) throw new Skip('no hidden display here (xvfb-run)');
     list.unshift('-a', file);
     file = 'xvfb-run';
+    // On a Wayland desktop the editor would pass the hidden display by and look for the one somebody is working on.
+    delete env.WAYLAND_DISPLAY;
+    env.XDG_SESSION_TYPE = 'x11';
   }
-  const text = await must(file, list, { minutes: 10 });
+  const text = await must(file, list, { env, minutes: 10 });
   return text.trim().split('\n').at(-1)!.replace(/^\[vscode-smoke\]\s*/, '');
 }
 
