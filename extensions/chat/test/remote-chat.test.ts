@@ -261,6 +261,80 @@ scene('leaving takes every waiting message along, also from a computer that is a
   assert.deepEqual([(await there()).queue, cleanup.moves(), told], [[], {}, []]);
 });
 
+scene('an answer that is lost while a chat moves costs no message', async (t) => {
+  const { world, manager, run, idle, window, notices } = await chatOnServer(t);
+  await run.startTurn({ text: 'make the thing', modelId: claude(), clientTurnId: 'c1' }, { origin: window });
+  await idle();
+  const { link } = run;
+  const chatId = run.chat.id;
+  const there = async () => (await link.call('clanker/hub.chat', { chatId })).chat;
+  run.enqueue({ id: 'q1', text: 'from here', modelId: claude(), queued: true, editing: true });
+  await until(() => run.hubQueue.order.join() === 'q1' && !run.pushing, 'the queue to arrive there');
+  const files = path.join(world.home, '.clanker/hub/attachments', chatId);
+  fs.mkdirSync(files, { recursive: true });
+  fs.writeFileSync(path.join(files, 'photo.png'), 'x');
+  await link.call('clanker/hub.send', { chatId, id: 'p1', text: 'look at this', agent: 'claude', queue: true, hold: true, attachments: [path.join(files, 'photo.png')] });
+  await until(() => run.queue.length === 2, 'the message of the phone');
+
+  const { call } = link;
+  // An edit that is refused there is not taken for one that arrived.
+  link.call = async (method, params, ...more) => {
+    if (params?.put) throw Object.assign(new Error('Refused.'), { code: 'HUB_RULES' });
+    return call.call(link, method, params, ...more);
+  };
+  run.editQueuedTurn({ turn: { id: 'q1', text: 'edited', modelId: claude(), attachments: [] }, editing: true });
+  await until(() => notices().some((text) => text.includes('Refused.')) && !run.pushing, 'the refusal');
+  link.call = call;
+  run.pauseQueue(false);
+  await until(async () => (await there()).queue.find((item) => item.id === 'q1')?.text === 'edited', 'the edit to arrive after all');
+
+  let handed = [];
+  link.call = async (method, params, ...more) => {
+    const answer = await call.call(link, method, params, ...more);
+    if (params?.movedTo) handed = answer.left.map((item) => item.id);
+    if (params?.movedTo) throw Object.assign(new Error('The line broke.'), { code: 'NODE_UNREACHABLE' });
+    return answer;
+  };
+  await assert.rejects(manager.setChatPlace(chatId, null), /The line broke/);
+  link.call = call;
+  assert.deepEqual(handed, ['q1', 'p1'], 'over there it had left');
+  await run.pull();
+  await until(async () => !(await there()).movedTo, 'the chat to be there again');
+  await run.pull();
+  assert.deepEqual([run.queue.map((turn) => turn.id), (await there()).queue.map((item) => item.id)], [['q1', 'p1'], ['q1', 'p1']]);
+
+  const home = await manager.setChatPlace(chatId, null);
+  assert.deepEqual(home.queue.map((turn) => [turn.id, Boolean(turn.pauseBefore)]), [['q1', false], ['p1', true]], 'the file is not here, so its message waits');
+  assert.ok(notices().some((text) => /^Files sent from a phone stayed on /.test(text)), notices().join('\n'));
+  await until(async () => !(await there()).left, 'the other computer to let go of them');
+});
+
+scene('messages that arrive after a chat has left wait where it went', async (t) => {
+  const { manager, run } = await chatOnServer(t);
+  const chatId = manager.deps.chatStore.save({ ...manager.deps.chatStore.create(), title: 'At home' }).id;
+  const calls = [];
+  let running = 1;
+  const link = { call: async (_method, params) => {
+    calls.push(params);
+    if (!params.movedTo) return {};
+    if (running-- > 0) throw Object.assign(new Error('A turn is running.'), { code: 'CHAT_RUNNING' });
+    return { left: [{ id: 'q1', text: 'came along' }, { id: 'p1', text: 'from the phone', from: 'Sam', fromOthers: true }] };
+  } };
+  const nodes = { on() {}, get: () => ({ label: 'Home server' }), link: () => link };
+  const cleanup = new HubCleanup({ nodes, file: path.join(manager.deps.sessionDir || manager.deps.workspaceDir, 'moves.json'), arrived: (...items) => manager.takeWaiting(...items) });
+  cleanup.againMs = 20;
+  cleanup.moved('n', chatId, 'laptop', ['q1']);
+  await cleanup.tellMoved('n', chatId);
+  assert.ok(cleanup.moves().n, 'asked again as long as something runs there');
+  await until(() => !cleanup.moves().n, 'the end of the turn there');
+  assert.deepEqual(calls[0], { chatId, remove: ['q1'], paused: true }, 'nothing starts after the running turn');
+  assert.deepEqual(calls.at(-1), { chatId, took: ['q1', 'p1'] });
+  const home = manager.runFor(chatId);
+  assert.deepEqual(home.queue.map((turn) => [turn.id, turn.from, turn.fromOthers, turn.pauseBefore]), [['p1', 'Sam', true, true]]);
+  assert.equal(manager.takeWaiting('no-such-chat', [{ id: 'x', text: 'x' }], 'x'), false);
+  assert.ok(run);
+});
+
 scene('a computer that is not what it seems cannot steer the editor', async (t) => {
   const { manager, run, posts, notices, idle, window } = await chatOnServer(t);
   await run.startTurn({ text: 'make the thing', modelId: claude(), clientTurnId: 'c1' }, { origin: window });

@@ -157,7 +157,10 @@ pub fn ask(command: &str, message: &Value) -> Result<(), RpcError> {
             }
         }
     };
-    let (out, err) = rx.recv_timeout(Duration::from_secs(1)).unwrap_or_default();
+    // Something it left behind may still hold the pipe. What cannot be read whole may have been a refusal.
+    let (out, err) = rx
+        .recv_timeout(Duration::from_secs(1))
+        .map_err(|_| no("its answer did not end. Does it leave a program running?"))?;
     let first = |text: &str| {
         text.lines()
             .map(str::trim)

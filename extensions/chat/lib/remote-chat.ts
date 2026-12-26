@@ -40,7 +40,7 @@ function replyEntry(message: Json): Json {
 }
 
 function userEntry(message: Json): Json {
-  return { role: 'user', id: message.id, text: message.text, at: message.at, ...(message.from ? { from: message.from } : {}), ...(message.planMode ? { planMode: true } : {}), ...(message.steer ? { steer: true } : {}) };
+  return { role: 'user', id: message.id, text: message.text, at: message.at, ...(message.from ? { from: message.from } : {}), ...(message.fromOthers ? { fromOthers: true } : {}), ...(message.planMode ? { planMode: true } : {}), ...(message.steer ? { steer: true } : {}) };
 }
 
 const isStep = (entry: Json | undefined): boolean => entry?.role === 'tool' || entry?.role === 'thought';
@@ -151,6 +151,8 @@ function queueFromHub(items: Json[], mine: Json[], sent: Map<string, string>): J
     if (!turn) {
       turn = { id: item.id, text: item.text, modelId: item.modelId, attachments: [], planMode: Boolean(item.planMode), queued: true, ...(item.from ? { from: item.from } : {}), ...(item.fromOthers ? { fromOthers: true } : {}) };
       if (item.pauseBefore) turn.pauseBefore = true;
+      // Sent from a phone, so the files are over there and not here.
+      if (item.attachments?.length) turn.hubAttachments = item.attachments;
     } else if (settled && turn.text !== item.text) {
       // Changed on another device.
       turn = { ...turn, text: item.text };

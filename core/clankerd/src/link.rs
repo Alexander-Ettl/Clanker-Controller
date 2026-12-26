@@ -33,6 +33,7 @@ pub const PING_EVERY: Duration = Duration::from_secs(10);
 /// Without a sign of life for this long, the other side is gone (closed laptop, lost network).
 pub const SILENCE_LIMIT: Duration = Duration::from_secs(40);
 const START_TIMEOUT: Duration = Duration::from_secs(12);
+const START_AGAIN: Duration = Duration::from_secs(3);
 const MAX_BACKLOG: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -214,6 +215,7 @@ pub fn connect_or_start(home: &HubHome) -> Result<(BufReader<Conn>, Conn, Value)
     // After a power cut the state file still has the key of the hub before, at the same address. The new
     // one replaces it a moment after it begins to listen.
     let deadline = Instant::now() + START_TIMEOUT;
+    let mut again = Instant::now() + START_AGAIN;
     loop {
         if let Some(Ok(connected)) = home.read_state().as_ref().map(connect) {
             return Ok(connected);
@@ -223,6 +225,14 @@ pub fn connect_or_start(home: &HubHome) -> Result<(BufReader<Conn>, Conn, Value)
                 "the hub did not start; see {}",
                 home.log_file().to_string_lossy()
             ));
+        }
+        if Instant::now() >= again {
+            // To the system a service that is just ending still runs, so starting it changed nothing. A hub too many
+            // finds the address taken and goes.
+            again = Instant::now() + START_AGAIN;
+            if !answers(&endpoint) {
+                let _ = home.spawn_detached();
+            }
         }
         thread::sleep(Duration::from_millis(40));
     }

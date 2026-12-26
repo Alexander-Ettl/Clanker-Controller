@@ -462,7 +462,8 @@ async function dispatch(id: string, out: Outgoing): Promise<void> {
   if (page) page.scroll.scrollTop = page.scroll.scrollHeight;
   for (let attempt = 0; ; attempt++) {
     try { await call(`chats/${id}/send`, { id: out.id, text: out.text, files: out.files }); return; } catch (error) {
-      if ((error as Failure).code === 'OFFLINE' && attempt < 3) { await new Promise((r) => { setTimeout(r, 1500 * (attempt + 1)); }); continue; }
+      // The second: the hub is just being replaced by a newer one.
+      if (['OFFLINE', 'NODE_UNREACHABLE'].includes((error as Failure).code || '') && attempt < 3) { await new Promise((r) => { setTimeout(r, 1500 * (attempt + 1)); }); continue; }
       out.failed = (error as Error).message;
       if (chatId === id) drawChat();
       return;

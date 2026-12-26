@@ -275,6 +275,20 @@ fn the_rules_of_the_computer_hold_for_everybody() {
             .as_str()
             .is_some_and(|m| m.contains("no secrets"))
     });
+    // One that leaves something running is not heard out, so it does not count as a yes.
+    let leaves = json!({ "promptCheck": "sleep 3 & echo '{\"block\": true, \"reason\": \"no\"}'" });
+    world.rules(&leaves.to_string());
+    soon(&mut client, "l", "hi", &|r| {
+        r["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("did not end"))
+    });
+    world.rules(&check.to_string());
+    soon(&mut client, "u", "a secret", &|r| {
+        r["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("no secrets"))
+    });
     // Also in the text that only a new session gets, and in a conversation that comes from elsewhere.
     let mut hidden = message("new", "m1", "hi");
     hidden["freshPrompt"] = json!("before: a secret");
@@ -378,8 +392,20 @@ fn a_chat_that_moved_away_starts_nothing_here() {
     );
     std::fs::write(world.dir.join("go"), "").unwrap();
     chat_where(&mut client, "b", |c| answered(c, 2));
-    let gone = ok(&mut client, "clanker/hub.update", away);
+    let gone = ok(&mut client, "clanker/hub.update", away.clone());
     assert_eq!(gone["left"][0]["id"], "m2", "{gone}");
+    // That answer may get lost. Asked again it is the same, and whoever stays after all has the message back.
+    let again = ok(&mut client, "clanker/hub.update", away.clone());
+    assert_eq!(again["left"], gone["left"]);
+    let stays = json!({ "chatId": "b", "movedTo": "" });
+    ok(&mut client, "clanker/hub.update", stays);
+    let b = ok(&mut client, "clanker/hub.chat", json!({ "chatId": "b" }));
+    assert_eq!(b["chat"]["queue"][0]["id"], "m2", "{b}");
+    ok(&mut client, "clanker/hub.update", away);
+    let took = json!({ "chatId": "b", "took": ["m2"] });
+    ok(&mut client, "clanker/hub.update", took);
+    let b = ok(&mut client, "clanker/hub.chat", json!({ "chatId": "b" }));
+    assert!(b["chat"]["left"].is_null(), "{b}");
     ok(
         &mut client,
         "clanker/hub.open",
@@ -487,8 +513,15 @@ fn a_copy_of_a_busy_hub_is_whole_and_a_restore_that_failed_can_be_repeated() {
     );
     std::fs::write(world.dir.join("go"), "").unwrap();
 
-    // A bundle that is cut off is noticed late. Nothing of the try stays, so the next one works.
+    // Something is missing: that is noticed before anything is written.
     let mut other = World::new(json!({}));
+    let aside = world.dir.join("aside.json");
+    std::fs::rename(copy.join("chats/loose.json"), &aside).unwrap();
+    assert!(!other.run(&["restore", copy.to_str().unwrap()]).0);
+    assert!(!other.hub().join("chats").exists());
+    std::fs::rename(&aside, copy.join("chats/loose.json")).unwrap();
+
+    // A damaged bundle is noticed late. Nothing of the try stays, so the next one works.
     let bundle = std::fs::read_dir(copy.join("repos"))
         .unwrap()
         .next()
@@ -496,7 +529,10 @@ fn a_copy_of_a_busy_hub_is_whole_and_a_restore_that_failed_can_be_repeated() {
         .unwrap()
         .path();
     let whole = std::fs::read(&bundle).unwrap();
-    std::fs::write(&bundle, &whole[..whole.len() / 2]).unwrap();
+    let mut damaged = whole.clone();
+    let half = damaged.len() / 2;
+    damaged[half..].fill(0);
+    std::fs::write(&bundle, damaged).unwrap();
     assert!(!other.run(&["restore", copy.to_str().unwrap()]).0);
     std::fs::write(&bundle, whole).unwrap();
     let (done, list) = other.run(&["restore", copy.to_str().unwrap()]);
@@ -697,4 +733,102 @@ fn asking_how_it_is_never_stops_the_hub() {
         let done = told.recv_timeout(Duration::from_secs(20));
         assert!(done.is_ok(), "the hub stands still");
     }
+}
+
+/// The newest edits of the sender did not fit, the agent made a commit, and some files are in no result.
+#[test]
+fn a_copy_has_everything_of_a_chat_whose_new_code_did_not_fit() {
+    let mut world = World::new(json!({}));
+    let mut client = world.start();
+    // The first state holds edits that no commit has, so only its name keeps it.
+    let place = world.bring_project(&mut client, "a");
+    std::fs::write(world.dir.join("project/a.txt"), "one\nnot committed\n").unwrap();
+    assert_eq!(world.bring_project(&mut client, "a"), place);
+    let open = json!({ "chatId": "a", "messages": [] });
+    ok(&mut client, "clanker/hub.open", open);
+    std::fs::write(place.join("a.txt"), "by the agent\n").unwrap();
+    std::fs::write(place.join("b.txt"), "committed\n").unwrap();
+    git(&place, &["add", "b.txt"]);
+    git(&place, &["commit", "-q", "-m", "work of the agent"]);
+    std::fs::write(place.join(".env"), "KEY=1\n").unwrap();
+    let own = place.join("own");
+    std::fs::create_dir(&own).unwrap();
+    git(&own, &["init", "-q"]);
+    std::fs::write(own.join("c.txt"), "of its own\n").unwrap();
+    git(&own, &["add", "-A"]);
+    git(&own, &["commit", "-q", "-m", "its own"]);
+    std::fs::write(world.dir.join("project/a.txt"), "one\nedited here\n").unwrap();
+    assert_eq!(world.bring_project(&mut client, "a"), place);
+    let repo = std::fs::read_dir(world.hub().join("repos"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    git(&repo, &["reflog", "expire", "--expire=now", "--all"]);
+    git(&repo, &["gc", "-q", "--prune=now"]);
+
+    let copy = world.dir.join("copy");
+    let (done, list) = world.run(&["backup", copy.to_str().unwrap()]);
+    assert!(done && list["problems"] == json!([]), "{list}");
+    let names = Command::new("git")
+        .current_dir(&repo)
+        .args(["for-each-ref", "--format=%(refname)", "refs/clanker"])
+        .output()
+        .unwrap();
+    let names = String::from_utf8(names.stdout).unwrap();
+    assert!(!names.contains("/copy"), "{names}");
+
+    let mut other = World::new(json!({}));
+    let (done, list) = other.run(&["restore", copy.to_str().unwrap()]);
+    assert!(done && list["problems"] == json!([]), "{list}");
+    let mut there = other.start();
+    let chat = ok(&mut there, "clanker/hub.chat", json!({ "chatId": "a" }));
+    let dir = PathBuf::from(chat["place"]["dir"].as_str().unwrap());
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap_or_default();
+    assert_eq!(
+        ["a.txt", "b.txt", ".env", "own/c.txt"].map(read),
+        ["by the agent\n", "committed\n", "KEY=1\n", "of its own\n"]
+    );
+    let last = |dir: &Path| {
+        let out = Command::new("git")
+            .current_dir(dir)
+            .args(["log", "-1", "--format=%s"])
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    assert_eq!(last(&dir), "work of the agent");
+    assert_eq!(last(&dir.join("own")), "its own");
+}
+
+#[test]
+fn a_deleted_chat_that_is_used_again_is_not_cleared_up() {
+    let mut world = World::new(json!({}));
+    let mut client = world.start();
+    ok(&mut client, "clanker/hub.send", message("a", "m1", "hi"));
+    chat_where(&mut client, "a", |c| answered(c, 2));
+    let gone = world.hub().join("gone/a.json");
+    ok(&mut client, "clanker/hub.delete", json!({ "chatId": "a" }));
+    assert!(gone.exists());
+    ok(&mut client, "clanker/hub.send", message("a", "m2", "again"));
+    chat_where(&mut client, "a", |c| answered(c, 2));
+    assert!(!gone.exists());
+}
+
+#[test]
+fn what_others_wrote_never_joins_a_turn_that_may_do_more() {
+    let mut world = World::new(json!({}));
+    let mut client = world.start();
+    ok(&mut client, "clanker/hub.send", message("a", "m1", "slow"));
+    let mut theirs = message("a", "m2", "an idea");
+    theirs["steer"] = json!(true);
+    theirs["fromOthers"] = json!(true);
+    let sent = ok(&mut client, "clanker/hub.send", theirs);
+    assert_eq!(sent["state"], "queued", "{sent}");
+    std::fs::write(world.dir.join("go"), "").unwrap();
+    let a = chat_where(&mut client, "a", |c| answered(c, 4));
+    assert_eq!(a["chat"]["messages"][2]["fromOthers"], true, "{a}");
+    let last = world.log().lines().last().unwrap().to_owned();
+    assert!(!last.contains("--dangerously-skip-permissions"), "{last}");
 }

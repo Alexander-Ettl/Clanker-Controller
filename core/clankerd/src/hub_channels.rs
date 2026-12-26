@@ -32,7 +32,7 @@ use crate::auth::random_hex;
 use crate::frames::ERR_INVALID_PARAMS;
 use crate::hub::lock;
 use crate::hub_care::read_or_put_aside;
-use crate::hub_chats::{GetParams, HubChats, OpenParams, SuggestParams, Watched};
+use crate::hub_chats::{GetParams, HubChats, OpenParams, SuggestParams, Watched, ERR_CHAT_IO};
 use crate::hub_web::HubWeb;
 use crate::state::now_unix_ms;
 
@@ -887,7 +887,7 @@ impl HubChannels {
             .to_owned();
         let token = channel.token.as_deref().unwrap_or("");
         let name = self.slack_name(token, message["user"].as_str().unwrap_or(""));
-        let answer = self.take(channel, &place, ts, &from_slack(text, bot), &name);
+        let answer = self.take(channel, &place, ts, &from_slack(text, bot), &name)?;
         // Noted only now: a hub that ends in between finds the message again, and `draft` knows what it made of it.
         self.is_new(&call, keep)?;
         let _ = lock(&self.out).send(News {
@@ -966,21 +966,31 @@ impl HubChannels {
         let place = clean(if place.is_empty() { &call } else { place }, 300);
         let name = clean(message["from"]["name"].as_str().unwrap_or("Somebody"), 40);
         let text = from_teams(message["text"].as_str().unwrap_or(""));
-        let answer = self.take(&channel, &place, &call, &text, &name);
+        let answer = self
+            .take(&channel, &place, &call, &text, &name)
+            .unwrap_or_else(|_| "This could not be noted. Try again later.".into());
         (200, json!({ "type": "message", "text": answer }))
     }
 
     // --- Tasks -----------------------------------------------------------------------------------
 
-    /// Puts a task where the owner decides about it. Returns what the person who wrote it is told.
-    fn take(&self, channel: &Channel, place: &str, last: &str, text: &str, name: &str) -> String {
+    /// Puts a task where the owner decides about it. Returns what the person who wrote it is told. Fails when it could
+    /// not be saved now and may work later.
+    fn take(
+        &self,
+        channel: &Channel,
+        place: &str,
+        last: &str,
+        text: &str,
+        name: &str,
+    ) -> Result<String, String> {
         if text.is_empty() {
-            return "Write what should be done after the mention.".into();
+            return Ok("Write what should be done after the mention.".into());
         }
         if text.chars().count() > MAX_TASK {
-            return "This is too long. Send it in a shorter form.".into();
+            return Ok("This is too long. Send it in a shorter form.".into());
         }
-        match self.draft(channel, place, last, text, name) {
+        Ok(match self.draft(channel, place, last, text, name) {
             Ok(true) => "Noted. It starts when the owner has read it.".into(),
             Ok(false) => "Added. It goes out when the owner has read it.".into(),
             Err(e) => {
@@ -989,13 +999,13 @@ impl HubChannels {
                     channel.kind.name(),
                     e.message
                 );
-                if e.code == ERR_CHANNEL {
-                    e.message
-                } else {
-                    "This could not be noted. Try again later.".into()
+                match e.code.as_str() {
+                    ERR_CHAT_IO => return Err(e.message),
+                    ERR_CHANNEL => e.message,
+                    _ => "This could not be noted. Try again later.".into(),
                 }
             }
-        }
+        })
     }
 
     /// `true`: it became a chat of its own.
@@ -1010,7 +1020,7 @@ impl HubChannels {
         let web = self
             .web
             .upgrade()
-            .ok_or_else(|| fail("The hub is shutting down."))?;
+            .ok_or_else(|| RpcError::new(ERR_CHAT_IO, "The hub is shutting down."))?;
         // Teams calls several times at once; two calls in one thread belong into one chat.
         let _one_by_one = lock(&self.drafting);
         let open: BTreeSet<String> = lock(&self.saved)

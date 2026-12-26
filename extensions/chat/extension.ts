@@ -1887,6 +1887,14 @@ async function chooseAutoModel(task, models, quotas, deps, context = []) {
   })), quotas, context);
 }
 
+/** Somebody else wrote this, or it repeats or goes on with what they wrote: it asks before it does anything. */
+function isFromOthers(chat: AnyRecord, message: AnyRecord): boolean {
+  if (message.fromOthers) return true;
+  const last = chat.messages.findLast((entry) => entry.role === 'user');
+  const text = String(message.text || '').trim();
+  return Boolean(last?.fromOthers) && (text === 'continue' || text === String(last.text || '').trim());
+}
+
 async function planTurn(run, message, deps) {
   run.requireProject(); // Validate the pinned project; never fall back to the active editor.
   const text = message.text;
@@ -2157,10 +2165,10 @@ async function planTurn(run, message, deps) {
       contextReset: droppedContext,
       agent: dispatch.agent,
       ...(pendingReplyReactions.messageIndices.length ? { deliveredReactionIndices: pendingReplyReactions.messageIndices } : {}),
-      user: { role: 'user', text, at: new Date().toISOString(), agent: dispatch.agent, modelId: message.modelId, attachments: Array.isArray(message.attachments) ? message.attachments : [], ...(autoSkill ? { autoSkill } : {}), ...(message.clientTurnId ? { clientTurnId: message.clientTurnId } : {}), ...(message.queuedSourceKey ? { queuedSourceKey: message.queuedSourceKey } : {}), ...(message.scheduled ? { scheduled: true } : {}), ...(message.queued ? { queued: true } : {}), ...(message.pipelineBuild ? { pipelineBuild: true } : {}), ...(message.questionAnswer ? { questionAnswer: message.questionAnswer } : {}) },
+      user: { role: 'user', text, at: new Date().toISOString(), agent: dispatch.agent, ...(isFromOthers(run.chat, message) ? { fromOthers: true, ...(message.from ? { from: message.from } : {}) } : {}), modelId: message.modelId, attachments: Array.isArray(message.attachments) ? message.attachments : [], ...(autoSkill ? { autoSkill } : {}), ...(message.clientTurnId ? { clientTurnId: message.clientTurnId } : {}), ...(message.queuedSourceKey ? { queuedSourceKey: message.queuedSourceKey } : {}), ...(message.scheduled ? { scheduled: true } : {}), ...(message.queued ? { queued: true } : {}), ...(message.pipelineBuild ? { pipelineBuild: true } : {}), ...(message.questionAnswer ? { questionAnswer: message.questionAnswer } : {}) },
       reply: { role: 'assistant', text: '', agent: dispatch.agent, modelId: used?.id, modelLabel: used?.label, ...(used?.harness ? { harness: used.harness } : {}), roleName: session?.id ? undefined : dispatch.roleName, routing: routingDecision || (dispatch.split ? 'contract-lock' : undefined), clankerOverhead: turnClankerOverhead },
       routing: { agentId: dispatch.agent, modelLabel: used?.label, ...(used?.harness ? { harness: used.harness } : {}), roleName: session?.id ? null : dispatch.roleName, auto, split: dispatch.split },
-      run: { agent: dispatch.agent, prompt, freshPrompt, resume: session?.id || null, groqRouter: deps.routing?.router, contextWindow: used ? windowOf({ ...used, ...deps.routing?.getConfig().models[used.id] }, 0) || undefined : undefined, codexCommand: codexCommand?.name || null, codexCommandArgs: codexCommand?.args || [], attachments: safeAttachmentPaths(deps, message.attachments), model: used?.model, effort: used?.effort, permissionMode: permissionFor(deps.getModelSettings?.(), used, deps.getPermissionMode?.() || 'fullAccess'), planMode: Boolean(message.planMode), ...(message.singleAttempt ? { singleAttempt: true } : {}) },
+      run: { agent: dispatch.agent, prompt, freshPrompt, resume: session?.id || null, groqRouter: deps.routing?.router, contextWindow: used ? windowOf({ ...used, ...deps.routing?.getConfig().models[used.id] }, 0) || undefined : undefined, codexCommand: codexCommand?.name || null, codexCommandArgs: codexCommand?.args || [], attachments: safeAttachmentPaths(deps, message.attachments), model: used?.model, effort: used?.effort, permissionMode: isFromOthers(run.chat, message) ? 'ask' : permissionFor(deps.getModelSettings?.(), used, deps.getPermissionMode?.() || 'fullAccess'), planMode: Boolean(message.planMode), ...(message.singleAttempt ? { singleAttempt: true } : {}) },
     },
   };
 }
@@ -3038,7 +3046,7 @@ class ChatRun {
     return null;
   }
   resolveDaemonQueueTurnDispatch(turn: AnyRecord, attachmentPaths: string[]) {
-    if (!turn || turn.routineSpec || turn.pipeline) return null;
+    if (!turn || turn.routineSpec || turn.pipeline || turn.fromOthers) return null; // what others wrote needs somebody here who answers
     const DAEMON_NATIVE_AGENTS = new Set(['claude', 'codex', 'copilot', 'gemini', 'grok']);
     const rawTurnModelId = typeof turn.modelId === 'string' ? turn.modelId.trim() : '';
     if (rawTurnModelId === 'auto') return null;
@@ -3462,10 +3470,13 @@ class ChatRun {
     this.afterCompact = null;
     this.streamEngine.interrupt();
   }
+  /** Who wrote what was taken out of the queue. An undo must not make it the owner's. */
+  removedOthers?: Map<string, string | undefined>;
   removeQueuedTurn(id) {
     const index = this.queue.findIndex((next) => next.queued && next.id === id);
     if (index < 0) return null;
     const [turn] = this.queue.splice(index, 1);
+    if (turn.fromOthers) (this.removedOthers ||= new Map()).set(turn.id, turn.from);
     this.queueChanged();
     return turn;
   }
@@ -3485,6 +3496,8 @@ class ChatRun {
       pipeline: Boolean(turn.pipeline),
       planMode: Boolean(turn.planMode),
       ...(turn.pauseBefore ? { pauseBefore: true } : {}),
+      ...(turn.fromOthers || this.removedOthers?.has(id) ? { fromOthers: true, from: turn.from || this.removedOthers?.get(id) } : {}),
+      ...(turn.hubAttachments ? { hubAttachments: turn.hubAttachments } : {}),
       ...(cleanUiPick(turn.uiPick) ? { uiPick: cleanUiPick(turn.uiPick) } : {}),
       ...(turn.combined?.sources?.length ? { combined: turn.combined } : {}),
       queued: true,
@@ -3841,7 +3854,8 @@ class ChatRun {
     const scheduler = this.deps.schedulerQueue;
     // Only prompts pinned to this CLI wait for its reset. Auto ones stay queued and are routed again when they come up
     // (behind a scheduled "continue", which holds the rows beneath it).
-    const turns = this.queue.filter((next) => next.queued && modelOption(next.modelId)?.agent === agent);
+    // What somebody else wrote stays: a scheduled prompt runs with the owner's rights.
+    const turns = this.queue.filter((next) => next.queued && !next.fromOthers && modelOption(next.modelId)?.agent === agent);
     if (!scheduler || (!turns.length && !continueTask && !unrun)) return;
     // Hold queue draining and watchdog dispatch until Continue (and any reset-bound prompts) are saved at #1.
     this.schedulingReset++;
@@ -6200,17 +6214,16 @@ function remoteChatRun(): typeof ChatRun {
     taskState,
     finishThought,
     log,
-    startGemini: async (run, prompt, model) => {
-      const binary = locate('gemini').path;
-      if (!binary) throw new Error('Antigravity’s command line tool (agy) is not installed on this computer.');
-      const known = run.deps.cloudProjects?.get(run.chat.projectId);
-      const project = known || String(await vscode.window.showInputBox({
+    geminiProject: async (run) => run.deps.cloudProjects?.get(run.chat.projectId) || String(await vscode.window.showInputBox({
         title: 'Antigravity project', ignoreFocusOut: true, value: run.deps.projects?.get(run.chat.projectId)?.name || path.basename(run.deps.workspaceDir),
         prompt: 'The name of the remote project in Antigravity that has this GitHub repository. Create it once under New Project > Remote; Clanker remembers the name.',
-      }) || '').trim();
+      }) || '').trim(),
+    startGemini: async (run, project, prompt, model) => {
+      const binary = locate('gemini').path;
+      if (!binary) throw new Error('Antigravity’s command line tool (agy) is not installed on this computer.');
       if (!project) throw new Error('Gemini needs the name of the Antigravity project.');
       await require('./lib/cloud-place.ts').startGemini(vscode, { binary, project, prompt, model, cwd: run.deps.workspaceDir });
-      if (!known) run.deps.cloudProjects?.set(run.chat.projectId, project);
+      if (run.deps.cloudProjects?.get(run.chat.projectId) !== project) run.deps.cloudProjects?.set(run.chat.projectId, project);
     },
     allowPublic: async (run, repo, cloud) => {
       if (run.deps.publicClouds?.get(repo)) return true;
@@ -7545,6 +7558,10 @@ class ChatWindowHost {
           break;
         }
         const requestedMode = message.mode === 'steer' ? 'steer' : 'interrupt';
+        if (requestedMode === 'steer' && run?.turn && queued?.fromOthers) {
+          run.post({ type: 'notice', text: `${queued.from || 'Somebody else'} wrote this. The running turn may do more than that message, so it waits for the end of the turn.` });
+          break;
+        }
         const turn = run?.removeQueuedTurn(message.id);
         if (turn) {
           if (requestedMode === 'steer' && run?.turn) {
@@ -7912,6 +7929,7 @@ class ChatWindowHost {
         const run = this.deps.chatWindowManager.runFor(message.chatId);
         const turn = run?.queue.find(item => item.queued && item.id === message.id);
         if (!turn || turn.scheduling) break;
+        if (turn.fromOthers) { run.post({ type: 'notice', text: 'Somebody else wrote this prompt, so it asks before it does anything. It cannot be scheduled for a time when nobody may be there to answer.' }); break; }
         turn.scheduling = true;
         turn.editing = true; // Hold its slot until the scheduled copy is safely persisted.
         const draft = message.turn || turn;
@@ -12201,7 +12219,7 @@ class ChatWindowManager {
     const run = this.runs.get(chatId);
     if (!run) throw new Error('This chat is not open any more.');
     const option = modelOption(run.turn?.modelId || run.chat.modelId) || null;
-    const permission = run.turnPlanMode ? 'ask' : permissionFor(run.deps.getModelSettings?.(), option, run.deps.getPermissionMode?.() || 'fullAccess');
+    const permission = run.turnPlanMode || run.chat.messages.findLast((entry) => entry.role === 'user')?.fromOthers ? 'ask' : permissionFor(run.deps.getModelSettings?.(), option, run.deps.getPermissionMode?.() || 'fullAccess');
     return getModuleHostMod().chatOfRun(() => this.runs.get(chatId) || null, permission);
   }
 
@@ -13397,9 +13415,13 @@ class ChatWindowManager {
     const cloud = nodeId === CLOUD;
     const node = nodeId ? this.deps.remoteNodes?.get(cloud ? 'local' : nodeId) : null;
     if (nodeId && !node) throw new Error('This computer is no longer in the list.');
-    const left = run.chat.place ? await run.leave({ withoutChanges, marks, to: cloud ? 'Cloud' : node?.label || os.hostname() }) : run.queue;
+    const to = cloud ? 'Cloud' : node?.label || os.hostname();
+    const from = run.chat.place?.label || 'the other computer';
+    const left = run.chat.place ? await run.leave({ withoutChanges, marks, to }) : run.queue;
     // Here a message runs with the rights of this computer. One that somebody else wrote waits until it was read.
-    const waiting = left.map(({ hubKey: _told, ...turn }) => (turn.fromOthers && !node ? { ...turn, pauseBefore: true } : turn));
+    // One with files from a phone waits as well: they stay over there.
+    const waiting = left.map(({ hubKey: _told, hubAttachments, ...turn }) => (turn.fromOthers && !node || hubAttachments ? { ...turn, pauseBefore: true } : turn));
+    const without = left.filter((turn) => turn.hubAttachments);
     if (node) this.deps.hubCleanup?.cameBack(node.id, chatId);
     const hosts = [...run.hosts];
     // Nothing was sent yet: what somebody wrote in Slack or Teams is not the owner's title.
@@ -13411,11 +13433,13 @@ class ChatWindowManager {
     run.chat.turnQueue = run.queueState();
     run.clearDaemonQueue?.();
     run.save();
+    run.tookAlong?.(to);
     run.revokeCtlEnv?.();
     run.streamEngine.dispose();
     this.runs.delete(chatId);
     const next = this.runFor(chatId);
     for (const host of hosts) host.attach(next);
+    if (without.length) next.post({ type: 'notice', text: `Files sent from a phone stayed on ${from}. ${without.length === 1 ? 'The waiting message that needs them is' : 'The waiting messages that need them are'} paused: add the files here, or send ${without.length === 1 ? 'it' : 'them'} without.` });
     if (cloud && next.chat.modelId && next.chat.modelId !== 'auto' && !cloudOf(modelOption(next.chat.modelId)?.agent)) {
       next.chat.modelId = 'auto';
       next.save();
@@ -13424,6 +13448,20 @@ class ChatWindowManager {
     }
     this.deps.notifyHistory?.();
     return next;
+  }
+
+  /** Messages that reached the other computer after the chat had left it. Nobody has seen them here, so they wait to be started. */
+  takeWaiting(chatId: string, items: AnyRecord[], label: string): boolean {
+    const run = this.deps.chatStore.load(chatId) ? this.runFor(chatId) : null;
+    if (!run) return false;
+    const known = new Set(run.queue.map((turn) => turn.id));
+    for (const item of items) if (!known.has(item.id)) run.queue.push({ id: item.id, text: item.text, modelId: item.modelId, attachments: [], planMode: Boolean(item.planMode), queued: true, pauseBefore: true, ...(item.from ? { from: item.from } : {}), ...(item.fromOthers ? { fromOthers: true } : {}) });
+    run.chat.turnQueue = run.queueState();
+    run.save();
+    run.queueChanged();
+    const files = items.some((item) => item.attachments?.length) ? ' Files that belong to them stayed there.' : '';
+    run.post({ type: 'notice', text: `${items.length === 1 ? 'One message' : `${items.length} messages`} reached ${label} after this chat had left. ${items.length === 1 ? 'It waits' : 'They wait'} here until you start ${items.length === 1 ? 'it' : 'them'}.${files}` });
+    return true;
   }
 
   /** In the list, or deleted here and only not yet on the other computer. */
@@ -17589,7 +17627,7 @@ function activate(context: import('vscode').ExtensionContext) {
   context.subscriptions.push(remoteNodes);
   const { RemotePanel, daemonFor } = require('./lib/remote-panel.ts');
   const { HubCleanup } = require('./lib/remote-chats-elsewhere.ts');
-  const hubCleanup = new HubCleanup({ nodes: remoteNodes, file: path.join(SESSION_DIR, 'deleted-on-other-computers.json'), log, tell: (text: string) => { void vscode.window.showInformationMessage(text); } });
+  const hubCleanup = new HubCleanup({ nodes: remoteNodes, file: path.join(SESSION_DIR, 'deleted-on-other-computers.json'), log, tell: (text: string) => { void vscode.window.showInformationMessage(text); }, arrived: (chatId, items, label) => Boolean(chatWindowManager?.takeWaiting(chatId, items, label)) });
   const remotePanel = new RemotePanel({
     channelTools: {
       choose: (items: AnyRecord[], title: string, placeHolder: string) => vscode.window.showQuickPick(items as any[], { title, placeHolder, ignoreFocusOut: true }),

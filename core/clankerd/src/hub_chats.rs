@@ -71,6 +71,8 @@ const WANTS_CODE: &str = "wantsCode";
 /// The chat goes on elsewhere. Two places that both take messages would drift apart.
 const MOVED: &str = "movedTo";
 pub const ERR_MOVED: &str = "CHAT_MOVED";
+/// Waiting messages that a chat took along when it moved, until the other place says that it has them.
+const LEFT: &str = "left";
 /// Marks a waiting message that only waits for a free place.
 const NEXT: &str = "next";
 /// Marks a waiting message that goes before the others.
@@ -142,7 +144,7 @@ pub struct SendParams {
 
 /// `join`: go on in a session that was started in a terminal. `look`: see now whether an answer has arrived.
 /// `fetch`: get the changes from a cloud that keeps them. `claim`: take the message that a terminal has to hand over;
-/// only one editor gets it. `release`: give it back, with the reason in `note`.
+/// only one editor gets it. `handed`: the terminal has it. `release`: give it back, with the reason in `note`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CloudParams {
@@ -225,6 +227,9 @@ pub struct UpdateParams {
     /// The chat goes on in another place with this name, and nothing is sent here any more. Empty: it is back.
     #[serde(default)]
     pub moved_to: Option<String>,
+    /// Messages that went along and are saved in the other place by now.
+    #[serde(default)]
+    pub took: Option<Vec<String>>,
     /// New order of the waiting messages. Ids that are not in it stay behind the others.
     #[serde(default)]
     pub order: Option<Vec<String>>,
@@ -418,6 +423,8 @@ pub struct HubChats {
     looks: Mutex<HashMap<String, Instant>>,
     /// Cloud chats currently being polled, so concurrent looks never overlap.
     looking: Mutex<HashSet<String>>,
+    /// Shared with everybody who is getting changes from a cloud right now.
+    fetching: Arc<()>,
     /// Chats with a message that waits until fewer agents work, the longest waiting first.
     line: Mutex<VecDeque<String>>,
     held: Mutex<HashMap<String, usize>>,
@@ -623,6 +630,7 @@ impl HubChats {
             me: me.clone(),
             looks: Mutex::new(HashMap::new()),
             looking: Mutex::new(HashSet::new()),
+            fetching: Arc::default(),
         });
         this.watch_clouds();
         let weak = Arc::downgrade(&this);
@@ -760,6 +768,24 @@ impl HubChats {
         let done = change(doc);
         if done.is_err() {
             *doc = before;
+        }
+        done
+    }
+
+    /// The same for a chat that may not exist yet. When the change fails, a new one does not exist afterwards either.
+    fn edit_or_make<T>(
+        &self,
+        chats: &mut HashMap<String, Loaded>,
+        chat_id: &str,
+        change: impl FnOnce(&mut Map<String, Value>) -> Result<T, RpcError>,
+    ) -> Result<T, RpcError> {
+        let created = self.load(chats, chat_id)?.is_none();
+        if created {
+            chats.insert(chat_id.to_owned(), Loaded::new(new_doc(chat_id)));
+        }
+        let done = self.edit(chats, chat_id, change);
+        if done.is_err() && created {
+            chats.remove(chat_id);
         }
         done
     }
@@ -1029,15 +1055,9 @@ impl HubChats {
         let mut chats = lock(&self.chats);
         let chat_id = params.chat_id.clone();
         let created = self.load(&mut chats, &chat_id)?.is_none();
-        if created {
-            chats.insert(chat_id.clone(), Loaded::new(new_doc(&chat_id)));
-        }
-        let done = self.edit(&mut chats, &chat_id, |doc| {
+        let done = self.edit_or_make(&mut chats, &chat_id, |doc| {
             self.open_in(doc, params, created)
         });
-        if done.is_err() && created {
-            chats.remove(&chat_id);
-        }
         drop(chats);
         let (dirty, rev) = done?;
         if dirty {
@@ -1055,6 +1075,7 @@ impl HubChats {
         let mut dirty = created;
         // Whoever brings the chat here wants to go on with it here.
         dirty |= doc.remove(MOVED).is_some();
+        dirty |= bring_back(doc, true);
         for (key, value) in [("title", &params.title), ("project", &params.project)] {
             if let Some(value) = value.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
                 if text_of(doc, key) != Some(value) {
@@ -1186,20 +1207,7 @@ impl HubChats {
         let chat_id = params.chat_id.clone();
         let mut chats = lock(&self.chats);
         self.is_open()?;
-        let created = self.load(&mut chats, &chat_id)?.is_none();
-        if created {
-            chats.insert(chat_id.clone(), Loaded::new(new_doc(&chat_id)));
-        }
-        let done = self.edit(&mut chats, &chat_id, |doc| self.send_in(doc, params));
-        let sent = match done {
-            Ok(sent) => sent,
-            Err(e) => {
-                if created {
-                    chats.remove(&chat_id);
-                }
-                return Err(e);
-            }
-        };
+        let sent = self.edit_or_make(&mut chats, &chat_id, |doc| self.send_in(doc, params))?;
         if sent.state == SendState::Known {
             return Ok(sent);
         }
@@ -1233,13 +1241,15 @@ impl HubChats {
         }
         doc.remove("archived"); // it is in use again
         let running = lock(&self.turns).get(&params.chat_id).map(|t| t.id.clone());
-        if let Some(turn_id) = running.as_ref().filter(|_| params.steer) {
+        // The running turn may do more than what somebody else wrote.
+        let first = params.steer && params.from_others;
+        if let Some(turn_id) = running.as_ref().filter(|_| params.steer && !first) {
             self.steer(doc, params, turn_id)?;
             return done(SendState::Steered, Some(turn_id.clone()));
         }
         let chat_id = params.chat_id.clone();
         if running.is_some() || params.queue || is_handing(doc) {
-            self.enqueue(doc, params, false)?;
+            self.enqueue(doc, params, first)?;
         } else if self.has_room(&chat_id, params.cloud.is_some() || task_of(doc).is_some())? {
             let turn_id = self.begin(doc, params)?;
             return done(SendState::Started, Some(turn_id));
@@ -1297,6 +1307,7 @@ impl HubChats {
         let idle = lock(&self.turns).is_empty()
             && lock(&self.held).is_empty()
             && lock(&self.looking).is_empty()
+            && Arc::strong_count(&self.fetching) == 1
             && chats.values().all(|c| !c.unsaved);
         if idle {
             self.closed.store(true, Ordering::SeqCst);
@@ -1473,8 +1484,7 @@ impl HubChats {
             None => match self.code.place(&chat_id) {
                 Some(place) if Path::new(&place.dir).is_dir() => place.dir,
                 _ => {
-                    let dir = self.code.home().loose().join(&chat_id);
-                    fs::create_dir_all(&dir).map_err(io_err)?;
+                    let dir = self.code.loose_dir(&chat_id)?;
                     dir.to_string_lossy().into_owned()
                 }
             },
@@ -1562,6 +1572,9 @@ impl HubChats {
 
         let now = now_iso_utc();
         let mut user = json!({ "id": params.id, "role": "user", "text": params.text, "at": now });
+        if params.from_others {
+            user["fromOthers"] = json!(true);
+        }
         for (key, value) in [("from", &params.from), ("prompt", &params.prompt)] {
             if let Some(value) = value.as_ref().filter(|v| **v != params.text) {
                 user[key] = json!(value);
@@ -1781,6 +1794,7 @@ impl HubChats {
             None => {}
             Some("") => {
                 doc.remove(MOVED);
+                bring_back(doc, false);
             }
             Some(to) => {
                 // Its answer and its changes would stay behind.
@@ -1788,7 +1802,17 @@ impl HubChats {
                     return Err(still_running());
                 }
                 doc.insert(MOVED.into(), json!(short_title(to)));
-                left = Some(std::mem::take(list_mut(doc, "queue")));
+                // The answer to this may get lost, so they stay here until the other place has them.
+                let waiting = std::mem::take(list_mut(doc, "queue"));
+                let all = list_mut(doc, LEFT);
+                all.extend(waiting);
+                left = Some(all.clone());
+            }
+        }
+        if let Some(took) = &params.took {
+            list_mut(doc, LEFT).retain(|m| !took.iter().any(|id| id_is(m, id)));
+            if list(doc, LEFT).is_empty() {
+                doc.remove(LEFT);
             }
         }
         if let Some(remove) = &params.remove {
@@ -2238,10 +2262,7 @@ impl HubChats {
                 task.id = Some(session);
                 let mut chats = lock(&self.chats);
                 // The session comes first, before any message has made the chat.
-                if self.load(&mut chats, id)?.is_none() {
-                    chats.insert(id.clone(), Loaded::new(new_doc(id)));
-                }
-                let rev = self.edit(&mut chats, id, |doc| {
+                let rev = self.edit_or_make(&mut chats, id, |doc| {
                     make_current(doc, &task);
                     self.write(id, doc)
                 })?;
@@ -2285,7 +2306,7 @@ impl HubChats {
                 let of = params.provider.unwrap_or(Cloud::Gemini);
                 self.change_task(id, of, |task| {
                     // An answer that comes too late must not take the message that another editor has by now.
-                    if params.claim.is_none() || params.claim == task.claimed {
+                    if has_claim(task, params.claim) {
                         task.start = None;
                         task.claimed = None;
                         task.waiting = true;
@@ -2306,10 +2327,7 @@ impl HubChats {
             "allowPublic" => {
                 let repo = cloud::github_of(&self.cloud_dir(id)?.0)?;
                 let mut chats = lock(&self.chats);
-                if self.load(&mut chats, id)?.is_none() {
-                    chats.insert(id.clone(), Loaded::new(new_doc(id)));
-                }
-                self.edit(&mut chats, id, |doc| {
+                self.edit_or_make(&mut chats, id, |doc| {
                     doc.insert(PUBLIC_OK.into(), json!(repo));
                     self.write(id, doc)
                 })?;
@@ -2318,10 +2336,10 @@ impl HubChats {
             "release" => {
                 let of = params.provider.unwrap_or(Cloud::Gemini);
                 self.change_task(id, of, |task| {
-                    task.start = params.prompt;
-                    task.claimed = None;
-                    task.waiting = false;
-                    task.note = params.note;
+                    if has_claim(task, params.claim) {
+                        task.claimed = None;
+                        task.note = params.note;
+                    }
                 });
                 Ok(json!({}))
             }
@@ -2341,7 +2359,9 @@ impl HubChats {
                     task.note = None;
                 });
                 let (weak, id) = (self.me.clone(), id.clone());
+                let fetching = Arc::clone(&self.fetching);
                 thread::spawn(move || {
+                    let _fetching = fetching;
                     let Some(this) = weak.upgrade() else { return };
                     let got = cloud::codex_patch(&task, &id, &dir, head.as_deref())
                         .and_then(|commit| this.take_in(&id, &task, commit.as_deref(), &dir));
@@ -3001,6 +3021,30 @@ impl HubChats {
     }
 }
 
+/// Messages that went along with the chat and that nobody confirmed wait here again, before the others. `ask`: they
+/// may have run in the other place, so a person decides.
+fn bring_back(doc: &mut Map<String, Value>, ask: bool) -> bool {
+    let Some(Value::Array(mut back)) = doc.remove(LEFT) else {
+        return false;
+    };
+    if let Some(first) = back.first_mut().filter(|_| ask) {
+        first["pauseBefore"] = json!(true);
+    }
+    let queue = list_mut(doc, "queue");
+    back.append(queue);
+    *queue = back;
+    true
+}
+
+/// Whether this editor may still speak for the message: it holds the claim, or let it run out and nobody else came. A
+/// claim is the time it was made, so one from before the message belongs to an earlier one.
+fn has_claim(task: &CloudTask, claim: Option<u64>) -> bool {
+    match task.claimed {
+        Some(_) => claim == task.claimed,
+        None => task.start.is_some() && claim.is_some_and(|at| at >= task.since),
+    }
+}
+
 fn look_soon() -> Duration {
     std::env::var(LOOK_ENV)
         .ok()
@@ -3239,5 +3283,21 @@ mod tests {
     fn titles_come_from_the_first_line() {
         assert_eq!(short_title("\n  Fix the login \nmore"), "Fix the login");
         assert_eq!(short_title(&"a".repeat(80)).chars().count(), 71);
+    }
+
+    #[test]
+    fn a_claim_counts_only_for_its_own_message() {
+        let mut task = CloudTask::new(Cloud::Gemini);
+        task.since = 100;
+        task.start = Some("message".into());
+        task.claimed = Some(200);
+        assert!(has_claim(&task, Some(200)));
+        assert!(!has_claim(&task, Some(150)) && !has_claim(&task, None));
+        // It ran out and nobody else came, so the editor that had it still speaks for it.
+        task.claimed = None;
+        assert!(has_claim(&task, Some(200)));
+        assert!(!has_claim(&task, Some(50)), "that was the message before");
+        task.start = None;
+        assert!(!has_claim(&task, Some(200)));
     }
 }

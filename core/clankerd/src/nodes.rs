@@ -1047,7 +1047,8 @@ impl NodeBroker {
         };
         let keep = match &result {
             Ok(_) => true,
-            Err(e) => !is_transport_err(e),
+            // Its connection was closed when the time was up.
+            Err(e) => !is_transport_err(e) && e.code != ERR_SLOW,
         };
         if keep && link.is_alive() && self.pool_gen.load(Ordering::SeqCst) == gen {
             link.set_pooled(true);

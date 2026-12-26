@@ -609,3 +609,26 @@ fn a_call_from_teams_needs_a_fresh_signature_and_counts_once() {
     let saved: Value = serde_json::from_str(&file).unwrap();
     assert_eq!(saved["taken"][0][0], "c1");
 }
+
+#[test]
+fn a_task_that_could_not_be_saved_comes_again() {
+    let mut world = World::new();
+    world.slack.says("", "100.000100", "from before");
+    world.slack_app();
+    let chats = world.home.join(".clanker/hub/chats");
+    let may = |mode| {
+        let mode = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(&chats, mode).unwrap();
+    };
+    may(0o500);
+    world.slack.says("", "200.000100", "<@U0BOT> fix the menu");
+    let problem = wait_until(Duration::from_secs(10), || {
+        let list = world.channels(json!({ "action": "status" }));
+        !list["channels"][0]["problem"].is_null()
+    });
+    may(0o700);
+    assert!(problem);
+    world.card(|c| c["title"] == "fix the menu");
+    world.slack.heard("Noted.");
+    assert_eq!(world.slack.count("could not be noted"), 0);
+}

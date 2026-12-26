@@ -76,10 +76,16 @@ class HubCleanup {
   log: { warn(...args: unknown[]): void };
   tell: (text: string) => void;
   waitMs = 500;
+  /** How long until a chat over there is asked again whether its turn has ended. */
+  againMs = 30_000;
+  /** Puts messages that arrived over there after the chat had left into its list here. True once they are saved. */
+  arrived: (chatId: string, items: Json[], label: string) => boolean;
+  telling: Set<string> = new Set();
   removing: Map<string, Promise<void>> = new Map();
 
-  constructor({ nodes, file, log = { warn() {} }, tell = () => {} }: { nodes: any; file: string; log?: { warn(...args: unknown[]): void }; tell?: (text: string) => void }) {
+  constructor({ nodes, file, log = { warn() {} }, tell = () => {}, arrived = () => false }: { nodes: any; file: string; log?: { warn(...args: unknown[]): void }; tell?: (text: string) => void; arrived?: (chatId: string, items: Json[], label: string) => boolean }) {
     this.tell = tell;
+    this.arrived = arrived;
     this.nodes = nodes;
     this.file = file;
     this.log = log;
@@ -117,27 +123,28 @@ class HubCleanup {
 
   async tellMoved(nodeId: string, chatId: string): Promise<void> {
     const move = this.moves()[nodeId]?.[chatId];
-    if (!move) return;
+    const key = `${nodeId} ${chatId}`;
+    if (!move || this.telling.has(key)) return;
     if (!this.nodes.get(nodeId)) { this.cameBack(nodeId, chatId); return; }
+    this.telling.add(key);
     try {
       const link = this.nodes.link(nodeId);
-      // These would run a second time. What runs there already is left to end.
-      await link.call('clanker/hub.update', { chatId, remove: move.ids });
-      for (let tries = 0; this.moves()[nodeId]?.[chatId]; tries++) {
-        try {
-          const { left = [] } = await link.call('clanker/hub.update', { chatId, archived: true, movedTo: move.to }) || {};
-          if (left.length) this.tell(`A chat that moved to ${move.to} had more waiting messages on ${this.nodes.get(nodeId)?.label || 'the other computer'}. They were not sent: ${left.map((item: Json) => `“${String(item.text || '').slice(0, 80)}”`).join(', ')}`);
-          break;
-        } catch (error) {
-          if (codeOf(error) !== 'CHAT_RUNNING' || tries >= STOP_TRIES) throw error;
-          await new Promise((resolve) => setTimeout(resolve, this.waitMs));
-        }
+      // Those came along and would run a second time. What runs there already is left to end, and nothing starts after it.
+      await link.call('clanker/hub.update', { chatId, remove: move.ids, paused: true });
+      const { left = [] } = await link.call('clanker/hub.update', { chatId, archived: true, movedTo: move.to }) || {};
+      const more = left.filter((item: Json) => !move.ids.includes(item.id));
+      const label = this.nodes.get(nodeId)?.label || 'the other computer';
+      if (!more.length || this.arrived(chatId, more, label)) {
+        if (left.length) await link.call('clanker/hub.update', { chatId, took: left.map((item: Json) => item.id) });
+      } else {
+        this.tell(`A chat that moved to ${move.to} had more waiting messages on ${label}. They were not sent, and are kept there: ${more.map((item: Json) => `“${String(item.text || '').slice(0, 80)}”`).join(', ')}`);
       }
       this.cameBack(nodeId, chatId);
     } catch (error) {
       if (codeOf(error) === 'CHAT_UNKNOWN') this.cameBack(nodeId, chatId);
+      else if (codeOf(error) === 'CHAT_RUNNING') setTimeout(() => { void this.tellMoved(nodeId, chatId); }, this.againMs).unref?.();
       else this.log.warn('remote', `The other computer does not know yet that chat ${chatId} moved: ${(error as Error).message}`);
-    }
+    } finally { this.telling.delete(key); }
   }
 
   waiting(): Record<string, string[]> {

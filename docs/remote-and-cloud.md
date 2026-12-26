@@ -24,7 +24,7 @@ What happens with your code:
 - The project must be a Git repository. Clanker sends its current state, uncommitted work included, and each chat gets its own worktree over there.
 - New files that look like secrets, uncommitted changes to such files, files above 50 MB and nested repositories stay home, and you're told which. **What is committed travels**, as with any clone, even a committed `.env`; you're told about that too.
 - Changes come back when you press **Apply**. Your own edits since then are kept, a conflict writes nothing, and **Undo** takes back only what was applied.
-- Moving a chat home brings its changes along. If they can't be fetched, the chat stays where it is and asks whether to move without them. Waiting messages stay with it. After a move, the other computer starts nothing in that chat any more, not even from a phone.
+- Moving a chat home brings its changes along. If they can't be fetched, the chat stays where it is and asks whether to move without them. Waiting messages stay with it. After a move, the other computer starts nothing in that chat any more, not even from a phone. When it was away during the move, messages that reached it later come after the chat and wait until you start them. Files sent from a phone stay over there; Clanker says so and pauses the message that needs them.
 - Deleting a chat removes its worktree over there. Files of the agent that Clanker never brings home, such as a new `.env`, are kept there in `~/.clanker/hub/kept/`, and you're told where. After 30 days they and the chat's result are cleared away. The tools' own session files stay with the tools.
 - Both computers need Git 2.38 or newer.
 
@@ -88,7 +88,7 @@ Codex and Claude have been tried with the real services. Gemini and Copilot have
 ## Looking after a hub
 
 - **Is it well?** `~/.clanker/bin/clankerd hub health` says what is wrong and shows running chats and disk space.
-- **Copy:** `clankerd hub backup /path/to/empty/folder` works while the hub runs. `clankerd hub restore /path` sets up an empty hub from it. Sign-ins, connected phones and the keys of Slack and Teams aren't in it.
+- **Copy:** `clankerd hub backup /path/to/empty/folder` works while the hub runs. `clankerd hub restore /path` sets up an empty hub from it. Both check that nothing is missing and name every chat with a `problem`. The copy holds your projects and conversations, also new secret files of the agents such as `.env`, so keep it in a safe place. Files that Git ignores, sign-ins, connected phones and the keys of Slack and Teams aren't in it.
 - **Updates:** a hub that is working takes the new version as soon as nothing runs. The connection is gone for a moment.
 - **A full disk:** below 500 MB of free space nothing new starts, and you're told.
 - **Record:** `~/.clanker/hub/record/` notes when agents started and ended, and which device answered or was added. It holds no messages.

@@ -31,7 +31,9 @@ interface Helpers {
   /** Opens the terminal in which Claude starts a session in its cloud. */
   startClaudeSession(run: any, title: string): Promise<string>;
   /** Opens the terminal in which one of Antigravity's remote agents gets a message. */
-  startGemini(run: any, prompt: string, model: string): Promise<void>;
+  /** The name of the project in Antigravity, asked for once. Empty when nobody gave one. */
+  geminiProject(run: Json): Promise<string> | string;
+  startGemini(run: any, project: string, prompt: string, model: string): Promise<void>;
   /** Asks once per repository whether answers may become commits that everybody can read. */
   allowPublic(run: any, repo: string, cloud: string): Promise<boolean>;
   finishThought(chat: Json, thought: Json | null, options?: Json): Json | null;
@@ -77,6 +79,9 @@ class RemoteEngine extends EventEmitter {
   }
 }
 
+/** Who wrote a message decides what it may do, so this goes wherever the message goes. */
+const writtenBy = (message: Json): Json => (message.fromOthers ? { fromOthers: true, ...(message.from ? { from: message.from } : {}) } : {});
+
 function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
   return class RemoteChatRun extends ChatRun {
     link: any;
@@ -98,6 +103,10 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
     /** What the last look at the folder found that a cloud does not see. */
     seenCode: Json | null = null;
     handing = false;
+    /** The chat is moving away: what the hub says from now on is not for this list. */
+    leaving = false;
+    /** Messages that came along and that the hub still keeps. */
+    took: string[] = [];
     /** Why the next message waits over there, in the hub's words. */
     queueNote = '';
     /** Files that stay here, each named once. */
@@ -331,7 +340,16 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
     async pullOnce() {
       if (!this.online || this.disposed) return;
       const there = await this.link.call('clanker/hub.chat', { chatId: this.chat.id, ...(this.rev ? { have: this.rev } : {}) });
-      if (this.disposed || there.unchanged) return;
+      if (this.disposed || there.unchanged || this.leaving) return;
+      if (this.place.leaving) {
+        // The chat was to leave, and the answer never came. It is still here, so its messages have to go on there.
+        this.chat.place = { ...this.place, leaving: undefined };
+        if (there.chat.movedTo) {
+          await this.link.call('clanker/hub.update', { chatId: this.chat.id, movedTo: '', archived: false });
+          this.pullAgain = true;
+          return;
+        }
+      }
       const live: string | null = there.running?.turnId || null;
       this.rev = live ? 0 : there.rev;
       const shown = this.turnId;
@@ -380,7 +398,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
           if (task.seen && task.seen !== old?.seen) void this.lookAtResult();
         }
       }
-      if (this.task('gemini')?.start && !this.task('gemini')?.note) void this.handToGemini();
+      if (this.task('gemini')?.start && !this.task('gemini')?.note && !this.task('gemini')?.claimed) void this.handToGemini();
       const queueChanged = this.adoptQueue(there.chat.queue || [], there.chat.queuePaused === true);
       if (changed || queueChanged) this.checkpointSoon();
       if (changed) this.redraw();
@@ -473,10 +491,9 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
         ...(!this.cloud || ['codex', 'gemini'].includes(option.agent) ? { model: option.model, ...(option.effort ? { effort: option.effort } : {}) } : {}),
         permissionMode: h.permissionFor(this, option),
         planMode: Boolean(message.planMode),
-        // Written by somebody else: it always asks, wherever the chat goes.
-        ...(message.fromOthers ? { fromOthers: true, ...(message.from ? { from: message.from } : {}) } : {}),
+        ...writtenBy(message),
         ...(this.place.cwd ? { cwd: this.place.cwd } : {}),
-        attachments: uploaded ?? await this.uploads(h.attachments(this, message.attachments)),
+        attachments: [...uploaded ?? await this.uploads(h.attachments(this, message.attachments)), ...(message.hubAttachments || [])],
       };
     }
 
@@ -552,10 +569,12 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       this.handing = true;
       const ask = (request: Json) => this.link.call('clanker/hub.cloud', { chatId: this.chat.id, provider: 'gemini', ...request });
       try {
+        // Asked first: a claim runs out while somebody looks for the name.
+        const project = await h.geminiProject(this);
         const { prompt, claim } = await ask({ action: 'claim' });
         if (!prompt) return;
         const last = this.chat.messages.findLast((entry: Json) => entry.role === 'assistant' && entry.agent === 'gemini');
-        try { await h.startGemini(this, prompt, h.modelOption(last?.modelId)?.model || ''); } catch (error) { await ask({ action: 'release', prompt, note: textOf(error) }); return; }
+        try { await h.startGemini(this, project, prompt, h.modelOption(last?.modelId)?.model || ''); } catch (error) { await ask({ action: 'release', claim, note: textOf(error) }); return; }
         await ask({ action: 'handed', claim });
       } catch (error) { h.log.warn('remote', `Could not hand a message to Gemini: ${textOf(error)}`); } finally { this.handing = false; }
     }
@@ -611,7 +630,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
         return true;
       } catch (error) {
         if (!isUnreachable(error)) throw error;
-        this.queue.unshift({ id: message.id, text, modelId: message.modelId, attachments: h.attachments(this, message.attachments), planMode: Boolean(message.planMode), queued: true });
+        this.queue.unshift({ id: message.id, text, modelId: message.modelId, attachments: h.attachments(this, message.attachments), planMode: Boolean(message.planMode), queued: true, ...writtenBy(message), ...(message.hubAttachments ? { hubAttachments: message.hubAttachments } : {}) });
         this.queueChanged();
         this.redraw();
         this.post({ type: 'turn_complete' });
@@ -627,7 +646,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
     begun(message: Json, option: Json, turnId: string, origin: any) {
       const user = {
         role: 'user', id: message.id, text: message.text, at: new Date().toISOString(), agent: option.agent, modelId: message.modelId || option.id,
-        attachments: h.attachments(this, message.attachments),
+        attachments: h.attachments(this, message.attachments), ...writtenBy(message),
         ...(message.clientTurnId ? { clientTurnId: message.clientTurnId } : {}), ...(message.scheduled ? { scheduled: true } : {}), ...(message.planMode ? { planMode: true } : {}),
       };
       const messages = this.chat.messages;
@@ -676,7 +695,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       const id = String(message.exchangeId || crypto.randomUUID());
       const attachments = h.attachments(this, message.attachments);
       try {
-        const sent = await this.link.call('clanker/hub.send', { chatId: this.chat.id, id, text, attachments: await this.uploads(attachments), steer: true });
+        const sent = await this.link.call('clanker/hub.send', { chatId: this.chat.id, id, text, attachments: [...await this.uploads(attachments), ...(message.hubAttachments || [])], steer: true, ...writtenBy(message) });
         this.post({ type: 'sideExchangeStart', id, prompt: text, mode: 'steer', agent: this.turnAgent || '', modelLabel: this.activeAssistantMessage?.modelLabel || '' });
         this.post({ type: 'sideExchangeUpdate', id, status: 'injected', note: sent.state === 'steered' ? `Delivered to ${h.agentName(this.turnAgent || '') || 'the running turn'} ${this.where}` : `Waiting ${this.where}` });
       } catch (error) {
@@ -770,10 +789,12 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
         if (!this.hubQueue.order.includes(turn.id)) this.hubQueue.order.push(turn.id);
       }
       const put: Json[] = [];
-      for (const turn of plan.put) { const key = queueKey(turn); put.push(await params(turn)); told(turn, key); }
+      const changed: [Json, string][] = [];
+      for (const turn of plan.put) { changed.push([turn, queueKey(turn)]); put.push(await params(turn)); }
       const update = { ...(put.length ? { put } : {}), ...(plan.order ? { order: plan.order } : {}), ...(plan.paused === false ? { paused: false } : {}) };
       if (Object.keys(update).length) {
         await this.link.call('clanker/hub.update', { chatId: this.chat.id, ...update });
+        for (const [turn, key] of changed) told(turn, key); // not before: what was refused is not there
         if (plan.order) this.hubQueue.order = plan.order;
         if (plan.paused === false) this.hubQueue.paused = false;
       }
@@ -845,16 +866,32 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       if (this.place.opened || this.hubQueue.order.length) {
         try {
           if (!this.online) throw Object.assign(new Error(`${capital(this.label)} cannot be reached.`), { code: 'NODE_UNREACHABLE' });
+          this.leaving = true; // word of the empty queue there must not empty the one here
+          this.chat.place = { ...this.place, leaving: true };
+          this.save();
           const { left = [] } = await this.link.call('clanker/hub.update', { chatId: this.chat.id, archived: true, movedTo: to });
+          this.took = left.map((item: Json) => item.id);
           this.queue = [...this.queue.filter((turn: Json) => !turn.queued), ...queueFromHub(left, this.queue.filter((turn: Json) => turn.queued), this.sent)];
         } catch (error) {
           // Whoever leaves without the changes leaves in any case. The other computer hears of it as soon as it is back.
-          if (!options.withoutChanges) throw error;
+          if (!options.withoutChanges) {
+            this.leaving = false;
+            if (!isUnreachable(error)) this.chat.place = { ...this.place, leaving: undefined };
+            throw error;
+          }
           this.deps.hubCleanup?.moved(this.place.nodeId, this.chat.id, to, this.hubQueue.order);
         }
       }
       this.queuePaused = paused;
       return this.queue.slice();
+    }
+
+    /** The other place has the messages on disk by now. Until then they stay over there too. */
+    tookAlong(to: string) {
+      if (!this.took.length) return;
+      const [nodeId, chatId, took] = [this.place.nodeId, this.chat.id, this.took];
+      this.took = [];
+      this.link.call('clanker/hub.update', { chatId, took }).catch(() => this.deps.hubCleanup?.moved(nodeId, chatId, to, took));
     }
 
     /**

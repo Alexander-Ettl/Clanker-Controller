@@ -524,13 +524,19 @@ fn a_chat_moves_between_the_clouds_message_by_message() {
         assert!(prompt.contains(part), "{part}: {prompt}");
     }
     assert!(ok(&mut hub, "clanker/hub.cloud", claim.clone())["prompt"].is_null());
-    let release = json!({ "chatId": "mix", "action": "release", "provider": "gemini", "prompt": prompt, "note": "No terminal." });
+    let mut release = json!({ "chatId": "mix", "action": "release", "provider": "gemini", "claim": 1, "note": "Too late." });
+    ok(&mut hub, "clanker/hub.cloud", release.clone());
+    let still = ok(&mut hub, "clanker/hub.cloud", claim.clone());
+    assert!(still["prompt"].is_null(), "only who has it gives it back");
+    release["claim"] = got["claim"].clone();
+    release["note"] = json!("No terminal.");
     ok(&mut hub, "clanker/hub.cloud", release);
-    assert_eq!(ok(&mut hub, "clanker/hub.cloud", claim)["prompt"], prompt);
+    let again = ok(&mut hub, "clanker/hub.cloud", claim);
+    assert_eq!(again["prompt"], prompt);
     // The message leaves the hub only when the terminal has it: an editor can close in between.
     let there = ok(&mut hub, "clanker/hub.chat", json!({ "chatId": "mix" }));
     assert_eq!(there["chat"]["cloud"]["start"], prompt);
-    let handed = json!({ "chatId": "mix", "action": "handed", "provider": "gemini" });
+    let handed = json!({ "chatId": "mix", "action": "handed", "provider": "gemini", "claim": again["claim"] });
     ok(&mut hub, "clanker/hub.cloud", handed);
     world.push(&branch("gemini", "mix"), "blue.txt", "It is blue now.");
     let chat = chat_where(&mut hub, "mix", "Gemini answers", |c| {

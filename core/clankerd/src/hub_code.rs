@@ -277,6 +277,14 @@ impl HubCode {
         format!("clanker/{short}")
     }
 
+    /// The folder of a chat without a project.
+    pub fn loose_dir(&self, chat_id: &str) -> Result<PathBuf, RpcError> {
+        self.is_back(chat_id)?;
+        let dir = self.home.loose().join(chat_id);
+        fs::create_dir_all(&dir).map_err(code_err)?;
+        Ok(dir)
+    }
+
     pub(crate) fn place_file(&self, chat_id: &str) -> PathBuf {
         self.home.places().join(format!("{chat_id}.json"))
     }
@@ -479,11 +487,14 @@ impl HubCode {
             .place(&params.chat_id)
             .filter(|p| p.project == params.project && Path::new(&p.dir).join(".git").exists());
 
+        let base = format!("refs/clanker/{}/base", params.chat_id);
+        let next = format!("refs/clanker/{}/next", params.chat_id);
         let same_base =
             bundle.is_none() && existing.as_ref().is_some_and(|p| p.base == params.commit);
         if !same_base {
-            let name = format!("refs/clanker/{}/base", params.chat_id);
-            let imported = code::import_bundle(&repo, bundle.as_deref(), &params.commit, &name);
+            // The worktree still stands on the old state. Its name must not move before the new one fits.
+            let name = if existing.is_some() { &next } else { &base };
+            let imported = code::import_bundle(&repo, bundle.as_deref(), &params.commit, name);
             if let Some(file) = &bundle {
                 let _ = fs::remove_file(file);
             }
@@ -542,11 +553,13 @@ impl HubCode {
             )
             .map_err(code_err)?;
             if done.applied {
+                code::import_bundle(&repo, None, &params.commit, &base).map_err(code_err)?;
                 place.base.clone_from(&params.commit);
                 place.head.clone_from(&params.head);
                 place.updated_at = now_unix_ms();
                 self.save_place(&place)?;
             }
+            let _ = code::delete_ref(&repo, &next);
             return Ok(PrepareResult {
                 place,
                 created: false,
@@ -757,6 +770,7 @@ impl HubCode {
     /// Turns an upload into an attachment the agent can open.
     pub fn attach(&self, params: AttachParams) -> Result<Value, RpcError> {
         check_chat(&params.chat_id)?;
+        self.is_back(&params.chat_id)?;
         let from = self.upload_path(&params.upload)?;
         let size = fs::metadata(&from)
             .map_err(|_| bad("unknown upload"))?

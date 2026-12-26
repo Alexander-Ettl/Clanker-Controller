@@ -418,6 +418,7 @@ impl From<RpcError> for Reply {
             "CHAT_UNKNOWN" | "NO_PROJECT" => 404,
             "CHAT_RUNNING" => 409,
             "TOO_MANY" => 429,
+            "NODE_UNREACHABLE" => 503,
             _ => 400,
         };
         Self::error(status, &e.code, &e.message)
