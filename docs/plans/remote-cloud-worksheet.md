@@ -99,6 +99,7 @@ Status: ☐ open · ◐ in progress · ☑ built and tested · ★ also proven o
 - 2026-12-26 · The first fix for the returning chat had a fault of its own, seen as a test that failed one time in three: the answer “unknown chat” to a question asked just before a chat was created marked it as not created, and the editor stopped listening to it. A question is now only asked about a chat that is open there.
 - 2026-12-26 · Council, look at the fixes of round 4 (8.5, 7 and 8 of 10): messages that came late were not offered again when another window worked in the chat; what was said at home was lost when a turn still ran over there; a line that dropped while changes were fetched left the queue paused; a guest’s text repeated after a move had the owner’s rights. Fixed and tested, not reviewed again. Left as it is: a chat that is open but idle in a second window can write over a late message, and a prompt whose files stayed on another computer can be scheduled after its notice.
 - 2026-12-26 · Bug, also on `main`: on Windows, ending a stuck service reported failure because Windows removes a process a moment later. The release check on the Windows PC found it.
+- 2026-12-26 · Bug, also on `main`: on a busy Windows PC `taskkill` needs 2.1 to 2.7 seconds (0.8 when idle, measured) and was cut off after 2, so a stuck service lived on. It is now ended directly as well.
 
 ## Rules and their tests
 

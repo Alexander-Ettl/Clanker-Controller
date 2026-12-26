@@ -2470,6 +2470,8 @@ async function forceKillPid(pid: number | null | undefined, timeoutMs = 800): Pr
         windowsHide: true,
       });
     } catch {   }
+    // `taskkill` looks at every process first. On a busy computer it runs out of time and ends nothing.
+    try { if (isPidAlive(pid)) process.kill(pid, 'SIGKILL'); } catch {   }
     // Windows ends a process a moment after `taskkill` is done.
     const deadline = Date.now() + Math.max(100, timeoutMs);
     while (isPidAlive(pid) && Date.now() < deadline) await sleepMs(30);
