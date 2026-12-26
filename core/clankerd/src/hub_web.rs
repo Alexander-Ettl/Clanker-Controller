@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use clanker_core::chat_store::{is_valid_chat_id, write_json_atomic};
@@ -20,8 +20,9 @@ use subtle::ConstantTimeEq;
 use crate::auth::random_hex;
 use crate::frames::ERR_INVALID_PARAMS;
 use crate::hub::lock;
+use crate::hub_channels::HubChannels;
 use crate::hub_chats::HubChats;
-use crate::hub_code::HubCode;
+use crate::hub_code::{HubCode, Place, PrepareParams};
 use crate::hub_web_http::WebServer;
 use crate::node_info::ToolCache;
 use crate::state::now_unix_ms;
@@ -162,6 +163,8 @@ pub struct HubWeb {
     saved: Mutex<Saved>,
     server: Mutex<Option<WebServer>>,
     tries: Mutex<(Instant, u32)>,
+    /// Slack and Teams, which know this page and are known to it.
+    pub channels: OnceLock<Arc<HubChannels>>,
 }
 
 fn bad(message: &str) -> RpcError {
@@ -273,6 +276,7 @@ impl HubWeb {
             saved: Mutex::new(saved),
             server: Mutex::new(None),
             tries: Mutex::new((Instant::now(), 0)),
+            channels: OnceLock::new(),
         })
     }
 
@@ -323,6 +327,43 @@ impl HubWeb {
             None => saved.port.unwrap_or(DEFAULT_PORT),
         };
         Some(format!("http://{ip}:{port}"))
+    }
+
+    /// The address under which services on the internet reach this page, when there is one.
+    pub fn public_https(&self) -> Option<String> {
+        lock(&self.saved)
+            .public_url
+            .clone()
+            .filter(|url| url.starts_with("https://"))
+    }
+
+    /// Where a device of the owner opens this chat. Nothing while the page is off.
+    pub fn link_to(&self, chat_id: &str) -> Option<String> {
+        let saved = lock(&self.saved).clone();
+        let reachable =
+            saved.enabled && (saved.public_url.is_some() || saved.reach != Reach::Local);
+        self.url(&saved)
+            .filter(|_| reachable)
+            .map(|url| format!("{url}/#/c/{chat_id}"))
+    }
+
+    /// Gives a chat its own folder of a project that is on this hub, as the project was last sent here.
+    pub fn prepare_project(&self, chat_id: &str, key: &str) -> Result<Place, RpcError> {
+        let known = self
+            .code
+            .projects()
+            .into_iter()
+            .find(|p| p.project == key)
+            .ok_or_else(|| RpcError::new("NO_PROJECT", "This project is no longer on the hub."))?;
+        let prepared = self.code.prepare(PrepareParams {
+            project: known.project,
+            name: known.name,
+            chat_id: chat_id.to_owned(),
+            commit: known.base,
+            head: known.head,
+            ..PrepareParams::default()
+        })?;
+        Ok(prepared.place)
     }
 
     fn save(&self, saved: &mut Saved) -> Result<(), RpcError> {

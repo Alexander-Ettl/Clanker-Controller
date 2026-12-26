@@ -27,7 +27,7 @@ const elsewhereOf = (key: unknown): string => (typeof key === 'string' && key.st
 
 const chatItem = (card: Json, where = ''): Json => ({
   label: card.title || 'New chat', chatId: card.id,
-  description: [where, card.project, card.state === 'running' ? 'working now' : card.state === 'waiting' ? 'waits for your answer' : new Date(card.updatedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })].filter(Boolean).join(' · '),
+  description: [where, card.project, card.suggestions ? `${card.suggestions === 1 ? 'a draft' : `${card.suggestions} drafts`} to read` : card.state === 'running' ? 'working now' : card.state === 'waiting' ? 'waits for your answer' : new Date(card.updatedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })].filter(Boolean).join(' · '),
   detail: String(card.preview || '').slice(0, 140),
 });
 

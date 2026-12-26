@@ -5013,7 +5013,7 @@ body.vscode-light .cs-up-quota.is-limited {
 .cs-comp-field { display: grid; gap: 6px; min-width: 0; }
 .cs-comp + .cs-actions { padding-top: 12px; }
 .cs-comp .cs-ractions { flex-wrap: wrap; }
-.cs-phone { border-top: 1px solid rgb(var(--ink) / 0.055); }
+.cs-phone, .cs-comp-channels { border-top: 1px solid rgb(var(--ink) / 0.055); }
 .cs-phone > summary { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 16px; cursor: pointer; list-style: none; border-radius: 8px; }
 .cs-phone > summary::-webkit-details-marker { display: none; }
 .cs-phone > summary::after { content: ''; width: 6px; height: 6px; margin-left: auto; border: solid var(--text-secondary); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }

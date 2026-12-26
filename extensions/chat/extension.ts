@@ -17567,6 +17567,13 @@ function activate(context: import('vscode').ExtensionContext) {
   const { HubCleanup } = require('./lib/remote-chats-elsewhere.ts');
   const hubCleanup = new HubCleanup({ nodes: remoteNodes, file: path.join(SESSION_DIR, 'deleted-on-other-computers.json'), log });
   const remotePanel = new RemotePanel({
+    channelTools: {
+      choose: (items: AnyRecord[], title: string, placeHolder: string) => vscode.window.showQuickPick(items as any[], { title, placeHolder, ignoreFocusOut: true }),
+      input: (title: string, placeHolder: string, { password = false }: { password?: boolean } = {}) => vscode.window.showInputBox({ title, placeHolder, password, ignoreFocusOut: true }),
+      tell: (text: string, detail: string, ...choices: string[]) => vscode.window.showInformationMessage(text, { modal: true, detail }, ...choices),
+      copy: async (text: string) => { await vscode.env.clipboard.writeText(text); },
+      openPage: async (url: string) => { await vscode.env.openExternal(vscode.Uri.parse(url)); },
+    },
     nodes: remoteNodes,
     connect: () => chatWindowManager?.connectDaemonServiceClient({ timeoutMs: 5000 }),
     fetchDaemon: (platform: string) => daemonFor(platform, {

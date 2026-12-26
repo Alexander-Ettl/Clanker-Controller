@@ -20,6 +20,7 @@ use crate::code_sync::{
     METHOD_CODE_PUT, METHOD_CODE_RESULT,
 };
 use crate::hub::Hub;
+use crate::hub_channels::{HubChannels, METHOD_HUB_CHANNELS};
 use crate::hub_chats::{HubChats, ERR_UNKNOWN_CHAT};
 use crate::hub_code::{parse, to_value, ChatParams, HubCode, PrepareParams};
 use crate::hub_home::HubHome;
@@ -109,6 +110,7 @@ pub struct HubSide {
     pub code: Arc<HubCode>,
     pub chats: Arc<HubChats>,
     pub web: Arc<HubWeb>,
+    pub channels: Arc<HubChannels>,
 }
 
 struct Running<'a>(&'a AtomicUsize);
@@ -130,7 +132,14 @@ impl RemoteServices {
                 hub.set_hub_chats(Arc::downgrade(&chats));
                 let web = HubWeb::new(Arc::clone(&code), Arc::clone(&chats), Arc::clone(&tools));
                 web.resume();
-                HubSide { code, chats, web }
+                let channels = HubChannels::start(&web);
+                let _ = web.channels.set(Arc::clone(&channels));
+                HubSide {
+                    code,
+                    chats,
+                    web,
+                    channels,
+                }
             }),
             tools,
             calls: AtomicUsize::new(0),
@@ -206,7 +215,12 @@ impl RemoteServices {
         if method.starts_with("clanker/nodes.") {
             return self.on_this_computer(method, params);
         }
-        let HubSide { code, chats, web } = self.hub.as_ref().ok_or_else(|| {
+        let HubSide {
+            code,
+            chats,
+            web,
+            channels,
+        } = self.hub.as_ref().ok_or_else(|| {
             RpcError::new(
                 ERR_NOT_A_HUB,
                 "This only works on a computer that runs a hub.",
@@ -253,6 +267,7 @@ impl RemoteServices {
                 to_value(&autostart(code.home(), on)?)
             }
             METHOD_HUB_WEB => web.handle(params),
+            METHOD_HUB_CHANNELS => channels.handle(params),
             METHOD_HUB_CLOUD => chats.cloud(parse(params)?),
             METHOD_HUB_DECIDE => chats.decide(parse(params)?),
             METHOD_CODE_KNOWN => to_value(&code.known(parse(params)?)?),

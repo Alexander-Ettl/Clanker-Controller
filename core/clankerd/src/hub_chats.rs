@@ -29,6 +29,7 @@ use crate::cloud::{self, Cloud, CloudTask};
 use crate::frames::ERR_INVALID_PARAMS;
 use crate::hub::{lock, ApprovalDisposition, Hub};
 use crate::hub_code::HubCode;
+use crate::node_info::ToolInfo;
 use crate::state::now_unix_ms;
 use crate::turn_journal::{now_iso_utc, TurnAccumulator, TurnSnapshot};
 
@@ -445,6 +446,7 @@ fn refused_by_provider(text: &str) -> bool {
         && (head.starts_with("failed to authenticate")
             || head.starts_with("upstream unavailable")
             || head.starts_with("api error:")
+            || head.contains(" exited with code ")
             || head.split_once(" error:").is_some_and(|(who, _)| {
                 matches!(who, "claude" | "codex" | "gemini" | "copilot" | "grok")
             }))
@@ -727,6 +729,32 @@ impl HubChats {
         }
         used.truncate(12);
         Ok(used)
+    }
+
+    /// Gives a chat that has no agent yet the one that was used last, so that its first message can start.
+    pub fn choose_like_before(&self, chat_id: &str, tools: &[ToolInfo]) -> Result<(), RpcError> {
+        let usable = |agent: &str| {
+            tools
+                .iter()
+                .any(|t| t.agent == agent && t.signed_in != Some(false))
+        };
+        let choice = self
+            .used_models()?
+            .into_iter()
+            .find(|c| c["agent"].as_str().is_some_and(usable))
+            .or_else(|| {
+                let tool = tools
+                    .iter()
+                    .find(|t| usable(&t.agent) && locate::command_name(&t.agent).is_some())?;
+                Some(json!({ "agent": tool.agent }))
+            });
+        let mut chats = lock(&self.chats);
+        let doc = self.need(&mut chats, chat_id)?;
+        if let Some(Value::Object(choice)) = choice.filter(|_| text_of(doc, "agent").is_none()) {
+            doc.extend(choice);
+            self.write(chat_id, doc)?;
+        }
+        Ok(())
     }
 
     pub fn get(&self, params: &GetParams) -> Result<Value, RpcError> {
@@ -2007,6 +2035,7 @@ impl HubChats {
         };
         let Some(turn) = turn else { return };
         let snapshot = turn.acc.snapshot();
+        let refused = refused_by_provider(&snapshot.text);
         let Ok(doc) = self.need(&mut chats, chat_id) else {
             return;
         };
@@ -2025,6 +2054,8 @@ impl HubChats {
             );
             if snapshot.interrupted == Some(true) {
                 message.insert("interrupted".into(), json!(true));
+            } else if !clean || refused {
+                message.insert("failed".into(), json!(true));
             }
         }
         if turn.cloud.is_some() {
@@ -2040,7 +2071,6 @@ impl HubChats {
             // The other agents have not seen this turn, so their sessions are out of date.
             *sessions = json!({ turn.agent.clone(): { "id": session } });
         }
-        let refused = refused_by_provider(&snapshot.text);
         if (!clean || refused) && !list(doc, "queue").is_empty() {
             doc.insert("queuePaused".into(), json!(true));
         }

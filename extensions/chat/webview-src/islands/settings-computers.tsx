@@ -205,7 +205,13 @@ function ComputerRow({ node }: { node: Computer }) {
         </div>
       ) : null}
       {node.tools?.length ? <div class="cs-comp-tools">{node.tools.map((tool) => <ToolLine key={tool.agent} node={node} tool={tool} />)}</div> : null}
-      {node.tools ? <PhonePart node={node} /> : null}
+      {node.tools ? <>
+        <PhonePart node={node} />
+        <div class="cs-row cs-comp-channels">
+          <span class="cs-info"><span class="cs-title">Slack and Teams</span><span class="cs-desc">Hear when a chat is done. Mentions wait here as drafts until you send them.</span></span>
+          <button class="cs-btn is-small" type="button" onClick={() => send('channels', { nodeId: node.id })}>Set up…</button>
+        </div>
+      </> : null}
     </div>
   );
 }

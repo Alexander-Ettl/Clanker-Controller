@@ -72,17 +72,20 @@ class RemotePanel extends EventEmitter {
   confirmRemove: (label: string) => Promise<boolean>;
   /** Makes sure the daemon on this computer is connected. */
   connect: () => Promise<unknown>;
+  /** The editor's lists and input lines, for setting up Slack and Teams. */
+  channelTools: Json | null;
   status: Map<string, NodeStatus> = new Map();
   loaded = false;
   error = '';
 
-  constructor({ nodes, fetchDaemon, openTerminal, confirmRemove, connect = async () => null }: { connect?: () => Promise<unknown>; nodes: any; fetchDaemon: (platform: string) => Promise<string>; openTerminal: (name: string, program: string, args: string[]) => void; confirmRemove: (label: string) => Promise<boolean> }) {
+  constructor({ nodes, fetchDaemon, openTerminal, confirmRemove, connect = async () => null, channelTools = null }: { channelTools?: Json | null; connect?: () => Promise<unknown>; nodes: any; fetchDaemon: (platform: string) => Promise<string>; openTerminal: (name: string, program: string, args: string[]) => void; confirmRemove: (label: string) => Promise<boolean> }) {
     super();
     this.nodes = nodes;
     this.fetchDaemon = fetchDaemon;
     this.openTerminal = openTerminal;
     this.confirmRemove = confirmRemove;
     this.connect = connect;
+    this.channelTools = channelTools;
     this.setMaxListeners(0);
     nodes.on('state', () => this.emit('changed'));
     nodes.on('changed', () => this.emit('changed'));
@@ -275,6 +278,7 @@ class RemotePanel extends EventEmitter {
         case 'phoneInviteClose': await this.closeInvite(id); break;
         case 'phoneRemove': await this.phone(id, async (link, phone) => { phone.web = await link.call('clanker/hub.web', { action: 'remove', id: String(message.device || '') }); }); break;
         case 'phoneAutostart': await this.phone(id, async (link, phone) => { phone.autostart = await link.call('clanker/hub.autostart', { on: message.on === true }); }); break;
+        case 'channels': if (this.nodes.get(id) && this.channelTools) await require('./remote-channels.ts').manageChannels(this.nodes.link(id), this.nodes.get(id).label, this.channelTools); break;
         case 'terminal': this.terminal(id); break;
         case 'signIn': this.terminal(id, String(message.agent || '')); break;
       }

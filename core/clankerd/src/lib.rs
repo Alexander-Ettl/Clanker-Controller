@@ -36,6 +36,7 @@ pub mod dots_cli;
 mod dots_github;
 pub mod frames;
 pub mod hub;
+pub mod hub_channels;
 pub mod hub_chats;
 pub mod hub_code;
 pub mod hub_core;

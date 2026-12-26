@@ -127,6 +127,8 @@ async function scene(theme: 'dark' | 'light', width: number, sidebar: boolean) {
   const saved = await last('remoteNodeAction');
   assert.deepEqual([saved.action, saved.node.host, saved.node.label], ['save', 'me@new-box', 'new-box']);
   // Phones and browsers of that computer.
+  await card.locator('[data-computer="n1"] .cs-comp-channels button').click();
+  assert.deepEqual(await last('remoteNodeAction'), { type: 'remoteNodeAction', action: 'channels', nodeId: 'n1' });
   const phone = card.locator('[data-computer="n1"] .cs-phone');
   await phone.locator('summary').click();
   await phone.getByText('Connecting…').waitFor();

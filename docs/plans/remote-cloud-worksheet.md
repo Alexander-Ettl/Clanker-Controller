@@ -18,6 +18,7 @@ Alexander asked for steps 3 to 6 of the plan to be built in one long unattended 
 | Who hands work to a provider cloud? | The hub of this computer, which clients reach without SSH | Queue, phone, guests and code transfer work there as for any other chat, and nothing had to be built twice |
 | How do changes come out of Codex’s cloud? | The same thread prints a patch with the full hashes of every file; Clanker applies it and compares the hashes | There is no command for it since 0.175. A patch with one wrong character is refused |
 | How does Claude answer from its cloud? | It pushes to a branch Clanker names, with the answer as commit message; the hub asks GitHub for that branch | Uses only documented steps. Its transcript can’t be read by a script |
+| How do Slack and Teams reach a hub? | The hub asks Slack for new mentions through the owner's own Slack app; Teams calls the hub's page with a signed request | Slack then needs no address on the internet. Teams offers no way without one |
 | How is a provider cloud used? | Only through the vendor's own command, on a machine where you are signed in | Rule 1 of the plan |
 
 ## Steps
@@ -34,7 +35,7 @@ Status: ☐ open · ◐ in progress · ☑ built and tested · ★ also proven o
 - ☑ **8. Guests.** Invite somebody to one chat from the editor; they read and suggest, the owner sends
 - ★ **9. Provider clouds.** Codex (proven end to end), Claude (start in a terminal and messages proven; the answer through a branch tested with a stand-in), Copilot (tested with a stand-in)
 - ☑ **10. Handoff.** Any place to any other with the conversation and the code; a chat started on the phone opens in the editor; deleting or moving a chat tidies up over there
-- ☐ **11. Slack and Teams.** Notifications out, drafted tasks in
+- ☑ **11. Slack and Teams.** News when a chat is done or waits; a mention becomes a draft that only the owner starts; tested with stand-ins for both services
 - ☐ **12. Release check** on both machines with one command
 - ☐ **13. Account safety.** Tests for each rule in the plan; remove what breaks them
 - ☐ **14. Review and docs.** Council on the security design, full suites on three systems
@@ -60,9 +61,12 @@ Status: ☐ open · ◐ in progress · ☑ built and tested · ★ also proven o
 - 2026-12-26 · `claude --cloud` refuses to start outside a terminal and asks there before it trusts a folder or uploads a repository. Clanker opens a visible terminal and types no answers.
 - 2026-12-26 · Claude’s cloud may push to any branch (its documentation), so Clanker can name the branch the answer comes on.
 - 2026-12-26 · `agy --remote-agent` answers “does not support --print yet”. The plan’s sentence stands: Antigravity runs on your own machines.
+- 2026-12-26 · Bug: after a chat was deleted on the other computer the editor kept its last reply running for ever. It now ends it, and the next message brings the conversation there again.
+- 2026-12-26 · A chat finds its project on another computer through the first commit, not through the folder name. A chat whose project is missing can still go on; its changes stay where they are.
+- 2026-12-26 · Slack's low limit for reading messages (one request a minute) applies to apps sold outside its marketplace. An app of one's own workspace is exempt ([docs](https://docs.slack.dev/changelog/2025/05/29/rate-limit-changes-for-non-marketplace-apps)).
+- 2026-12-26 · Microsoft retired the old Teams connectors in May 2026. News goes through a Workflows address, tasks through an outgoing webhook, which works only in public channels ([docs](https://learn.microsoft.com/en-us/microsoftteams/platform/webhooks-and-connectors/how-to/add-outgoing-webhook)).
+- 2026-12-26 · A tool that ends with an error code no longer lets the hub's queue go on, and its reply is marked as failed.
 
 ## Not done
 
 Filled in at the end.
-- 2026-12-26 · Bug: after a chat was deleted on the other computer the editor kept its last reply running for ever. It now ends it, and the next message brings the conversation there again.
-- 2026-12-26 · A chat finds its project on another computer through the first commit, not through the folder name. A chat whose project is missing can still go on; its changes stay where they are.

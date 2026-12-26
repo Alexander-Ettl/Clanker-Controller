@@ -27,7 +27,7 @@ use crate::hub_chats::{
     AnswerParams, ApproveParams, DecideParams, GetParams, Live, OpenParams, SendParams,
     SuggestParams, UpdateParams, Watched,
 };
-use crate::hub_code::{AttachParams, ChatParams, PrepareParams};
+use crate::hub_code::{AttachParams, ChatParams};
 use crate::hub_web::{Device, HubWeb, Role};
 use crate::remote_gateway::{parse_query, percent_decode, read_line_capped};
 
@@ -36,6 +36,7 @@ include!(concat!(env!("OUT_DIR"), "/web_assets.rs"));
 const MAX_LINE: usize = 8192;
 const MAX_HEADERS: usize = 64;
 const MAX_BODY: usize = 512 * 1024;
+const MAX_CALL: usize = 256 * 1024;
 const MAX_FILE: usize = 25 * 1024 * 1024;
 const MAX_CONNECTIONS: usize = 128;
 const HEAD_TIME: Duration = Duration::from_secs(15);
@@ -352,7 +353,7 @@ impl Reply {
 impl From<RpcError> for Reply {
     fn from(e: RpcError) -> Self {
         let status = match e.code.as_str() {
-            "CHAT_UNKNOWN" => 404,
+            "CHAT_UNKNOWN" | "NO_PROJECT" => 404,
             "CHAT_RUNNING" => 409,
             "TOO_MANY" => 429,
             _ => 400,
@@ -439,6 +440,35 @@ async fn read_body(
     Ok(Ok(body))
 }
 
+/// The only request that needs no paired device: Teams signs it instead.
+async fn call_from_teams(
+    mut reader: BufReader<TcpStream>,
+    web: Arc<HubWeb>,
+    request: &Request,
+    id: String,
+) -> std::io::Result<()> {
+    let reply = if request.method == "POST" {
+        match read_body(&mut reader, request, MAX_CALL).await? {
+            Ok(body) => {
+                let signature = request.header("authorization").to_owned();
+                tokio::task::spawn_blocking(move || match web.channels.get() {
+                    Some(channels) => {
+                        let (status, answer) = channels.from_teams(&id, &signature, &body);
+                        Reply::json(status, &answer)
+                    }
+                    None => Reply::error(404, "NOT_FOUND", "Nothing is here."),
+                })
+                .await
+                .unwrap_or_else(|_| Reply::error(500, "ERROR", "This did not work."))
+            }
+            Err(reply) => reply,
+        }
+    } else {
+        Reply::error(405, "METHOD", "Not supported.")
+    };
+    reply.send(&mut reader.into_inner()).await
+}
+
 async fn handle(
     stream: TcpStream,
     web: Arc<HubWeb>,
@@ -456,6 +486,9 @@ async fn handle(
             return reply.send(&mut reader.into_inner()).await;
         }
     };
+    if let Some(id) = request.path.strip_prefix("/in/teams/") {
+        return call_from_teams(reader, web, &request, id.to_owned()).await;
+    }
     if !request.path.starts_with("/api/") {
         return static_file(&request).send(&mut reader.into_inner()).await;
     }
@@ -838,34 +871,13 @@ fn new_chat(web: &HubWeb, device: &Device, body: NewBody) -> Result<Reply, Reply
     if params.agent.is_none() {
         return Err(Reply::error(400, "NO_AGENT", "Choose an agent."));
     }
-    let place = body
-        .project
-        .filter(|p| !p.is_empty())
-        .map(|key| {
-            web.code
-                .projects()
-                .into_iter()
-                .find(|p| p.project == key)
-                .ok_or_else(|| {
-                    Reply::error(404, "NO_PROJECT", "This project is no longer on the hub.")
-                })
-        })
-        .transpose()?;
-    if let Some(known) = place {
+    if let Some(key) = body.project.filter(|p| !p.is_empty()) {
         // The same request twice, after a lost answer, finds its own folder again.
-        let project = known.name.clone();
-        let prepared = web.code.prepare(PrepareParams {
-            project: known.project,
-            name: known.name,
-            chat_id: chat_id.clone(),
-            commit: known.base,
-            head: known.head,
-            ..PrepareParams::default()
-        })?;
-        params.cwd = Some(prepared.place.dir);
+        let place = web.prepare_project(&chat_id, &key)?;
+        params.cwd = Some(place.dir);
         web.chats.open(OpenParams {
             chat_id: chat_id.clone(),
-            project: Some(project),
+            project: Some(place.name),
             ..OpenParams::default()
         })?;
     }

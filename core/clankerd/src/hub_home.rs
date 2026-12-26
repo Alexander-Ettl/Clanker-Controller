@@ -64,6 +64,9 @@ impl HubHome {
     pub fn web_file(&self) -> PathBuf {
         self.0.join("web.json")
     }
+    pub fn channels_file(&self) -> PathBuf {
+        self.0.join("channels.json")
+    }
     pub fn log_file(&self) -> PathBuf {
         self.0.join("hub.log")
     }
