@@ -12002,7 +12002,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.msg:not(.msg-us
   border-bottom: none;
 }
 
-.msg details {
+.msg details:not(.turn-diff) {
   margin: 0.6em 0;
   padding: 7px 12px;
   border: 1px solid var(--eo-border);
@@ -12011,13 +12011,13 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.msg:not(.msg-us
   background: rgb(var(--ink) / 0.03);
 }
 
-.msg summary {
+.msg details:not(.turn-diff) > summary {
   cursor: pointer;
   font-weight: 500;
   color: var(--text-primary);
 }
 
-.msg details[open] > summary {
+.msg details:not(.turn-diff)[open] > summary {
   margin-bottom: 4px;
 }
 
