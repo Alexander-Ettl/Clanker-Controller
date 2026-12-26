@@ -57,7 +57,7 @@ test('typecheck fails when any declared project config disappears', (t) => {
   put(tools, 'node_modules/typescript/bin/tsc', 'process.exitCode = 0;');
   const configs = ['tsconfig.json', 'tsconfig.host-lib.json', 'tsconfig.host-migrated.json',
     'tsconfig.modules.json', 'tsconfig.extension.json', 'extensions/chat/webview-src/tsconfig.json', 'extensions/chat/webview-src/tsconfig.scripts.json',
-    'apps/atlas/tsconfig.json'];
+    'apps/atlas/tsconfig.json', 'apps/hub-web/tsconfig.json'];
   for (const rel of configs) put(dir, rel, '{}');
   const env = { ...process.env, TS_TOOLS: tools };
   assert.equal(run(process.execPath, [cli], dir, env).status, 0);
