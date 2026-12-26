@@ -11202,75 +11202,26 @@ body:is([data-detail-level='4'], [data-detail-level='5']) .tool-card.is-running:
   letter-spacing: 0.01em;
   white-space: nowrap;
 }
+/* A message sent while the task keeps running: your normal bubble, inside the running turn. */
 .side-exchange {
-  margin: 6px 0 8px;
-  padding: 9px 12px;
-  border-radius: 12px;
-  corner-shape: squircle;
-  border: 1px solid rgb(var(--ink) / 0.1);
-  background: rgb(var(--ink) / 0.035);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  margin: 10px 0 4px;
 }
-body.vscode-light .side-exchange,
-body.vscode-high-contrast-light .side-exchange {
-  background: rgb(var(--ink) / 0.03);
-  border-color: rgb(var(--ink) / 0.11);
-}
-.side-exchange-head {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-}
-.side-exchange-icon {
-  display: inline-grid;
-  place-items: center;
-  flex-shrink: 0;
-  width: 16px;
-  height: 16px;
-  color: var(--accent);
-}
-.side-exchange-icon svg { width: 13px; height: 13px; }
-.side-exchange-prompt {
-  flex: 1 1 auto;
-  min-width: 0;
-  font: 500 12.5px/1.35 var(--font-text);
-  color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.side-exchange-pill {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  height: 18px;
-  padding: 0 8px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-  color: var(--text-secondary);
-  font: 500 10.5px/1 var(--font-text);
-  white-space: nowrap;
-}
-.side-exchange.is-done .side-exchange-pill,
-.side-exchange.is-injected .side-exchange-pill {
-  border-color: rgb(var(--ink) / 0.12);
-  background: rgb(var(--ink) / 0.045);
+/* One quiet line beside the tail. The time and copy dock takes its place on hover. */
+.side-exchange-note {
+  position: absolute;
+  right: 38px;
+  bottom: 9px;
   color: var(--text-tertiary);
+  font: 500 11px/14px var(--font-text);
+  white-space: nowrap;
+  transition: opacity 0.14s var(--eo-ease);
 }
-.side-exchange.is-error .side-exchange-pill {
-  border-color: color-mix(in srgb, var(--fg-red) 35%, transparent);
-  background: color-mix(in srgb, var(--fg-red) 12%, transparent);
-  color: var(--fg-red);
-}
-.side-exchange-body {
-  padding-left: 23px;
-  font: 400 13px/1.55 var(--font-text);
-  color: var(--text-primary);
-}
+html:not(.is-window-blurred) .side-exchange > .msg-group-user:is(.is-dock-hovered, .is-touch-dock, :has(.msg-actions :focus-visible)) > .side-exchange-note { opacity: 0; }
+.side-exchange.is-error .side-exchange-note { color: var(--fg-red); }
+.side-exchange-body { margin-top: 6px; padding-inline: var(--turn-gutter, 6px); color: var(--text-primary); font-size: 13.5px; line-height: 1.62; overflow-wrap: anywhere; } /* as a reply */
+.side-exchange.is-error .side-exchange-body { color: var(--text-secondary); }
 .side-exchange-body > :first-child { margin-top: 0; }
 .side-exchange-body > :last-child { margin-bottom: 0; }
 .tool-chevron { display: inline-grid; place-items: center; flex-shrink: 0; width: 14px; height: 14px; color: var(--text-tertiary); opacity: 0.62; transition: transform 0.18s var(--eo-ease), opacity 0.15s var(--eo-ease), color 0.15s var(--eo-ease); }

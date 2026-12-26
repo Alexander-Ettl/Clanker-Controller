@@ -10089,20 +10089,15 @@
     card.className = 'side-exchange';
     card.dataset.exchangeId = id;
     card.dataset.mode = mode;
-    card.setAttribute('aria-label', 'Non-interrupting mid-turn exchange');
+    card.setAttribute('aria-label', 'Your message, sent while the task keeps running');
 
-    const head = document.createElement('div');
-    head.className = 'side-exchange-head';
-    const icon = document.createElement('span');
-    icon.className = 'side-exchange-icon';
-    icon.appendChild(cloneHtmlFragment(QUEUE_ICONS.steer));
-    const q = document.createElement('span');
-    q.className = 'side-exchange-prompt';
-    q.textContent = prompt;
-    const pill = document.createElement('span');
-    pill.className = 'side-exchange-pill';
-    pill.textContent = mode === 'steer' ? 'Sending mid-turn…' : 'Live · turn keeps running';
-    head.append(icon, q, pill);
+    // The same bubble as any other message of yours. It stays inside the running turn, so no new model name follows it.
+    const { group } = buildUserMessageGroup(prompt, { at: new Date().toISOString() });
+    const note = document.createElement('span');
+    note.className = 'side-exchange-note';
+    note.setAttribute('role', 'status');
+    note.textContent = 'Sending…';
+    group.append(note);
 
     const body = document.createElement('div');
     body.className = 'side-exchange-body';
@@ -10110,7 +10105,7 @@
     card.dataset.raw = '';
     card.dataset.modelLabel = modelLabel;
 
-    card.append(head, body);
+    card.append(group, body);
     const host = turnHost();
     appendBeforePending(host, card);
     sideExchanges.set(id, card);
@@ -10120,20 +10115,22 @@
   function updateSideExchangeCard(id: string, msg: Record<string, any>) {
     const card = sideExchanges.get(id);
     if (!card) return;
-    const pill = card.querySelector<HTMLElement>('.side-exchange-pill');
+    const note = card.querySelector<HTMLElement>('.side-exchange-note');
+    const say = (text: string) => { if (note && note.textContent !== text) note.textContent = text; };
     const body = card.querySelector<HTMLElement>('.side-exchange-body');
     const status = String(msg.status || '');
     card.dataset.status = status;
     if (msg.modelLabel) card.dataset.modelLabel = String(msg.modelLabel);
     if (status === 'injected') {
       card.classList.add('is-injected');
-      if (pill) pill.textContent = msg.note ? String(msg.note) : 'Delivered · turn keeps running';
+      say('Delivered without interrupting');
+      if (note && msg.note) note.title = String(msg.note);
       return;
     }
     if (status === 'streaming') {
       const nextRaw = `${card.dataset.raw || ''}${String(msg.delta || '')}`;
       card.dataset.raw = nextRaw;
-      if (pill) pill.textContent = 'Answering · turn keeps running';
+      say('Answering without interrupting…');
       if (body && nextRaw.trim()) {
         body.hidden = false;
         body.replaceChildren(buildMessageBody(nextRaw, { final: false }));
@@ -10144,7 +10141,8 @@
       card.classList.add('is-done');
       const finalAnswer = String(msg.answer || card.dataset.raw || '').trim();
       card.dataset.raw = finalAnswer;
-      if (pill) pill.textContent = card.dataset.modelLabel ? `Side reply · ${card.dataset.modelLabel}` : 'Side reply';
+      say('Answered without interrupting');
+      if (note && card.dataset.modelLabel) note.title = `Answered by ${card.dataset.modelLabel}`;
       if (body && finalAnswer) {
         body.hidden = false;
         body.replaceChildren(buildMessageBody(finalAnswer, { final: true }));
@@ -10153,7 +10151,7 @@
     }
     if (status === 'error') {
       card.classList.add('is-error');
-      if (pill) pill.textContent = 'Side reply failed';
+      say('Not answered');
       if (body) {
         body.hidden = false;
         body.textContent = String(msg.error || 'Could not answer while the main turn kept running.');
@@ -15323,7 +15321,7 @@
       if (!parsed || typeof parsed !== 'object' || parsed.type !== 'react') return null;
       const emoji = typeof parsed.emoji === 'string' ? parsed.emoji.trim() : '';
       if (!emoji || emoji.length > 16 || !CUI_REACT_EMOJI_RE.test(emoji)) return null;
-      const userGroups = transcriptEl.querySelectorAll('.msg-group-user');
+      const userGroups = transcriptEl.querySelectorAll('.msg-group-user:not(.side-exchange > *)'); // a reaction belongs to the prompt that started the turn
       const latestGroup = userGroups[userGroups.length - 1];
       if (latestGroup) {
         const existingEmoji = latestGroup.querySelector(':scope > .msg-user > .msg-reaction')?.textContent || '';
@@ -21937,8 +21935,13 @@
   }
   function foldSteps(host = turnHost()) {
     dropStepStrips(host);
+    // Your message sent mid-task ends a stretch of steps too: without a row of their own they would vanish at detail level 3.
+    for (const sent of host.querySelectorAll(':scope > .side-exchange')) foldStepsBefore(host, sent.previousElementSibling, true);
+    foldStepsBefore(host, host.lastElementChild);
+  }
+  function foldStepsBefore(host: HTMLElement, last: Element | null, earlier = false) {
     const steps = [];
-    for (let el = host.lastElementChild; el; el = el.previousElementSibling) {
+    for (let el = last; el; el = el.previousElementSibling) {
       if (el.matches(STEP_TRANSPARENT)) continue;
       if (!el.matches(STEP) || el.matches('.is-running, .is-live')) break;
       steps.unshift(el);
@@ -21983,7 +21986,7 @@
       host.insertBefore(workSummary(`${total} step${total === 1 ? '' : 's'}`, slice, { count: total }), beforeNode);
     };
 
-    const lastTodoIndex = steps.findLastIndex((el) => el.matches('.tool-todo'));
+    const lastTodoIndex = earlier ? -1 : steps.findLastIndex((el) => el.matches('.tool-todo')); // only the newest list stays open
     const keepIndices: number[] = [];
     for (let i = 0; i < steps.length; i++) {
       if (i === lastTodoIndex || steps[i].matches('.tool-viewed-images')) keepIndices.push(i);
