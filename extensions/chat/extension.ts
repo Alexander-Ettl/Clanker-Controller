@@ -17135,6 +17135,10 @@ function activate(context: import('vscode').ExtensionContext) {
       void vscode.window.showWarningMessage(`${providers.get(agent)?.accountName || agent}: ${text}`);
     }
   };
+  // Claude keeps no usage on disk until it has run, so a new computer showed no quota after a good sign-in: ask for it.
+  const showClaudeUsage = (maxAge?: number) => {
+    if (['connected', 'ready'].includes(cliAccounts.auth.claude)) void refreshClaudeUsage(workspaceDir, maxAge)?.then(() => refreshQuotas());
+  };
   const cliAccounts = new CliAccounts({
     vscode, cwd: workspaceDir, profiles: providerAccounts,
     store: { get: () => context.globalState.get('cliConnections'), set: (value) => context.globalState.update('cliConnections', value) },
@@ -17146,6 +17150,7 @@ function activate(context: import('vscode').ExtensionContext) {
     onChange: () => { cliHub.connectionsChanged(); try { publishAgentModels(); } catch { /* not created yet */ } },
     onChecked: () => {
       void turnAwayDuplicates();
+      showClaudeUsage();
       if (!cliHub.modelsBusy) cliHub.ready = cliHub.refreshModels();
       return cliHub.ready;
     },
@@ -17162,6 +17167,7 @@ function activate(context: import('vscode').ExtensionContext) {
         return turnAwayDuplicates(agent, accountId);
       }
       if (agent === 'gemini') resetQuotaConnection(geminiAccounts.active, { force: true });
+      if (agent === 'claude') showClaudeUsage(0); // maybe another account: the last reading does not count
       refreshQuotas();
     },
   });

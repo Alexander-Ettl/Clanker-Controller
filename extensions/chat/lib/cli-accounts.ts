@@ -67,7 +67,7 @@ interface ProviderDef {
   terminalLogin?: boolean;
   pasteLogin?: string[];
   autoSelectLogin?: number;
-  watchSignIn?: boolean;
+  watchSignIn?: boolean | 'signedOut';
   authStatus: ProviderAuthStatus;
   logout?: ProviderLogoutSpec;
   entitlement?: (ctx: {
@@ -620,7 +620,7 @@ class CliAccounts {
       const title = target.background && target.label
         ? `Clanker sign-in · ${provider.accountName} (${target.label})`
         : `Clanker setup · ${provider.accountName}`;
-      const terminal = this.vscode.window.createTerminal({ name: title, cwd: this.cwd, ...this.spec(agent, damage ? null : file), ...(Object.keys(env).length ? { env } : {}) });
+      const terminal = this.vscode.window.createTerminal({ name: title, cwd: this.cwd, isTransient: true, /* else VS Code reopens it after a restart and signs in again */ ...this.spec(agent, damage ? null : file), ...(Object.keys(env).length ? { env } : {}) });
       const initialKey = target.background && target.manager ? (target.manager.identity(target.id, { fresh: true })?.key || null) : null;
       this.terminals.set(agent, terminal);
       this.terminalMeta.set(terminal, { agent, accountId: target.id, label: target.label, background: target.background, env, manager: target.manager, initialKey });
@@ -727,7 +727,8 @@ class CliAccounts {
       const timer = setTimeout(() => { if (this.vscode.window.terminals.includes(terminal)) terminal.sendText('', true); }, provider.autoSelectLogin);
       timer.unref?.();
     }
-    if (provider.watchSignIn) this.watchSignIn(agent, terminal, { target });
+    // 'signedOut': the status still says signed in after a sign-in has ended, so it proves nothing unless it said signed out before.
+    if (provider.watchSignIn === true || (provider.watchSignIn === 'signedOut' && this.auth[agent] === 'signin')) this.watchSignIn(agent, terminal, { target });
   }
   watchSignIn(
     agent: string,
@@ -789,7 +790,9 @@ class CliAccounts {
       if (!provider) return '';
       const { authStatus } = provider;
       const result = await this.run(file, authStatus.args, authStatus.timeoutMs || 8000, undefined, authStatus.input || '', agent);
-      const failure = authStatus.interpret(result, { env: { ...process.env, ...accountEnv(agent) }, home: this.home }) === 'broken' ? launchFailure(result.stderr || result.stdout) : '';
+      const status = authStatus.interpret(result, { env: { ...process.env, ...accountEnv(agent) }, home: this.home });
+      if (status === 'signin' && !result.timedOut && !result.signal && !result.spawnError) this.auth[agent] = status;
+      const failure = status === 'broken' ? launchFailure(result.stderr || result.stdout) : '';
       if (failure) {
         this.auth[agent] = 'broken';
         this.codes[agent] = result.code;
@@ -855,7 +858,7 @@ class CliAccounts {
     previous?.dispose();
     try {
       const env = accountEnv(agent);
-      const terminal = this.vscode.window.createTerminal({ name: `Clanker sign-out · ${provider.accountName}`, cwd: this.cwd, ...this.spec(agent, file, process.platform, []), ...(Object.keys(env).length ? { env } : {}) });
+      const terminal = this.vscode.window.createTerminal({ name: `Clanker sign-out · ${provider.accountName}`, cwd: this.cwd, isTransient: true, ...this.spec(agent, file, process.platform, []), ...(Object.keys(env).length ? { env } : {}) });
       this.terminals.set(agent, terminal);
       this.notes[agent] = `Signing out in the terminal. If it asks something first, answer it, then type ${logoutCommand}.`;
       terminal.show(true);
@@ -1013,6 +1016,7 @@ class CliAccounts {
     }
     this.trustSignIn(agent);
     await this.verify(agent);
+    if (!this.fault(agent)) void this.onSignedIn?.(agent, null, { background: false });
     return { ok: !this.fault(agent) };
   }
   async checkAccounts(): Promise<void> {

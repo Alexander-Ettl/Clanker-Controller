@@ -66,6 +66,44 @@ test('one or all CLIs open native sign-in; duplicate clicks reuse setup terminal
   assert.deepEqual(fixture(f.saved()).accounts.enabledAgents(), ['claude', 'gemini']);
 });
 
+test("Claude's setup terminal closes itself once signed in, and VS Code never brings it back", async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve)); };
+  const f = fixture();
+  let signedIn = false, checked = 0;
+  f.accounts.run = async () => ({ ok: signedIn, code: signedIn ? 0 : 1, stdout: `{"loggedIn":${signedIn}}` });
+  f.accounts.onChecked = async () => { checked++; };
+  await f.accounts.connect('claude');
+  assert.equal(f.terminals[0].options.isTransient, true, 'a restored terminal would run "claude auth login" again');
+  t.mock.timers.tick(4000); await settle();
+  assert.equal(f.terminals.length, 1, 'still waiting for the browser');
+  signedIn = true;
+  t.mock.timers.tick(4000); await settle();
+  assert.equal(f.terminals.length, 0);
+  assert.equal(f.accounts.snapshot().providers.claude.auth, 'connected');
+  assert.equal(checked, 1, 'the usage is read after this check');
+  f.accounts.dispose();
+
+  // A sign-in that ended while the status still says "signed in": closing on that status would cut the new sign-in off.
+  const ended = fixture({ enabled: ['claude'], completed: true });
+  await ended.accounts.check();
+  await ended.accounts.connect('claude', { force: true });
+  t.mock.timers.tick(8000); await settle();
+  assert.equal(ended.terminals.length, 1);
+  ended.accounts.dispose();
+});
+
+test('signing in from an error message reports it, so the usage is read', async () => {
+  const f = fixture({ enabled: ['claude'], completed: true });
+  let signedIn = false;
+  const reported = [];
+  f.accounts.onSignedIn = (agent) => { reported.push(agent); };
+  f.accounts.run = async (file, args) => { if (args.includes('login')) signedIn = true; return { ok: signedIn, code: signedIn ? 0 : 1, stdout: '{}' }; };
+  await f.accounts.check();
+  assert.deepEqual(await f.accounts.fix('claude'), { ok: true });
+  assert.deepEqual(reported, ['claude']);
+});
+
 const CRASH = `file:///C:/npm/codex.js:107
   throw new Error(
         ^
