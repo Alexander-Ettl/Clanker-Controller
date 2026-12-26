@@ -13279,7 +13279,13 @@ body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .compose-
   border-color: transparent;
   box-shadow: none;
 }
-body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .compose-row > .composer.is-scheduled { background: transparent; }
+/* Under glass, .island-glass draws the composer's circular 20px silhouette (matching refractive SVG/SDF masks);
+   match corner-shape: round here and omit the extra outer drop-shadow so the cyan ring hugs the glass rim cleanly. */
+body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .compose-row > .composer.is-scheduled {
+  background: transparent;
+  corner-shape: round;
+  box-shadow: 0 0 0 1px rgba(100, 210, 255, 0.18);
+}
 body.lg-island.lg-menu-open:not(.vscode-high-contrast, .vscode-high-contrast-light) .compose-row > .composer.is-scheduled { border-color: transparent; box-shadow: none; }
 body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .transcript {
   isolation: isolate;
