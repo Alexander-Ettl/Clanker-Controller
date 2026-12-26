@@ -105,6 +105,8 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
     handing = false;
     /** The chat is moving away: what the hub says from now on is not for this list. */
     leaving = false;
+    /** A move is being prepared, so `place.leaving` is not one that failed. */
+    preparing = false;
     /** Messages that came along, and the hub that still keeps them. */
     took: { nodeId: string; ids: string[] } | null = null;
     /** Why the next message waits over there, in the hub's words. */
@@ -344,7 +346,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       if (!this.place.opened) return;
       const there = await this.link.call('clanker/hub.chat', { chatId: this.chat.id, ...(this.rev && !this.place.leaving ? { have: this.rev } : {}) });
       if (this.disposed || there.unchanged || this.leaving) return;
-      const { leaving } = this.place;
+      const leaving = this.preparing ? null : this.place.leaving;
       if (leaving) {
         // The chat was to leave, and that failed or its answer never came. It is still here, so its messages have to go on there.
         const undo = { ...(there.chat.movedTo ? { movedTo: '', archived: false } : {}), ...(leaving.resume ? { paused: false } : {}) };
@@ -911,18 +913,27 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       await this.pull();
       const pause = (paused: boolean) => this.link.call('clanker/hub.update', { chatId: this.chat.id, paused });
       const waiting = this.hubQueue.order.length > 0 && !this.hubQueue.paused;
-      if (waiting) { await pause(true); await this.pull(); }
       try {
+        if (waiting) {
+          // Written down first: whatever ends this here, also the end of the editor, the queue there goes on again.
+          this.preparing = true;
+          this.chat.place = { ...this.place, leaving: { resume: true } };
+          this.save();
+          await pause(true);
+          await this.pull();
+        }
         if (this.turn) throw new Error(`A turn is running ${this.where}. Stop it or wait for it.`);
         const task = this.task('codex');
         if (task?.since && task.fetched !== task.since) throw Object.assign(new Error('Codex keeps its latest changes in its cloud.'), { code: 'CLOUD_KEEPS' });
-        if (!this.place.code) return waiting;
+        if (!this.place.code) { this.preparing = false; return waiting; }
         const done = await this.applyResult({ marks }).catch((error: Error) => { throw Object.assign(new Error(`The changes ${this.where} could not be brought here: ${textOf(error)}`), { code: 'NOT_BROUGHT' }); });
         if (!done.applied && done.conflicts?.length) throw Object.assign(new Error(`${done.conflicts.length === 1 ? 'One file was' : `${done.conflicts.length} files were`} changed both here and ${this.where}: ${done.conflicts.slice(0, 5).join(', ')}.`), { code: 'CONFLICTS', conflicts: done.conflicts });
       } catch (error) {
-        if (waiting) { await pause(false).catch(() => {}); await this.pull().catch(() => {}); }
+        this.preparing = false;
+        if (waiting) await this.pull(); // it sees the mark and lets the queue go on, now or with the next connection
         throw error;
       }
+      this.preparing = false;
       return waiting;
     }
 

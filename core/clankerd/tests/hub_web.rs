@@ -341,6 +341,10 @@ fn a_phone_follows_a_running_chat_and_continues_it() {
     next_event(&mut lines, "live", |l| {
         l["tools"][0][1]["command"] == "cat private-file"
     });
+    // What was said elsewhere cannot go in now, and the editor has to know.
+    let elsewhere = json!({ "chatId": "chat-1", "messages": [{ "id": "h1", "role": "user", "text": "at home" }] });
+    let refused = call(&mut owner, "clanker/hub.open", elsewhere);
+    assert_eq!(refused["error"]["code"], "CHAT_RUNNING", "{refused}");
     std::fs::write(world.home.join("go"), "").unwrap();
     let done = next_event(&mut lines, "chat", |c| c["running"].is_null());
     assert_eq!(done["messages"][1]["tools"][0]["output"], "private-output");

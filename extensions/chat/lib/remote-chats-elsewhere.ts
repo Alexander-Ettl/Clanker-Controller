@@ -78,12 +78,12 @@ class HubCleanup {
   waitMs = 500;
   /** How long until a chat over there is asked again whether its turn has ended. */
   againMs = 30_000;
-  /** Puts messages that arrived over there after the chat had left into its list here. True once they are saved. */
-  arrived: (chatId: string, items: Json[], label: string) => boolean;
+  /** Puts messages that arrived over there after the chat had left into its list here. True once they are saved, 'later' while another window works in the chat, false when it is gone. */
+  arrived: (chatId: string, items: Json[], label: string) => boolean | 'later';
   telling: Set<string> = new Set();
   removing: Map<string, Promise<void>> = new Map();
 
-  constructor({ nodes, file, log = { warn() {} }, tell = () => {}, arrived = () => false }: { nodes: any; file: string; log?: { warn(...args: unknown[]): void }; tell?: (text: string) => void; arrived?: (chatId: string, items: Json[], label: string) => boolean }) {
+  constructor({ nodes, file, log = { warn() {} }, tell = () => {}, arrived = () => false }: { nodes: any; file: string; log?: { warn(...args: unknown[]): void }; tell?: (text: string) => void; arrived?: (chatId: string, items: Json[], label: string) => boolean | 'later' }) {
     this.tell = tell;
     this.arrived = arrived;
     this.nodes = nodes;
@@ -116,6 +116,12 @@ class HubCleanup {
   /** The chat left a computer that could not be reached. `ids`: its waiting messages, which came along. */
   moved(nodeId: string, chatId: string, to: string, ids: string[]): void {
     this.noteMove(nodeId, chatId, { to, ids: [...ids] });
+    // The connection may be there all along; then nothing else would bring this up again.
+    if (this.nodes.links?.get(nodeId)?.state === 'online') this.tellSoon(nodeId, chatId, this.waitMs);
+  }
+
+  tellSoon(nodeId: string, chatId: string, ms: number): void {
+    setTimeout(() => { void this.tellMoved(nodeId, chatId); }, ms).unref?.();
   }
 
   /** It is there again, so nothing has to be said any more. */
@@ -134,7 +140,9 @@ class HubCleanup {
       const { left = [] } = await link.call('clanker/hub.update', { chatId, archived: true, movedTo: move.to }) || {};
       const more = left.filter((item: Json) => !move.ids.includes(item.id));
       const label = this.nodes.get(nodeId)?.label || 'the other computer';
-      if (!more.length || this.arrived(chatId, more, label)) {
+      const saved = !more.length || this.arrived(chatId, more, label);
+      if (saved === 'later') { this.tellSoon(nodeId, chatId, this.againMs); return; }
+      if (saved) {
         if (left.length) await link.call('clanker/hub.update', { chatId, took: left.map((item: Json) => item.id) });
       } else {
         this.tell(`A chat that moved to ${move.to} had more waiting messages on ${label}. They were not sent, and are kept there: ${more.map((item: Json) => `“${String(item.text || '').slice(0, 80)}”`).join(', ')}`);
@@ -142,7 +150,7 @@ class HubCleanup {
       this.cameBack(nodeId, chatId);
     } catch (error) {
       if (codeOf(error) === 'CHAT_UNKNOWN') this.cameBack(nodeId, chatId);
-      else if (codeOf(error) === 'CHAT_RUNNING') setTimeout(() => { void this.tellMoved(nodeId, chatId); }, this.againMs).unref?.();
+      else if (codeOf(error) === 'CHAT_RUNNING') this.tellSoon(nodeId, chatId, this.againMs);
       else this.log.warn('remote', `The other computer does not know yet that chat ${chatId} moved: ${(error as Error).message}`);
     } finally { this.telling.delete(key); }
   }

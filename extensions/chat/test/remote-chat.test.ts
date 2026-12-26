@@ -209,6 +209,15 @@ scene('changes that cannot be fetched keep the chat where it is', async (t) => {
   assert.ok(run.chat.place, 'it stays there');
   const kept = await there();
   assert.deepEqual([kept.queue.map((item) => item.id), Boolean(kept.queuePaused), kept.movedTo], [['q1'], false, undefined], 'its waiting message too');
+
+  // The line drops at the same moment: they go on with the next connection.
+  const { call } = link;
+  run.fetchResult = async () => { link.call = async () => { throw Object.assign(new Error('Gone.'), { code: 'NODE_UNREACHABLE' }); }; throw new Error('Gone.'); };
+  await assert.rejects(manager.setChatPlace(run.chat.id, null), /Gone/);
+  link.call = call;
+  assert.equal((await there()).queuePaused, true);
+  await run.pull();
+  assert.deepEqual([Boolean((await there()).queuePaused), run.queuePaused, run.chat.place.leaving], [false, false, undefined]);
   run.fetchResult = fetchResult;
 
   // The same change is here already, so there is nothing to undo.
@@ -361,7 +370,7 @@ scene('messages that arrive after a chat has left wait where it went', async (t)
   const { manager, run } = await chatOnServer(t);
   const chatId = manager.deps.chatStore.save({ ...manager.deps.chatStore.create(), title: 'At home' }).id;
   const calls = [];
-  let running = 1;
+  let running = 1, asks = 0; // the first time another window works in the chat
   const link = { call: async (_method, params) => {
     calls.push(params);
     if (!params.movedTo) return {};
@@ -369,12 +378,14 @@ scene('messages that arrive after a chat has left wait where it went', async (t)
     return { left: [{ id: 'q1', text: 'came along' }, { id: 'p1', text: 'from the phone', from: 'Sam', fromOthers: true }] };
   } };
   const nodes = { on() {}, get: () => ({ label: 'Home server' }), link: () => link };
-  const cleanup = new HubCleanup({ nodes, file: path.join(manager.deps.sessionDir || manager.deps.workspaceDir, 'moves.json'), arrived: (...items) => manager.takeWaiting(...items) });
+  const cleanup = new HubCleanup({ nodes, file: path.join(manager.deps.sessionDir || manager.deps.workspaceDir, 'moves.json'), arrived: (...items) => (asks++ ? manager.takeWaiting(...items) : 'later') });
   cleanup.againMs = 20;
   cleanup.moved('n', chatId, 'laptop', ['q1']);
   await cleanup.tellMoved('n', chatId);
   assert.ok(cleanup.moves().n, 'asked again as long as something runs there');
-  await until(() => !cleanup.moves().n, 'the end of the turn there');
+  await until(() => asks === 1, 'the end of the turn there');
+  assert.ok(cleanup.moves().n && !calls.some((params) => params.took), 'kept there until this window may add them');
+  await until(() => !cleanup.moves().n, 'the other window to be done');
   assert.deepEqual(calls[0], { chatId, remove: ['q1'], paused: true }, 'nothing starts after the running turn');
   assert.deepEqual(calls.at(-1), { chatId, took: ['q1', 'p1'] });
   const home = manager.runFor(chatId);

@@ -1103,11 +1103,20 @@ impl HubChats {
                 dirty = true;
             }
         }
-        if !lock(&self.turns).contains_key(&params.chat_id) {
-            let known: Vec<String> = list(doc, "messages")
-                .iter()
-                .filter_map(|m| m.get("id").and_then(Value::as_str).map(str::to_owned))
-                .collect();
+        let known: Vec<String> = list(doc, "messages")
+            .iter()
+            .filter_map(|m| m.get("id").and_then(Value::as_str).map(str::to_owned))
+            .collect();
+        if lock(&self.turns).contains_key(&params.chat_id) {
+            // What was said elsewhere cannot go in under a running turn, and a yes would lose it.
+            let new = |m: &Value| !known.iter().any(|id| id_is(m, id));
+            if params.messages.iter().any(new) {
+                return Err(RpcError::new(
+                    "CHAT_RUNNING",
+                    "An earlier turn of this chat is still running there. Go on when it has ended.",
+                ));
+            }
+        } else {
             for mut message in params.messages {
                 let Some(map) = message.as_object_mut() else {
                     continue;

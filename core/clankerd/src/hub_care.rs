@@ -657,7 +657,10 @@ pub fn backup(hub_code: &HubCode, chats: Option<&HubChats>, to: &Path) -> Result
         let file = home.places().join(&name);
         let place: Place = match fs::read(&file) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue, // no project, or deleted meanwhile
-            Err(e) => return Err(format!("{}: {e}", file.display())),
+            Err(e) => {
+                problems.push(format!("{chat_id}: its project is not in the copy ({e})."));
+                continue;
+            }
             Ok(raw) => match serde_json::from_slice(&raw) {
                 Ok(place) => place,
                 Err(e) => {
@@ -689,7 +692,15 @@ pub fn backup(hub_code: &HubCode, chats: Option<&HubChats>, to: &Path) -> Result
     }
     // The result of a deleted chat stays for a while, also in the copy.
     for chat_id in names_in(&to.join("gone")) {
-        let gone: Gone = read_json(&to.join("gone").join(format!("{chat_id}.json")))?;
+        let note = to.join("gone").join(format!("{chat_id}.json"));
+        let gone: Gone = match read_json(&note) {
+            Ok(gone) => gone,
+            Err(e) => {
+                let _ = fs::remove_file(&note); // `restore` takes only what it can read
+                problems.push(format!("The note of the deleted chat {chat_id}: {e}"));
+                continue;
+            }
+        };
         if !gone.project.is_empty() && code::has_refs(&hub_code.repo(&gone.project)) {
             projects.insert(gone.project);
         }

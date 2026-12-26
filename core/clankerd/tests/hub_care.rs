@@ -504,6 +504,9 @@ fn a_copy_of_a_busy_hub_is_whole_and_a_restore_that_failed_can_be_repeated() {
     let locked = world.hub().join("work/loose/loose/locked.txt");
     std::fs::write(&locked, "x").unwrap();
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let gone = world.hub().join("gone");
+    std::fs::create_dir_all(&gone).unwrap();
+    std::fs::write(gone.join("damaged.json"), "{").unwrap();
     let half = world.hub().join("chats/.clanker-tmp-1-1.json");
     std::fs::write(half, "{ \"id\": ").unwrap();
     let phone = json!({ "enabled": false, "devices": [{ "id": "p", "name": "Phone", "role": "owner", "keyHash": "x" }] });
@@ -517,7 +520,7 @@ fn a_copy_of_a_busy_hub_is_whole_and_a_restore_that_failed_can_be_repeated() {
     );
     let problems = list["problems"].as_array().unwrap();
     assert!(
-        problems.len() == 1 && problems[0].as_str().unwrap().contains("locked.txt"),
+        problems.len() == 2 && list.to_string().contains("locked.txt"),
         "{list}"
     );
     std::fs::write(world.dir.join("go"), "").unwrap();
@@ -691,18 +694,21 @@ fn a_damaged_file_is_kept_and_reported() {
 fn a_new_version_takes_over_once_nothing_runs_although_somebody_is_connected() {
     let mut world = World::new(json!({}));
     let program = world.dir.join("clankerd");
-    std::fs::copy(env!("CARGO_BIN_EXE_clankerd"), &program).unwrap();
+    // Written by other processes. A file this one had open for writing could be busy for a moment more, because the
+    // tests next to this one start programs that get a copy of everything that is open.
+    let dir = world.dir.clone();
+    let write = |script: &str| {
+        let mut shell = Command::new("/bin/sh");
+        shell.args(["-ec", script, env!("CARGO_BIN_EXE_clankerd")]);
+        assert!(shell.current_dir(&dir).status().unwrap().success());
+    };
+    write("cp \"$0\" clankerd");
     let mut client = world.start_with(&program);
     let before = world.state()["pid"].clone();
     ok(&mut client, "clanker/hub.send", message("a", "m1", "slow"));
 
     // The same program with other bytes, put in place as an installation does it.
-    let mut bytes = std::fs::read(&program).unwrap();
-    bytes.extend_from_slice(b"\nnew version\n");
-    let new = world.dir.join("clankerd-new");
-    std::fs::write(&new, bytes).unwrap();
-    std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).unwrap();
-    std::fs::rename(&new, &program).unwrap();
+    write("cp clankerd clankerd-new; printf '\\nnew version\\n' >> clankerd-new; mv clankerd-new clankerd");
     let start = world.command(&program).args(["hub", "start"]).status();
     assert!(start.unwrap().success());
     std::thread::sleep(Duration::from_millis(700));

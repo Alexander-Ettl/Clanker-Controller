@@ -243,6 +243,13 @@ test('what somebody else wrote asks first, also when it is sent again or taken o
   await run.startTurn({ text: 'A third idea', modelId: MODEL });
   assert.equal(modes().at(-1), 'ask');
 
+  // One that came home with its chat, so nothing but the chat says who wrote it.
+  delete run.chat.othersWrote;
+  run.chat.messages = [{ role: 'user', text: 'From the hub', fromOthers: true }]; run.turn = null; run.starting = false;
+  await run.startTurn({ text: 'From the hub', modelId: MODEL });
+  assert.equal(modes().at(-1), 'ask');
+  assert.equal(run.resolveDaemonQueueTurnDispatch({ id: 'c', text: 'continue', modelId: MODEL }, []), null, 'and it does not go on with nobody there');
+
   // The usage ends: nothing of it is scheduled, where it would run alone with every right.
   const scheduled = [];
   run.deps.schedulerQueue = { loaded: true, tasks: [], enqueue: async task => { scheduled.push(task); return { id: 's' }; } };

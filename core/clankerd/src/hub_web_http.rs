@@ -992,11 +992,14 @@ fn new_chat(web: &HubWeb, device: &Device, body: NewBody) -> Result<Reply, Reply
         return Err(Reply::error(400, "NO_AGENT", "Choose an agent."));
     }
     let fresh = web.code.place(&chat_id).is_none() && !web.chats.exists(&chat_id)?;
-    if let Some(key) = body.project.filter(|p| !p.is_empty()) {
+    let begin = || {
+        let Some(key) = body.project.as_deref().filter(|p| !p.is_empty()) else {
+            return web.chats.send(params);
+        };
         // The same request twice, after a lost answer, finds its own folder again. An agent may work in it already.
         let place = match web.code.place(&chat_id) {
             Some(place) if std::path::Path::new(&place.dir).is_dir() => place,
-            _ => web.code.prepare_known(&chat_id, &key)?,
+            _ => web.code.prepare_known(&chat_id, key)?,
         };
         params.cwd = Some(place.dir);
         web.chats.open(OpenParams {
@@ -1004,8 +1007,9 @@ fn new_chat(web: &HubWeb, device: &Device, body: NewBody) -> Result<Reply, Reply
             project: Some(place.name),
             ..OpenParams::default()
         })?;
-    }
-    let sent = web.chats.send(params).inspect_err(|_| {
+        web.chats.send(params)
+    };
+    let sent = begin().inspect_err(|_| {
         // Nothing began, so no empty chat and no folder stay behind.
         if fresh {
             let _ = web.chats.delete(&chat_id);

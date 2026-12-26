@@ -1,6 +1,6 @@
 # Selling hosting
 
-Decision paper for SERVER-01 · 2026-12-26 · Nothing here is on sale. It follows four rounds of a council review by Claude Opus 5.6, GPT 6.3 Astra and Gemini 4 Neon and the changes made after each. Not legal advice.
+Decision paper for SERVER-01 · 2026-12-26 · Nothing here is on sale. It follows five rounds of a council review by Claude Opus 5.6, GPT 6.3 Astra and Gemini 4 Neon and the changes made after each. Not legal advice.
 
 **Every customer gets a computer of their own (a virtual machine) that runs the same hub as a home server. Growing means more such machines, not a bigger hub.**
 

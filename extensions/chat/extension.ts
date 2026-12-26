@@ -1892,8 +1892,10 @@ function isFromOthers(chat: AnyRecord, message: AnyRecord): boolean {
   const text = String(message.text || '').trim();
   // Also one that never started, so that no entry of the chat says who wrote it.
   if (message.fromOthers || chat.othersWrote?.includes(text)) return true;
+  const last = chat.messages.findLast((entry) => entry.role === 'user');
+  if (!last?.fromOthers) return false;
   // A check after the turn asks the agent to repair what it did.
-  return lastIsFromOthers(chat) && (/^continue\s*[.!]?$/i.test(text) || Boolean(message.postTurnMeta));
+  return String(last.text || '').trim() === text || /^continue\s*[.!]?$/i.test(text) || Boolean(message.postTurnMeta);
 }
 function lastIsFromOthers(chat: AnyRecord): boolean { return chat.messages.findLast((entry) => entry.role === 'user')?.fromOthers === true; }
 function rememberOthers(chat: AnyRecord, text: string): void { chat.othersWrote = [...new Set([...(chat.othersWrote || []), text])].slice(-50); }
@@ -3049,7 +3051,7 @@ class ChatRun {
     return null;
   }
   resolveDaemonQueueTurnDispatch(turn: AnyRecord, attachmentPaths: string[]) {
-    if (!turn || turn.routineSpec || turn.pipeline || turn.fromOthers) return null; // what others wrote needs somebody here who answers
+    if (!turn || turn.routineSpec || turn.pipeline || isFromOthers(this.chat, turn)) return null; // what others wrote needs somebody here who answers
     const DAEMON_NATIVE_AGENTS = new Set(['claude', 'codex', 'copilot', 'gemini', 'grok']);
     const rawTurnModelId = typeof turn.modelId === 'string' ? turn.modelId.trim() : '';
     if (rawTurnModelId === 'auto') return null;
@@ -3856,10 +3858,10 @@ class ChatRun {
   /** The usage limit is reached. What somebody else wrote is not scheduled: it would run with the owner's rights, and maybe with nobody there. */
   holdOthers(agent: string, unrun: AnyRecord | null) {
     const stopped = lastIsFromOthers(this.chat);
-    if (stopped && unrun) this.queue.unshift({ ...unrun, id: crypto.randomUUID(), attachments: safeAttachmentPaths(this.deps, unrun.attachments), queued: true, fromOthers: true });
-    const theirs = this.queue.filter((next) => next.queued && next.fromOthers && !next.pauseBefore && modelOption(next.modelId)?.agent === agent);
+    const theirs = this.queue.filter((next) => next.queued && isFromOthers(this.chat, next) && !next.pauseBefore && modelOption(next.modelId || this.chat.modelId)?.agent === agent);
     for (const turn of theirs) turn.pauseBefore = true;
-    if (theirs.length) this.queueChanged();
+    if (stopped && unrun) this.queue.unshift({ ...unrun, id: crypto.randomUUID(), attachments: safeAttachmentPaths(this.deps, unrun.attachments), queued: true, fromOthers: true, pauseBefore: true });
+    if (theirs.length || stopped && unrun) this.queueChanged();
     if (theirs.length || stopped) this.post({ type: 'notice', text: 'A prompt that somebody else wrote is not scheduled for after the reset, because it asks before it does anything. Start it again when there is usage left.' });
   }
 
@@ -3870,7 +3872,7 @@ class ChatRun {
     // Only prompts pinned to this CLI wait for its reset. Auto ones stay queued and are routed again when they come up
     // (behind a scheduled "continue", which holds the rows beneath it).
     // What somebody else wrote stays: a scheduled prompt runs with the owner's rights.
-    const turns = this.queue.filter((next) => next.queued && !next.fromOthers && modelOption(next.modelId)?.agent === agent);
+    const turns = this.queue.filter((next) => next.queued && !isFromOthers(this.chat, next) && modelOption(next.modelId)?.agent === agent);
     if (!scheduler || (!turns.length && !continueTask && !unrun)) return;
     // Hold queue draining and watchdog dispatch until Continue (and any reset-bound prompts) are saved at #1.
     this.schedulingReset++;
@@ -7946,7 +7948,7 @@ class ChatWindowHost {
         const turn = run?.queue.find(item => item.queued && item.id === message.id);
         if (!turn || turn.scheduling) break;
         if (turn.hubAttachments) { run.post({ type: 'notice', text: 'The files of this prompt are on the other computer, so it cannot be scheduled here.' }); break; }
-        if (turn.fromOthers) { run.post({ type: 'notice', text: 'Somebody else wrote this prompt, so it asks before it does anything. It cannot be scheduled for a time when nobody may be there to answer.' }); break; }
+        if (isFromOthers(run.chat, turn)) { run.post({ type: 'notice', text: 'Somebody else wrote this prompt, so it asks before it does anything. It cannot be scheduled for a time when nobody may be there to answer.' }); break; }
         turn.scheduling = true;
         turn.editing = true; // Hold its slot until the scheduled copy is safely persisted.
         const draft = message.turn || turn;
@@ -13468,10 +13470,11 @@ class ChatWindowManager {
   }
 
   /** Messages that reached the other computer after the chat had left it. Nobody has seen them here, so they wait to be started. */
-  takeWaiting(chatId: string, items: AnyRecord[], label: string): boolean {
+  takeWaiting(chatId: string, items: AnyRecord[], label: string): boolean | 'later' {
     const chat = this.deps.chatStore.load(chatId);
     // The window that has it open would write over what is added here.
-    if (!chat || !this.runs.has(chatId) && ownedByAnotherHost(chat)) return false;
+    if (!chat) return false;
+    if (!this.runs.has(chatId) && ownedByAnotherHost(chat)) return 'later';
     const run = this.runFor(chatId);
     if (!run) return false;
     const known = new Set(run.queue.map((turn) => turn.id));
@@ -17647,7 +17650,7 @@ function activate(context: import('vscode').ExtensionContext) {
   context.subscriptions.push(remoteNodes);
   const { RemotePanel, daemonFor } = require('./lib/remote-panel.ts');
   const { HubCleanup } = require('./lib/remote-chats-elsewhere.ts');
-  const hubCleanup = new HubCleanup({ nodes: remoteNodes, file: path.join(SESSION_DIR, 'deleted-on-other-computers.json'), log, tell: (text: string) => { void vscode.window.showInformationMessage(text); }, arrived: (chatId, items, label) => Boolean(chatWindowManager?.takeWaiting(chatId, items, label)) });
+  const hubCleanup = new HubCleanup({ nodes: remoteNodes, file: path.join(SESSION_DIR, 'deleted-on-other-computers.json'), log, tell: (text: string) => { void vscode.window.showInformationMessage(text); }, arrived: (chatId, items, label) => (chatWindowManager ? chatWindowManager.takeWaiting(chatId, items, label) : 'later') });
   const remotePanel = new RemotePanel({
     channelTools: {
       choose: (items: AnyRecord[], title: string, placeHolder: string) => vscode.window.showQuickPick(items as any[], { title, placeHolder, ignoreFocusOut: true }),
