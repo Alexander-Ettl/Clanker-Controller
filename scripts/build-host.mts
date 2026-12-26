@@ -17,6 +17,7 @@ const STANDALONES = [
   'clanker-ctl.ts',
   'clanker-preview.ts',
   'clanker-secret.ts',
+  'command-guard.ts',
   'loop-workspace.ts',
   'reaction-mcp.ts',
   'run-due-cli.ts',

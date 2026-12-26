@@ -24,6 +24,7 @@ const LIMITS = { title: 140, description: 8000, files: 10, fileBytes: 10 * 1024 
 const IMAGE = /^image\//;
 
 const { scrub } = require('./share-redact.ts');
+const { readJsonStore, writeJsonStore } = require('./json-store.ts');
 
 /** Validates what the form sent; the same rules run again here because the webview is not trusted. */
 function cleanReport(input: Record<string, any> = {}) {
@@ -126,14 +127,9 @@ async function findByMarker(id, fetchImpl) {
 class ReportStore {
   file: string;
   constructor(file) { this.file = file; }
-  list() {
-    try { const data = JSON.parse(fs.readFileSync(this.file, 'utf8')); return Array.isArray(data) ? data : []; } catch { return []; }
-  }
+  list() { return readJsonStore(this.file, Array.isArray).value || []; }
   save(list) {
-    fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    const temp = `${this.file}.${process.pid}.tmp`;
-    fs.writeFileSync(temp, JSON.stringify(list.slice(0, LIMITS.reports), null, 1));
-    fs.renameSync(temp, this.file);
+    writeJsonStore(this.file, list.slice(0, LIMITS.reports), Array.isArray, 1);
   }
   put(report) {
     const list = this.list(), at = list.findIndex(item => item.id === report.id);

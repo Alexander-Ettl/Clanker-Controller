@@ -545,6 +545,7 @@ test('RustStreamEngine transparently falls back from unreachable clankerd to std
   assert.equal(Boolean(events.at(-1).interrupted), false);
   assert.equal(engine._transport, CORE_BIN ? 'stdio' : 'node');
   assert.ok(diagnostics.some((d) => /falling back to stdio clanker-core/i.test(d)));
+  assert.equal(events.filter((e) => e.type === 'notice' && /background service cannot be reached/.test(e.text)).length, 1, 'the chat says so too');
 });
 
 test('isClankerdEnabled respects env overrides and setting fallback', () => {

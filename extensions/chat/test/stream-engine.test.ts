@@ -66,7 +66,7 @@ test('CLI command lines use only flags the real CLIs accept, and stdin payloads 
   assert.ok(claude.args.includes('-p') && claude.args.includes('auto') && !claude.args.includes('--model'));
   assert.ok(!claude.args.includes('accept-non-destructive') && !claude.args.includes('--input-format'));
   const codex = e.commandFor('codex', 'hi');
-  assert.deepEqual(codex.args, ['exec', '--json', '--sandbox', 'danger-full-access', '-c', 'approval_policy="never"', '-c', 'approvals_reviewer="user"', '--skip-git-repo-check', '-m', 'gpt-6.1-sol', '-']);
+  assert.deepEqual(codex.args, ['exec', '--json', '--sandbox', 'workspace-write', '-c', 'approval_policy="on-request"', '-c', 'approvals_reviewer="user"', '--skip-git-repo-check', '-m', 'gpt-6.1-sol', '-']);
   const review = e.commandFor('codex', 'focus on races', [], { codexCommand: 'review' });
   assert.deepEqual(review.args, ['exec', 'review', '--json', '--skip-git-repo-check', '-m', 'gpt-6.1-sol', '-']);
   assert.equal(review.input, 'focus on races\n');
@@ -429,8 +429,8 @@ test('unified permission selector: effectivePermissionMode, CLI flags, fallback,
 
   const defaultEngine = new StreamEngine();
   assert.equal(defaultEngine.effectivePermissionMode('claude'), 'auto', 'claude defaults to auto when unset');
-  assert.equal(defaultEngine.effectivePermissionMode('codex'), 'fullAccess', 'codex defaults to fullAccess when unset');
-  assert.equal(defaultEngine.effectivePermissionMode('gemini'), 'fullAccess', 'gemini defaults to fullAccess when unset');
+  assert.equal(defaultEngine.effectivePermissionMode('codex'), 'ask', 'a missing setting never means full access');
+  assert.equal(defaultEngine.effectivePermissionMode('gemini'), 'ask', 'a missing setting never means full access');
   assert.equal(defaultEngine.effectivePermissionMode('claude', 'ask'), 'ask', 'explicit override takes precedence');
 
   const askEngine = new StreamEngine({ permissionMode: 'ask' });

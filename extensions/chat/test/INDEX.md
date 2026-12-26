@@ -31,6 +31,9 @@ Standalone unit tests (e.g. `typing-assist.test.ts`, `turn-queue.test.ts`, `auth
 | `pending-line-ui.mts`, `status-words-ui.mts`, `compact-activity-ui.mts` | Status line of a running turn: no capsule, one row, moving dots, words and emoji, wording modes, emoji only at level 1. The dots live in `<dot-matrix>`; `compact-activity.test.ts` fails when another running sign gets an animation of its own. |
 | `clanker-ui-chart-stress-ui.mts` | Inline charts with dense, long, negative and all-zero data: no colliding labels, clipped text or hidden values |
 | `decision-cards-ui.mts` | Permission and question cards: exact command always shown, Enter and Escape, several questions, one-row settled state, 340 px layout |
+| `command-guard.test.ts` | `PreToolUse` rules: what the preset refuses, the settings file for Claude, refusing on the card or stopping the turn elsewhere, broken hooks files |
+| `json-store.test.ts` | Damaged and unreadable user files: set aside, restored from the backup, never written over |
+| `permission-menu-ui.mts` | What Auto says about itself for Copilot, Grok and Claude, in the Permissions menu and Settings, both themes and widths |
 | `flowchart-ui.mts` | Flowchart routing, branch highlighting, narrow themes and live visual conversion after tools |
 | `people.test.ts`, `people-ui.mts`, `dots-connect.test.ts`, `dots-provider.test.ts`, `cargo test -p clankerd --test dots_flow --test agent_bridge` (from `core/`) | People & Dot bridge: contact UI, pairing, provider handoff, and daemon integration. |
 | `clankerd-reload-survival.test.ts` | Daemon lifecycle: reload, reattach, drain, and restart. |

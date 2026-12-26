@@ -43,8 +43,38 @@ interface EvaluateHooksResult {
   outputs: HookOutput[];
 }
 
+interface LoadedHooks {
+  hooks: LifecycleHook[];
+  claudeHooks: LifecycleHook[];
+  file: string;
+  /** Why the rules cannot be used; empty when the file is fine or does not exist. Nothing may run past a file that says something nobody can read. */
+  error: string;
+  /** Rules that are valid but never run. */
+  warnings: string[];
+}
+
 const EVENTS = ['PrePrompt', 'PreToolUse', 'PostToolUse', 'PostTurn'];
+/** Events nothing dispatches. They stay loadable so an existing file keeps working, and are named in `warnings`. */
+const UNDISPATCHED_EVENTS = ['PostToolUse'];
 const HOOK_TIMEOUT_MS = 15000;
+
+// The shell guard reads one command line: `ARGS` stays inside one simple command and is bounded, so a long heredoc cannot stall it.
+const ARGS = '[^;&|\\n]{0,300}';
+const END = '["\']?(?=$|[\\s;&|"\'`)])';
+const HOME_DIRS = '(?:~|\\$home|\\$\\{home\\}|\\$env:userprofile|%userprofile%)[\\\\/]*\\*?';
+const SYSTEM_DIRS = '/+(?:\\.|\\*|(?:[a-z]|bin|boot|dev|etc|home|lib\\d*|media|mnt|opt|proc|root|sbin|srv|sys|usr|var|users|library|system|applications|(?:home|users)/[^/\\s"\']+)/*\\*?)?';
+const WINDOWS_DIRS = '[a-z]:(?:[\\\\/]+(?:windows|users|program files(?: \\(x86\\))?|users[\\\\/]+[^\\\\/\\s"\']+)?[\\\\/]*\\*?)?';
+const TARGETS = `["\']?(?:${HOME_DIRS}|${SYSTEM_DIRS}|${WINDOWS_DIRS})${END}`;
+const WINDOWS_TARGETS = `["\']?(?:${HOME_DIRS}|${WINDOWS_DIRS})${END}`; // `/s` and `/q` are switches there, not folders
+const DESTRUCTIVE_SHELL = [
+  `\\brm\\s(?=${ARGS}(?:(?<=\\s)-[a-z]*r[a-z]*|--recursive)(?![\\w-]))${ARGS}(?<=\\s)${TARGETS}`,
+  `\\brm\\s${ARGS}--no-preserve-root\\b`,
+  `\\b(?:remove-item|ri|rd|rmdir|del|erase)\\s(?=${ARGS}(?:(?<=\\s)-r[a-z]*|/s)(?![\\w-]))${ARGS}(?<=\\s)${WINDOWS_TARGETS}`,
+  `\\bgit\\s${ARGS}\\bpush\\s${ARGS}(?<=\\s)(?:--force(?![\\w-])|-[a-z]*f[a-z]*(?![\\w-])|\\+[^\\s-])`,
+  `\\bgit\\s${ARGS}\\breset\\s(?=${ARGS}--hard\\b)${ARGS}(?<=\\s)(?:origin|upstream)\\b`,
+].join('|');
+/** What the preset stored before it was ever run: it blocked every absolute path and missed `rm -fr /` and `git push -f`. */
+const OLD_DESTRUCTIVE_SHELL = '(?:rm\\s+-rf\\s+/|git\\s+push\\s+--force|git\\s+reset\\s+--hard\\s+origin)';
 
 const PRESETS: readonly LifecycleHook[] = Object.freeze([
   {
@@ -60,9 +90,9 @@ const PRESETS: readonly LifecycleHook[] = Object.freeze([
     id: 'destructive-shell-guard',
     name: 'Destructive shell guard',
     event: 'PreToolUse',
-    matcher: '(?:rm\\s+-rf\\s+/|git\\s+push\\s+--force|git\\s+reset\\s+--hard\\s+origin)',
+    matcher: DESTRUCTIVE_SHELL,
     action: 'block',
-    message: 'Blocked by Destructive shell guard hook.',
+    message: 'Blocked by Destructive shell guard hook: this would delete a system or home folder, force-push, or throw away local work.',
     enabled: true,
   },
   {
@@ -84,15 +114,45 @@ function readJson(file: string): any {
   try { return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); } catch { return null; }
 }
 
+/** A missing file means no rules. Every other failure is an `error`: a rule nobody can read must not count as no rule. */
+function readHooksFile(file: string): { entries: any[]; error: string } {
+  let text: string;
+  try { text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''); } catch (error: any) {
+    return { entries: [], error: error?.code === 'ENOENT' || error?.code === 'ENOTDIR' ? '' : `it cannot be read (${error?.code || error?.message})` };
+  }
+  let raw: any;
+  try { raw = JSON.parse(text); } catch (error: any) { return { entries: [], error: `it is not valid JSON (${String(error?.message || error).split('\n')[0]})` }; }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { entries: [], error: 'it must be an object with a "hooks" list' };
+  if (raw.hooks !== undefined && !Array.isArray(raw.hooks)) return { entries: [], error: '"hooks" must be a list' };
+  return { entries: raw.hooks || [], error: '' };
+}
+
+/** What is wrong with one rule, or '' when it can be used. A disabled rule never runs, so only its shape matters. */
+function ruleProblem(h: any): string {
+  if (!h || typeof h !== 'object' || typeof h.name !== 'string') return 'has no name';
+  if (h.enabled === false) return '';
+  if (!EVENTS.includes(h.event)) return `has the unknown event ${JSON.stringify(h.event ?? '')} (use ${EVENTS.filter((e) => !UNDISPATCHED_EVENTS.includes(e)).join(', ')})`;
+  if (h.action !== undefined && h.action !== 'run' && h.action !== 'block') return `has the unknown action ${JSON.stringify(h.action)} (use "block" or "run")`;
+  if (h.action === 'run' && !(typeof h.command === 'string' && h.command.trim())) return 'has the action "run" but no command';
+  if (h.matcher !== undefined && typeof h.matcher !== 'string') return 'has a matcher that is not text';
+  try { new RegExp(h.matcher || '.*', 'i'); } catch (error: any) { return `has a matcher that is not a valid pattern (${error?.message})`; }
+  return '';
+}
+
 /** Loads project hooks from `.clanker/hooks.json` plus read-only Claude hook summaries from `.claude/settings*.json`. */
-function loadHooks(workspaceDir?: string, { home = os.homedir(), env = process.env }: LoadHooksOptions = {}): { hooks: LifecycleHook[]; claudeHooks: LifecycleHook[]; file: string } {
+function loadHooks(workspaceDir?: string, { home = os.homedir(), env = process.env }: LoadHooksOptions = {}): LoadedHooks {
   const file = hooksFilePath(workspaceDir);
-  const raw = file ? readJson(file) : null;
-  const clanker: LifecycleHook[] = (Array.isArray(raw?.hooks) ? raw.hooks : []).filter((h: any) => h && typeof h.name === 'string' && EVENTS.includes(h.event)).map((h: any, i: number) => ({
+  const { entries, error: fileError } = file ? readHooksFile(file) : { entries: [], error: '' };
+  const problems = entries.map((h: any, i: number) => {
+    const problem = ruleProblem(h);
+    return problem ? `rule ${i + 1}${typeof h?.name === 'string' ? ` ("${h.name}")` : ''} ${problem}` : '';
+  }).filter(Boolean);
+  const error = fileError || problems.join('; ');
+  const clanker: LifecycleHook[] = entries.filter((h: any) => h && typeof h.name === 'string').map((h: any, i: number) => ({
     id: String(h.id || `hook-${i + 1}`),
     name: h.name.trim(),
     event: h.event,
-    matcher: String(h.matcher || '.*'),
+    matcher: h.id === 'destructive-shell-guard' && h.matcher === OLD_DESTRUCTIVE_SHELL ? DESTRUCTIVE_SHELL : String(h.matcher || '.*'),
     action: h.action === 'run' ? 'run' : 'block',
     command: typeof h.command === 'string' ? h.command : '',
     message: typeof h.message === 'string' ? h.message : '',
@@ -100,6 +160,8 @@ function loadHooks(workspaceDir?: string, { home = os.homedir(), env = process.e
     source: 'clanker',
     file,
   }));
+  const warnings = clanker.filter((h) => h.enabled && UNDISPATCHED_EVENTS.includes(h.event))
+    .map((h) => `Hook "${h.name}" never runs: ${h.event} is not supported. Use PreToolUse (before a command) or PostTurn (after the reply).`);
 
   const claude: LifecycleHook[] = [];
   const claudeHome = env.CLAUDE_CONFIG_DIR || path.join(home, '.claude');
@@ -116,17 +178,28 @@ function loadHooks(workspaceDir?: string, { home = os.homedir(), env = process.e
       }
     }
   }
-  return { hooks: clanker, claudeHooks: claude, file };
+  return { hooks: clanker, claudeHooks: claude, file, error, warnings };
 }
 
+/** What a stopped prompt or a refused change says about a broken file. */
+function brokenHooksMessage(error: string): string {
+  return `The project's safety rules in .clanker/hooks.json cannot be used: ${error}.`;
+}
+
+/** Never writes over a file it could not read: the rules in it would be gone. */
 function saveHooks(workspaceDir: string, hooks: LifecycleHook[]): string {
   const file = hooksFilePath(workspaceDir);
   if (!file) throw new Error('Workspace folder is required to save hooks.');
+  const { error } = loadHooks(workspaceDir);
+  if (error) throw new Error(`${brokenHooksMessage(error)} Nothing was changed. Fix the file first.`);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const clean = (hooks || []).map(({ id, name, event, matcher, action, command, message, enabled }) => ({
     id, name, event, matcher, action, ...(command ? { command } : {}), ...(message ? { message } : {}), enabled: enabled !== false,
   }));
-  fs.writeFileSync(file, `${JSON.stringify({ version: 1, hooks: clean }, null, 2)}\n`, 'utf8');
+  // Swapped in whole: the command guard may read the file at this moment, and half a file would stop the turn.
+  const part = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(part, `${JSON.stringify({ version: 1, hooks: clean }, null, 2)}\n`, 'utf8');
+  fs.renameSync(part, file);
   return file;
 }
 
@@ -148,9 +221,10 @@ function toggleHook(workspaceDir: string, hookId: string): LifecycleHook | null 
   return changed;
 }
 
+/** An invalid pattern counts as a match, so the rule blocks. `loadHooks` reports it before it gets this far. */
 function matchesRule(matcher: string, subject: string): boolean {
   try { return new RegExp(matcher || '.*', 'i').test(String(subject || '')); }
-  catch { return false; }
+  catch { return true; }
 }
 
 /** Evaluates enabled Clanker hooks for an event. Shell `run` hooks execute only when `allowCommands` is true. */
@@ -178,6 +252,14 @@ function evaluateHooks(hooks: LifecycleHook[] | null | undefined, { event, subje
     }
   }
   return { blocked: false, reason: '', outputs };
+}
+
+/** Loads the project's rules and applies them to one event. A broken file blocks: see `LoadedHooks.error`. */
+function checkHooks(workspaceDir: string | undefined, options: EvaluateHooksOptions): EvaluateHooksResult {
+  if (!workspaceDir) return { blocked: false, reason: '', outputs: [] };
+  const { hooks, error } = loadHooks(workspaceDir);
+  if (error) return { blocked: true, reason: `${brokenHooksMessage(error)} Nothing was run. Fix the file (/hooks opens it) and try again.`, outputs: [] };
+  return evaluateHooks(hooks, { ...options, cwd: workspaceDir });
 }
 
 interface PolicyHookInput {
@@ -275,4 +357,4 @@ function runPolicyHook({
   });
 }
 
-module.exports = { EVENTS, PRESETS, hooksFilePath, loadHooks, saveHooks, addPresetHook, toggleHook, evaluateHooks, runPolicyHook };
+module.exports = { EVENTS, PRESETS, OLD_DESTRUCTIVE_SHELL, hooksFilePath, loadHooks, saveHooks, addPresetHook, toggleHook, evaluateHooks, checkHooks, brokenHooksMessage, runPolicyHook };

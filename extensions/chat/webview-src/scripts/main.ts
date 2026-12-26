@@ -5338,7 +5338,7 @@
     if (source !== 'manual' && !api.allowAutomation) return false;
     if (api.priority !== 'api-first' && api.autoSwitch === false) return false;
     const floor = Math.min(0.25, Number(api.capUsd) || 8);
-    return api.keys.some((k) => k && k.state !== 'capped' && Number(k.remainingUsd) >= floor);
+    return api.keys.some((k) => k && k.state !== 'capped' && k.state !== 'unreadable' && Number(k.remainingUsd) >= floor);
   }
   function isOutOfUsage(agent, option = activeModelOption()) {
     if (agent === 'gemini' && hasGeminiApiBudget(option, { source: 'manual' })) return false;
@@ -8674,6 +8674,14 @@
     { id: 'auto', label: 'Auto', hint: 'An automated safety check approves routine actions.' },
     { id: 'fullAccess', label: 'Full Access', hint: 'Runs commands and edits files on this PC without asking.' },
   ];
+  /** Copilot and Grok have no automatic review: Auto approves every tool there. */
+  const permissionHint = (entry) => {
+    if (entry.id !== 'auto') return entry.hint;
+    const agent = activeModelOption()?.agent;
+    const provider = (window.PROVIDERS || []).find((item) => item.id === agent);
+    if (provider) return provider.autoApprovesAll ? `${provider.name} has no safety check. Auto approves everything there, the same as Full Access.` : entry.hint;
+    return `${entry.hint} Copilot and Grok have none: there it is the same as Full Access.`;
+  };
   let generalPermission = 'fullAccess';
   let modelPermissions = {}; // { [modelId]: { permissionMode } }, the per-model overrides
   const validPermission = (mode) => PERMISSIONS.some((entry) => entry.id === mode);
@@ -8687,7 +8695,7 @@
     permBtn.dataset.mode = mode;
     permBtn.innerHTML = `${PERM_SVG[mode]}<span class="perm-chip-label">${entry.label}</span>`;
     const scope = modelOverride() ? 'this model only' : 'all models';
-    permBtn.title = `Permissions: ${entry.label} (${scope}). ${entry.hint} Click to change.`;
+    permBtn.title = `Permissions: ${entry.label} (${scope}). ${permissionHint(entry)} Click to change.`;
     permBtn.setAttribute('aria-label', `Permissions: ${entry.label}. Change`);
     for (const row of permMenu.querySelectorAll<HTMLElement>('.model-option')) row.setAttribute('aria-selected', String(row.dataset.mode === mode));
   }
@@ -8708,7 +8716,7 @@
       item.setAttribute('role', 'option');
       item.innerHTML = `<span class="model-option-icon">${PERM_SVG[entry.id]}</span><span class="model-option-text"><span class="model-option-label"></span><span class="model-option-hint"></span></span><svg class="model-option-check" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
       item.querySelector('.model-option-label').textContent = entry.label;
-      item.querySelector('.model-option-hint').textContent = entry.hint;
+      item.querySelector('.model-option-hint').textContent = permissionHint(entry);
       item.addEventListener('click', () => { choosePermission(entry.id); closePermMenu({ refocus: true }); });
       return item;
     });

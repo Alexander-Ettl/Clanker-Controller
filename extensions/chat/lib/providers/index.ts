@@ -11,6 +11,7 @@
 //   company       who makes the models                    color         '#rrggbb', the provider's accent
 //   cli           the command a person types              icon          optional SVG string; a monogram is drawn without one
 //   headlessApprovals  false when it cannot ask for approval run headless (default true)
+//   autoApprovesAll    true when Auto mode approves every tool, the same as Full Access; the UI says so
 //   nativeAutoCompaction  true or (env) => boolean when the CLI manages its context automatically
 //   locate(h)     candidate paths for the binary, best first; h = { onPath, inExtensions, join, home, local, npmGlobal }
 //   npmPackage    latest version comes from the npm registry   latestVersion(fetch)  or from here (null = unknown)
@@ -70,7 +71,7 @@ function autoCompacts(id, env = process.env) {
 }
 
 /** What the webviews need: no functions, nothing about the machine. */
-const displayList = () => all().map(({ id, name, accountName, company, color, cli, icon, headlessApprovals, optional, isAcp }) => ({ id, name, accountName, company, color, cli, headlessApprovals: headlessApprovals !== false, ...(optional ? { optional: true } : {}), ...(isAcp ? { isAcp: true } : {}), ...(icon ? { icon } : {}) }));
+const displayList = () => all().map(({ id, name, accountName, company, color, cli, icon, headlessApprovals, autoApprovesAll, optional, isAcp }) => ({ id, name, accountName, company, color, cli, headlessApprovals: headlessApprovals !== false, ...(autoApprovesAll ? { autoApprovesAll: true } : {}), ...(optional ? { optional: true } : {}), ...(isAcp ? { isAcp: true } : {}), ...(icon ? { icon } : {}) }));
 
 /** The accent rules a provider needs in the webviews (the built-in ones also sit in style.css; the same rule twice is harmless). */
 function accentCss(list = displayList()) {

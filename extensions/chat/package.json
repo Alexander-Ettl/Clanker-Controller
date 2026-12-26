@@ -540,7 +540,7 @@
                     "type": "string",
                     "enum": ["ask", "auto", "fullAccess"],
                     "default": "fullAccess",
-                    "markdownDescription": "Permission mode for every agent (Claude, Codex, Gemini, Copilot, Grok, ACP agents and Dots): `ask` requests approval where the agent supports prompts, `auto` uses automated risk review where supported, and `fullAccess` allows automatic execution, including auto-applying clean Dots patches. Headless Gemini skips actions requiring approval in `ask` and `auto`."
+                    "markdownDescription": "Permission mode for every agent (Claude, Codex, Gemini, Copilot, Grok, ACP agents and Dots): `ask` requests approval where the agent supports prompts, `auto` uses automated risk review in Claude and Codex (**Copilot and Grok have none: `auto` approves every tool there, the same as `fullAccess`**), and `fullAccess` allows automatic execution, including auto-applying clean Dots patches. Headless Gemini skips actions requiring approval in `ask` and `auto`."
                 },
                 "aiChatPanel.verifyCommand": {
                     "type": "string",

@@ -96,7 +96,7 @@ impl CodexDriver {
                 };
                 (a, inp)
             } else {
-                let perm_mode = cmd.permission_mode.unwrap_or(PermissionMode::FullAccess);
+                let perm_mode = cmd.permission_mode.unwrap_or(PermissionMode::Ask);
                 let sandbox = match perm_mode {
                     PermissionMode::FullAccess => "danger-full-access",
                     PermissionMode::Auto | PermissionMode::Ask => "workspace-write",

@@ -560,3 +560,31 @@ test('a scheduled Auto prompt uses sign-in and quota at send time with the edito
   assert.equal(chat.messages[0].modelId, 'auto');
   assert.equal(chat.messages[1].agent, 'codex');
 });
+
+test('a prompt whose model is gone, or that a project rule blocks, is not run at night', { skip }, async () => {
+  const w = await world();
+  const notes = [];
+  const gone = await w.schedule({ modelId: 'claude-retired-9' });
+  assert.deepEqual((await w.run()).ran, [{ id: gone.id, status: 'failed' }]);
+  assert.match((await w.fresh().getQueue())[0].error, /claude-retired-9 is unavailable, so this prompt was not run/);
+  await w.fresh().cleanupTask(gone.id);
+
+  fs.mkdirSync(path.join(w.projectDir, '.clanker'));
+  fs.writeFileSync(path.join(w.projectDir, '.clanker', 'hooks.json'), '{ broken');
+  const blocked = await new SchedulerQueue({ workspaceDir: w.projectDir, sessionDir: w.sessionDir }).enqueue({ model: 'claude', prompt: 'continue', dispatchTrigger: 'fixed-time', dispatchTime: w.past(), projectId: w.project.id });
+  assert.deepEqual((await w.run({ notify: (agent, text, title) => notes.push([title, text]) })).ran, [{ id: blocked.id, status: 'failed' }]);
+  assert.equal(notes[0][0], 'Scheduled task not run');
+  assert.match(notes[0][1], /hooks\.json cannot be used/);
+  assert.equal(calls().length, 0, 'the CLI was never started');
+});
+
+test('at night Claude is started with the project\'s command rules', { skip }, async () => {
+  const w = await world();
+  fs.mkdirSync(path.join(w.projectDir, '.clanker'));
+  fs.writeFileSync(path.join(w.projectDir, '.clanker', 'hooks.json'), JSON.stringify({ hooks: [{ name: 'No deploys', event: 'PreToolUse', matcher: 'deploy', action: 'block' }] }));
+  await w.schedule();
+  assert.equal((await w.run()).ran[0].status, 'done');
+  const { args } = calls()[0];
+  assert.ok(args.includes('--dangerously-skip-permissions'));
+  assert.match(fs.readFileSync(args[args.indexOf('--settings') + 1], 'utf8'), /PreToolUse/);
+});

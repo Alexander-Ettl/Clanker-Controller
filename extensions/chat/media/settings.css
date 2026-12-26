@@ -3468,7 +3468,7 @@ body.vscode-light .cs-apikeys-google { background: rgba(15, 23, 42, 0.025); }
   background: rgb(var(--ink) / 0.07);
   color: var(--text-primary);
 }
-.cs-apikey.is-capped .cs-apikey-spent { color: var(--fg-red-soft); }
+.cs-apikey.is-capped .cs-apikey-spent, .cs-apikey.is-unreadable .cs-apikey-spent { color: var(--fg-red-soft); }
 .cs-apikey .cs-icon-btn { width: 24px; height: 24px; flex-shrink: 0; justify-self: end; }
 .cs-apikey-rm { opacity: 0.32; transition: opacity 0.14s var(--eo-ease), background 0.14s var(--eo-ease), color 0.14s var(--eo-ease); }
 .cs-apikey:hover .cs-apikey-rm,
