@@ -23,6 +23,15 @@ pub fn mcp_config_path(env: &BTreeMap<String, String>) -> Option<&str> {
         .filter(|path| !path.trim().is_empty())
 }
 
+/// Claude's `--settings` file with the project's PreToolUse rules (`extensions/chat/lib/command-guard.ts`).
+pub const CLAUDE_SETTINGS_ENV: &str = "CLANKER_CLAUDE_SETTINGS";
+
+pub fn claude_settings_path(env: &BTreeMap<String, String>) -> Option<&str> {
+    env.get(CLAUDE_SETTINGS_ENV)
+        .map(String::as_str)
+        .filter(|path| !path.trim().is_empty())
+}
+
 /// `mcpServers` of the config file. A missing or broken file means no server, never a failed turn.
 fn servers(env: &BTreeMap<String, String>) -> Map<String, Value> {
     mcp_config_path(env)

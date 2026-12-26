@@ -364,6 +364,8 @@ interface HostRunTurnParams {
 
 interface RoutineHostAdapter {
   runTurn: (params: HostRunTurnParams) => Promise<HostTurnResult | null | undefined>;
+  /** The user's permission setting, for lanes the background service starts by itself. */
+  getPermissionMode?: () => string;
   stopLane?: (run: RoutineRunState, lane: LaneState) => unknown | Promise<unknown>;
   onUpdate?: (state: RoutineRunState, event: RoutineEvent) => void;
   gitEnv?: NodeJS.ProcessEnv;
@@ -893,7 +895,7 @@ class RoutineRunner {
       quotaGate = null,
       defaultAgent,
       defaultModel,
-      permissionMode,
+      permissionMode = this.hostAdapter.getPermissionMode?.(),
       env: explicitEnv,
     } = opts;
 
@@ -957,8 +959,9 @@ class RoutineRunner {
           this.notifyWaiters(daemonRun.runId);
           return daemonRun;
         }
-      } catch {
-        // Transparently fall back to local JS execution below when daemon fails.
+        throw new Error('no usable answer');
+      } catch (error) {
+        require('./log.ts').fallback('routines', 'The background service could not start this routine; the editor runs it instead', error);
       }
     }
 
@@ -988,7 +991,8 @@ class RoutineRunner {
           return updated;
         }
         return this.runs.get(runId) || null;
-      } catch {
+      } catch (error) {
+        require('./log.ts').warn('routines', `The background service did not take "${event.type}" for routine ${runId}:`, error);
         return this.runs.get(runId) || null;
       }
     }).finally(() => {

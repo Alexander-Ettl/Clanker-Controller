@@ -693,6 +693,7 @@ const getModelCatalog = () => getModelCatalogMod().MODEL_CATALOG;
 const getAvailableModels = () => getModelCatalogMod().AVAILABLE_MODELS;
 const defaultModel = lazyFn(getModelCatalogMod, 'defaultModel');
 const modelOption = lazyFn(getModelCatalogMod, 'modelOption');
+const taskModel = lazyFn(getModelCatalogMod, 'taskModel');
 const resolveModel = lazyFn(getModelCatalogMod, 'resolveModel');
 const quotaFor = lazyFn(getModelCatalogMod, 'quotaFor');
 const quotaPoolKey = lazyFn(getModelCatalogMod, 'quotaPoolKey');
@@ -970,6 +971,7 @@ const buildInstruction = lazyFn(getTurnExtrasMod, 'buildInstruction');
 const getLocalReviewMod = lazyMod(() => require('./lib/local-review.ts'));
 const buildReviewPrompt = lazyFn(getLocalReviewMod, 'buildReviewPrompt');
 const lifecycleHooks = lazyProxy(() => require('./lib/lifecycle-hooks.ts'));
+const commandGuard = lazyProxy(() => require('./lib/command-guard.ts'));
 const postTurnChecks = lazyProxy(() => require('./lib/post-turn-checks.ts'));
 const customAgents = lazyProxy(() => require('./lib/custom-agents.ts'));
 const projectMemory = lazyProxy(() => require('./lib/project-memory.ts'));
@@ -1229,6 +1231,8 @@ class SchedulerWatchdog {
   activeThought: ExtensionChatMessage | null;
   engine: any;
   sawRunner?: boolean;
+  ensureModels?: () => Promise<unknown>;
+  turnGuard?: any;
   includeQueueWait?: ((chatId?: string) => void) | null;
   stopScope?: any;
   waitForCliUpdate?: any;
@@ -1252,7 +1256,7 @@ class SchedulerWatchdog {
     this.onQueueWait = onQueueWait;
     this.chatStore = chatStore || null; this.onHistoryChange = onHistoryChange || (() => {});
     this.timer = null; this.running = false; this.activeTaskId = null; this.activeAgent = null; this.output = ''; this.failed = ''; this.chat = null; this.reply = null; this.activeThought = null;
-    this.engine = makeStreamEngine({ cwd: workspaceDir, attachmentsDir: queue?.stagingDir || null, models: getModels(), permissionMode: getPermissionMode ? getPermissionMode() : 'fullAccess' });
+    this.engine = makeStreamEngine({ cwd: workspaceDir, attachmentsDir: queue?.stagingDir || null, models: getModels(), permissionMode: getPermissionMode ? getPermissionMode() : 'ask' });
     this.engine.on('event', (event) => void this.handleEvent(event));
   }
   enabledAgents() { return providers.ids().filter((agent) => this.isAgentEnabled(agent)); }
@@ -1381,6 +1385,18 @@ class SchedulerWatchdog {
       return await this.dispatch(task) !== false;
     } finally { this.running = false; }
   }
+  /** Does not run a task as it is, and says why on its card. The next due one goes on. A model list that failed to load gets the usual retries first. */
+  async refuseTask(task: AnyRecord, reason: string, { final = false } = {}) {
+    log.warn('scheduler', `Not running ${task.id}: ${reason}`);
+    const last = final || Number(task.retryCount || 0) >= 2;
+    await this.queue.markFailed(task.id, reason, { final });
+    if (last) {
+      void vscode.window?.showWarningMessage?.(`Scheduled prompt not run: ${reason}`);
+      void this.telegram?.sendMarkdown(`Scheduler did not run \`${task.id}\`: ${reason}`);
+    }
+    this.onQueueChange();
+    return false;
+  }
   async dispatch(task: AnyRecord, autoAgents?: string[] | null) {
     if (!this.taskEnabled(task)) throw new Error('This CLI was removed from Clanker. Add it in Settings before running this task.');
     const chatMeta = task.chatId ? this.getChatMeta(task.chatId) : null;
@@ -1416,6 +1432,12 @@ class SchedulerWatchdog {
       this.onQueueChange();
       return;
     }
+    // The same rules a prompt sent by hand passes. Commands from a repo nobody trusted are not started.
+    const hooksDir = context?.workspaceDir || this.workspaceDir;
+    const trustStore = repoTrustFile(null);
+    const hooksTrusted = Boolean(trustStore) && !repoTrust.checkRepoTrust(trustStore, hooksDir).needsTrust;
+    const rules = lifecycleHooks.checkHooks(hooksDir, { event: 'PrePrompt', subject: task.prompt, allowCommands: hooksTrusted });
+    if (rules.blocked) return this.refuseTask(task, rules.reason, { final: true });
     let agent = task.model;
     let option;
     let quotas = null;
@@ -1427,8 +1449,8 @@ class SchedulerWatchdog {
       agent = picked.agent;
       option = modelOption(picked.modelId) || defaultModel(agent) || {};
     } else {
-      const chosen = modelOption(task.modelId);
-      option = (chosen?.agent === agent ? chosen : defaultModel(agent)) || {};
+      await this.ensureModels?.()?.catch(() => {}); // a model found at startup is not in the list yet
+      try { option = taskModel(task); } catch (error) { return this.refuseTask(task, error.message); }
       if (agent === 'gemini') quotas = await readQuotas().catch(() => null);
     }
     const update = this.waitForCliUpdate?.(agent);
@@ -1436,11 +1458,13 @@ class SchedulerWatchdog {
     this.activeTaskId = task.id; this.activeAgent = agent; this.output = ''; this.failed = ''; this.engine.models = this.getModels();
     if (context) {
       this.engine.dispose(); // Native server sessions must not carry over between project directories.
-      this.engine = makeStreamEngine({ cwd: context.workspaceDir, attachmentsDir: context.attachmentsDir || this.queue?.stagingDir || null, models: this.getModels(), permissionMode: this.getPermissionMode?.() || 'fullAccess', wrapSpawn: this.wrapSpawn || null, stopScope: this.stopScope || null });
+      this.engine = makeStreamEngine({ cwd: context.workspaceDir, attachmentsDir: context.attachmentsDir || this.queue?.stagingDir || null, models: this.getModels(), permissionMode: this.getPermissionMode?.() || 'ask', wrapSpawn: this.wrapSpawn || null, stopScope: this.stopScope || null });
       this.engine.on('event', event => void this.handleEvent(event));
     }
-    this.engine.permissionMode = this.getPermissionMode ? this.getPermissionMode() : 'fullAccess';
+    this.engine.permissionMode = this.getPermissionMode ? this.getPermissionMode() : 'ask';
     this.engine.knowledgeDirs = this.knowledge?.dirsFor(projectId) || [];
+    this.engine.hooksTrusted = hooksTrusted;
+    this.turnGuard = new commandGuard.TurnGuard(hooksDir);
     // P17-H: a headless run is a real chat, so it lands in the Recent tab.
     if (this.chatStore) {
       this.reply = { role: 'assistant', text: '', agent, ...(option.id ? { modelId: option.id, modelLabel: option.label } : {}), inProgress: true, hostPid: process.pid };
@@ -1452,7 +1476,7 @@ class SchedulerWatchdog {
     const skillNote = this.knowledge && resolveAttachedSkillNotes(task.prompt, agent, {
       workspaceDir: context.workspaceDir, teamSkillRoots: this.knowledge.skillRootsFor(projectId),
     });
-    this.engine.start({ agent, prompt: [skillNote, knowledgeNote].filter(Boolean).map(note => note + '\n\n').join('') + appendInstructions(task.prompt, { systemPrompt: this.getSystemPrompt?.() || '', modelPrompt: promptFor(this.getModelPrompts?.(), option) }), model, effort, permissionMode: permissionFor(this.getModelSettings?.(), option, this.getPermissionMode?.() || 'fullAccess'), attachments: task.attachments.map((attachment) => path.resolve(task.workspaceDir || this.queue.workspaceDir || this.workspaceDir, attachment.absolutePath || attachment.relativePath)), billing: { source: 'scheduled', quotas } });
+    this.engine.start({ agent, prompt: [skillNote, knowledgeNote].filter(Boolean).map(note => note + '\n\n').join('') + appendInstructions(task.prompt, { systemPrompt: this.getSystemPrompt?.() || '', modelPrompt: promptFor(this.getModelPrompts?.(), option) }), model, effort, permissionMode: permissionFor(this.getModelSettings?.(), option, this.getPermissionMode?.() || 'ask'), attachments: task.attachments.map((attachment) => path.resolve(task.workspaceDir || this.queue.workspaceDir || this.workspaceDir, attachment.absolutePath || attachment.relativePath)), billing: { source: 'scheduled', quotas } });
   }
   projectAvailable(task) {
     if (!this.projects) return true;
@@ -1465,6 +1489,12 @@ class SchedulerWatchdog {
   async handleEvent(event) {
     if (event.type === 'rate_limits' && event.agent === 'claude') recordClaudeUsage(event.windows);
     if (!this.activeTaskId) return;
+    const broken = this.failed ? null : this.turnGuard?.check(event.type === 'subagent_event' && event.event ? { agent: event.agent, ...event.event } : event);
+    if (broken) {
+      this.failed = `${broken.reason} ${broken.subject.slice(0, 200)}`;
+      if (broken.action === 'refuse') this.engine.respondToApproval?.(event.actionId, false);
+      this.engine.interrupt();
+    }
     if (event.type === 'thought' && this.chat) {
       this.activeThought = recordThought(this.chat, this.activeThought, event, { reply: this.reply });
       this.chatStore.checkpoint(this.chat);
@@ -1488,7 +1518,7 @@ class SchedulerWatchdog {
       this.failed = `Upstream unavailable (${event.agent}): ${event.detail}`;
       this.failedConnection = event.kind !== 'verify';
     }
-    if (event.type === 'approval_required' || event.type === 'question_required') {
+    if ((event.type === 'approval_required' || event.type === 'question_required') && !broken) {
       await forwardRequest(this.telegram, event, { engine: this.engine, title: `Scheduled task ${this.activeTaskId}`, respond: (_id, callback) => callback(this.engine) });
       return;
     }
@@ -2158,7 +2188,7 @@ async function planTurn(run, message, deps) {
       user: { role: 'user', text, at: new Date().toISOString(), agent: dispatch.agent, modelId: message.modelId, attachments: Array.isArray(message.attachments) ? message.attachments : [], ...(autoSkill ? { autoSkill } : {}), ...(message.clientTurnId ? { clientTurnId: message.clientTurnId } : {}), ...(message.queuedSourceKey ? { queuedSourceKey: message.queuedSourceKey } : {}), ...(message.scheduled ? { scheduled: true } : {}), ...(message.queued ? { queued: true } : {}), ...(message.pipelineBuild ? { pipelineBuild: true } : {}), ...(message.questionAnswer ? { questionAnswer: message.questionAnswer } : {}) },
       reply: { role: 'assistant', text: '', agent: dispatch.agent, modelId: used?.id, modelLabel: used?.label, ...(used?.harness ? { harness: used.harness } : {}), roleName: session?.id ? undefined : dispatch.roleName, routing: routingDecision || (dispatch.split ? 'contract-lock' : undefined), clankerOverhead: turnClankerOverhead },
       routing: { agentId: dispatch.agent, modelLabel: used?.label, ...(used?.harness ? { harness: used.harness } : {}), roleName: session?.id ? null : dispatch.roleName, auto, split: dispatch.split },
-      run: { agent: dispatch.agent, prompt, freshPrompt, resume: session?.id || null, groqRouter: deps.routing?.router, contextWindow: used ? windowOf({ ...used, ...deps.routing?.getConfig().models[used.id] }, 0) || undefined : undefined, codexCommand: codexCommand?.name || null, codexCommandArgs: codexCommand?.args || [], attachments: safeAttachmentPaths(deps, message.attachments), model: used?.model, effort: used?.effort, permissionMode: permissionFor(deps.getModelSettings?.(), used, deps.getPermissionMode?.() || 'fullAccess'), planMode: Boolean(message.planMode), ...(message.singleAttempt ? { singleAttempt: true } : {}) },
+      run: { agent: dispatch.agent, prompt, freshPrompt, resume: session?.id || null, groqRouter: deps.routing?.router, contextWindow: used ? windowOf({ ...used, ...deps.routing?.getConfig().models[used.id] }, 0) || undefined : undefined, codexCommand: codexCommand?.name || null, codexCommandArgs: codexCommand?.args || [], attachments: safeAttachmentPaths(deps, message.attachments), model: used?.model, effort: used?.effort, permissionMode: permissionFor(deps.getModelSettings?.(), used, deps.getPermissionMode?.() || 'ask'), planMode: Boolean(message.planMode), ...(message.singleAttempt ? { singleAttempt: true } : {}) },
     },
   };
 }
@@ -2259,6 +2289,8 @@ class ChatRun {
   _reattachDiskText?: string;
   _reattachReplayOffset?: number;
   _reattachReplaying?: boolean;
+  turnGuard?: any;
+  hookLimitsNoted?: Set<string>;
   _reattachReconciling?: boolean;
   _reattachedDaemon?: AnyRecord | null;
   _daemonQueueSyncTimer?: ReturnType<typeof setTimeout> | null;
@@ -2341,7 +2373,7 @@ class ChatRun {
       const meter = deps.getCostMeter?.();
       return meter ? meter.turnCost(turn) : turnCost(turn);
     };
-    this.streamEngine = makeStreamEngine({ cwd: deps.workspaceDir, attachmentsDir: deps.attachmentsDir || null, sessionDir: deps.sessionDir || null, chatId: chat.id, models: deps.getModels(), permissionMode: deps.getPermissionMode?.() || 'fullAccess', interactive: true, promptReactions: () => promptReactionsActive(), clankerTools: () => clankerToolsActive(), wrapSpawn: deps.wrapSpawn || null, stopScope: deps.stopScope || null, costPricer: liveCostPricer });
+    this.streamEngine = makeStreamEngine({ cwd: deps.workspaceDir, attachmentsDir: deps.attachmentsDir || null, sessionDir: deps.sessionDir || null, chatId: chat.id, models: deps.getModels(), permissionMode: deps.getPermissionMode?.() || 'ask', interactive: true, promptReactions: () => promptReactionsActive(), clankerTools: () => clankerToolsActive(), wrapSpawn: deps.wrapSpawn || null, stopScope: deps.stopScope || null, costPricer: liveCostPricer });
     this.streamEngine.on('event', (event) => this.handleStreamEvent(event));
     this.streamEngine.on('turn_bases', ({ bases, startedAt }: AnyRecord = {}) => {
       if (bases?.size && this.activeAssistantMessage && !this.activeAssistantMessage.compact) {
@@ -2720,11 +2752,13 @@ class ChatRun {
     if (contextReset && !reply.compact) this.recordContextReset(contextReset);
     if (contextEstimate) this.post(usageEventOf(contextEstimate));
     this.streamEngine.models = this.deps.getModels();
-    this.streamEngine.permissionMode = this.deps.getPermissionMode?.() || 'fullAccess';
+    this.streamEngine.permissionMode = this.deps.getPermissionMode?.() || 'ask';
     this.streamEngine.turnBases = null; // set again by start(), unless the turn goes to a process that is already running
     // The name `claude --resume` lists the session under in a terminal (Codex gets the same name over thread/name/set).
     this.streamEngine.sessionName = codexThreadTitle(this.chat, this.deps.projects?.get(this.chat.projectId));
     this.streamEngine.knowledgeDirs = this.deps.knowledge?.dirsFor(this.chat.projectId) || [];
+    this.streamEngine.hooksTrusted = Boolean(this.turnRepoTrusted);
+    this.turnGuard = new commandGuard.TurnGuard(this.streamEngine.cwd);
     // Ensure a scoped ChatRun-lifetime control-plane token is present before spawning warm or fresh CLI processes.
     void this.ensureCtlEnv();
     this.streamEngine.start({ ...run, compactAtTokens: vscode.workspace.getConfiguration('aiChatPanel').get('compactAtTokens', 0) });
@@ -3007,6 +3041,11 @@ class ChatRun {
     }
     return null;
   }
+  /** True when the project's own `run` hooks may start commands. */
+  repoHooksTrusted(): boolean {
+    const store = repoTrustFile(this.deps.sessionDir);
+    return Boolean(store && this.deps.workspaceDir && !repoTrust.checkRepoTrust(store, this.deps.workspaceDir).needsTrust);
+  }
   resolveDaemonQueueTurnDispatch(turn: AnyRecord, attachmentPaths: string[]) {
     if (!turn || turn.routineSpec || turn.pipeline) return null;
     const DAEMON_NATIVE_AGENTS = new Set(['claude', 'codex', 'copilot', 'gemini', 'grok']);
@@ -3104,12 +3143,20 @@ class ChatRun {
     }
 
     if (!resolved) return null;
+    // The service sends the prompt without asking the editor: only when no rule wants to see it first. Otherwise it waits.
+    const hooksDir = this.streamEngine?.cwd || this.deps.workspaceDir;
+    const { hooks, error } = lifecycleHooks.loadHooks(hooksDir);
+    if (error || hooks.some((hook) => hook.enabled && hook.event === 'PrePrompt')) return null;
+    const policyHook = policyHookConfig();
+    if (policyHook.enabled && policyHook.command) return null;
+    // Only Claude is checked before each command; the others need the editor to refuse or stop one.
+    if (resolved.agent !== 'claude' && commandGuard.guardRules(hooksDir)) return null;
     const cwd = this.streamEngine?.cwd || this.deps.workspaceDir || process.cwd();
     const rawRoots = Array.isArray(this.streamEngine?.workspaceRoots) && this.streamEngine.workspaceRoots.length > 0
       ? this.streamEngine.workspaceRoots
       : (cwd ? [cwd] : []);
     const workspaceRoots = rawRoots.filter((r): r is string => typeof r === 'string' && r.length > 0);
-    const basePermission = this.deps.getPermissionMode?.() || this.streamEngine?.permissionMode || 'fullAccess';
+    const basePermission = this.deps.getPermissionMode?.() || this.streamEngine?.permissionMode || 'ask';
     const permissionMode = permissionFor(this.deps.getModelSettings?.(), resolved.option || null, basePermission)
       || (typeof this.streamEngine?.effectivePermissionMode === 'function'
         ? this.streamEngine.effectivePermissionMode(resolved.agent)
@@ -3119,6 +3166,10 @@ class ChatRun {
       for (const [k, v] of Object.entries(this.streamEngine.chatEnv)) {
         if (typeof v === 'string') env[k] = v;
       }
+    }
+    if (resolved.agent === 'claude') {
+      const guardFile = commandGuard.claudeGuardFile(cwd, { trusted: this.repoHooksTrusted() });
+      if (guardFile) env.CLANKER_CLAUDE_SETTINGS = guardFile;
     }
     const resume = this.chat.sessions?.[resolved.agent]?.id || null;
     return {
@@ -4122,8 +4173,7 @@ class ChatRun {
     // Enforce PrePrompt hooks and user-configured Policy Verification on mid-turn sends too
     // so Ctrl+Enter cannot bypass company DLP or secret guards.
     if (this.deps.workspaceDir) {
-      const { hooks } = lifecycleHooks.loadHooks(this.deps.workspaceDir);
-      const verdict = lifecycleHooks.evaluateHooks(hooks, { event: 'PrePrompt', subject: text, cwd: this.deps.workspaceDir, allowCommands: Boolean(this.turnRepoTrusted) });
+      const verdict = lifecycleHooks.checkHooks(this.deps.workspaceDir, { event: 'PrePrompt', subject: text, allowCommands: Boolean(this.turnRepoTrusted) });
       if (verdict.blocked) {
         this.post({ type: 'notice', text: verdict.reason });
         return false;
@@ -4482,8 +4532,7 @@ class ChatRun {
     }
     // PrePrompt lifecycle hooks (secret guards and custom pre-flight checks).
     if (this.deps.workspaceDir) {
-      const { hooks } = lifecycleHooks.loadHooks(this.deps.workspaceDir);
-      const verdict = lifecycleHooks.evaluateHooks(hooks, { event: 'PrePrompt', subject: text, cwd: this.deps.workspaceDir, allowCommands: repoTrusted });
+      const verdict = lifecycleHooks.checkHooks(this.deps.workspaceDir, { event: 'PrePrompt', subject: text, allowCommands: repoTrusted });
       if (verdict.blocked) {
         this.post({ type: 'notice', text: verdict.reason });
         this.post({ type: 'turn_complete' });
@@ -4572,6 +4621,7 @@ class ChatRun {
       this.turnPlanMode = Boolean(message.planMode && !message.branch && !message.pipeline && !message.pipelineBuild);
       this.turnCombinedSources = Array.isArray(message.combined?.sources) && message.combined.sources.length ? message.combined.sources : null;
       this.turnRepoTrusted = repoTrusted;
+      this.noteHookLimits(plan.agent);
       this.turnPostTurnMeta = message.postTurnMeta && typeof message.postTurnMeta === 'object' ? message.postTurnMeta : null;
       this.turnBounceDepth = Number(this.turnPostTurnMeta?.bounceIndex) || 0;
       this.turnModelId = selected;
@@ -4870,7 +4920,43 @@ class ChatRun {
     }
   }
 
+  /** Says once per chat which rules never run, and where a PreToolUse rule cannot be checked before the command. */
+  noteHookLimits(agent: string) {
+    const workspaceDir = this.streamEngine.cwd;
+    this.hookLimitsNoted ??= new Set();
+    const lines: string[] = lifecycleHooks.loadHooks(workspaceDir).warnings;
+    if (commandGuard.guardRules(workspaceDir)) lines.push(commandGuard.TurnGuard.notice(providers.get(agent)?.name || agent, agent === 'claude', workspaceDir));
+    for (const text of lines) {
+      if (!text || this.hookLimitsNoted.has(text)) continue;
+      this.hookLimitsNoted.add(text);
+      this.post({ type: 'notice', text });
+    }
+  }
+
+  /** Applies the project's PreToolUse rules to a permission card or a started command. True when the event is dealt with. */
+  enforceCommandRules(event): boolean {
+    // A turn the background service started, or one found running after a reload, never went through begin().
+    this.turnGuard ??= new commandGuard.TurnGuard(this.streamEngine.cwd);
+    const found = this.turnGuard.check(event.type === 'subagent_event' && event.event ? { agent: event.agent, ...event.event } : event);
+    if (!found) return false;
+    const say = (text) => this.handleStreamEvent({ type: 'provider_notice', agent: event.agent || this.turnAgent, text, warning: true });
+    if (found.action === 'refuse') {
+      if (this.streamEngine.respondToApproval(event.actionId, false) !== false) {
+        say(`${found.reason} Refused: ${found.subject.slice(0, 200)}`);
+        return true;
+      }
+      if (this._reattachReplaying) return false; // answered before the reload
+    }
+    if (this._reattachReplaying || !this.turn) return false;
+    log.warn('hooks', `A command that matches a PreToolUse rule ran anyway (${event.agent || this.turnAgent}).`);
+    say(`${found.reason} It started before it could be stopped, so this turn was ended. Check what it did: ${found.subject.slice(0, 200)}`);
+    this.stop();
+    return false;
+  }
+
   handleStreamEvent(event) {
+    if (this.enforceCommandRules(event)) return;
+    if (event.type === 'turn_complete') this.turnGuard = null;
     if (event.type === 'codexWriterWait' || (event.type === 'notice' && event.kind === 'codex_writer_wait' && event.agent === 'codex')) {
       this.codexWriterWait = event.wait || null;
       this.post({ type: 'codexWriterWait', chatId: this.chat.id, wait: this.codexWriterWait });
@@ -5772,8 +5858,8 @@ class ChatRun {
         const trustStore = repoTrustFile(this.deps.sessionDir);
         const stillTrusted = !trustStore || repoTrust.checkRepoTrust(trustStore, this.deps.workspaceDir).trusted;
         if (stillTrusted) {
-          const { hooks } = lifecycleHooks.loadHooks(this.deps.workspaceDir);
-          const postVerdict = lifecycleHooks.evaluateHooks(hooks, { event: 'PostTurn', subject: String(undoCount), cwd: this.deps.workspaceDir, allowCommands: true });
+          const postVerdict = lifecycleHooks.checkHooks(this.deps.workspaceDir, { event: 'PostTurn', subject: String(undoCount), allowCommands: true });
+          if (postVerdict.blocked) this.post({ type: 'notice', text: postVerdict.reason });
           for (const out of postVerdict.outputs) {
             this.post({ type: 'notice', text: `Hook "${out.hook}" ${out.ok ? 'passed' : 'failed'}${out.output ? `: ${out.output.split('\n')[0]}` : '.'}` });
           }
@@ -9870,19 +9956,27 @@ class ChatWindowHost {
   async hooksCommand() {
     const workspaceDir = this.deps.workspaceDir;
     if (!workspaceDir) return this.run.post({ type: 'notice', text: 'Pick a project folder before configuring hooks.' });
-    const { hooks, claudeHooks, file } = lifecycleHooks.loadHooks(workspaceDir);
+    const { hooks, claudeHooks, file, error, warnings } = lifecycleHooks.loadHooks(workspaceDir);
+    const openFile = { label: '$(file-code) Open .clanker/hooks.json', description: file, run: () => { if (!fs.existsSync(file)) lifecycleHooks.saveHooks(workspaceDir, hooks); void vscode.window.showTextDocument(vscode.Uri.file(file)); } };
+    if (error) {
+      this.run.post({ type: 'notice', text: `${lifecycleHooks.brokenHooksMessage(error)} Prompts are held until it is fixed.` });
+      const fix = await vscode.window.showQuickPick([{ ...openFile, detail: error }], { title: 'The hooks file cannot be used' });
+      await fix?.run?.();
+      return;
+    }
+    const checkedFirst = 'Checked before every command with Claude. Other agents: refused on the permission card, or the turn is stopped.';
     const items = [
       ...lifecycleHooks.PRESETS.filter((p) => !hooks.some((h) => h.id === p.id)).map((p) => ({
         label: `$(add) Add preset: ${p.name}`,
         description: `${p.event} · ${p.action}`,
-        detail: p.command || p.message,
+        detail: p.event === 'PreToolUse' ? checkedFirst : p.command || p.message,
         run: () => { lifecycleHooks.addPresetHook(workspaceDir, p.id); this.run.post({ type: 'notice', text: `Added "${p.name}" hook to .clanker/hooks.json.` }); },
       })),
       ...(hooks.length ? [{ label: 'Project hooks (.clanker/hooks.json)', kind: vscode.QuickPickItemKind.Separator }] : []),
       ...hooks.map((h) => ({
         label: `${h.enabled ? '$(check)' : '$(circle-slash)'} ${h.name}`,
         description: `${h.event} · ${h.action}${h.enabled ? '' : ' · disabled'}`,
-        detail: h.command || h.matcher,
+        detail: warnings.find((text) => text.startsWith(`Hook "${h.name}" `)) || (h.event === 'PreToolUse' ? checkedFirst : h.command || h.matcher),
         run: () => { const next = lifecycleHooks.toggleHook(workspaceDir, h.id); if (next) this.run.post({ type: 'notice', text: `Hook "${next.name}" ${next.enabled ? 'enabled' : 'disabled'}.` }); },
       })),
       ...(claudeHooks.length ? [{ label: 'Claude Code hooks (read-only)', kind: vscode.QuickPickItemKind.Separator }] : []),
@@ -9892,10 +9986,10 @@ class ChatWindowHost {
         detail: h.command || h.file,
         run: () => void vscode.window.showTextDocument(vscode.Uri.file(h.file)),
       })),
-      { label: '$(file-code) Open .clanker/hooks.json', description: file, run: () => { if (!fs.existsSync(file)) lifecycleHooks.saveHooks(workspaceDir, hooks); void vscode.window.showTextDocument(vscode.Uri.file(file)); } },
+      openFile,
     ];
     const picked = await vscode.window.showQuickPick(items, { title: 'Lifecycle hooks (PrePrompt, PreToolUse, PostTurn)' });
-    await picked?.run?.();
+    try { await picked?.run?.(); } catch (failure) { this.run.post({ type: 'notice', text: failure.message }); }
   }
 
   /** /memory: inspect, open, and sync AGENTS.md, CLAUDE.md, GEMINI.md, and Copilot instructions. */
@@ -12134,7 +12228,7 @@ class ChatWindowManager {
     const run = this.runs.get(chatId);
     if (!run) throw new Error('This chat is not open any more.');
     const option = modelOption(run.turn?.modelId || run.chat.modelId) || null;
-    const permission = run.turnPlanMode ? 'ask' : permissionFor(run.deps.getModelSettings?.(), option, run.deps.getPermissionMode?.() || 'fullAccess');
+    const permission = run.turnPlanMode ? 'ask' : permissionFor(run.deps.getModelSettings?.(), option, run.deps.getPermissionMode?.() || 'ask');
     return getModuleHostMod().chatOfRun(() => this.runs.get(chatId) || null, permission);
   }
 
@@ -12513,7 +12607,7 @@ class ChatWindowManager {
         }
         const inspected = vscode.workspace.getConfiguration('aiChatPanel').inspect?.('allowedVscodeCommands');
         const allowlist = inspected ? (inspected.globalValue ?? bridge.DEFAULT_ALLOWED_VSCODE_COMMANDS) : bridge.DEFAULT_ALLOWED_VSCODE_COMMANDS;
-        const permissionMode = manager.deps.getPermissionMode?.() || vscode.workspace.getConfiguration('aiChatPanel').get('permissionMode', 'fullAccess');
+        const permissionMode = manager.deps.getPermissionMode?.() || vscode.workspace.getConfiguration('aiChatPanel').get('permissionMode', 'ask');
         const chatRun = manager.runs.get(ctx.chatId);
         const callerAgent = chatRun?.turnAgent || chatRun?.currentAgent || ctx.agent || chatRun?.chat?.agent || 'agent';
         const res = await bridge.executeAllowedCommand({
@@ -12742,6 +12836,7 @@ class ChatWindowManager {
       clankerdClient: liveDaemonClient,
       hostAdapter: {
         extensionPath: typeof this.extensionUri === 'string' ? this.extensionUri : this.extensionUri?.fsPath || null,
+        getPermissionMode: () => manager.deps.getPermissionMode?.() || 'ask',
         getMediaBinEnv(run) {
           const bin = getMediaBin(manager.deps.sessionDir);
           const key = run?.projectId || run?.workspaceDir || 'default';
@@ -13285,7 +13380,7 @@ class ChatWindowManager {
     const config = () => vscode.workspace.getConfiguration('aiChatPanel', vscode.Uri.file(context.workspaceDir));
     return { ...context,
       getModels: () => { const models = config().get('models', {}); return Object.fromEntries(providers.ids().map(agent => [agent, models[agent] || defaultModel(agent)?.model])); },
-      getPermissionMode: () => config().get('permissionMode', 'fullAccess'),
+      getPermissionMode: () => config().get('permissionMode', 'ask'),
       slashCommands: new SlashCommandCatalog({ codexCommands: this.deps.codexCommands, workspaceDir: context.workspaceDir, cacheFile: path.join(context.sessionDir, 'slash-commands.json') }),
     };
   }
@@ -14568,7 +14663,7 @@ class LauncherViewProvider {
       }
       case 'requestCliStatus': this.view?.webview.postMessage(this.deps.cliHub.snapshot()); break;
       // The composer's permission chip: the general mode plus the per-model overrides, so it shows what the next turn will use.
-      case 'requestPermission': this.view?.webview.postMessage({ type: 'permission', mode: vscode.workspace.getConfiguration('aiChatPanel').get('permissionMode', 'fullAccess'), models: this.deps.cliHub.modelSettings || {} }); break;
+      case 'requestPermission': this.view?.webview.postMessage({ type: 'permission', mode: vscode.workspace.getConfiguration('aiChatPanel').get('permissionMode', 'ask'), models: this.deps.cliHub.modelSettings || {} }); break;
       case 'requestCliAvailability': this.view?.webview.postMessage(this.deps.cliAccounts.snapshot()); break;
       case 'requestCliConnections':
         this.view?.webview.postMessage(this.deps.cliAccounts.snapshot());
@@ -15491,7 +15586,7 @@ class LauncherViewProvider {
       rail: railLimits(),
       sessionWarmup: this.deps.getSessionWarmup?.(),
       cloudWarmup: this.deps.cloudWarmup?.snapshot(),
-      permissionMode: vscode.workspace.getConfiguration('aiChatPanel').get('permissionMode', 'fullAccess'),
+      permissionMode: vscode.workspace.getConfiguration('aiChatPanel').get('permissionMode', 'ask'),
       compliance: { scout: vscode.workspace.getConfiguration('aiChatPanel').get('complianceScout', true), redact: vscode.workspace.getConfiguration('aiChatPanel').get('complianceRedact', true) },
       policyHook: policyHookConfig(),
       voice: this.deps.getVoice?.(),
@@ -16972,6 +17067,7 @@ function activate(context: import('vscode').ExtensionContext) {
   unrenderedTracker.configure({ sessionDir: SESSION_DIR, flagInChat: flagUnrenderedEventsEnabled, wikiPath: fs.existsSync(repoWikiPath) ? repoWikiPath : null });
   context.subscriptions.push({ dispose: () => unrenderedTracker.flush() });
   const FeedbackService = getFeedbackService();
+  require('./lib/json-store.ts').onRecovery((text) => void vscode.window.showWarningMessage(text));
   feedbackService = new FeedbackService({
     dir: path.join(SESSION_DIR, 'feedback'),
     host: {
@@ -17230,7 +17326,7 @@ function activate(context: import('vscode').ExtensionContext) {
   }
 
   function getPermissionMode() {
-    return vscode.workspace.getConfiguration('aiChatPanel').get('permissionMode', 'fullAccess');
+    return vscode.workspace.getConfiguration('aiChatPanel').get('permissionMode', 'ask');
   }
 
   const schedulerQueue = new SchedulerQueue({ workspaceDir, sessionDir: SESSION_DIR, keepAwake });
@@ -18368,6 +18464,7 @@ function activate(context: import('vscode').ExtensionContext) {
   chatWindowManager.deps.ensureModels = () => cliHub.ready;
   chatWindowManager.deps.waitForCliUpdate = waitForCliUpdate;
   watchdog.waitForCliUpdate = waitForCliUpdate;
+  watchdog.ensureModels = () => cliHub.ready;
   // Keep the editor alive and enforce the configured RAM ceiling (default 95%, lib/oom-guard.js).
   const collectAgentPids = () => {
     const pids = new Set();

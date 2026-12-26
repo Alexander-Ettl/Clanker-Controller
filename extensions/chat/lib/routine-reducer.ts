@@ -1237,7 +1237,8 @@ async function reduceRoutineViaDaemon(
           effects: res.effects,
         };
       }
-    } catch { /* fall back to local JS reducer */ }
+      throw new Error('no usable answer');
+    } catch (error) { require('./log.ts').fallback('routines', `The Rust step for ${type} failed; the JavaScript one ran instead`, error); }
   }
   const local = reduceRoutine(prevState, event);
   return { source: 'js', ...local };

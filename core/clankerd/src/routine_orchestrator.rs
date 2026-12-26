@@ -515,11 +515,12 @@ fn resolve_agent_and_model(
     }
 }
 
+/// Only the exact setting gives full access; a missing or unknown one asks.
 fn parse_permission_mode(raw: Option<&str>) -> PermissionMode {
     match raw.map(str::trim) {
-        Some("ask") => PermissionMode::Ask,
+        Some("fullAccess") => PermissionMode::FullAccess,
         Some("auto") => PermissionMode::Auto,
-        _ => PermissionMode::FullAccess,
+        _ => PermissionMode::Ask,
     }
 }
 
@@ -2631,6 +2632,18 @@ fn run_gate_command(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_exact_setting_gives_a_routine_full_access() {
+        assert_eq!(
+            parse_permission_mode(Some("fullAccess")),
+            PermissionMode::FullAccess
+        );
+        assert_eq!(parse_permission_mode(Some("auto")), PermissionMode::Auto);
+        for other in [None, Some("ask"), Some(""), Some("full")] {
+            assert_eq!(parse_permission_mode(other), PermissionMode::Ask);
+        }
+    }
 
     #[test]
     fn glob_and_path_scope_match_routine_parser_behavior() {

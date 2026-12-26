@@ -28,7 +28,7 @@ use crate::common::driver::{
     DriverAction, DriverError, DriverFinish, DriverTurnRequest, ProviderDriver, SpawnSpec,
 };
 use crate::common::events;
-use crate::common::mcp::mcp_config_path;
+use crate::common::mcp::{claude_settings_path, mcp_config_path};
 use crate::common::text::{
     is_limit_notice, is_resume_failed, is_signed_out_stderr, is_transient_upstream, DeltaGroup,
     ProviderTextState,
@@ -160,6 +160,11 @@ impl ClaudeDriver {
         if !cmd.knowledge_dirs.is_empty() {
             model_args.push("--add-dir".to_owned());
             model_args.extend(cmd.knowledge_dirs.iter().cloned());
+        }
+        // In every permission mode: the hook in it is what stops a command in Full Access.
+        if let Some(settings) = claude_settings_path(&cmd.env) {
+            model_args.push("--settings".to_owned());
+            model_args.push(settings.to_owned());
         }
         if let Some(model) = cmd
             .model
@@ -2686,6 +2691,30 @@ mod tests {
             .args
             .contains(&"--dangerously-skip-permissions".to_owned()));
         assert!(!full_spec.args.contains(&"--permission-mode".to_owned()));
+        assert!(!full_spec.args.contains(&"--settings".to_owned()));
+
+        // The project's command rules go along in every mode, Full Access included.
+        for mode in [
+            PermissionMode::Ask,
+            PermissionMode::Auto,
+            PermissionMode::FullAccess,
+        ] {
+            let mut guarded = full.clone();
+            guarded.permission_mode = Some(mode);
+            guarded.env.insert(
+                "CLANKER_CLAUDE_SETTINGS".to_owned(),
+                "/tmp/guard.json".to_owned(),
+            );
+            let spec = ClaudeDriver::build_spawn_spec(&DriverTurnRequest {
+                chat_id: "chat-g".to_owned(),
+                turn_id: None,
+                cmd: guarded,
+            });
+            assert!(spec
+                .args
+                .windows(2)
+                .any(|w| w == ["--settings", "/tmp/guard.json"]));
+        }
 
         // non-interactive fullAccess closes stdin immediately
         let mut full_non_interactive = full.clone();

@@ -102,6 +102,7 @@
     "extensions/chat/lib/investigation-fixloop.ts",
     "extensions/chat/lib/investigation-runner.ts",
     "extensions/chat/lib/investigation-tester.ts",
+    "extensions/chat/lib/json-store.ts",
     "extensions/chat/lib/keep-awake.ts",
     "extensions/chat/lib/knowledge.ts",
     "extensions/chat/lib/lane-supervisor.ts",

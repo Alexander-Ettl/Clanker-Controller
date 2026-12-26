@@ -197,7 +197,11 @@ fn revoke_contact_at(people_dir: &Path, contact_id: &str, now: i64) {
     store.access_tokens.retain(|t| t.contact_id != contact_id);
     store.refresh_tokens.retain(|t| t.contact_id != contact_id);
     store.prune(now);
-    let _ = save_store_atomic(people_dir, &store);
+    if let Err(err) = save_store_atomic(people_dir, &store) {
+        clanker_core::log_line!(
+            "clankerd: the sign-ins of a disconnected agent could not be removed ({err}); trying again with the next change in People"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1100,15 +1104,42 @@ fn store_path(people_dir: &Path) -> PathBuf {
     people_dir.join(OAUTH_STORE_FILE)
 }
 
+/// The grants on disk. A damaged file is moved aside and kept: every connected agent has to sign in again, and an older
+/// copy is not put back, because it could bring a revoked grant back to life.
 fn load_store(people_dir: &Path) -> OAuthStore {
-    let Ok(bytes) = fs::read(store_path(people_dir)) else {
-        return OAuthStore::default();
+    let path = store_path(people_dir);
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            if err.kind() != io::ErrorKind::NotFound {
+                clanker_core::log_line!(
+                    "clankerd: {OAUTH_STORE_FILE} cannot be read ({err}); no agent is let in until it can"
+                );
+            }
+            return OAuthStore::default();
+        }
     };
-    serde_json::from_slice(&bytes).unwrap_or_default()
+    serde_json::from_slice(&bytes).unwrap_or_else(|err| {
+        let aside = people_dir.join(format!("oauth.corrupt.{}.json", now_ms()));
+        let kept = match fs::rename(&path, &aside) {
+            Ok(()) => format!("kept as {}", aside.display()),
+            Err(err) => format!("could not be moved aside: {err}"),
+        };
+        clanker_core::log_line!(
+            "clankerd: {OAUTH_STORE_FILE} is damaged ({err}); {kept}. Connected agents have to sign in again"
+        );
+        OAuthStore::default()
+    })
 }
 
 fn save_store_atomic(people_dir: &Path, store: &OAuthStore) -> io::Result<()> {
     fs::create_dir_all(people_dir)?;
+    // What cannot be read was read as "no grants" a moment ago; writing that would delete them all.
+    if let Err(err) = fs::read(store_path(people_dir)) {
+        if err.kind() != io::ErrorKind::NotFound {
+            return Err(err);
+        }
+    }
     let data = serde_json::to_vec_pretty(store)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     let suffix = random_hex(8).unwrap_or_else(|_| format!("{:x}", now_ms()));
@@ -1764,6 +1795,30 @@ mod tests {
             assert_eq!(json["authorization_response_iss_parameter_supported"], true);
             assert!(json.get("client_id_metadata_document_supported").is_none());
         }
+    }
+
+    #[test]
+    fn a_damaged_store_is_kept_and_an_unreadable_one_is_not_written_over() {
+        let dir = TempPeopleDir::new();
+        let path = store_path(dir.path());
+        fs::create_dir_all(dir.path()).unwrap();
+        fs::write(&path, b"{\"clients\": [").unwrap();
+        assert!(load_store(dir.path()).access_tokens.is_empty());
+        save_store_atomic(dir.path(), &OAuthStore::default()).unwrap();
+        let kept: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|e| Some(e.ok()?.path()))
+            .filter(|p| p.to_string_lossy().contains("oauth.corrupt."))
+            .collect();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(fs::read(&kept[0]).unwrap(), b"{\"clients\": [");
+
+        // A folder in its place cannot be read as a file, on every system.
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(load_store(dir.path()).access_tokens.is_empty());
+        assert!(save_store_atomic(dir.path(), &OAuthStore::default()).is_err());
+        assert!(path.is_dir());
     }
 
     #[test]

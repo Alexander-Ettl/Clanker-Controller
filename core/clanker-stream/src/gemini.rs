@@ -144,9 +144,9 @@ pub fn resolve_effective_agy_home(cmd: &StartTurnCommand) -> Option<PathBuf> {
     None
 }
 
-/// Default permission mode for Gemini (`fullAccess` unless explicitly overridden).
+/// Permission mode of a Gemini turn. A missing one is `ask`, never permission for everything.
 pub fn effective_permission_mode(mode: Option<PermissionMode>) -> PermissionMode {
-    mode.unwrap_or(PermissionMode::FullAccess)
+    mode.unwrap_or(PermissionMode::Ask)
 }
 
 /// Normalized `agy` `--effort` flag, omitted when the model id already bakes in any effort level
@@ -2737,6 +2737,13 @@ mod tests {
             extra_file.to_string_lossy().into_owned(),
         ];
         cmd.resume = Some("conv-123".to_owned());
+
+        // A missing mode is ask, never permission for everything.
+        assert!(!command_for(&cmd)
+            .unwrap()
+            .args
+            .contains(&"--dangerously-skip-permissions".to_owned()));
+        cmd.permission_mode = Some(PermissionMode::FullAccess);
 
         let spec = command_for(&cmd).unwrap();
         assert_eq!(spec.command, "/usr/local/bin/agy");

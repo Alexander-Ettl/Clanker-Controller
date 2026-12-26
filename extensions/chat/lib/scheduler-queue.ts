@@ -28,20 +28,6 @@ interface MarkupModule {
   writeMarkup: (destination: string, original: string, markup: MarkupData) => void;
 }
 
-interface SchedulerDaemonClientLike {
-  schedulerEvaluate?: (params: {
-    file: string;
-    now: number;
-    resetAgents: string[];
-    exhaustedAgents: string[];
-  }) => Promise<{
-    due?: ScheduledTask[];
-    waiting?: ScheduledTask[];
-    activeCount?: number;
-    interruptedCount?: number;
-  } | null>;
-}
-
 const providers = require('./providers/index.ts') as ProvidersModule;
 const { ATTACHMENT_LIMIT_MIB, MAX_ATTACHMENT_BYTES } = require('./attachments.ts') as AttachmentsModule;
 
@@ -167,14 +153,6 @@ interface QuotaReadingLike {
 interface FirstPromptState {
   order?: string[];
   turns?: Array<{ id: string; [key: string]: unknown }>;
-}
-
-interface EvaluateDueResult {
-  source: 'clankerd' | 'js';
-  due: ScheduledTask[];
-  waiting: ScheduledTask[];
-  activeCount: number;
-  interruptedCount: number;
 }
 
 const MAX_QUEUE_SIZE = 50;
@@ -510,7 +488,7 @@ class SchedulerQueue {
   async markFailed(
     taskIdValue: string,
     error: unknown,
-    { connectionError = false, connectionRetryMs = CONNECTION_RETRY_INTERVAL_MS }: { connectionError?: boolean; connectionRetryMs?: number } = {},
+    { connectionError = false, connectionRetryMs = CONNECTION_RETRY_INTERVAL_MS, final = false }: { connectionError?: boolean; connectionRetryMs?: number; final?: boolean } = {},
   ): Promise<boolean> {
     return this.update(taskIdValue, (task) => {
       task.error = String(error || 'Unknown scheduler error').slice(0, 1000);
@@ -521,7 +499,8 @@ class SchedulerQueue {
         task.retryAfter = new Date(Date.now() + Math.max(1000, Number(connectionRetryMs) || CONNECTION_RETRY_INTERVAL_MS)).toISOString();
         return;
       }
-      task.retryCount = Math.min(3, Number(task.retryCount || 0) + 1);
+      // `final`: trying again changes nothing until the user does something.
+      task.retryCount = final ? 3 : Math.min(3, Number(task.retryCount || 0) + 1);
       if (task.retryCount >= 3) {
         task.status = 'failed';
         task.completedAt = new Date().toISOString();
@@ -714,69 +693,6 @@ class SchedulerQueue {
     const needed = !this.disposed && this.tasks.some(task => ['pending', 'dispatched'].includes(task.status));
     if (needed && !this.awake && this.keepAwake) this.awake = this.keepAwake({ reason: 'Scheduled task waiting' });
     else if (!needed && this.awake) { this.awake.release(); this.awake = null; }
-  }
-
-  /**
-   * CORE-01 Tier 3: Delegates deterministic due-task evaluation to `clankerd`'s Rust scheduler
-   * service when active, with automatic fallback to in-process JS evaluation.
-   */
-  async evaluateDueViaDaemon({
-    now = Date.now(),
-    resetAgents = [],
-    exhaustedAgents = [],
-    daemonClient = null,
-  }: {
-    now?: number;
-    resetAgents?: string[];
-    exhaustedAgents?: string[];
-    daemonClient?: SchedulerDaemonClientLike | null;
-  } = {}): Promise<EvaluateDueResult> {
-    await this.load();
-    const svc: SchedulerDaemonClientLike | null = daemonClient || (() => {
-      try {
-        const mod = require('./clankerd-client.ts') as {
-          getActiveServiceClient: (service: string, version: number) => SchedulerDaemonClientLike | null;
-        };
-        return mod.getActiveServiceClient('scheduler', 1);
-      } catch { return null; }
-    })();
-    if (svc && typeof svc.schedulerEvaluate === 'function') {
-      try {
-        const res = await svc.schedulerEvaluate({
-          file: path.resolve(this.filePath),
-          now,
-          resetAgents,
-          exhaustedAgents,
-        });
-        if (res && Array.isArray(res.due)) {
-          return {
-            source: 'clankerd',
-            due: res.due,
-            waiting: Array.isArray(res.waiting) ? res.waiting : [],
-            activeCount: Number(res.activeCount) || 0,
-            interruptedCount: Number(res.interruptedCount) || 0,
-          };
-        }
-      } catch { /* fall back to local JS evaluator */ }
-    }
-    const resetSet = new Set(resetAgents);
-    const exhaustedSet = new Set(exhaustedAgents);
-    const due: ScheduledTask[] = [];
-    const waiting: ScheduledTask[] = [];
-    let activeCount = 0;
-    let interruptedCount = 0;
-    for (const task of this.tasks) {
-      if (ACTIVE.has(task.status)) activeCount++;
-      if (task.status === 'interrupted') interruptedCount++;
-      if (task.status !== 'pending') continue;
-      const agent = task.resetAgent || task.model || '';
-      const ok = task.dispatchTrigger === 'quota-reset'
-        ? (!exhaustedSet.has(agent) && (resetSet.has(agent) || (Boolean(task.notBefore) && Date.parse(task.notBefore || '') <= now)) && (!task.retryAfter || Date.parse(task.retryAfter) <= now) && !task.editing)
-        : isDue(task, now);
-      if (ok) due.push(copyTask(task));
-      else waiting.push(copyTask(task));
-    }
-    return { source: 'js', due, waiting, activeCount, interruptedCount };
   }
 
   dispose(): void { this.disposed = true; this.syncAwake(); }

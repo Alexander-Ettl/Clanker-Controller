@@ -16,6 +16,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFile } = require('node:child_process');
 const { reviewTeamSkills } = require('./team-skills.ts');
+const { readJsonStore, writeJsonStore } = require('./json-store.ts');
 
 const DEFAULT_MINUTES = 30;
 const SYNC_CHOICES = [0, 15, 30, 60, 240];
@@ -100,6 +101,9 @@ function writeJson(file, value) {
   fs.renameSync(tmp, file);
 }
 
+/** knowledge.json: the list of linked repos. The clones themselves can be downloaded again, the list cannot. */
+const isRegistry = (data) => Boolean(data) && typeof data === 'object' && !Array.isArray(data) && (data.sources === undefined || Array.isArray(data.sources));
+
 class KnowledgeStore {
   file: any;
   root: any;
@@ -113,6 +117,7 @@ class KnowledgeStore {
   syncing: Set<any>;
   timer: any;
   firstTimer: any;
+  unreadable: boolean;
 
   /**
    * @param {object} o
@@ -131,14 +136,19 @@ class KnowledgeStore {
   }
 
   read() {
-    try {
-      const data = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-      const sources = Array.isArray(data.sources) ? data.sources.filter((s) => s && s.id && s.owner && s.repo) : [];
-      for (const s of sources) if (s.status === 'syncing') s.status = s.commit ? 'ready' : 'pending'; // a sync cut off by a reload
-      return { syncMinutes: SYNC_CHOICES.includes(data.syncMinutes) ? data.syncMinutes : DEFAULT_MINUTES, sources };
-    } catch { return { syncMinutes: DEFAULT_MINUTES, sources: [] }; }
+    const { value, state } = readJsonStore(this.file, isRegistry);
+    this.unreadable = state === 'unreadable';
+    const data = value || {};
+    const sources = (data.sources || []).filter((s) => s && s.id && s.owner && s.repo);
+    for (const s of sources) if (s.status === 'syncing') s.status = s.commit ? 'ready' : 'pending'; // a sync cut off by a reload
+    return { syncMinutes: SYNC_CHOICES.includes(data.syncMinutes) ? data.syncMinutes : DEFAULT_MINUTES, sources };
   }
-  save() { writeJson(this.file, this.state); this.onChange(); }
+  save() {
+    // This list was never read, so it is not the user's list.
+    if (this.unreadable) throw new Error('The list of knowledge bases could not be read, so nothing was changed. Reload the window once the file can be read.');
+    writeJsonStore(this.file, this.state, isRegistry);
+    this.onChange();
+  }
 
   list() { return this.state.sources.map((s) => ({ ...s, dir: this.dirOf(s), syncing: this.syncing.has(s.id) })); }
   get(id) { return this.state.sources.find((s) => s.id === id) || null; }

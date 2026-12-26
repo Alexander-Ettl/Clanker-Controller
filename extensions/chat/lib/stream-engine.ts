@@ -610,6 +610,7 @@ const {
   reactionMcpConfigFile: (options?: { react?: boolean; ui?: boolean }) => string;
   codexMcpConfig: (options?: { react?: boolean; ui?: boolean }) => Record<string, unknown>;
 };
+const { claudeGuardFile } = require('./command-guard.ts') as { claudeGuardFile: (dir?: string | null, options?: { trusted?: boolean }) => string };
 
 // P17-D: how an older claude CLI / API rejects the Opus 5.5 model id or the
 // --effort flag. Only checked before a turn has produced any output.
@@ -1484,6 +1485,7 @@ class StreamEngine extends EventEmitter {
   cwd: string;
   attachmentsDir: string | null;
   knowledgeDirs: string[];
+  hooksTrusted: boolean;
   keepAgyWarm: boolean;
   promptReactions: () => boolean;
   clankerTools: () => boolean;
@@ -1593,6 +1595,7 @@ class StreamEngine extends EventEmitter {
     this.limitShown = false; // ... and whether the reply already says so
     this.cwd = cwd || process.cwd();
     this.attachmentsDir = attachmentsDir || null;
+    this.hooksTrusted = false; // the project's `run` hooks may start commands (extension.ts: the repo is trusted)
     this.knowledgeDirs = []; // knowledge-base clones linked to the chat's project (lib/knowledge.js), set before each turn
     this.keepAgyWarm = keepAgyWarm !== false;
     // Gives Claude the built-in `react` tool (lib/reaction-mcp.js); a function so a settings change applies to the next turn.
@@ -1677,8 +1680,8 @@ class StreamEngine extends EventEmitter {
   effectivePermissionMode(agent: string, override: string | null = null): string {
     const mode = override || this.permissionMode;
     if (mode) return mode;
-    if (agent === 'claude') return 'auto';
-    return 'fullAccess';
+    // No setting reached this turn. Never read that as permission for everything.
+    return agent === 'claude' ? 'auto' : 'ask';
   }
 
   /** Normalized agy --effort flag, omitted when the model id already bakes in any effort level (e.g. gemini-4-neon-high). */
@@ -1794,7 +1797,10 @@ class StreamEngine extends EventEmitter {
       // Knowledge bases (lib/knowledge.js) are readable without a permission prompt; --add-dir takes several values, so it
       // also comes before --model.
       const knowledgeArgs = this.knowledgeDirs?.length ? ['--add-dir', ...this.knowledgeDirs] : [];
-      const modelArgs = [...reactionArgs, ...knowledgeArgs, ...(model && model !== 'claude' ? ['--model', model] : []), ...(effort ? ['--effort', effort] : []), ...(resume ? ['--resume', resume] : []), ...(name ? ['--name', name] : [])];
+      // The project's PreToolUse rules, asked before every tool call in every permission mode (lib/command-guard.ts).
+      const guardFile = claudeGuardFile(this.cwd, { trusted: this.hooksTrusted });
+      const guardArgs = guardFile ? ['--settings', guardFile] : [];
+      const modelArgs = [...reactionArgs, ...knowledgeArgs, ...guardArgs, ...(model && model !== 'claude' ? ['--model', model] : []), ...(effort ? ['--effort', effort] : []), ...(resume ? ['--resume', resume] : []), ...(name ? ['--name', name] : [])];
       const claudeEnv = process.env.CLAUDE_CODE_FORWARD_SUBAGENT_TEXT === undefined
         && accountEnv('claude')?.CLAUDE_CODE_FORWARD_SUBAGENT_TEXT === undefined
         && this.chatEnv?.CLAUDE_CODE_FORWARD_SUBAGENT_TEXT === undefined

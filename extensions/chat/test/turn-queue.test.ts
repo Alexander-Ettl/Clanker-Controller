@@ -3827,3 +3827,76 @@ test('user-typed "continue" schedules after past limits, while dispatched, for f
   const revived = (await reloaded.getQueue()).find((task) => task.id === second.id);
   assert.equal(revived.status, 'pending', 'interrupted continue is revived to pending');
 });
+
+const writeHooks = (dir, hooks) => { fs.mkdirSync(path.join(dir, '.clanker'), { recursive: true }); fs.writeFileSync(path.join(dir, '.clanker', 'hooks.json'), typeof hooks === 'string' ? hooks : JSON.stringify({ version: 1, hooks })); };
+const noDeploys = { id: 'g', name: 'No deploys', event: 'PreToolUse', matcher: 'npm run deploy', action: 'block', message: 'Deploys are off.' };
+const recorded = run => run.chat.messages.filter(m => m.event?.type === 'provider_notice').map(m => m.event.text);
+
+test('a broken hooks file holds the prompt back and says why', async t => {
+  const f = fixture(t), run = f.chat(), host = f.host(run);
+  writeHooks(f.deps.workspaceDir, '{ "hooks": [');
+  assert.equal(await run.startTurn({ text: 'hello', modelId: 'claude-sonnet-5-5-high', attachments: [] }), false);
+  assert.equal(run.streamEngine.runs.length, 0);
+  assert.match(host.messages.findLast(m => m.type === 'notice').text, /hooks\.json cannot be used: it is not valid JSON.*Nothing was run/);
+});
+
+test('a PreToolUse rule refuses the permission card, and ends the turn when the command starts without one', async t => {
+  const f = fixture(t), run = f.chat(), host = f.host(run);
+  writeHooks(f.deps.workspaceDir, [noDeploys]);
+  await run.startTurn({ text: 'ship it', modelId: 'gpt-6.1-sol-high', attachments: [] });
+  assert.match(host.messages.find(m => m.type === 'notice')?.text || '', /cannot be checked before every command/);
+  const answers = [];
+  run.streamEngine.respondToApproval = (id, approved) => { answers.push([id, approved]); return true; };
+  run.handleStreamEvent({ type: 'approval_required', actionId: 'ok', tool: 'bash', command: 'npm test', agent: 'codex' });
+  run.handleStreamEvent({ type: 'approval_required', actionId: 'no', tool: 'bash', command: 'npm run deploy', agent: 'codex' });
+  assert.deepEqual(answers, [['no', false]]);
+  assert.deepEqual([...run.pending.keys()], ['ok'], 'the refused card is never shown');
+  assert.match(recorded(run).at(-1), /Deploys are off\. Refused: npm run deploy/);
+  assert.ok(run.turn, 'the agent goes on after a refusal');
+  run.handleStreamEvent({ type: 'tool_start', toolId: 't', name: 'bash', command: 'npm run deploy', agent: 'codex' });
+  assert.equal(run.turn, null, 'the turn is over');
+  assert.match(recorded(run).at(-1), /It started before it could be stopped/);
+});
+
+test('the background service only gets prompts no rule wants to see first', t => {
+  const f = fixture(t), run = f.chat(), turn = { id: 'q', text: 'hi', queued: true };
+  const dispatch = modelId => run.resolveDaemonQueueTurnDispatch({ ...turn, modelId }, []);
+  const claude = 'claude-sonnet-5-5-high', codex = 'gpt-6.1-sol-high';
+  assert.ok(dispatch(claude)); assert.ok(dispatch(codex));
+  assert.equal(dispatch(claude).env.CLANKER_CLAUDE_SETTINGS, undefined);
+  writeHooks(f.deps.workspaceDir, [noDeploys]);
+  assert.ok(fs.existsSync(dispatch(claude).env.CLANKER_CLAUDE_SETTINGS), 'Claude takes its guard along');
+  assert.equal(dispatch(codex), null, 'the others wait for the editor');
+  writeHooks(f.deps.workspaceDir, [{ ...noDeploys, event: 'PrePrompt' }]);
+  assert.equal(dispatch(claude), null);
+  writeHooks(f.deps.workspaceDir, '{');
+  assert.equal(dispatch(claude), null);
+});
+
+test('a scheduled prompt never runs on another model, nor past a rule that blocks it', async t => {
+  const f = fixture(t);
+  const queue = new SchedulerQueue({ workspaceDir: f.deps.workspaceDir, sessionDir: f.deps.sessionDir });
+  const watchdog = new SchedulerWatchdog({ queue, workspaceDir: f.deps.workspaceDir, getModels: () => ({}), chatStore: f.deps.chatStore });
+  t.after(() => { watchdog.stop(); queue.dispose(); });
+  const add = extra => queue.enqueue({ model: 'claude', prompt: 'nightly', dispatchTrigger: 'fixed-time', dispatchTime: '2020-01-01T00:00:00Z', ...extra });
+  const read = async id => (await queue.getQueue()).find(item => item.id === id);
+
+  const gone = await add({ modelId: 'claude-retired-9' });
+  await watchdog.dispatch(await read(gone.id));
+  assert.equal(watchdog.engine.runs.length, 0);
+  assert.match((await read(gone.id)).error, /Selected model claude-retired-9 is unavailable, so this prompt was not run/);
+  assert.equal((await read(gone.id)).status, 'pending', 'the model list may still be loading: it is tried again first');
+
+  writeHooks(f.deps.workspaceDir, [{ ...noDeploys, event: 'PrePrompt', matcher: 'nightly' }]);
+  const blocked = await add({});
+  await watchdog.dispatch(await read(blocked.id));
+  assert.equal(watchdog.engine.runs.length, 0);
+  assert.equal((await read(blocked.id)).status, 'failed');
+  assert.equal((await read(blocked.id)).error, 'Deploys are off.');
+
+  writeHooks(f.deps.workspaceDir, []);
+  const fine = await add({});
+  await watchdog.dispatch(await read(fine.id));
+  assert.equal(watchdog.engine.runs.length, 1, 'without a chosen model the default is what was asked for');
+  assert.equal(watchdog.engine.runs[0].permissionMode, 'ask', 'no permission setting reached the scheduler');
+});

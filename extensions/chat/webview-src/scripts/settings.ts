@@ -1144,7 +1144,7 @@
             </div>
             <div class="permission-mode-picker pill-track" role="radiogroup" aria-label="Permission mode">
               <button class="permission-pill" data-mode="ask" type="button" title="Ask when the provider can show approval prompts; headless Gemini skips blocked actions">Ask</button>
-              <button class="permission-pill" data-mode="auto" type="button" title="Automated safety classifier where supported">Auto</button>
+              <button class="permission-pill" data-mode="auto" type="button" title="Claude and Codex review each action automatically. Copilot and Grok approve everything, like Full Access.">Auto</button>
               <button class="permission-pill" data-mode="fullAccess" type="button" title="Full execution access without confirmation prompts">Full Access</button>
             </div>
           </div>
@@ -3174,8 +3174,8 @@
         claude: ['is-ok', 'Supported (auto classifier)'],
         codex: ['is-ok', 'Supported (auto-review sandbox)'],
         gemini: ['is-warn', 'No auto review — blocked actions skipped'],
-        copilot: ['is-warn', 'No auto review — all tools allowed'],
-        grok: ['is-warn', 'No auto review — always approve'],
+        copilot: ['is-warn', 'Same as Full Access — every tool is approved'],
+        grok: ['is-warn', 'Same as Full Access — every tool is approved'],
         acp: ['is-ok', 'Supported (prompt on action)'],
         dots: ['is-ok', 'Supported (review results in People)'],
       },
@@ -3191,7 +3191,7 @@
     };
     const PERM_DESC: Record<string, string> = {
       ask: 'Ask when an agent needs approval. Headless Gemini and Copilot skip blocked actions.',
-      auto: 'Automated risk review where supported. Others fall back as shown below.',
+      auto: 'Claude and Codex review each action automatically. Copilot and Grok have no review: there, Auto means Full Access.',
       fullAccess: 'Full execution access for every agent without confirmation prompts. Dots apply clean patches automatically.',
     };
 
@@ -4013,6 +4013,10 @@
           spentBtn.classList.toggle('is-open', apiUi.calibratingKeyId === key.id);
           const syncedAtText = key.calibratedAt ? `Synced at ${formatCheckTime(key.calibratedAt)} · ` : '';
           spentBtn.title = `${syncedAtText}Click to match Google AI Studio spend`;
+          if (key.state === 'unreadable') {
+            spentBtn.textContent = 'Not readable';
+            spentBtn.title = 'The system keychain does not return this key, so it is not used. Unlock the keychain, or enter the same key again below.';
+          }
           spentBtn.setAttribute('aria-label', `Sync spend for ${rowLabel} (${spentBtn.textContent})`);
           spentBtn.setAttribute('aria-expanded', String(apiUi.calibratingKeyId === key.id));
           spentBtn.addEventListener('click', () => {
@@ -4410,7 +4414,9 @@
                     : status.checking ? ['', 'Checking for updates…']
                       : info.latest ? ['ok', 'Up to date'] : ['', 'Update check unavailable'];
 
-      const permission = REGISTRY.find((provider) => provider.id === agent)?.headlessApprovals === false && currentPermMode !== 'fullAccess' ? 'Restricted (no prompts)'
+      const provider = REGISTRY.find((entry) => entry.id === agent);
+      const permission = provider?.autoApprovesAll && currentPermMode === 'auto' ? 'Auto = Full Access'
+        : provider?.headlessApprovals === false && currentPermMode !== 'fullAccess' ? 'Restricted (no prompts)'
         : currentPermMode === 'fullAccess' ? 'Full Access' : currentPermMode === 'auto' ? 'Auto' : 'Ask';
       const labels = unavailable ? [unavailable.reason] : [permission, ...models.map((model) => model.label.replace(/^Claude /, ''))];
 

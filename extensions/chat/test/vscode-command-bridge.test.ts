@@ -103,6 +103,7 @@ test('VSCMD-01: args validation, permissionMode prompts, session pattern caching
   // Timeout enforcement
   const timedOut = await bridge.executeAllowedCommand({
     id: 'workbench.action.problems.focus',
+    permissionMode: 'fullAccess',
     timeoutMs: 500,
     executeCommand: () => new Promise(() => {}),
     auditStore,

@@ -105,7 +105,7 @@ impl CopilotDriver {
             .unwrap_or("copilot")
             .to_owned();
         let full_prompt = format_attachment_prompt(&cmd.prompt, &cmd.attachments);
-        let perm_mode = cmd.permission_mode.unwrap_or(PermissionMode::FullAccess);
+        let perm_mode = cmd.permission_mode.unwrap_or(PermissionMode::Ask);
 
         let mut args = vec![
             "-p".to_owned(),
@@ -1609,6 +1609,14 @@ mod tests {
             cmd: ask,
         });
         assert!(!ask_spec.args.contains(&"--allow-all-tools".to_owned()));
+
+        // A missing mode is ask, never permission for everything.
+        let spec = CopilotDriver::build_spawn_spec(&DriverTurnRequest {
+            chat_id: "chat-none".to_owned(),
+            turn_id: None,
+            cmd: base_cmd(),
+        });
+        assert!(!spec.args.contains(&"--allow-all-tools".to_owned()));
         assert!(!ask_spec.args.contains(&"--model".to_owned()));
         assert!(ask_spec
             .args

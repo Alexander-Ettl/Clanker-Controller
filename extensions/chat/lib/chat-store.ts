@@ -1124,7 +1124,8 @@ class ChatStore {
           }
           return results;
         }
-      } catch { /* fall back to local JS search index */ }
+        throw new Error('no usable answer');
+      } catch (error) { require('./log.ts').fallback('search', 'The Rust search failed; the JavaScript one ran instead', error); }
     }
     const checkedIds = new Set<string>();
     if (liveChats) {
@@ -1460,67 +1461,6 @@ class ChatStore {
       try { fs.unlinkSync(path.join(this.trashDir, name)); } catch {   }
     }
     return removed;
-  }
-
-  /** CORE-01 Tier 3: Rust `clankerd` fast path for listing chat summaries with transparent JS fallback. */
-  async listSummariesViaDaemon({ projectId = null, excludeProjectIds = [], limit = null, daemonClient = null }: {
-    projectId?: string | null;
-    excludeProjectIds?: string[];
-    limit?: number | null;
-    daemonClient?: any;
-  } = {}): Promise<{ source: string; chats: any[]; quarantined: number }> {
-    const svc = daemonClient || (() => {
-      try { return require('./clankerd-client.ts').getActiveServiceClient('chats', 1); } catch { return null; }
-    })();
-    if (svc && typeof svc.chatsList === 'function' && !this.hasRecoveryOnlySnapshots()) {
-      try {
-        const res = await svc.chatsList({
-          sessionDir: path.resolve(this.dir),
-          ...(projectId ? { projectId } : {}),
-          ...(excludeProjectIds.length ? { excludeProjectIds } : {}),
-          ...(limit != null ? { limit } : {}),
-        });
-        if (res && Array.isArray(res.chats)) return { source: 'clankerd', chats: res.chats, quarantined: Number(res.quarantined) || 0 };
-      } catch { /* fall back to local JS store */ }
-    }
-    const excluded = new Set(excludeProjectIds);
-    let chats = this.list().filter((c) => {
-      if (projectId && c.projectId !== projectId) return false;
-      if (c.projectId && excluded.has(c.projectId)) return false;
-      return true;
-    });
-    if (limit != null && limit >= 0) chats = chats.slice(0, limit);
-    return { source: 'js', chats, quarantined: 0 };
-  }
-
-  /** CORE-01 Tier 3: Rust `clankerd` durable atomic save with transparent JS fallback. */
-  async saveViaDaemon(chat: Chat, { daemonClient = null }: { daemonClient?: any } = {}): Promise<{ source: string; summary: any }> {
-    const svc = daemonClient || (() => {
-      try { return require('./clankerd-client.ts').getActiveServiceClient('chats', 1); } catch { return null; }
-    })();
-    if (svc && typeof svc.chatsSave === 'function' && !this.hasRecoveryOnlySnapshots()) {
-      try {
-        const res = await svc.chatsSave({ sessionDir: path.resolve(this.dir), chat });
-        if (res?.saved) return { source: 'clankerd', summary: res.summary };
-      } catch { /* fall back to local JS store */ }
-    }
-    this.save(chat);
-    return { source: 'js', summary: null };
-  }
-
-  /** CORE-01 Tier 3: Rust `clankerd` load with transparent JS fallback. */
-  async loadViaDaemon(id: string, { daemonClient = null }: { daemonClient?: any } = {}): Promise<{ source: string; chat: any }> {
-    const svc = daemonClient || (() => {
-      try { return require('./clankerd-client.ts').getActiveServiceClient('chats', 1); } catch { return null; }
-    })();
-    if (svc && typeof svc.chatsLoad === 'function' && !this.hasRecoveryOnlySnapshots()) {
-      try {
-        const res = await svc.chatsLoad({ sessionDir: path.resolve(this.dir), chatId: id });
-        if (res && Object.prototype.hasOwnProperty.call(res, 'chat')) return { source: 'clankerd', chat: res.chat || null };
-      } catch { /* fall back to local JS store */ }
-    }
-    const found: any = this.load(id);
-    return { source: 'js', chat: found?.chat || found || null };
   }
 }
 
