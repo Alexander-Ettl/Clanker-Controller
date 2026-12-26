@@ -74,7 +74,7 @@ exec env -i HOME='${home}' PATH=/usr/bin:/bin sh -c "$run"
   fs.mkdirSync(laptop, { recursive: true });
   const endpoint = path.join(dir, 'd.sock');
   const daemon = spawn(binary, ['--socket', endpoint, '--idle-timeout-ms', '0'], {
-    env: { ...process.env, HOME: laptop, PATH: '/usr/bin:/bin', CLANKER_CLOUD_LOOK_MS: '60', CLANKERD_TOKEN: TOKEN, CLANKER_SSH: path.join(dir, 'ssh'), CLANKER_NODES_FILE: path.join(dir, 'nodes.json') },
+    env: { ...process.env, HOME: laptop, PATH: '/usr/bin:/bin', CLANKER_CLOUD_LOOK_MS: '60', CLANKER_GITHUB: path.join(dir, 'github'), CLANKERD_TOKEN: TOKEN, CLANKER_SSH: path.join(dir, 'ssh'), CLANKER_NODES_FILE: path.join(dir, 'nodes.json') },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   await new Promise((resolve) => daemon.stdout.once('data', resolve));

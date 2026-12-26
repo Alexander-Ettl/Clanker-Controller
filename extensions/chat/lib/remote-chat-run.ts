@@ -32,6 +32,8 @@ interface Helpers {
   startClaudeSession(run: any, title: string): Promise<string>;
   /** Opens the terminal in which one of Antigravity's remote agents gets a message. */
   startGemini(run: any, prompt: string, model: string): Promise<void>;
+  /** Asks once per repository whether answers may become commits that everybody can read. */
+  allowPublic(run: any, repo: string, cloud: string): Promise<boolean>;
   finishThought(chat: Json, thought: Json | null, options?: Json): Json | null;
   log: { warn(...args: unknown[]): void };
 }
@@ -41,7 +43,7 @@ const FROM_THERE = new Set(['delta', 'thought', 'tool_start', 'tool_progress', '
   'approval_required', 'approval_cancelled', 'question_required', 'turn_complete', 'error',
   'subagent_start', 'subagent_event', 'subagent_end', 'subagent_status']);
 /** The connection is the problem, not the message: keep the message and send it later. */
-const LATER = new Set(['NO_DAEMON', 'NODE_UNREACHABLE', 'NODE_LINK', 'DAEMON_DISCONNECTED', 'DAEMON_CLOSED', 'DAEMON_NOT_WRITABLE', 'DAEMON_NO_ENDPOINT', 'DAEMON_CONNECT_FAILED', 'DAEMON_TIMEOUT', 'SERVICE_BUSY', 'CHAT_IO']);
+const LATER = new Set(['NO_DAEMON', 'NODE_UNREACHABLE', 'NODE_LINK', 'NODE_SLOW', 'DAEMON_DISCONNECTED', 'DAEMON_CLOSED', 'DAEMON_NOT_WRITABLE', 'DAEMON_NO_ENDPOINT', 'DAEMON_CONNECT_FAILED', 'DAEMON_TIMEOUT', 'SERVICE_BUSY', 'CHAT_IO']);
 
 const codeOf = (error: unknown): string => String((error as { code?: unknown } | null)?.code || '');
 const textOf = (error: unknown): string => String((error as Error)?.message || error).split('\n')[0];
@@ -96,6 +98,10 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
     /** What the last look at the folder found that a cloud does not see. */
     seenCode: Json | null = null;
     handing = false;
+    /** Why the next message waits over there, in the hub's words. */
+    queueNote = '';
+    /** Files that stay here, each named once. */
+    toldSkipped: Set<string> = new Set();
 
     constructor(chat: Json, deps: Json) {
       super(chat, deps);
@@ -180,7 +186,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
 
     placeMessage() {
       const place = this.place;
-      return { type: 'chatPlace', chatId: this.chat.id, place: { nodeId: placeKey(place), label: this.cloud ? 'Cloud' : this.label, ...(this.cloud ? { cloud: true, notices: cloudNotices(this.tasks, Boolean(this.turn)) } : {}), state: this.online ? 'online' : this.link?.state || 'offline', problem: this.online ? '' : this.link?.error ? textOf(this.link.error) : this.problem, code: place.code !== false, running: Boolean(this.turn), branch: place.branch || '', result: place.result || null, applied: place.applied || null, suggestions: this.chat.suggestions || [] } };
+      return { type: 'chatPlace', chatId: this.chat.id, place: { nodeId: placeKey(place), label: this.cloud ? 'Cloud' : this.label, ...(this.cloud ? { cloud: true } : {}), notices: [...(this.queueNote ? [{ text: this.queueNote, working: true, actions: [] }] : []), ...(this.cloud ? cloudNotices(this.tasks, Boolean(this.turn)) : [])], state: this.online ? 'online' : this.link?.state || 'offline', problem: this.online ? '' : this.link?.error ? textOf(this.link.error) : this.problem, code: place.code !== false, running: Boolean(this.turn), branch: place.branch || '', result: place.result || null, applied: place.applied || null, suggestions: this.chat.suggestions || [] } };
     }
     postPlace() { this.post(this.placeMessage()); }
     redraw() { this.flushDelta(); for (const host of this.hosts) host.replay({ synced: true }); }
@@ -360,6 +366,8 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       }
       if (there.chat.queueError && there.chat.queueError !== this.place.queueError) this.post({ type: 'notice', text: `A waiting message could not start ${this.where}: ${there.chat.queueError}` });
       const before = this.tasks;
+      const queueNote = String(there.chat.queueNote || '');
+      if (queueNote !== this.queueNote) { this.queueNote = queueNote; this.postPlace(); }
       this.chat.place = { ...this.place, opened: true, queueError: there.chat.queueError || undefined, ...(this.cloud ? { tasks: [there.chat.cloud, ...(there.chat.clouds || [])].filter(Boolean) } : {}) };
       if (this.cloud && JSON.stringify(before) !== JSON.stringify(this.tasks)) {
         changed = true;
@@ -486,7 +494,8 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       this.seenCode = done;
       const skipped = this.cloud ? [] : (done.skipped || []).map((item: Json) => item.path || item);
       if (done.conflicts?.length) this.post({ type: 'notice', text: `${done.conflicts.length === 1 ? 'One file was' : `${done.conflicts.length} files were`} changed both here and ${this.where}, so your newest edits were not sent: ${done.conflicts.slice(0, 5).join(', ')}. Bring the changes here first.` });
-      else if (skipped.length && !this.place.code) this.post({ type: 'notice', text: `Not sent to ${this.label}, because they are secret, very large or their own repository: ${skipped.slice(0, 6).join(', ')}${skipped.length > 6 ? ` and ${skipped.length - 6} more` : ''}.` });
+      else if (skipped.some((file: string) => !this.toldSkipped.has(file))) this.post({ type: 'notice', text: `Not sent to ${this.label}, because they are secret, very large or their own repository: ${skipped.slice(0, 6).join(', ')}${skipped.length > 6 ? ` and ${skipped.length - 6} more` : ''}.` });
+      for (const file of skipped) this.toldSkipped.add(file);
       const committed: string[] = this.cloud ? [] : done.committedSecrets || [];
       if (committed.length) this.post({ type: 'notice', text: `Sent to ${this.label} as part of the repository, although the name looks like a secret: ${committed.slice(0, 6).join(', ')}${committed.length > 6 ? ` and ${committed.length - 6} more` : ''}. Whoever can clone the repository has ${committed.length === 1 ? 'it' : 'them'} too.` });
       this.chat.place = { ...this.place, code: true, cwd: done.cwd, branch: done.place?.branch, sentAt: Date.now() };
@@ -513,6 +522,18 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       this.chat.place = { ...this.place, opened: true, title };
     }
 
+    /** Every cloud but Codex’s answers through GitHub. In a public repository that is for everybody to read. */
+    async askAboutPublic(option: Json) {
+      const cloud = this.cloud ? cloudOf(option.agent) : null;
+      if (!cloud || cloud.id === 'codex' || this.place.publicOk) return;
+      const { ask, repo } = await this.link.call('clanker/hub.cloud', { chatId: this.chat.id, action: 'visibility', provider: cloud.id });
+      if (ask) {
+        if (!await h.allowPublic(this, repo, cloud.name)) throw new Error(`Your message was not sent: ${repo} is public, and ${cloud.name} would answer there. Codex answers only here.`);
+        await this.link.call('clanker/hub.cloud', { chatId: this.chat.id, action: 'allowPublic' });
+        this.chat.place = { ...this.place, publicOk: true };
+      }
+    }
+
     /** Claude starts a session only from a terminal. After that, messages go out from here. */
     async startInTerminal(text: string, option: Json) {
       if (!this.cloud || option.agent !== 'claude' || this.task('claude')?.id) return;
@@ -533,7 +554,8 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
         const { prompt } = await ask({ action: 'claim' });
         if (!prompt) return;
         const last = this.chat.messages.findLast((entry: Json) => entry.role === 'assistant' && entry.agent === 'gemini');
-        try { await h.startGemini(this, prompt, h.modelOption(last?.modelId)?.model || ''); } catch (error) { await ask({ action: 'release', prompt, note: textOf(error) }); }
+        try { await h.startGemini(this, prompt, h.modelOption(last?.modelId)?.model || ''); } catch (error) { await ask({ action: 'release', prompt, note: textOf(error) }); return; }
+        await ask({ action: 'handed' });
       } catch (error) { h.log.warn('remote', `Could not hand a message to Gemini: ${textOf(error)}`); } finally { this.handing = false; }
     }
 
@@ -573,6 +595,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
           Promise.all([this.sendCode(), this.openThere(), this.uploads(attachmentList)]),
         );
         this.tellLeftBehind(option);
+        await this.askAboutPublic(option);
         await this.gate('remote', 'Start the session with Claude in the terminal…', this.startInTerminal(text, option));
         const params = await this.paramsFor(message, option, uploaded);
         if (version !== this.startVersion) { this.post({ type: 'turn_complete' }); return false; }
@@ -738,6 +761,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
         if (this.cloud) {
           const option = await this.modelThere(turn.modelId || this.chat.modelId || 'auto');
           this.tellLeftBehind(option);
+          await this.askAboutPublic(option);
           await this.startInTerminal(turn.text, option);
         }
         await this.link.call('clanker/hub.send', await params(turn));
@@ -810,27 +834,40 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       super.requireProject();
     }
 
-    async leave(options: Json = {}) {
+    /** The chat goes on somewhere else. Over there it says where, so that a phone or a channel starts nothing in it. */
+    async leave({ to = 'another computer', ...options }: Json = {}) {
+      const paused = this.queuePaused;
       await this.takeHome(options);
-      // Phones list what is on that computer. This chat goes on somewhere else.
-      if (this.online && this.place.opened) await this.link.call('clanker/hub.update', { chatId: this.chat.id, archived: true }).catch(() => {});
+      if (this.online && (this.place.opened || this.hubQueue.order.length)) {
+        const gone = this.link.call('clanker/hub.update', { chatId: this.chat.id, remove: this.hubQueue.order, archived: true, movedTo: to });
+        // Whoever leaves without the changes leaves in any case.
+        await (options.withoutChanges ? gone.catch(() => {}) : gone);
+      }
+      this.queuePaused = paused;
     }
 
-    /** The chat goes somewhere else: nothing may start over there any more, and the work done there comes here. */
+    /**
+     * Nothing may start over there any more, and the work done there comes here. The waiting messages are only paused:
+     * when something is in the way, the chat stays where it is and they go on.
+     */
     async takeHome({ withoutChanges = false, marks = false }: Json = {}) {
-      if (withoutChanges) {
-        if (this.online) await this.link.call('clanker/hub.update', { chatId: this.chat.id, remove: this.hubQueue.order }).catch(() => {});
-        return;
-      }
+      if (withoutChanges) return;
       await this.link.ready();
       await this.pull();
-      if (this.turn) throw new Error(`A turn is running ${this.where}. Stop it or wait for it.`);
-      if (this.hubQueue.order.length) await this.link.call('clanker/hub.update', { chatId: this.chat.id, remove: this.hubQueue.order });
-      const task = this.task('codex');
-      if (task?.since && task.fetched !== task.since) throw Object.assign(new Error('Codex keeps its latest changes in its cloud.'), { code: 'CLOUD_KEEPS' });
-      if (!this.place.code) return;
-      const done = await this.applyResult({ marks }).catch((error: Error) => { throw Object.assign(new Error(`The changes ${this.where} could not be brought here: ${textOf(error)}`), { code: 'NOT_BROUGHT' }); });
-      if (!done.applied && done.conflicts?.length) throw Object.assign(new Error(`${done.conflicts.length === 1 ? 'One file was' : `${done.conflicts.length} files were`} changed both here and ${this.where}: ${done.conflicts.slice(0, 5).join(', ')}.`), { code: 'CONFLICTS', conflicts: done.conflicts });
+      const pause = (paused: boolean) => this.link.call('clanker/hub.update', { chatId: this.chat.id, paused });
+      const waiting = this.hubQueue.order.length > 0 && !this.hubQueue.paused;
+      if (waiting) { await pause(true); await this.pull(); }
+      try {
+        if (this.turn) throw new Error(`A turn is running ${this.where}. Stop it or wait for it.`);
+        const task = this.task('codex');
+        if (task?.since && task.fetched !== task.since) throw Object.assign(new Error('Codex keeps its latest changes in its cloud.'), { code: 'CLOUD_KEEPS' });
+        if (!this.place.code) return;
+        const done = await this.applyResult({ marks }).catch((error: Error) => { throw Object.assign(new Error(`The changes ${this.where} could not be brought here: ${textOf(error)}`), { code: 'NOT_BROUGHT' }); });
+        if (!done.applied && done.conflicts?.length) throw Object.assign(new Error(`${done.conflicts.length === 1 ? 'One file was' : `${done.conflicts.length} files were`} changed both here and ${this.where}: ${done.conflicts.slice(0, 5).join(', ')}.`), { code: 'CONFLICTS', conflicts: done.conflicts });
+      } catch (error) {
+        if (waiting) { await pause(false).catch(() => {}); await this.pull().catch(() => {}); }
+        throw error;
+      }
     }
 
     async decideSuggestion({ id, accept, text }: Json) {

@@ -20,6 +20,8 @@ let terminalSession = '';
 /** Terminals whose program is the tool itself, and what the person types when asked. */
 const toolTerminals = [];
 let typed = '';
+let warned = '';
+let pressed = '';
 try {
   Module._load = function (request, ...args) {
     if (request !== 'vscode') return load.call(this, request, ...args);
@@ -27,7 +29,7 @@ try {
       ViewColumn: { Beside: -2 }, Uri: { joinPath: (...parts) => parts.join('/'), file: (p) => p }, env: { language: 'en' },
       workspace: { isTrusted: true, getConfiguration: () => ({ get: (_key, fallback) => fallback }) },
       window: {
-        showInformationMessage: () => {}, onDidCloseTerminal: () => ({ dispose() {} }), showInputBox: async () => typed,
+        showInformationMessage: () => {}, onDidCloseTerminal: () => ({ dispose() {} }), showInputBox: async () => typed, showWarningMessage: async (text) => { warned = text; return pressed || undefined; },
         createTerminal: (options) => (options.shellPath && toolTerminals.push(options), { show() {}, shellIntegration: { executeCommand: () => ({ async *read() { yield terminalSession ? `View: https://claude.ai/code/${terminalSession}` : 'No, exit'; } }) } }),
       },
     };
@@ -76,6 +78,19 @@ test('the running reply is only ever filled from the live connection', () => {
   showSnapshot(chat, chat.messages[1], { text: 'live text and more', tools: [{ toolId: 'x', name: 'Bash', done: false, offset: 9 }] });
   assert.equal(chat.messages[1].text, 'live text and more');
   assert.equal(chat.messages[2].done, false);
+});
+
+test('a fork of a project is not the project', async () => {
+  const { chatFrom } = require('../lib/remote-chats-elsewhere.ts');
+  const root = 'a'.repeat(40);
+  const nodes = (folders) => ({
+    link: () => ({ call: async () => ({ chat: { messages: [] }, place: { project: root, name: 'App', origin: 'git@github.com:Me/App.git', dir: '/hub/a', branch: 'b' } }) }),
+    call: async () => ({ projects: folders.map(([dir, origin]) => ({ dir, project: root, origin })) }),
+  });
+  const open = async (...folders) => (await chatFrom({ nodes: nodes(folders), node: { id: 'n', label: 'N' }, chatId: 'c', projects: folders.map(([dir]) => ({ id: dir, name: dir, root: dir })), blank: {} })).chat.projectId;
+  assert.equal(await open(['/fork', 'github.com/you/app'], ['/mine', 'github.com/me/app']), '/mine');
+  assert.equal(await open(['/fork', 'github.com/you/app']), null);
+  assert.equal(await open(['/old', undefined]), '/old', 'a folder without an address still counts');
 });
 
 test('only finished words go to the other computer', () => {
@@ -184,17 +199,28 @@ scene('changes that cannot be fetched keep the chat where it is', async (t) => {
   const { repo, manager, run, idle, window } = await chatOnServer(t);
   await run.startTurn({ text: 'make the thing', modelId: claude(), clientTurnId: 'c1' }, { origin: window });
   await idle();
+  run.enqueue({ id: 'q1', text: 'waits for me', modelId: claude(), queued: true, editing: true });
+  await until(() => run.hubQueue.order.join() === 'q1' && !run.pushing, 'the queue to arrive there');
+  const { link } = run;
+  const there = async () => (await link.call('clanker/hub.chat', { chatId: run.chat.id })).chat;
   const fetchResult = run.fetchResult;
   run.fetchResult = async () => { throw new Error('No space left on device'); };
   await assert.rejects(manager.setChatPlace(run.chat.id, null), (error) => error.code === 'NOT_BROUGHT' && /No space left/.test(error.message));
   assert.ok(run.chat.place, 'it stays there');
+  const kept = await there();
+  assert.deepEqual([kept.queue.map((item) => item.id), Boolean(kept.queuePaused), kept.movedTo], [['q1'], false, undefined], 'its waiting message too');
   run.fetchResult = fetchResult;
 
   // The same change is here already, so there is nothing to undo.
   fs.writeFileSync(path.join(repo, 'agent.txt'), 'made by the agent\n');
   assert.equal((await run.applyResult()).applied, true);
   assert.equal(run.chat.place.applied.same, true);
-  assert.equal((await manager.setChatPlace(run.chat.id, null)).chat.place, undefined);
+  const home = await manager.setChatPlace(run.chat.id, null);
+  assert.equal(home.chat.place, undefined);
+  assert.deepEqual([home.queue.map((turn) => turn.id), home.queuePaused], [['q1'], false]);
+  const left = await there();
+  assert.deepEqual([left.queue || [], left.archived], [[], true]);
+  assert.ok(left.movedTo, 'a phone starts nothing in it any more');
 });
 
 scene('a computer that is not what it seems cannot steer the editor', async (t) => {
@@ -507,8 +533,14 @@ scene('Claude’s cloud starts in a terminal, and the answer comes back through 
   window.run.chat.modelId = claude();
   await press({ type: 'setPlace', nodeId: 'cloud' });
   const { run } = window;
-  await assert.rejects(run.startTurn({ text: 'fix it', modelId: run.chat.modelId }, { origin: window }), /your message was not sent/);
+  await assert.rejects(run.startTurn({ text: 'fix it', modelId: run.chat.modelId }, { origin: window }), /Your message was not sent: me\/project is public/);
   assert.equal(world.nodes.get('local').label, 'This computer');
+  assert.match(warned, /me\/project is public on GitHub/);
+  const agreed = [];
+  run.deps.publicClouds = { get: (repo) => agreed.includes(repo), add: (repo) => agreed.push(repo) };
+  pressed = 'Send anyway';
+  await assert.rejects(run.startTurn({ text: 'fix it', modelId: run.chat.modelId }, { origin: window }), /No session was started/);
+  assert.deepEqual(agreed, ['me/project']);
   terminalSession = 'session_01H5WNSAQCy19m72DDsXCdJw';
   await run.startTurn({ text: 'fix it', modelId: run.chat.modelId }, { origin: window });
   await idle(run);
@@ -543,6 +575,7 @@ scene('in the cloud every message goes to the provider of its model', async (t) 
   locator.refresh();
   t.after(() => { process.env.PATH = PATH; locator.refresh(); });
   const projects = {};
+  manager.deps.publicClouds = { get: () => true, add: () => {} };
   manager.deps.cloudProjects = { get: (id) => projects[id] || '', set: (id, name) => { projects[id] = name; } };
   window.deps = { chatWindowManager: manager };
   const press = pressIn(window, world);

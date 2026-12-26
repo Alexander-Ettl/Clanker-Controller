@@ -31,13 +31,20 @@ const chatItem = (card: Json, where = ''): Json => ({
   detail: String(card.preview || '').slice(0, 140),
 });
 
+/** As `origin_key` in the Rust core: one spelling for every way of writing a repository's address. */
+const originKey = (url: unknown): string => String(url || '').replace(/^[a-z+]+:\/\//i, '').replace(/^[^@/]*@/, '').replace(/\/+$/, '').replace(/\.git$/, '').replace(':', '/').toLowerCase();
+
 /** The project here with the same history. Several folders can hold it, or a fork of it; then the name decides. */
 async function projectHere(nodes: any, projects: Json[], place: Json): Promise<Json | null> {
   const withFolder = projects.filter((project) => project.root);
   if (!withFolder.length) return null;
   const { projects: found } = await nodes.call('clanker/nodes.projects', { dirs: withFolder.map((project) => project.root) });
-  const same = new Set((found || []).filter((one: Json) => one.project === place.project).map((one: Json) => one.dir));
-  const fits = withFolder.filter((project) => same.has(project.root));
+  const same = (found || []).filter((one: Json) => one.project === place.project);
+  const from = originKey(place.origin);
+  const pick = (ones: Json[]) => withFolder.filter((project) => ones.some((one) => one.dir === project.root));
+  // The same address on the internet decides. A folder with another address is a fork, not this project.
+  const exact = pick(same.filter((one: Json) => from && one.origin === from));
+  const fits = exact.length ? exact : pick(same.filter((one: Json) => !from || !one.origin));
   return fits.find((project) => project.name === place.name) || (fits.length === 1 ? fits[0] : null);
 }
 

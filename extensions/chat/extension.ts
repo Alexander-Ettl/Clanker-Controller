@@ -6212,6 +6212,14 @@ function remoteChatRun(): typeof ChatRun {
       await require('./lib/cloud-place.ts').startGemini(vscode, { binary, project, prompt, model, cwd: run.deps.workspaceDir });
       if (!known) run.deps.cloudProjects?.set(run.chat.projectId, project);
     },
+    allowPublic: async (run, repo, cloud) => {
+      if (run.deps.publicClouds?.get(repo)) return true;
+      const yes = 'Send anyway';
+      const answer = await vscode.window.showWarningMessage(`${repo} is public on GitHub. ${cloud} answers there with a commit or a pull request, so everybody can read the answer and the changes.`, { modal: true, detail: 'Codex answers only here. Clanker asks once per repository.' }, yes);
+      if (answer !== yes) return false;
+      await run.deps.publicClouds?.add(repo);
+      return true;
+    },
     startClaudeSession: (run, title) => require('./lib/cloud-place.ts').startClaudeSession(vscode, { cwd: run.deps.workspaceDir, title }),
     promptFor: (run, text, option, message) => {
       if (/^\/[a-z]/i.test(text)) return text; // a command goes to its tool as typed
@@ -13390,7 +13398,7 @@ class ChatWindowManager {
     const node = nodeId ? this.deps.remoteNodes?.get(cloud ? 'local' : nodeId) : null;
     if (nodeId && !node) throw new Error('This computer is no longer in the list.');
     const waiting = run.queue.map(({ hubKey: _told, ...turn }) => turn);
-    if (run.chat.place) await run.leave({ withoutChanges, marks });
+    if (run.chat.place) await run.leave({ withoutChanges, marks, to: cloud ? 'Cloud' : node?.label || os.hostname() });
     const hosts = [...run.hosts];
     // Nothing was sent yet: what somebody wrote in Slack or Teams is not the owner's title.
     if (run.chat.place?.borrowedTitle && !run.chat.messages.length) delete run.chat.title;
@@ -17602,6 +17610,10 @@ function activate(context: import('vscode').ExtensionContext) {
     remoteNodes, remotePanel, hubCleanup, sessionManager, chatStore, projects, postTurnStore, workspaceSync, defaultProjectId, cliAccounts, geminiApiKeys, knowledge, voiceCapture, voiceDir, workspaceDir, sessionDir: SESSION_DIR, attachmentsDir, vendorAssetCache, cadSceneCache, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, getCostMeter: () => costMeter, codexCommands, codexThreadTitles, codexChatSync, slashCommands, schedulerQueue, notifySchedulerQueue, onQueueResumed: (chatId) => void watchdog?.tick(chatId), renameChat, getEditorTheme: () => editorTheme, getActiveEditorFile: (dir) => activeEditorTracker.forWorkspace(dir), notify, notifyHistory, onActivityChanged: () => syncActivityIndicators(), onDaemonDrainChanged: () => onDaemonSynced?.(), onTelegramEvent, keepAwake, livePreview, livePreviewWatch, stageManager,
     authGate, checkOnline,
     // Which scheduling mode (usage reset, timer, calendar) the clock starts with: the one used last, kept for good.
+    publicClouds: {
+      get: (repo: string) => context.globalState.get<string[]>('publicClouds', []).includes(repo),
+      add: (repo: string) => context.globalState.update('publicClouds', [...new Set([...context.globalState.get<string[]>('publicClouds', []), repo])]),
+    },
     cloudProjects: {
       get: (projectId) => context.globalState.get('antigravityProjects', {})[projectId] || '',
       set: (projectId, name) => void context.globalState.update('antigravityProjects', { ...context.globalState.get('antigravityProjects', {}), [projectId]: name }),
