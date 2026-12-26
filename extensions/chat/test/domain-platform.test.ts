@@ -2341,6 +2341,27 @@ test('storage sweep removes only old, unreferenced attachments and finished task
   fs.rmSync(root, { recursive: true, force: true });
 });
 
+test('storage sweep streams large chat snapshots across chunk boundaries without loading everything into one string', async () => {
+  const { sweepStorage, sweepStorageAsync, GRACE_MS } = require('../lib/storage-gc.ts');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-chat-panel-gc-chunk-'));
+  const now = Date.now();
+  const old = new Date(now - GRACE_MS - 1000);
+  const put = (rel, text, when = old) => { const file = path.join(root, rel); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); fs.utimesSync(file, when, when); };
+  put('attachments/boundary_hit.png', 'x');
+  put('attachments/boundary_orphan.png', 'x');
+  // Place the filename right across a 256-byte chunk boundary to verify overlap handling.
+  put('chats/1_big.json', `${'a'.repeat(248)}boundary_hit.png${'b'.repeat(400)}`);
+  const removed = await sweepStorageAsync(root, { now, chunkBytes: 256 });
+  assert.deepEqual(fs.readdirSync(path.join(root, 'attachments')).sort(), ['boundary_hit.png']);
+  assert.equal(removed.attachments, 1);
+  // Sync variant behaves identically on a second orphan across a boundary.
+  put('attachments/sync_orphan.png', 'x');
+  const removedSync = sweepStorage(root, { now, chunkBytes: 256 });
+  assert.deepEqual(fs.readdirSync(path.join(root, 'attachments')).sort(), ['boundary_hit.png']);
+  assert.equal(removedSync.attachments, 1);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 })();
 
 // === Consolidated from summarize.test.js ===

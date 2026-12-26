@@ -954,7 +954,7 @@ const getNotifyMod = lazyMod(() => require('./lib/notify.ts'));
 const notifyReply = lazyFn(getNotifyMod, 'notifyReply');
 const textAfterLastTool = lazyFn(getNotifyMod, 'textAfterLastTool');
 const getStorageGcMod = lazyMod(() => require('./lib/storage-gc.ts'));
-const sweepStorage = lazyFn(getStorageGcMod, 'sweepStorage');
+const sweepStorageAsync = lazyFn(getStorageGcMod, 'sweepStorageAsync');
 const voiceArchive = lazyProxy(() => require('./lib/voice-archive.ts'));
 const getTurnUndoMod = lazyMod(() => require('./lib/turn-undo.ts'));
 const planUndo = lazyFn(getTurnUndoMod, 'planUndo');
@@ -4934,7 +4934,13 @@ class ChatRun {
     const snapshot = buildSubagentSnapshot(this.subagentLog);
     if (snapshot.length) {
       this.chat.subagents = snapshot;
-      this.saveSoon();
+      // Coalesce bursty subagent lifecycle events (e.g. startup replay of dozens of completed jobs) on huge chats
+      // so we don't trigger hundreds of immediate multi-MB serializations back-to-back.
+      if (this.chat.messages.length >= 500 && typeof this.deps.chatStore.checkpoint === 'function') {
+        this.deps.chatStore.checkpoint(this.chat, { settled: this.settledCount(), delay: 1500 });
+      } else {
+        this.saveSoon();
+      }
     }
   }
 
@@ -17490,6 +17496,7 @@ function activate(context: import('vscode').ExtensionContext) {
   // If no binary is bundled or startup fails, RustStreamEngine seamlessly falls back to stdio `clanker-core`.
   let daemonStartPromise: Promise<any> = Promise.resolve(null);
   let onDaemonSynced: (() => void) | null = null;
+  let chatManagerDisposed = false;
   const syncLocalDaemon = () => {
     if (!isDaemonModeEnabled()) {
       daemonStartPromise = Promise.resolve(null);
@@ -17515,8 +17522,9 @@ function activate(context: import('vscode').ExtensionContext) {
   // A minute after start, out of the way of everything else: drop attachments and finished tasks' staging that nothing
   // points to any more and that are two weeks old (lib/storage-gc.js).
   setTimeout(() => {
-    const removed = sweepStorage(SESSION_DIR);
-    if (removed.attachments || removed.staging) console.log(`[ai-chat-panel] storage sweep: ${removed.attachments} unused attachments (${(removed.bytes / 1048576).toFixed(1)} MB), ${removed.staging} finished task folders`);
+    void Promise.resolve(sweepStorageAsync(SESSION_DIR)).then((removed) => {
+      if (removed?.attachments || removed?.staging) console.log(`[ai-chat-panel] storage sweep: ${removed.attachments} unused attachments (${(removed.bytes / 1048576).toFixed(1)} MB), ${removed.staging} finished task folders`);
+    }).catch(() => {});
   }, 60000).unref?.();
   const sweepVoice = () => {
     const removed = voiceArchive.sweepVoiceArchive(voiceDir);
@@ -19618,7 +19626,6 @@ function activate(context: import('vscode').ExtensionContext) {
     );
   }
 
-  let chatManagerDisposed = false;
   const disposeChatManager = () => {
     if (chatManagerDisposed) return;
     chatManagerDisposed = true;
