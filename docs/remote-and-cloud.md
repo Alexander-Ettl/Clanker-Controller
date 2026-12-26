@@ -24,6 +24,8 @@ What happens with your code:
 - The project must be a Git repository. Clanker sends its current state, uncommitted work included, and each chat gets its own worktree over there.
 - New files that look like secrets, files above 50 MB and nested repositories stay home, and you're told which. **What is committed travels**, as with any clone, even a committed `.env`; you're told about that too.
 - Changes come back when you press **Apply**. Your own edits since then are kept, a conflict writes nothing, and **Undo** takes back only what was applied.
+- Moving a chat home brings its changes along. If they can't be fetched, the chat stays where it is and asks whether to move without them.
+- Deleting a chat removes its worktree over there. Files of the agent that Clanker never brings home, such as a new `.env`, are kept there in `~/.clanker/hub/kept/`, and you're told where.
 
 **Start again when that computer restarts** sets up a user service on Linux with systemd, or a task in your desktop session on Windows. In a container, add `~/.clanker/bin/clankerd hub start` to its start command.
 
@@ -54,7 +56,7 @@ Invite a person to single chats from the chat's menu. They see these chats witho
 **Slack and Teams** in the same card walks you through it.
 
 - **News** (a chat is done or waits for you) needs an address the channel gives you: a Slack webhook or a Teams workflow.
-- **Tasks**: a mention of @Clanker becomes a draft that waits for you. Slack uses an app of your own that Clanker creates from a template, and needs no address on the internet. Teams calls your hub, so it needs an `https` address. Only paths that begin with `/in/` have to be reachable from outside; every call is signed by Teams.
+- **Tasks**: a mention of @Clanker becomes a draft that waits for you. Slack uses an app of your own that Clanker creates from a template, and needs no address on the internet. Teams calls your hub, so it needs an `https` address. Only paths that begin with `/in/` have to be reachable from outside; every call is signed by Teams. A task gets its copy of the project when you accept it.
 
 ## Provider clouds
 

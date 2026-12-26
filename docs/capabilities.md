@@ -38,6 +38,7 @@ One list, one place per capability. The README, the site and the store page copy
 - **Projects.** Register folders; a chat has one primary project root that stays explicit across queued and scheduled turns (`extensions/chat/PROJECTS.md`).
 - **A worktree per chat.** `/worktree new` gives a chat its own git worktree and branch so two agents in one repository can't overwrite each other; queued and scheduled turns follow it (`lib/chat-worktree.js`, `ProjectRegistry.context`; [how](../extensions/chat/PROJECTS.md)).
 - **Loops.** A durable scan, fix and verify pipeline over a project, fixes made in an isolated worktree, with budgets and resumption ([loops](loops.md), `lib/loop-engine.js`).
+- **Chats on your other computers, in provider clouds and on your phone** ([guide](remote-and-cloud.md)): the turn goes on when the laptop sleeps, code travels over SSH and comes back with Apply and Undo, guests and Slack or Teams only suggest.
 - **Remote control.** Telegram ([setup](telegram-setup.md), [risks](telegram-security-and-risks.md)) and an optional Cloudflare tunnel.
 - **UI.** Liquid Glass chat windows, a launcher rail, pinned chats, a composer that behaves like a Dynamic Island, attachment previews, and the Clanker Paper and Ink colour themes (`extensions/theme/`).
 

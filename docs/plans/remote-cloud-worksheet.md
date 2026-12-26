@@ -72,16 +72,32 @@ Status: ☐ open · ◐ in progress · ☑ built and tested · ★ also proven o
 - 2026-12-26 · The code transfer held back `auth.json` but not the sign-in files of Antigravity and Gemini CLI. Now it does.
 - 2026-12-26 · The plan promised that skills and settings sync, and no step covered it. Clanker's own settings already travel with VS Code's Settings Sync, so step 13b covers skills and instructions, and leaves permissions, hooks and `settings.json` out.
 - 2026-12-26 · The release check found two faults of this branch: a test that did not know the phone page's config, and VS Code looking for the visible Wayland desktop instead of the hidden one.
+- 2026-12-26 · Bug, also on `main`: on a standard Windows, PowerShell refuses scripts, so shrinking images before they go to a model never worked there. The release check on the Windows PC found it.
+- 2026-12-26 · Reviewing took two rounds with four reviewers each and brought more than 50 findings, some of them twice. The gravest ones of round 2: another computer could send the editor any control message, a silent stranger could occupy every place of the phone page, and staged secrets travelled.
+- 2026-12-26 · Only the events of a turn are taken from another computer now, by a list of what is allowed instead of what is not.
+- 2026-12-26 · Bug: a hub that was started right after `hub stop` found the address still in use and gave up. Starting now waits for the old one.
+- 2026-12-26 · Intended: a committed `.env` travels with the repository (the user is told); full access given in the editor stays when the phone continues the chat (the page shows it).
 
 ## Rules and their tests
 
 | Rule | Where it is tested |
 |---|---|
-| Only the vendor's own tool, run as it is; a sign-in is never read for, or sent to, another computer | `account-rules.test.ts`; `remote_nodes.rs` `a_message_cannot_bring_a_program_or_a_sign_in`; `code_transfer.rs` `new_secret_files_stay_home_and_are_named` |
+| Only the vendor's own tool, run as it is; a sign-in is never read for, or sent to, another computer | `account-rules.test.ts`; `remote_nodes.rs` `a_message_cannot_bring_a_program_or_a_sign_in`; `code_transfer.rs` `new_secret_files_stay_home_and_are_named`, `a_staged_secret_is_as_new_as_any_other`; `personal.rs` `a_link_does_not_lead_to_keys_and_conversations` |
 | Each computer signs in once by itself | `sign_in.rs` starts the official sign-in over there; nothing else exists |
 | Nobody uses another person's subscription: guests, Slack and Teams only suggest | `remote_nodes.rs` `a_guest_only_suggests`; `hub_web.rs` `guests_viewers_and_other_pages_are_kept_in_their_place`; `hub_channels.rs` |
 | No second account of the same provider to get around a limit | `account-rules.test.ts` `only a click changes the account of a provider`; the hub's queue pauses on a limit |
+| Another computer cannot steer this one | `remote-chat.test.ts` `a computer that is not what it seems cannot steer the editor` |
+| Strangers in the network lock nobody out | `hub_web.rs` `whoever_only_holds_connections_open_locks_nobody_out` |
 
 ## Not done
 
-Filled in at the end.
+| What | Why | What it takes |
+|---|---|---|
+| Claude on Windows as a remote computer | Claude isn't signed in there | one sign-in, then one short chat |
+| The answer from Claude's cloud, and Copilot's cloud, with the real services | both need a real GitHub repository to push to | a small private test repository |
+| Slack and Teams with the real services | need a workspace and its administrator | an app in a test workspace |
+| Notifications on a locked phone | browsers allow them only over HTTPS | decide on `tailscale serve`, then build web push |
+| Changes from Codex's cloud without a short turn | Codex has no command for it | wait for one, see `cloud.rs` |
+| macOS, and ARM computers as a hub | no binary (LAB-02) and no such computer here | LAB-02 |
+| A hub hosted for customers | rule 6: written answers of the providers come first | ask them |
+| A hub that starts again after a real restart | the switch works on Windows, but no computer was restarted with it on; the container has to start the hub itself | restart once with it on |

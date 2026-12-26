@@ -34,6 +34,23 @@ The test installs the package into a clean editor, opens the chat, checks the en
 
 `package.json` allows VS Code from 1.90, the oldest version this test can open the chat in. An editor refuses an extension that asks for more than its own VS Code version. As of 2026-12-25 the forks are above that: Antigravity IDE 1.107 (user reports of September and October; the copy on Kubuntu runs an extension that needs 1.106), [SideX](https://github.com/Sidenai/sidex) 1.110 (its source), Cursor 1.105 (user reports), VSCodium 1.143 (its last release). SideX calls its extension host unfinished, so installing there does not mean the chat works. Up to v0.6.5 the extension broke off its start on versions where the terminal API was still a proposal (seen on 1.90.0; the API became final in 1.93).
 
+## Chats on other computers
+
+Checked with `scripts/verify-release-nodes.mts` and by hand with real agents on 2026-12-26, before a release. How it works: [remote and cloud](remote-and-cloud.md).
+
+| What | Linux x64 | Windows 11 x64 | macOS, ARM |
+|---|---|---|---|
+| Computer that chats run on | Debian 13 container on Unraid: Claude, Codex, Gemini | desktop PC: Codex, Gemini; Copilot is found, Claude **untested** | not offered, no binary |
+| Editor that sends them there | Kubuntu | **untested**, the same code | **untested** |
+| Start again with the computer | systemd user service, **untested** after a restart; containers start it themselves | task at sign-in, **untested** after a restart | none |
+| Page for phones | pass, in Chromium with a phone's screen | pass, the same | |
+
+| Cloud or service | State |
+|---|---|
+| Codex Cloud | pass with a real account, start to applied changes |
+| Claude's cloud | start and messages pass with a real account; the answer through a branch only with a stand-in |
+| Copilot's cloud, Slack, Teams | only with stand-ins |
+
 ## Features that depend on the system
 
 "Unit" means that the code for that system is tested with a simulated platform. Nobody has clicked it there.
