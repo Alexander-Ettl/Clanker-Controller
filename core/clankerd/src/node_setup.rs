@@ -218,10 +218,7 @@ pub fn install(
         let plain_cmd = "sh -c 'umask 077 && mkdir -p .clanker/bin && tar -xf - && chmod 755 .clanker/bin/clankerd-new && mv -f .clanker/bin/clankerd-new .clanker/bin/clankerd && .clanker/bin/clankerd --version'";
         let gz_cmd = "sh -c 'umask 077 && mkdir -p .clanker/bin && tar -xzf - && chmod 755 .clanker/bin/clankerd-new && mv -f .clanker/bin/clankerd-new .clanker/bin/clankerd && .clanker/bin/clankerd --version'";
         let mut gz = GzEncoder::new(Vec::with_capacity(archive.len() / 2), Compression::fast());
-        let compressed = gz
-            .write_all(&archive)
-            .and_then(|()| gz.finish())
-            .ok();
+        let compressed = gz.write_all(&archive).and_then(|()| gz.finish()).ok();
         let out = match compressed {
             Some(gz_bytes) => {
                 let first = ssh_run(node, gz_cmd, gz_bytes, UPLOAD)?;

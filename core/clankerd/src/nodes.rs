@@ -320,7 +320,12 @@ impl NodeLink {
         node.validate()?;
         if node.id == LOCAL_NODE {
             let (reader, writer, mut welcome) = link::connect_or_start(&HubHome::default_dir())
-                .map_err(|e| RpcError::new(ERR_LINK, format!("Clanker on {} could not start: {e}", node.host)))?;
+                .map_err(|e| {
+                    RpcError::new(
+                        ERR_LINK,
+                        format!("Clanker on {} could not start: {e}", node.host),
+                    )
+                })?;
             if let Some(map) = welcome.as_object_mut() {
                 map.insert("linkVersion".into(), json!(LINK_VERSION));
                 map.entry("protocolVersion")
@@ -475,8 +480,7 @@ impl NodeLink {
     fn is_alive(&self) -> bool {
         match &self.transport {
             LinkTransport::Child { child, closed, .. } => {
-                !closed.load(Ordering::SeqCst)
-                    && matches!(lock(child).try_wait(), Ok(None))
+                !closed.load(Ordering::SeqCst) && matches!(lock(child).try_wait(), Ok(None))
             }
             LinkTransport::Direct { .. } => true,
         }
@@ -512,7 +516,11 @@ impl NodeLink {
                 if Instant::now() >= next_ping {
                     next_ping = Instant::now() + PING_EVERY;
                     if let Ok(mut input) = stdin.try_lock() {
-                        if input.write_all(PING_LINE).and_then(|()| input.flush()).is_err() {
+                        if input
+                            .write_all(PING_LINE)
+                            .and_then(|()| input.flush())
+                            .is_err()
+                        {
                             closed.store(true, Ordering::SeqCst);
                             let _ = lock(&child).kill();
                             break;
@@ -573,7 +581,8 @@ impl NodeLink {
                             return if ok {
                                 Ok(result.unwrap_or(Value::Null))
                             } else {
-                                Err(error.unwrap_or_else(|| RpcError::new(ERR_LINK, "unknown error")))
+                                Err(error
+                                    .unwrap_or_else(|| RpcError::new(ERR_LINK, "unknown error")))
                             };
                         }
                     }
@@ -599,7 +608,8 @@ impl NodeLink {
                             return if ok {
                                 Ok(result.unwrap_or(Value::Null))
                             } else {
-                                Err(error.unwrap_or_else(|| RpcError::new(ERR_LINK, "unknown error")))
+                                Err(error
+                                    .unwrap_or_else(|| RpcError::new(ERR_LINK, "unknown error")))
                             };
                         }
                     }

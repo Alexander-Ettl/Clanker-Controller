@@ -10,7 +10,7 @@ A **hub** is Clanker's background service (`clankerd`) on a computer of yours: a
 |---|---|---|
 | In your project folder | this computer's | nothing, as always |
 | On another computer | that computer's own | SSH access, and one sign-in per tool there |
-| In a provider's cloud (Claude, Codex, Copilot) | yours, through the provider's own command | a GitHub repository |
+| In the cloud (Claude, Codex, Gemini, Copilot) | yours, through the provider's own command | a GitHub repository |
 
 ## Another computer
 
@@ -58,17 +58,25 @@ Invite a person to single chats from the chat's menu. They see these chats witho
 - **News** (a chat is done or waits for you) needs an address the channel gives you: a Slack webhook or a Teams workflow.
 - **Tasks**: a mention of @Clanker becomes a draft that waits for you. Slack uses an app of your own that Clanker creates from a template, and needs no address on the internet. Teams calls your hub, so it needs an `https` address. Only paths that begin with `/in/` have to be reachable from outside; every call is signed by Teams. A task gets its copy of the project when you accept it.
 
-## Provider clouds
+## The cloud
 
-The same menu offers the clouds. Clanker calls the provider's own command with your default sign-in for that tool, not with another account you may have added in Clanker.
+Choose **Cloud** in the menu left of the composer, write, and close the lid. The model you choose for a message decides who gets it: a Claude model goes to Anthropic, Codex to OpenAI, Gemini to Google's Antigravity, Copilot to GitHub. Change the model and the next message goes to that provider, with what was said so far. Each answer appears in the chat, also when several providers work at the same time.
 
-| Cloud | Starts from | How the answer arrives |
-|---|---|---|
-| Codex | the default branch on GitHub | live; **Get changes** fetches them with one short turn |
-| Claude | your pushed branch | Claude starts a session only in a terminal, so one opens the first time. The answer comes on a branch that Clanker names |
-| Copilot | your pushed branch | as a pull request |
+Clanker calls the provider's own command with your default sign-in for that tool, not with another account you may have added in Clanker. All of them work on a copy of your project from GitHub.
 
-Claude and Copilot answer later. The hub asks GitHub for the answer and shows it in the chat. Uncommitted work isn't in a cloud, and Clanker says so.
+| Model | Starts from | How the answer arrives | Your part |
+|---|---|---|---|
+| Codex | the default branch on GitHub | live, or fetched when your computer is back | **Get changes** fetches changed files with one short turn |
+| Claude | your pushed branch | on a branch that Clanker names | A terminal opens once per chat; Claude may ask there whether it can use the folder |
+| Gemini | the Antigravity project | on a branch that Clanker names | A terminal opens for every message. The first time you enter the name of the remote project in Antigravity that has this repository |
+| Copilot | your pushed branch | as a pull request | One task per chat |
+
+What to know before you close the lid:
+
+- A message has left when its reply says so. Messages behind a running Codex reply wait for it, and go out when this computer is awake.
+- The answer is written into the chat when this computer is awake again.
+- Uncommitted work isn't in a cloud, and Clanker says so.
+- The next provider starts from the branch the last one pushed. Changes by Codex stay in its cloud and in your folder, so the others don't see them.
 
 ## Rules that protect your accounts
 

@@ -16,11 +16,12 @@ export interface PlaceInfo {
   /** `same`: the folder had these changes already, so there is nothing to undo. */
   applied: { commit: string; count: number; same?: boolean } | null;
   suggestions: Array<{ id: string; text: string; from?: string }>;
-  /** What a provider's cloud is doing, in the host's words. */
-  notice?: { strong?: string; text: string; working?: boolean; actions: Array<{ action: string; label: string; accent?: boolean }> } | null;
+  cloud?: boolean;
+  /** What the providers' clouds are doing, in the host's words. */
+  notices?: Array<{ provider: string; strong?: string; text: string; working?: boolean; actions: Array<{ action: string; label: string; accent?: boolean }> }>;
 }
 
-export interface PlaceNode { id: string; label: string; host: string; state: string; busy: string; problem: string }
+export interface PlaceNode { id: string; label: string; host: string; state: string; busy: string; problem: string; off?: boolean }
 
 export interface PlacePopoverPayload {
   current: PlaceInfo | null;
@@ -28,7 +29,9 @@ export interface PlacePopoverPayload {
   error: string;
   busy: boolean;
   nodes: PlaceNode[];
-  clouds: PlaceNode[];
+  cloud: PlaceNode;
+  /** Chats that only another computer has. */
+  elsewhere: PlaceNode[];
 }
 
 export interface PlaceCallbacks {
@@ -48,14 +51,14 @@ export function ComputerIcon() {
 function PlacePopoverView({ payload, cb }: { payload: PlacePopoverPayload; cb: PlaceCallbacks }) {
   const act = (msg: Record<string, unknown>) => () => { cb.close?.(); cb.postMessage(msg); };
   const currentId = payload.current?.nodeId || null;
-  const row = (id: string | null, name: string, sub: string, dot: string) => (
+  const row = (id: string | null, name: string, sub: string, dot: string, off = false) => (
     <div key={id || 'here'} class={`wt-pop-row${id === currentId ? ' is-current' : ''}`}>
       <button
         type="button"
         class="wt-pop-pick"
         data-place={id || 'here'}
         aria-current={id === currentId ? 'true' : undefined}
-        disabled={payload.busy && id !== currentId}
+        disabled={(payload.busy || off) && id !== currentId}
         onClick={id === currentId ? () => cb.close?.() : act({ type: 'setPlace', nodeId: id })}
       >
         <div class="wt-pop-row-main">
@@ -80,7 +83,8 @@ function PlacePopoverView({ payload, cb }: { payload: PlacePopoverPayload; cb: P
       </div>
       <div class="wt-pop-list">
         {row(null, 'This computer', 'Works in your project folder', '')}
-        {[...payload.nodes, ...payload.clouds].map((node) => row(node.id, node.label, node.busy || node.problem || node.host, node.problem ? 'offline' : node.state === 'online' ? 'online' : ''))}
+        {row(payload.cloud.id, payload.cloud.label, payload.cloud.host, '', payload.cloud.off)}
+        {[...payload.nodes, ...payload.elsewhere].map((node) => row(node.id, node.label, node.busy || node.problem || node.host, node.problem ? 'offline' : node.state === 'online' ? 'online' : ''))}
       </div>
       {payload.busy || payload.error || !payload.nodes.length ? (
         <div class="place-pop-note">
@@ -113,15 +117,16 @@ export function stripRows(state: PlaceStripState): number {
   if (!place) return 0;
   const down = place.state === 'offline' && place.problem ? 1 : 0;
   const result = place.result && !place.running && dismissed !== place.result.commit ? 1 : 0;
-  return down + result + (place.notice ? 1 : 0) + (place.suggestions?.length || 0);
+  return down + result + (place.notices?.length || 0) + (place.suggestions?.length || 0);
 }
 
 function PlaceStripView({ state, cb, onDismiss }: { state: PlaceStripState; cb: PlaceCallbacks; onDismiss: (commit: string) => void }) {
   const { place, busy, dismissed } = state;
   if (busy) return <div class="place-row" role="status"><i class="place-dot is-connecting" aria-hidden="true" /><span class="place-text">{busy}</span></div>;
   if (!place) return null;
-  const { result, notice } = place;
-  const act = (action: string) => () => cb.postMessage({ type: 'placeAction', action });
+  const { result } = place;
+  const act = (action: string, provider?: string) => () => cb.postMessage({ type: 'placeAction', action, ...(provider ? { provider } : {}) });
+  const there = place.cloud ? 'the cloud' : place.label;
   const added = result?.files.reduce((sum, file) => sum + (file.added || 0), 0) || 0;
   const removed = result?.files.reduce((sum, file) => sum + (file.removed || 0), 0) || 0;
   return (
@@ -133,13 +138,13 @@ function PlaceStripView({ state, cb, onDismiss }: { state: PlaceStripState; cb: 
           <span class="place-actions"><button type="button" class="wt-pop-btn" onClick={act('retry')}>Try again</button></span>
         </div>
       ) : null}
-      {notice ? (
-        <div class="place-row" data-row="cloud" role="status">
+      {(place.notices || []).map((notice) => (
+        <div class="place-row" data-row="cloud" data-cloud={notice.provider} key={notice.provider} role="status">
           {notice.working ? <i class="place-dot is-connecting" aria-hidden="true" /> : null}
           <span class="place-text"><b>{notice.strong}</b> {notice.text}</span>
-          <span class="place-actions">{notice.actions.map((item) => <button type="button" class={`wt-pop-btn${item.accent ? ' is-accent' : ''}`} onClick={act(item.action)}>{item.label}</button>)}</span>
+          <span class="place-actions">{notice.actions.map((item) => <button type="button" class={`wt-pop-btn${item.accent ? ' is-accent' : ''}`} onClick={act(item.action, notice.provider)}>{item.label}</button>)}</span>
         </div>
-      ) : null}
+      ))}
       {(place.suggestions || []).map((entry) => (
         <div class="place-row" data-row="suggestion" key={entry.id}>
           <span class="place-text"><b>{entry.from || 'A guest'} suggests:</b> {entry.text}</span>
@@ -152,7 +157,7 @@ function PlaceStripView({ state, cb, onDismiss }: { state: PlaceStripState; cb: 
       {result && !place.running && dismissed !== result.commit ? (
         <div class="place-row" data-row="result">
           <span class="place-text" title={result.files.slice(0, 20).map((file) => file.path).join('\n')}>
-            <b>{result.applied ? `${files(result.count)} from ${place.label} ${result.count === 1 ? 'is' : 'are'} in your folder.` : `${files(result.count)} changed on ${place.label}.`}</b>
+            <b>{result.applied ? `${files(result.count)} from ${there} ${result.count === 1 ? 'is' : 'are'} in your folder.` : `${files(result.count)} changed ${place.cloud ? 'in' : 'on'} ${there}.`}</b>
             {' '}<span class="place-add">+{added}</span> <span class="place-del">−{removed}</span>
           </span>
           <span class="place-actions">

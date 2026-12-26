@@ -2311,7 +2311,10 @@ mod tests {
             .any(|s| s.path == "gone.txt/.env" && s.reason == "secret"));
         let files = git(&from.0, &["ls-tree", "-r", "--name-only", &snap.commit]).unwrap();
         assert!(files.contains("gone.txt/ok.txt"), "{files}");
-        assert!(!files.contains(".env"), "secret leaked into snapshot: {files}");
+        assert!(
+            !files.contains(".env"),
+            "secret leaked into snapshot: {files}"
+        );
     }
 
     #[test]
@@ -2325,12 +2328,7 @@ mod tests {
         let missing = "0".repeat(40);
         let found = known_commits(
             &dir.0,
-            &[
-                second.clone(),
-                missing,
-                "not-a-sha".into(),
-                first.clone(),
-            ],
+            &[second.clone(), missing, "not-a-sha".into(), first.clone()],
         );
         assert_eq!(found, vec![second, first]);
         assert!(known_commits(&dir.0, &[]).is_empty());

@@ -4,7 +4,7 @@
 // or take them back, look at them, and answer a suggestion from somebody else.
 
 const { isUnreachable } = require('./remote-chat-run.ts');
-const { cloudRows, isGitHub, cloudPage } = require('./cloud-place.ts');
+const { cloudRow, isGitHub, cloudPage } = require('./cloud-place.ts');
 const { chatsOn, elsewhereRow, elsewhereOf, chatItem } = require('./remote-chats-elsewhere.ts');
 
 type Json = Record<string, any>;
@@ -40,7 +40,8 @@ function popover(host: any, panel: any, github: boolean, elsewhere: Json[] = [])
     type: 'placePopover', chatId: run.chat.id, current: run.placeMessage().place,
     available: view.available, error: view.error, busy: Boolean(run.turn || run.starting),
     nodes: view.nodes.map(({ id, label, host: address, state, busy, problem }: Json) => ({ id, label, host: address, state, busy, problem: problem?.text || '' })),
-    clouds: [...elsewhere, ...(github ? cloudRows() : [])],
+    cloud: cloudRow(github),
+    elsewhere,
   };
 }
 
@@ -102,13 +103,13 @@ async function setPlace(host: any, nodeId: string | null, tools: Tools): Promise
     if (codeOf(error) === 'CONFLICTS') {
       const both = 'Bring both versions';
       const without = 'Move without the changes';
-      const choice = await tools.ask(textOf(error), `Bring both versions: the files get conflict marks, so you or the agent can choose. Move without the changes: they stay on ${label}.`, both, without);
+      const choice = await tools.ask(textOf(error), `Bring both versions: the files get conflict marks, so you or the agent can choose. Move without the changes: they stay ${run.where}.`, both, without);
       if (choice) await move(choice === both ? { marks: true } : { withoutChanges: true });
       return;
     }
     if (codeOf(error) === 'NOT_BROUGHT') {
       const without = 'Move without the changes';
-      if (await tools.ask(textOf(error), `Without them the chat moves with the words only; the changes stay on ${label}.`, without) === without) await move({ withoutChanges: true });
+      if (await tools.ask(textOf(error), `Without them the chat moves with the words only; the changes stay ${run.where}.`, without) === without) await move({ withoutChanges: true });
       return;
     }
     if (!run.chat.place || !isUnreachable(error) && !/^NODE_/.test(codeOf(error))) throw error;
@@ -122,7 +123,7 @@ async function apply(run: any, tools: Tools): Promise<void> {
   let done = await run.applyResult();
   if (!done.applied && done.conflicts?.length) {
     const both = 'Bring both versions';
-    if (await tools.ask(`${done.conflicts.length === 1 ? 'One file was' : `${done.conflicts.length} files were`} changed both here and on ${label}.`, `${names(done.conflicts)}\n\nBring both versions: these files get conflict marks, so you or the agent can choose. You can undo it.`, both) !== both) return;
+    if (await tools.ask(`${done.conflicts.length === 1 ? 'One file was' : `${done.conflicts.length} files were`} changed both here and ${run.where}.`, `${names(done.conflicts)}\n\nBring both versions: these files get conflict marks, so you or the agent can choose. You can undo it.`, both) !== both) return;
     done = await run.applyResult({ marks: true });
   }
   if (done.message) run.post({ type: 'notice', text: done.message });
@@ -136,8 +137,8 @@ async function undo(run: any): Promise<void> {
 
 async function show(run: any, tools: Tools): Promise<void> {
   const got = await tools.panel.nodes.call('clanker/nodes.diffCode', run.codeParams());
-  if (!got.changes?.length) { run.post({ type: 'notice', text: `Nothing was changed on ${run.label}.` }); return; }
-  const change = got.changes.length === 1 ? got.changes[0] : await tools.pick(got.changes, `Changes on ${run.label}`);
+  if (!got.changes?.length) { run.post({ type: 'notice', text: `Nothing was changed ${run.where}.` }); return; }
+  const change = got.changes.length === 1 ? got.changes[0] : await tools.pick(got.changes, `Changes ${run.where}`);
   if (change) await tools.showDiff(got.root, got.base, got.result, change, run.label);
 }
 
@@ -209,9 +210,10 @@ async function handlePlaceMessage(host: any, message: Json, tools: Tools): Promi
       else if (message.action === 'apply') await apply(run, tools);
       else if (message.action === 'undo') await undo(run);
       else if (message.action === 'show') await show(run, tools);
-      else if (message.action === 'cloudFetch') await run.askCloud('fetch');
-      else if (message.action === 'cloudLook') await run.askCloud('look');
-      else if (message.action === 'cloudOpen') { const page = cloudPage(run.chat.place.task?.url); if (page) await tools.openPage(page); }
+      else if (message.action === 'cloudFetch') await run.askCloud('fetch', 'codex');
+      else if (message.action === 'cloudLook') await run.askCloud('look', message.provider);
+      else if (message.action === 'cloudStart') await run.handToGemini();
+      else if (message.action === 'cloudOpen') { const page = cloudPage(run.task(message.provider)?.url); if (page) await tools.openPage(page); }
       else if (message.action === 'guests') await guests(run, tools);
     }
   } catch (error) {

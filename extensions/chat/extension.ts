@@ -3019,7 +3019,7 @@ class ChatRun {
 
   /** The extension owns the queue; closing or switching a webview never stops it. */
   /** Where this chat runs; the composer shows it. */
-  placeMessage(): AnyRecord { return { type: 'chatPlace', chatId: this.chat.id, place: null, others: this.deps.remoteNodes?.known?.length || 0 }; }
+  placeMessage(): AnyRecord { return { type: 'chatPlace', chatId: this.chat.id, place: null, others: this.deps.remoteNodes?.known?.length || 0, cloud: Boolean(this.deps.remotePanel && this.chat.projectId) }; }
   queueState() { return { turns: this.queue.filter((next) => next.queued), paused: this.queuePaused, ...(this.queueOrder.length ? { order: this.queueOrder } : {}) }; }
   _rawDaemonClient() {
     const engine = this.streamEngine;
@@ -6200,12 +6200,24 @@ function remoteChatRun(): typeof ChatRun {
     taskState,
     finishThought,
     log,
+    startGemini: async (run, prompt, model) => {
+      const binary = locate('gemini').path;
+      if (!binary) throw new Error('Antigravity’s command line tool (agy) is not installed on this computer.');
+      const known = run.deps.cloudProjects?.get(run.chat.projectId);
+      const project = known || String(await vscode.window.showInputBox({
+        title: 'Antigravity project', ignoreFocusOut: true, value: run.deps.projects?.get(run.chat.projectId)?.name || path.basename(run.deps.workspaceDir),
+        prompt: 'The name of the remote project in Antigravity that has this GitHub repository. Create it once under New Project > Remote; Clanker remembers the name.',
+      }) || '').trim();
+      if (!project) throw new Error('Gemini needs the name of the Antigravity project.');
+      await require('./lib/cloud-place.ts').startGemini(vscode, { binary, project, prompt, model, cwd: run.deps.workspaceDir });
+      if (!known) run.deps.cloudProjects?.set(run.chat.projectId, project);
+    },
     startClaudeSession: (run, title) => require('./lib/cloud-place.ts').startClaudeSession(vscode, { cwd: run.deps.workspaceDir, title }),
     promptFor: (run, text, option, message) => {
       if (/^\/[a-z]/i.test(text)) return text; // a command goes to its tool as typed
       const replies = getQueuedReplyMod().resolveQueuedReplyReferences(text, run.chat.messages);
       // These answer with a commit or a pull request; the notes about this app's display would end up there.
-      if (['claude', 'copilot'].includes(run.chat.place?.cloud)) return [message.context, replies.promptPrefix, replies.text].filter(Boolean).join('\n\n');
+      if (run.chat.place?.cloud && option.agent !== 'codex') return [message.context, replies.promptPrefix, replies.text].filter(Boolean).join('\n\n');
       const first = !run.chat.messages.some((entry) => entry.role === 'assistant');
       const visuals = getPromptInjectionsMod().resolveGenerativeUiBundle(promptInjectionsSnapshot(), { freshSession: first, turnIndex: run.chat.messages.filter((entry) => entry.role === 'user').length, visualCueText: '', targetedUiHint: '' });
       return [message.context, message.planMode ? PLAN_MODE_PREFIX : '', replies.promptPrefix, visuals.capabilitiesNote,
@@ -13369,12 +13381,12 @@ class ChatWindowManager {
   async setChatPlace(chatId: string, nodeId: string | null, { withoutChanges = false, marks = false }: { withoutChanges?: boolean; marks?: boolean } = {}) {
     const run = this.runFor(chatId);
     if (!run) throw new Error('This chat is no longer available.');
-    const { cloudOf, placeKey } = require('./lib/cloud-place.ts');
+    const { CLOUD, cloudOf, placeKey } = require('./lib/cloud-place.ts');
     if (placeKey(run.chat.place) === (nodeId || null)) return run;
     if (run.turn || run.starting) throw new Error('A chat can move when nothing is running in it. Stop the turn or wait for it.');
     if (run.remote) throw new Error('End Remote Control first.');
     // A provider's cloud is reached through the hub of this computer, with the sign-ins that are here.
-    const cloud = cloudOf(nodeId);
+    const cloud = nodeId === CLOUD;
     const node = nodeId ? this.deps.remoteNodes?.get(cloud ? 'local' : nodeId) : null;
     if (nodeId && !node) throw new Error('This computer is no longer in the list.');
     const waiting = run.queue.map(({ hubKey: _told, ...turn }) => turn);
@@ -13382,7 +13394,7 @@ class ChatWindowManager {
     const hosts = [...run.hosts];
     // Nothing was sent yet: what somebody wrote in Slack or Teams is not the owner's title.
     if (run.chat.place?.borrowedTitle && !run.chat.messages.length) delete run.chat.title;
-    if (node) run.chat.place = { nodeId: node.id, label: cloud?.label || node.label, ...(cloud ? { cloud: cloud.id } : {}), opened: false, since: Date.now() };
+    if (node) run.chat.place = { nodeId: node.id, label: cloud ? 'Cloud' : node.label, ...(cloud ? { cloud: true } : {}), opened: false, since: Date.now() };
     else delete run.chat.place;
     delete run.chat.suggestions;
     run.queue = waiting;
@@ -13394,8 +13406,8 @@ class ChatWindowManager {
     this.runs.delete(chatId);
     const next = this.runFor(chatId);
     for (const host of hosts) host.attach(next);
-    if (cloud && modelOption(next.chat.modelId)?.agent !== cloud.agent) {
-      next.chat.modelId = defaultModel(cloud.agent)?.id || 'auto';
+    if (cloud && next.chat.modelId && next.chat.modelId !== 'auto' && !cloudOf(modelOption(next.chat.modelId)?.agent)) {
+      next.chat.modelId = 'auto';
       next.save();
       for (const host of hosts) host.selectModel?.(next.chat.modelId);
       next.post({ type: 'setActive', modelId: next.chat.modelId });
@@ -17590,6 +17602,10 @@ function activate(context: import('vscode').ExtensionContext) {
     remoteNodes, remotePanel, hubCleanup, sessionManager, chatStore, projects, postTurnStore, workspaceSync, defaultProjectId, cliAccounts, geminiApiKeys, knowledge, voiceCapture, voiceDir, workspaceDir, sessionDir: SESSION_DIR, attachmentsDir, vendorAssetCache, cadSceneCache, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, getCostMeter: () => costMeter, codexCommands, codexThreadTitles, codexChatSync, slashCommands, schedulerQueue, notifySchedulerQueue, onQueueResumed: (chatId) => void watchdog?.tick(chatId), renameChat, getEditorTheme: () => editorTheme, getActiveEditorFile: (dir) => activeEditorTracker.forWorkspace(dir), notify, notifyHistory, onActivityChanged: () => syncActivityIndicators(), onDaemonDrainChanged: () => onDaemonSynced?.(), onTelegramEvent, keepAwake, livePreview, livePreviewWatch, stageManager,
     authGate, checkOnline,
     // Which scheduling mode (usage reset, timer, calendar) the clock starts with: the one used last, kept for good.
+    cloudProjects: {
+      get: (projectId) => context.globalState.get('antigravityProjects', {})[projectId] || '',
+      set: (projectId, name) => void context.globalState.update('antigravityProjects', { ...context.globalState.get('antigravityProjects', {}), [projectId]: name }),
+    },
     getScheduleMode: () => context.globalState.get('scheduleMode', 'reset'),
     setScheduleMode: (mode) => { if (['reset', 'timer', 'calendar'].includes(mode)) void context.globalState.update('scheduleMode', mode); },
     getWelcomePresetDone: () => context.globalState.get('welcomePresetDone', Boolean(context.globalState.get('discoveredModels', []).length || context.globalState.get('favoriteModels', []).length || chatStore.hasAnyChats())),

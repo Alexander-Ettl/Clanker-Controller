@@ -18,6 +18,8 @@ Alexander asked for steps 3 to 6 of the plan to be built in one long unattended 
 | Who hands work to a provider cloud? | The hub of this computer, which clients reach without SSH | Queue, phone, guests and code transfer work there as for any other chat, and nothing had to be built twice |
 | How do changes come out of Codex’s cloud? | The same thread prints a patch with the full hashes of every file; Clanker applies it and compares the hashes | There is no command for it since 0.175. A patch with one wrong character is refused |
 | How does Claude answer from its cloud? | It pushes to a branch Clanker names, with the answer as commit message; the hub asks GitHub for that branch | Uses only documented steps. Its transcript can’t be read by a script |
+| Which cloud gets a message? | The one of its model. "Cloud" is one place, and a chat can have work at several providers | Choosing a provider twice, as a place and as a model, was one step too many |
+| How does Gemini work in the cloud? | Antigravity's remote agents, started in a terminal for every message with the whole conversation; the answer comes on a branch, as with Claude | `agy --remote-agent` takes a first message in a terminal but has no print mode ([request](https://github.com/google-antigravity/antigravity-cli/issues/2114)). Jules, Google's older cloud agent, ends on 2026-12-31 |
 | How do Slack and Teams reach a hub? | The hub asks Slack for new mentions through the owner's own Slack app; Teams calls the hub's page with a signed request | Slack then needs no address on the internet. Teams offers no way without one |
 | How is a provider cloud used? | Only through the vendor's own command, on a machine where you are signed in | Rule 1 of the plan |
 
@@ -33,7 +35,8 @@ Status: ☐ open · ◐ in progress · ☑ built and tested · ★ also proven o
 - ★ **6. Editor UI.** Machines in Settings, "Run on" in the composer, result strip with apply, undo and conflicts
 - ★ **7. Phone and browser.** Pairing, devices, roles, live chat, approvals, questions, queue, files, new chat; starts again after a reboot
 - ☑ **8. Guests.** Invite somebody to one chat from the editor; they read and suggest, the owner sends
-- ★ **9. Provider clouds.** Codex (proven end to end), Claude (start in a terminal and messages proven; the answer through a branch tested with a stand-in), Copilot (tested with a stand-in)
+- ★ **9. Provider clouds.** Codex (proven end to end), Claude (start in a terminal and messages proven; the answer through a branch tested with a stand-in), Copilot and Gemini (tested with stand-ins)
+- ☑ **9b. One place for all clouds.** The model decides who gets a message; a Codex answer that a sleeping computer missed is fetched
 - ☑ **10. Handoff.** Any place to any other with the conversation and the code; a chat started on the phone opens in the editor; deleting or moving a chat tidies up over there
 - ☑ **11. Slack and Teams.** News when a chat is done or waits; a mention becomes a draft that only the owner starts; tested with stand-ins for both services
 - ★ **12. Release check** on several computers with one command: code, tests and hub pass on Windows and two Linux computers, VS Code on Windows and Kubuntu. The server has no hidden display, so VS Code is skipped there
@@ -82,6 +85,9 @@ Status: ☐ open · ◐ in progress · ☑ built and tested · ★ also proven o
 - 2026-12-26 · Antigravity's own `auto` mode refused a plain edit in the one try and ended without a word. The failed step shows it. "Ask" and "full access" worked. The same happens without another computer.
 - 2026-12-26 · Every release check left about 230 temporary folders on each computer. They now go into one folder that is removed.
 
+- 2026-12-26 · Bug: Codex streams its answer, so a computer that went to sleep lost it although the work went on. The hub now notices a broken or silent connection after waking up and asks the same thread for its answer.
+- 2026-12-26 · The menu for the place of a chat was hidden without a second computer, so the clouds could hardly be found. It now shows for every project.
+
 ## Rules and their tests
 
 | Rule | Where it is tested |
@@ -99,6 +105,7 @@ Status: ☐ open · ◐ in progress · ☑ built and tested · ★ also proven o
 |---|---|---|
 | Claude on Windows as a remote computer | Claude isn't signed in there | one sign-in, then one short chat |
 | The answer from Claude's cloud, and Copilot's cloud, with the real services | both need a real GitHub repository to push to | a small private test repository |
+| Gemini in Antigravity's cloud with the real service | not tried: whether a remote agent may push to GitHub without asking is not documented | a remote project with a test repository |
 | Slack and Teams with the real services | need a workspace and its administrator | an app in a test workspace |
 | Notifications on a locked phone | browsers allow them only over HTTPS | decide on `tailscale serve`, then build web push |
 | Changes from Codex's cloud without a short turn | Codex has no command for it | wait for one, see `cloud.rs` |

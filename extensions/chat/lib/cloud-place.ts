@@ -1,27 +1,32 @@
 'use strict';
 
-// Chats that work in a provider's own cloud. This computer's hub hands the messages over through the vendor's own
-// command (core/clankerd/src/cloud.rs); here is what the editor adds: the choice, the words, and Claude's first step.
+// Chats that work in the providers' own clouds. It is one place to the person: the model of a message decides whose cloud
+// gets it. This computer's hub hands the messages over through the vendor's own command (core/clankerd/src/cloud.rs); here
+// is what the editor adds: the choice, the words, and the terminals that Claude and Gemini ask for.
 
 type Json = Record<string, any>;
 
-interface Cloud { id: string; agent: string; name: string; label: string; tool: string; about: string }
+interface Cloud { id: string; agent: string; name: string; label: string; tool: string }
 
 const CLOUDS: Record<string, Cloud> = Object.freeze({
-  claude: { id: 'claude', agent: 'claude', name: 'Claude', label: 'Claude’s cloud', tool: 'claude', about: 'Starts from GitHub · uses your Claude plan' },
-  codex: { id: 'codex', agent: 'codex', name: 'Codex', label: 'Codex’s cloud', tool: 'codex', about: 'Starts from GitHub · uses your ChatGPT plan' },
-  copilot: { id: 'copilot', agent: 'copilot', name: 'Copilot', label: 'Copilot’s cloud', tool: 'gh', about: 'One task · answers with a pull request' },
+  claude: { id: 'claude', agent: 'claude', name: 'Claude', label: 'Claude’s cloud', tool: 'claude' },
+  codex: { id: 'codex', agent: 'codex', name: 'Codex', label: 'Codex’s cloud', tool: 'codex' },
+  gemini: { id: 'gemini', agent: 'gemini', name: 'Gemini', label: 'Antigravity’s cloud', tool: 'gemini' },
+  copilot: { id: 'copilot', agent: 'copilot', name: 'Copilot', label: 'Copilot’s cloud', tool: 'gh' },
 });
-const PREFIX = 'cloud:';
+/** The clouds in the list of places. */
+const CLOUD = 'cloud';
 
-/** `cloud:codex` in the list of places. */
-const cloudOf = (key: unknown): Cloud | null => (typeof key === 'string' && key.startsWith(PREFIX) && Object.hasOwn(CLOUDS, key.slice(PREFIX.length)) ? CLOUDS[key.slice(PREFIX.length)] : null);
+const cloudOf = (agent: unknown): Cloud | null => (typeof agent === 'string' && Object.hasOwn(CLOUDS, agent) ? CLOUDS[agent] : null);
 /** What names a place in the list: a computer's id, or the cloud. */
-const placeKey = (place: Json | null | undefined): string | null => (!place ? null : place.cloud ? PREFIX + place.cloud : place.nodeId || null);
+const placeKey = (place: Json | null | undefined): string | null => (!place ? null : place.cloud ? CLOUD : place.nodeId || null);
 
 const isGitHub = (url: string): boolean => /^(?:https:\/\/(?:[^/@]+@)?|ssh:\/\/git@|git@)github\.com[:/][^/]+\/[^/]+$/i.test(String(url || '').trim());
 
-const cloudRows = (): Json[] => Object.values(CLOUDS).map(({ id, label, about }) => ({ id: PREFIX + id, label, host: about, state: '', busy: '', problem: '' }));
+const cloudRow = (github: boolean): Json => ({
+  id: CLOUD, label: 'Cloud', state: '', busy: '', problem: '', off: !github,
+  host: github ? 'The model decides whose. You can close the lid' : 'For projects on GitHub. This one has no GitHub address',
+});
 
 /** What the cloud does not see, said once before the first message. */
 function leftBehind(cloud: Cloud, sent: Json): string {
@@ -30,12 +35,21 @@ function leftBehind(cloud: Cloud, sent: Json): string {
   return missing.length ? `${cloud.label} starts from ${start}. It does not see your ${missing.join(' and ')}.` : '';
 }
 
-/** The row above the composer: what the cloud is doing and what the person can do. */
+/** The rows above the composer, one for each cloud that has something to say. */
+const cloudNotices = (tasks: Json[], running: boolean): Json[] => tasks.flatMap((task) => {
+  const cloud = cloudOf(task.provider);
+  const notice = cloud && cloudNotice(cloud, task, running);
+  return notice ? [{ ...notice, provider: task.provider }] : [];
+});
+
+/** What one cloud is doing and what the person can do. */
 function cloudNotice(cloud: Cloud, task: Json | null, running: boolean): Json | null {
-  if (!task || running) return null;
+  if (!task || running && cloud.id === 'codex') return null;
   const open = task.url ? [{ action: 'cloudOpen', label: 'Open' }] : [];
   if (task.busy) return { text: task.busy, working: true, actions: [] };
+  if (task.start) return task.note ? { strong: `${cloud.name} has not started.`, text: task.note, actions: [{ action: 'cloudStart', label: 'Open the terminal', accent: true }] } : { text: `Opening a terminal for ${cloud.name}…`, working: true, actions: [] };
   if (cloud.id === 'codex') {
+    if (task.waiting) return { strong: 'Codex goes on in its cloud.', text: task.note || 'The connection was interrupted. Its answer comes here by itself.', actions: [{ action: 'cloudLook', label: 'Check now' }] };
     if (!task.since || task.fetched === task.since) return task.note ? { text: task.note, actions: [] } : null;
     return { strong: task.note ? '' : 'Codex keeps its changes in its cloud.', text: task.note || 'It costs a short turn to get them.', actions: [{ action: 'cloudFetch', label: 'Get changes', accent: true }] };
   }
@@ -95,4 +109,28 @@ async function startClaudeSession(vscode: any, { cwd, title = '', shellWaitMs = 
   }
 }
 
-module.exports = { CLOUDS, cloudOf, placeKey, cloudRows, isGitHub, leftBehind, cloudNotice, cloudPage, startClaudeSession, sessionIn, firstWords };
+// --- Every message to Gemini ----------------------------------------------------------------------
+
+/**
+ * Hands a message to one of Antigravity's remote agents. They take messages only in a terminal, so it stays open: questions
+ * of the agent appear there. The program itself is the terminal's process, so no shell reads the message.
+ * Resolves when Antigravity is up, and fails when it gives up right away.
+ */
+async function startGemini(vscode: any, { binary, project, prompt, model = '', cwd, settleMs = 8000 }: { binary: string; project: string; prompt: string; model?: string; cwd: string; settleMs?: number }): Promise<void> {
+  const terminal = vscode.window.createTerminal({
+    name: 'Gemini’s cloud', cwd, shellPath: binary, env: { GEMINI_API_KEY: null }, // remote agents refuse to work with a key
+    shellArgs: ['--remote-agent', `--project=${project}`, '--mode', 'accept-edits', ...(model ? ['--model', model] : []), '-i', prompt],
+  });
+  terminal.show(true);
+  let listener: any;
+  try {
+    const code = await new Promise<number | null>((resolve) => {
+      const timer = setTimeout(() => resolve(null), settleMs);
+      timer.unref?.();
+      listener = vscode.window.onDidCloseTerminal((other: any) => { if (other === terminal) { clearTimeout(timer); resolve(other.exitStatus?.code ?? 1); } });
+    });
+    if (code !== null) throw new Error('Antigravity ended before it took the message. Run “agy --remote-agent” in a terminal to see why.');
+  } finally { listener?.dispose?.(); }
+}
+
+module.exports = { CLOUDS, CLOUD, cloudOf, placeKey, cloudRow, isGitHub, leftBehind, cloudNotice, cloudNotices, cloudPage, startClaudeSession, startGemini, sessionIn, firstWords };

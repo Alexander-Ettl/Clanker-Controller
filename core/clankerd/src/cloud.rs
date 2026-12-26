@@ -1,4 +1,5 @@
-//! Work in a provider's own cloud: Claude, Codex and Copilot.
+//! Work in a provider's own cloud: Claude, Codex, Gemini and Copilot. One chat can use all of them; the model of a
+//! message decides who gets it.
 //!
 //! Everything goes through the vendor's own command with the sign-in this computer already has. Clanker never
 //! talks to their servers itself, and nothing here reads, stores or passes on a login.
@@ -8,6 +9,8 @@
 //! - Claude: a session is started by the person in a terminal, because `claude --cloud` wants one and asks there
 //!   before it uploads anything. Later messages go out with `claude -p --cloud <id>`. The answer comes as a
 //!   commit on a branch of the project's own GitHub repository.
+//! - Gemini: Antigravity's remote agents (`agy --remote-agent`) only take a message from a terminal, every time. The hub
+//!   writes the message, an editor opens the terminal, and the answer comes on a branch like Claude's.
 //! - Copilot: `gh agent-task create` takes one task and answers with a pull request.
 
 use std::collections::BTreeMap;
@@ -39,14 +42,22 @@ const MAX_ANSWER: usize = 40_000;
 pub enum Cloud {
     Claude,
     Codex,
+    Gemini,
     Copilot,
 }
 
 impl Cloud {
+    pub fn of_agent(agent: &str) -> Option<Self> {
+        [Self::Claude, Self::Codex, Self::Gemini, Self::Copilot]
+            .into_iter()
+            .find(|cloud| cloud.agent() == agent)
+    }
+
     pub fn agent(self) -> &'static str {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
+            Self::Gemini => "gemini",
             Self::Copilot => "copilot",
         }
     }
@@ -55,6 +66,7 @@ impl Cloud {
         match self {
             Self::Claude => "Claude",
             Self::Codex => "Codex",
+            Self::Gemini => "Gemini",
             Self::Copilot => "Copilot",
         }
     }
@@ -106,9 +118,18 @@ pub struct CloudTask {
     /// The answer is in the chat, but its changes could not be merged yet. Tried again until they are.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unmerged: bool,
+    /// A message that an editor still has to hand over in a terminal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<String>,
+    /// How often getting an answer after a lost connection has failed.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub tries: u32,
     /// When the last message went out.
     #[serde(default)]
     pub since: u64,
+    /// When its last answer came.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answered: Option<u64>,
     /// `since` of the last message whose changes were fetched, for a cloud that keeps them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fetched: Option<u64>,
@@ -118,6 +139,11 @@ pub struct CloudTask {
     /// Why the last look at it did not work, or what it found.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde's signature
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 impl CloudTask {
@@ -131,7 +157,10 @@ impl CloudTask {
             seen: None,
             waiting: false,
             unmerged: false,
+            start: None,
+            tries: 0,
             since: 0,
+            answered: None,
             fetched: None,
             busy: None,
             note: None,
@@ -261,7 +290,7 @@ pub fn github_of(dir: &Path) -> Result<String, RpcError> {
         .as_deref()
         .and_then(code::github_repo)
         .ok_or_else(|| {
-            fail("The clouds of Claude, Codex and Copilot start from GitHub, and this project has no GitHub address (git remote “origin”).")
+            fail("The providers’ clouds start from GitHub, and this project has no GitHub address (git remote “origin”).")
         })
 }
 
@@ -282,14 +311,43 @@ pub fn claude_url(id: &str) -> String {
     format!("https://claude.ai/code/{id}")
 }
 
-/// The branch a chat's answers arrive on.
-pub fn answer_branch(chat_id: &str) -> String {
+/// The branch a chat's answers from Claude or Gemini arrive on.
+pub fn answer_branch(provider: Cloud, chat_id: &str) -> String {
     let short: String = chat_id
         .chars()
         .filter(char::is_ascii_alphanumeric)
         .take(12)
         .collect();
-    format!("claude/clanker-{short}")
+    format!("{}/clanker-{short}", provider.agent())
+}
+
+/// The message for a terminal, with the way back.
+pub fn for_terminal(provider: Cloud, chat_id: &str, repo: &str, text: &str) -> String {
+    format!(
+        "{text}\n\n---\nThis is about the repository https://github.com/{repo}. If it is not in your workspace, clone it.{}",
+        how_to_answer(&answer_branch(provider, chat_id))
+    )
+}
+
+/// Where the next cloud finds what the others have done: they share nothing but the repository.
+pub fn work_so_far(branch: &str) -> String {
+    format!("\n\n---\nThe work on this so far is on the branch `{branch}` of `origin`, and may not be in the state you start from. Fetch it and go on from there.")
+}
+
+/// Whether a turn in Codex's cloud ended only here.
+pub fn connection_lost(error: &str) -> bool {
+    let error = error.to_ascii_lowercase();
+    [
+        "connection to codex’s cloud was interrupted",
+        "stream disconnected",
+        "error sending request",
+        "connection reset",
+        "connection closed",
+        "network is unreachable",
+        "dns error",
+    ]
+    .iter()
+    .any(|sign| error.contains(sign))
 }
 
 fn how_to_answer(branch: &str) -> String {
@@ -316,11 +374,15 @@ pub fn say(
     let program = task.provider.program()?;
     match task.provider {
         Cloud::Codex => Err(bad("Codex answers directly")),
+        Cloud::Gemini => Err(bad("Gemini takes messages only in a terminal")),
         Cloud::Claude => {
             let id = task.id.as_deref().ok_or_else(|| {
                 RpcError::new(ERR_CLOUD_START, "Start the session with Claude first.")
             })?;
-            let text = format!("{text}{}", how_to_answer(&answer_branch(chat_id)));
+            let text = format!(
+                "{text}{}",
+                how_to_answer(&answer_branch(task.provider, chat_id))
+            );
             let done = run(
                 &program,
                 &["-p", "--cloud", id, "--output-format", "json"],
@@ -420,9 +482,10 @@ pub fn look(task: &CloudTask, chat_id: &str, dir: &Path) -> Result<Option<Answer
             .map_err(|e| fail(e.to_string()))
     };
     match task.provider {
+        Cloud::Codex if task.waiting => codex_answer(task, dir).map(Some),
         Cloud::Codex => Ok(None),
-        Cloud::Claude => {
-            let branch = answer_branch(chat_id);
+        Cloud::Claude | Cloud::Gemini => {
+            let branch = answer_branch(task.provider, chat_id);
             let Some(commit) = arrived(&branch)? else {
                 return Ok(None);
             };
@@ -505,13 +568,11 @@ fn copilot_answer(
         .filter(|id| code::is_commit_id(id));
     let commit = match head_oid {
         Some(oid) if task.seen.as_deref() == Some(oid) => None,
-        Some(_) if !branch.is_empty() => code::fetch_tip(
-            dir,
-            Some(&branch),
-            &format!("refs/clanker/{chat_id}/cloud"),
-        )
-        .map(Some)
-        .or_else(|_| arrived(&branch))?,
+        Some(_) if !branch.is_empty() => {
+            code::fetch_tip(dir, Some(&branch), &format!("refs/clanker/{chat_id}/cloud"))
+                .map(Some)
+                .or_else(|_| arrived(&branch))?
+        }
         _ => arrived(&branch)?,
     };
     let field = |key: &str| pull[key].as_str().unwrap_or("").trim().to_owned();
@@ -616,6 +677,30 @@ pub fn codex_patch(
     }
 }
 
+/// Asks a Codex thread for the answer that a lost connection swallowed. The thread keeps everything, so nothing is done
+/// twice; it costs one short turn.
+fn codex_answer(task: &CloudTask, dir: &Path) -> Result<Answer, RpcError> {
+    let id = task
+        .id
+        .as_deref()
+        .ok_or_else(|| bad("Codex has not started yet."))?;
+    let done = run(
+        &Cloud::Codex.program()?,
+        &["exec", "resume", id, "--cloud", "--json", "-"],
+        dir,
+        "The connection was interrupted, so your last answer did not arrive. If you have finished my last request, repeat your complete final answer to it and change nothing. If you have not, finish it first.",
+        PATCH_LIMIT,
+    )?;
+    let text = last_answer(&done.out)
+        .filter(|_| done.ok)
+        .ok_or_else(|| fail(format!("Codex’s answer did not arrive: {}", done.reason())))?;
+    Ok(Answer {
+        commit: None,
+        branch: None,
+        text: shorten(&text),
+    })
+}
+
 fn last_answer(stream: &str) -> Option<String> {
     stream
         .lines()
@@ -676,6 +761,23 @@ mod tests {
         let message = "Fixed the header\n\nBoth links work.\n\nCo-Authored-By: Claude <x@y>\nClaude-Session: https://claude.ai/code/x\n";
         assert_eq!(answer_in(message), "Fixed the header\n\nBoth links work.");
         assert_eq!(answer_in("Claude-Session: x"), "Done.");
+    }
+
+    #[test]
+    fn a_lost_connection_is_not_a_refusal() {
+        for lost in [
+            "The connection to Codex’s cloud was interrupted. Codex goes on there, and its answer follows here.",
+            "stream disconnected before completion",
+        ] {
+            assert!(connection_lost(lost), "{lost}");
+        }
+        for other in [
+            "You've hit your usage limit",
+            "Not signed in",
+            "unknown model",
+        ] {
+            assert!(!connection_lost(other), "{other}");
+        }
     }
 
     #[test]

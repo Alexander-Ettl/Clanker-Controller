@@ -25,6 +25,9 @@ say() { python3 -c 'import json,sys; print(json.dumps({"type":"item.completed","
 echo '{"type":"thread.started","thread_id":"6b2f1b92-9454-83eb-bdbf-8dddd377206f"}'
 echo '{"type":"turn.started"}'
 case "$input" in
+  *"connection was interrupted"*) echo "The swallowed answer." | say ;;
+  *"lose me"*) exit 1 ;;
+  *"go silent"*) echo $$ > "$HOME/silent"; exec sleep 60 ;;
   *"as a patch"*)
     cd "$cloud" && eval "$(printf '%s\n' "$input" | grep '^git add')" > "$HOME/patch"
     [ -e "$HOME/garble" ] && sed -i 's/from the cloud/from a cloud/' "$HOME/patch"
@@ -124,6 +127,7 @@ impl World {
             .env("PATH", "/usr/bin:/bin")
             .env("CLANKERD_TOKEN", TOKEN)
             .env("CLANKER_CLOUD_LOOK_MS", "60")
+            .env("CLANKER_CLOUD_SLEPT_MS", "1500")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .spawn()
@@ -410,9 +414,159 @@ fn claude_answers_later_through_a_branch() {
     });
     let error = chat["messages"][6]["error"].as_str().unwrap();
     assert!(error.contains("Session not found"), "{error}");
-    let other = json!({ "chatId": "chat-2", "id": "m3", "text": "x", "agent": "codex" });
+    let other = json!({ "chatId": "chat-2", "id": "m3", "text": "x", "agent": "grok" });
     let refused = call(&mut hub, "clanker/hub.send", other);
     assert_eq!(refused["error"]["code"], "CLOUD", "{refused}");
+}
+
+/// One chat, and each message goes to the cloud of its model.
+#[test]
+fn a_chat_moves_between_the_clouds_message_by_message() {
+    let world = World::new();
+    let (mut local, mut hub) = world.clients();
+    ok(&mut local, "clanker/nodes.sendCode", world.code("mix"));
+    ok(
+        &mut hub,
+        "clanker/hub.open",
+        json!({ "chatId": "mix", "messages": [] }),
+    );
+    let join =
+        json!({ "chatId": "mix", "action": "join", "session": "session_01H5WNSAQCy19m72DDsXCdJw" });
+    ok(&mut hub, "clanker/hub.cloud", join);
+    send(&mut hub, "mix", "m1", "draw a pelican", Some("claude"));
+    chat_where(&mut hub, "mix", "Claude has it", |c| {
+        c["cloud"]["waiting"] == true
+    });
+
+    // Codex gets the next one while Claude is still at work, and knows what was said.
+    send(&mut hub, "mix", "m2", "count the files", Some("codex"));
+    let chat = chat_where(&mut hub, "mix", "Codex answers", |c| {
+        c["messages"].as_array().unwrap().len() == 4
+    });
+    assert_eq!(chat["cloud"]["provider"], "codex");
+    assert_eq!(chat["clouds"][0]["provider"], "claude");
+    assert_eq!(chat["clouds"][0]["waiting"], true);
+    let input = world.read("codex-input.log");
+    assert!(
+        input.contains("draw a pelican") && input.contains("count the files"),
+        "{input}"
+    );
+    assert!(!input.contains("on the branch"), "{input}");
+
+    // Claude's answer still finds its way.
+    world.push("claude/clanker-mix", "pelican.txt", "Here it is.");
+    let chat = chat_where(&mut hub, "mix", "Claude answers", |c| {
+        c["messages"].as_array().unwrap().len() == 5
+    });
+    assert_eq!(chat["messages"][4]["text"], "Here it is.");
+    assert_eq!(chat["messages"][4]["agent"], "claude");
+    assert_eq!(chat["cloud"]["provider"], "codex", "{chat}");
+
+    // Gemini waits for a terminal. Only one editor gets the message.
+    send(&mut hub, "mix", "m3", "make it blue", Some("gemini"));
+    let chat = chat_where(&mut hub, "mix", "Gemini's message is ready", |c| {
+        c["cloud"]["start"].is_string()
+    });
+    assert!(chat["cloud"]["waiting"].is_null(), "{chat}");
+    let claim = json!({ "chatId": "mix", "action": "claim", "provider": "gemini" });
+    let got = ok(&mut hub, "clanker/hub.cloud", claim.clone());
+    let prompt = got["prompt"].as_str().unwrap();
+    for part in [
+        "draw a pelican",
+        "Here it is.",
+        "make it blue",
+        "https://github.com/me/project",
+        "`claude/clanker-mix`",
+        "`gemini/clanker-mix`",
+    ] {
+        assert!(prompt.contains(part), "{part}: {prompt}");
+    }
+    assert!(ok(&mut hub, "clanker/hub.cloud", claim.clone())["prompt"].is_null());
+    let release = json!({ "chatId": "mix", "action": "release", "provider": "gemini", "prompt": prompt, "note": "No terminal." });
+    ok(&mut hub, "clanker/hub.cloud", release);
+    assert_eq!(ok(&mut hub, "clanker/hub.cloud", claim)["prompt"], prompt);
+    world.push("gemini/clanker-mix", "blue.txt", "It is blue now.");
+    let chat = chat_where(&mut hub, "mix", "Gemini answers", |c| {
+        c["messages"].as_array().unwrap().len() == 8
+    });
+    assert_eq!(chat["messages"][7]["agent"], "gemini");
+    assert!(chat["cloud"]["waiting"].is_null(), "{chat}");
+    let result = ok(&mut local, "clanker/nodes.fetchCode", world.code("mix"));
+    assert_eq!(paths(&result), ["blue.txt", "pelican.txt"]);
+
+    // Claude goes on in its session and hears what it missed, including where the newest work is.
+    send(&mut hub, "mix", "m4", "and now green", Some("claude"));
+    chat_where(&mut hub, "mix", "Claude has it again", |c| {
+        c["cloud"]["provider"] == "claude" && c["cloud"]["waiting"] == true
+    });
+    let input = world.read("claude-input.log");
+    let last = input.split("Since your last answer").nth(1).unwrap();
+    for part in ["count the files", "It is blue now.", "`gemini/clanker-mix`"] {
+        assert!(last.contains(part), "{part}: {last}");
+    }
+    assert!(!last.contains("draw a pelican"), "{last}");
+}
+
+/// The lid closes while Codex answers: its work goes on, so the answer is fetched and nothing is asked twice.
+#[test]
+fn an_answer_that_a_lost_connection_swallowed_still_arrives() {
+    let world = World::new();
+    let (mut local, mut hub) = world.clients();
+    ok(&mut local, "clanker/nodes.sendCode", world.code("lid"));
+    send(&mut hub, "lid", "m1", "lose me", Some("codex"));
+    let queued = json!({ "chatId": "lid", "id": "m2", "text": "after that", "queue": true });
+    ok(&mut hub, "clanker/hub.send", queued);
+    let chat = chat_where(&mut hub, "lid", "both answers", |c| {
+        c["messages"].as_array().unwrap().len() == 5
+    });
+    let texts: Vec<&str> = chat["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            "lose me",
+            "",
+            "The swallowed answer.",
+            "after that",
+            "Did it in the cloud."
+        ],
+        "the queue waits for the answer"
+    );
+    assert!(chat["messages"][1]["failed"].is_null(), "{chat}");
+    assert!(chat["cloud"]["waiting"].is_null() && chat["queuePaused"].is_null());
+    assert_eq!(world.read("codex-input.log").matches("lose me").count(), 1);
+}
+
+#[test]
+fn a_connection_that_went_silent_during_sleep_is_given_up() {
+    let world = World::new();
+    let (mut local, mut hub) = world.clients();
+    ok(&mut local, "clanker/nodes.sendCode", world.code("nap"));
+    send(&mut hub, "nap", "m1", "go silent", Some("codex"));
+    assert!(wait_until(Duration::from_secs(15), || !world
+        .read("silent")
+        .is_empty()));
+    let state = world.read(".clanker/hub/daemon.json");
+    let pid = serde_json::from_str::<Value>(&state).unwrap()["pid"].to_string();
+    let signal = |name: &str| {
+        assert!(Command::new("kill")
+            .args([name, &pid])
+            .status()
+            .unwrap()
+            .success());
+    };
+    signal("-STOP");
+    std::thread::sleep(Duration::from_millis(2500));
+    signal("-CONT");
+    let chat = chat_where(&mut hub, "nap", "the answer", |c| {
+        c["messages"].as_array().unwrap().len() == 3
+    });
+    assert_eq!(chat["messages"][2]["text"], "The swallowed answer.");
+    assert!(chat["messages"][1]["interrupted"].is_null(), "{chat}");
 }
 
 #[test]

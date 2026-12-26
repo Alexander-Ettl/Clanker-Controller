@@ -51,7 +51,7 @@ flowchart TD
 |---|---|---|
 | The hub | The official tool's own login on the hub | Continues with the laptop closed when the hub is a server |
 | Another machine you own | That machine's own login | For another operating system or special hardware |
-| Provider cloud | Your subscription, started through the official tool | Claude, Codex and Copilot, always with the computer's default sign-in for that tool. Antigravity's `--remote-agent` refuses to run from a script (tried 2026-12-26), so Antigravity runs on your own machines |
+| Provider cloud | Your subscription, started through the official tool | Claude, Codex, Copilot and Gemini, always with the computer's default sign-in for that tool. Antigravity's remote agents take a message only in a terminal (tried 2026-12-26), so one opens for every message to Gemini |
 | Company account | The company's own API key | Billed by usage, for its authorised users |
 
 When one agent hands over to another, Clanker passes the goal, progress, open points and Git branch. This also works between providers.

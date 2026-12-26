@@ -7,7 +7,7 @@ import path from 'node:path';
 import { chromium } from 'playwright';
 import { openChat } from './ui-tester/boot.mts';
 
-const { cloudRows, cloudNotice, CLOUDS } = createRequire(import.meta.url)('../lib/cloud-place.ts');
+const { cloudRow, cloudNotices } = createRequire(import.meta.url)('../lib/cloud-place.ts');
 const { elsewhereRow } = createRequire(import.meta.url)('../lib/remote-chats-elsewhere.ts');
 const outDir = path.resolve(process.env.REMOTE_PLACE_OUT || 'out/ui-review/remote-place');
 fs.mkdirSync(outDir, { recursive: true });
@@ -62,13 +62,17 @@ async function scene(theme: 'dark' | 'light', width: number, sidebar: boolean) {
   await send({ type: 'project', project: { id: 'p', name: 'Website', root: '/work/website' }, projects: [{ id: 'p', name: 'Website', root: '/work/website' }] });
   await send({ type: 'chatPlace', chatId: 'another', place, others: 2 });
   assert.equal(await page.locator('.place-chip:visible, .project-anchor-place:visible').count(), 0, 'another chat’s place changes nothing here');
+  await send({ type: 'chatPlace', chatId: 'chat-1', place: null, others: 0, cloud: true });
+  assert.ok(await page.locator('.place-chip:visible, .project-anchor-place:visible').count(), 'a project can go to the cloud without a second computer');
   await send({ type: 'chatPlace', chatId: 'chat-1', place: null, others: 2 });
   await page.clock.runFor(100);
   await chip.click();
   assert.equal((await last('placeMenu'))?.type, 'placeMenu');
-  const clouds = [elsewhereRow('n1', 'Home server', 2), ...cloudRows()];
+  const elsewhere = [elsewhereRow('n1', 'Home server', 2)];
   const nodes = computers.nodes.map((node) => ({ id: node.id, label: node.label, host: node.host, state: node.state, busy: '', problem: node.problem?.text || '' }));
-  await send({ type: 'placePopover', chatId: 'chat-1', current: null, available: true, error: '', busy: false, nodes, clouds });
+  await send({ type: 'placePopover', chatId: 'chat-1', current: null, available: true, error: '', busy: false, nodes, elsewhere, cloud: cloudRow(false) });
+  assert.equal(await page.locator('#worktreePopover [data-place="cloud"]').isDisabled(), true, 'without GitHub the row says why');
+  await send({ type: 'placePopover', refresh: true, chatId: 'chat-1', current: null, available: true, error: '', busy: false, nodes, elsewhere, cloud: cloudRow(true) });
   const popover = page.locator('#worktreePopover');
   await popover.waitFor({ state: 'visible' });
   await shoot(page, `popover-${name}`, [popover, chip]);
@@ -100,15 +104,15 @@ async function scene(theme: 'dark' | 'light', width: number, sidebar: boolean) {
   assert.match(await strip.innerText(), /Home server cannot be reached\. The connection timed out\./);
   await shoot(page, `offline-${name}`, [strip, page.locator('.composer')]);
 
-  const inCloud = (id: string, task: any) => ({ ...place, nodeId: `cloud:${id}`, label: CLOUDS[id].label, cloud: id, notice: cloudNotice(CLOUDS[id], task, false) });
-  await send({ type: 'chatPlace', chatId: 'chat-1', place: inCloud('codex', { since: 1 }) });
+  const inCloud = (...tasks: any[]) => ({ ...place, nodeId: 'cloud', label: 'Cloud', cloud: true, notices: cloudNotices(tasks, false) });
+  await send({ type: 'chatPlace', chatId: 'chat-1', place: inCloud({ provider: 'codex', since: 1 }) });
   await shoot(page, `codex-${name}`, [strip, chip]);
   await strip.getByRole('button', { name: 'Get changes' }).click();
   assert.equal((await last('placeAction'))?.action, 'cloudFetch');
-  await send({ type: 'chatPlace', chatId: 'chat-1', place: inCloud('claude', { since: 1, waiting: true, url: 'https://claude.ai/code/session_x' }) });
-  await shoot(page, `claude-${name}`, [strip, chip]);
-  await strip.getByRole('button', { name: 'Check now' }).click();
-  assert.equal((await last('placeAction'))?.action, 'cloudLook');
+  await send({ type: 'chatPlace', chatId: 'chat-1', place: inCloud({ provider: 'gemini', since: 2, waiting: true }, { provider: 'claude', since: 1, waiting: true, url: 'https://claude.ai/code/session_x' }) });
+  await shoot(page, `clouds-${name}`, [strip, chip]);
+  await strip.locator('[data-cloud="claude"]').getByRole('button', { name: 'Check now' }).click();
+  assert.deepEqual(await last('placeAction'), { type: 'placeAction', action: 'cloudLook', provider: 'claude', chatId: 'chat-1' });
 
   await send({ type: 'openSettingsTab', tab: 'remote' });
   await page.clock.runFor(400);

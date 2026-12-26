@@ -265,12 +265,18 @@ pub fn fetch(link: &mut NodeLink, params: &SyncParams) -> Result<Value, RpcError
     }
     if let Some(encoded) = &info.bundle {
         if encoded.len() > (INLINE_BUNDLE_MAX as usize * 4 / 3) + 16 {
-            return Err(RpcError::new(ERR_CODE, "The download is longer than announced."));
+            return Err(RpcError::new(
+                ERR_CODE,
+                "The download is longer than announced.",
+            ));
         }
         let bytes = b64_decode(encoded)
             .ok_or_else(|| RpcError::new(ERR_CODE, "The download stopped early."))?;
         if bytes.len() as u64 > INLINE_BUNDLE_MAX || bytes.len() as u64 != info.size {
-            return Err(RpcError::new(ERR_CODE, "The download is longer than announced."));
+            return Err(RpcError::new(
+                ERR_CODE,
+                "The download is longer than announced.",
+            ));
         }
         let path = code::temp_file("download");
         if let Err(e) = fs::write(&path, &bytes) {
@@ -288,7 +294,9 @@ pub fn fetch(link: &mut NodeLink, params: &SyncParams) -> Result<Value, RpcError
         bundle = Some(path);
     }
     let needs_result_ref = bundle.is_some()
-        || code::resolve_ref(&root, &params.result_ref()).ok().as_deref()
+        || code::resolve_ref(&root, &params.result_ref())
+            .ok()
+            .as_deref()
             != Some(info.commit.as_str());
     let imported = if needs_result_ref {
         code::import_bundle(&root, bundle.as_deref(), &info.commit, &params.result_ref())
@@ -359,7 +367,8 @@ pub fn apply(params: &SyncParams) -> Result<Value, RpcError> {
     let (base, result) = stored(&root, params)?;
     let undo = params.undo_ref();
     to_value(
-        &code::apply_result_in_root(&root, &base, &result, &undo, params.marks).map_err(code_err)?,
+        &code::apply_result_in_root(&root, &base, &result, &undo, params.marks)
+            .map_err(code_err)?,
     )
 }
 

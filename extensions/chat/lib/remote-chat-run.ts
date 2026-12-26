@@ -11,7 +11,7 @@ const fs = require('node:fs') as typeof import('node:fs');
 const { EventEmitter } = require('node:events') as typeof import('node:events');
 const { mergeMessages, showSnapshot, messagesForHub, planQueue, queueFromHub, queueKey } = require('./remote-chat.ts');
 
-const { CLOUDS, placeKey, leftBehind, cloudNotice } = require('./cloud-place.ts');
+const { CLOUDS, cloudOf, placeKey, leftBehind, cloudNotices } = require('./cloud-place.ts');
 
 type Json = Record<string, any>;
 
@@ -30,6 +30,8 @@ interface Helpers {
   taskState(messages: Json[]): unknown;
   /** Opens the terminal in which Claude starts a session in its cloud. */
   startClaudeSession(run: any, title: string): Promise<string>;
+  /** Opens the terminal in which one of Antigravity's remote agents gets a message. */
+  startGemini(run: any, prompt: string, model: string): Promise<void>;
   finishThought(chat: Json, thought: Json | null, options?: Json): Json | null;
   log: { warn(...args: unknown[]): void };
 }
@@ -43,6 +45,7 @@ const LATER = new Set(['NO_DAEMON', 'NODE_UNREACHABLE', 'NODE_LINK', 'DAEMON_DIS
 
 const codeOf = (error: unknown): string => String((error as { code?: unknown } | null)?.code || '');
 const textOf = (error: unknown): string => String((error as Error)?.message || error).split('\n')[0];
+const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 const isUnreachable = (error: unknown): boolean => LATER.has(codeOf(error)) || /^DAEMON_|^E[A-Z]+$/.test(codeOf(error));
 
 /** Stands in for the local engine: answers to cards go to the hub, and there is no process here to manage. */
@@ -90,6 +93,9 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
     pushAgain = false;
     fromHub = false;
     problem = '';
+    /** What the last look at the folder found that a cloud does not see. */
+    seenCode: Json | null = null;
+    handing = false;
 
     constructor(chat: Json, deps: Json) {
       super(chat, deps);
@@ -110,9 +116,13 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
     }
 
     get place(): Json { return this.chat.place || {}; }
-    /** The provider whose cloud does the work; the hub is then the one on this computer. */
-    get cloud(): Json | null { return this.place.cloud ? CLOUDS[this.place.cloud] || null : null; }
-    get label(): string { return this.cloud?.label || this.deps.remoteNodes?.get?.(this.place.nodeId)?.label || this.place.label || 'the other computer'; }
+    /** The providers' clouds do the work; the hub is then the one on this computer. */
+    get cloud(): boolean { return Boolean(this.place.cloud); }
+    /** What each cloud is doing for this chat, the one with the last message first. */
+    get tasks(): Json[] { return this.place.tasks || []; }
+    task(provider: string): Json | undefined { return this.tasks.find((task) => task.provider === provider); }
+    get where(): string { return this.cloud ? 'in the cloud' : `on ${this.label}`; }
+    get label(): string { return this.cloud ? 'the cloud' : this.deps.remoteNodes?.get?.(this.place.nodeId)?.label || this.place.label || 'the other computer'; }
 
     // Nothing here belongs to a process on this computer.
     ensureCtlEnv() { return Promise.resolve(); }
@@ -121,7 +131,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
     usageChanged() {}
     authResolved() {}
     suggestWorktree() {}
-    compact() { this.post({ type: 'notice', text: `The tool on ${this.label} shortens the conversation by itself when it gets long.` }); }
+    compact() { this.post({ type: 'notice', text: `The tool ${this.where} shortens the conversation by itself when it gets long.` }); }
     /** The other computer keeps working when this one sleeps. */
     syncAwake() { if (this.awake) { this.awake.release(); this.awake = null; } }
 
@@ -170,7 +180,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
 
     placeMessage() {
       const place = this.place;
-      return { type: 'chatPlace', chatId: this.chat.id, place: { nodeId: placeKey(place), label: this.label, ...(this.cloud ? { cloud: this.place.cloud, notice: cloudNotice(this.cloud, this.place.task || null, Boolean(this.turn)) } : {}), state: this.online ? 'online' : this.link?.state || 'offline', problem: this.online ? '' : this.link?.error ? textOf(this.link.error) : this.problem, code: place.code !== false, running: Boolean(this.turn), branch: place.branch || '', result: place.result || null, applied: place.applied || null, suggestions: this.chat.suggestions || [] } };
+      return { type: 'chatPlace', chatId: this.chat.id, place: { nodeId: placeKey(place), label: this.cloud ? 'Cloud' : this.label, ...(this.cloud ? { cloud: true, notices: cloudNotices(this.tasks, Boolean(this.turn)) } : {}), state: this.online ? 'online' : this.link?.state || 'offline', problem: this.online ? '' : this.link?.error ? textOf(this.link.error) : this.problem, code: place.code !== false, running: Boolean(this.turn), branch: place.branch || '', result: place.result || null, applied: place.applied || null, suggestions: this.chat.suggestions || [] } };
     }
     postPlace() { this.post(this.placeMessage()); }
     redraw() { this.flushDelta(); for (const host of this.hosts) host.replay({ synced: true }); }
@@ -304,7 +314,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       this.sent.clear();
       for (const turn of this.queue) delete turn.hubKey;
       this.hubQueue = { order: [], paused: false };
-      this.chat.place = { ...this.place, opened: false, cwd: undefined, task: undefined };
+      this.chat.place = { ...this.place, opened: false, cwd: undefined, tasks: undefined };
       if (this.turn) {
         this.turnEnded({ type: 'turn_complete', interrupted: true, agent: this.turnAgent });
         return;
@@ -348,17 +358,21 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
         this.chat.suggestions = there.chat.suggestions || [];
         this.postPlace();
       }
-      if (there.chat.queueError && there.chat.queueError !== this.place.queueError) this.post({ type: 'notice', text: `A waiting message could not start on ${this.label}: ${there.chat.queueError}` });
-      const before = this.place.task;
-      this.chat.place = { ...this.place, opened: true, queueError: there.chat.queueError || undefined, ...(this.cloud ? { task: there.chat.cloud } : {}) };
-      if (this.cloud && JSON.stringify(before || null) !== JSON.stringify(there.chat.cloud || null)) {
+      if (there.chat.queueError && there.chat.queueError !== this.place.queueError) this.post({ type: 'notice', text: `A waiting message could not start ${this.where}: ${there.chat.queueError}` });
+      const before = this.tasks;
+      this.chat.place = { ...this.place, opened: true, queueError: there.chat.queueError || undefined, ...(this.cloud ? { tasks: [there.chat.cloud, ...(there.chat.clouds || [])].filter(Boolean) } : {}) };
+      if (this.cloud && JSON.stringify(before) !== JSON.stringify(this.tasks)) {
         changed = true;
         this.postPlace();
-        // The answer came through GitHub, so no turn ended here.
-        const answer = this.chat.messages.findLast((entry: Json) => entry.role === 'assistant');
-        if (before?.waiting && !there.chat.cloud?.waiting && answer?.fromCloud) this.deps.notify?.(answer.agent, answer.text, this.chat.title, { chime: true });
-        if (there.chat.cloud?.seen && there.chat.cloud.seen !== before?.seen) void this.lookAtResult();
+        for (const task of this.tasks) {
+          const old = before.find((entry) => entry.provider === task.provider);
+          // The answer came through GitHub, so no turn ended here.
+          const answer = this.chat.messages.findLast((entry: Json) => entry.role === 'assistant' && entry.agent === cloudOf(task.provider)?.agent);
+          if (old?.waiting && !task.waiting && answer?.fromCloud) this.deps.notify?.(answer.agent, answer.text, this.chat.title, { chime: true });
+          if (task.seen && task.seen !== old?.seen) void this.lookAtResult();
+        }
       }
+      if (this.task('gemini')?.start && !this.task('gemini')?.note) void this.handToGemini();
       const queueChanged = this.adoptQueue(there.chat.queue || [], there.chat.queuePaused === true);
       if (changed || queueChanged) this.checkpointSoon();
       if (changed) this.redraw();
@@ -391,28 +405,35 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       const info = await this.link.describe();
       const tools = new Map((info.tools || []).map((tool: Json) => [tool.agent, tool]));
       const usable = (agent: string) => tools.has(agent) && (tools.get(agent) as Json).signedIn !== false;
-      if (this.cloud) return this.modelInCloud(this.cloud, modelId, tools.get(this.cloud.tool) as Json | undefined);
+      if (this.cloud) return this.modelInCloud(modelId, tools);
       if (modelId && modelId !== 'auto') {
         const option = h.modelOption(modelId);
         if (!option) throw new Error('This model is not available any more. Choose another one.');
         const name = h.agentName(option.agent) || option.agent;
-        if (!tools.has(option.agent)) throw new Error(`${name} is not installed on ${this.label}. Install it there, or choose another model.`);
-        if (!usable(option.agent)) throw new Error(`${name} is not signed in on ${this.label}. Sign in there once, or choose another model.`);
+        if (!tools.has(option.agent)) throw new Error(`${name} is not installed ${this.where}. Install it there, or choose another model.`);
+        if (!usable(option.agent)) throw new Error(`${name} is not signed in ${this.where}. Sign in there once, or choose another model.`);
         const models: string[] = (tools.get(option.agent) as Json).models || [];
-        if (models.length && option.model && !models.includes(option.model)) throw new Error(`${name} on ${this.label} does not offer ${option.label || option.model}. Choose another model, or update ${name} there.`);
+        if (models.length && option.model && !models.includes(option.model)) throw new Error(`${name} ${this.where} does not offer ${option.label || option.model}. Choose another model, or update ${name} there.`);
         return option;
       }
       const agent = [this.chat.context?.agent, ...h.favoriteAgents()].find((name) => name && usable(name) && h.defaultModel(name));
-      if (!agent) throw new Error(`No tool is signed in on ${this.label}. Sign in to one there first.`);
+      if (!agent) throw new Error(`No tool is signed in ${this.where}. Sign in to one there first.`);
       return h.defaultModel(agent)!;
     }
 
-    modelInCloud({ agent, name, label, tool }: Json, modelId: string, there: Json | undefined): Json {
+    /** The chosen model names the cloud. Without a choice it is the first of the person's favourites that works there. */
+    modelInCloud(modelId: string, tools: Map<any, any>): Json {
+      const option = modelId && modelId !== 'auto' ? h.modelOption(modelId) : null;
+      if (modelId && modelId !== 'auto' && !option) throw new Error('This model is not available any more. Choose another one.');
+      const ready = (agent: string) => { const cloud = cloudOf(agent); return Boolean(cloud && tools.has(cloud.tool) && tools.get(cloud.tool).signedIn !== false); };
+      const agent = option?.agent || [this.chat.context?.agent, ...h.favoriteAgents(), ...Object.keys(CLOUDS)].find(ready);
+      const cloud = cloudOf(agent);
+      if (!cloud) throw new Error(agent ? `${h.agentName(agent) || agent} has no cloud. Choose a model of Claude, Codex, Gemini or Copilot, or move the chat to this computer.` : 'The clouds need Claude, Codex, Antigravity or GitHub’s gh on this computer, signed in once.');
+      const { name, label, tool } = cloud;
+      const there = tools.get(tool);
       const program = tool === 'gh' ? 'GitHub’s command line tool (gh)' : name;
       if (!there) throw new Error(`${label} needs ${program} on this computer. Install it first.`);
       if (there.signedIn === false) throw new Error(`${program} is not signed in on this computer. Sign in there once.`);
-      const option = modelId && modelId !== 'auto' ? h.modelOption(modelId) : null;
-      if (option && option.agent !== agent) throw new Error(`This chat works in ${label}. Choose a model of ${name}, or move the chat to this computer.`);
       // Claude and Copilot choose the model on their own page.
       return option || h.defaultModel(agent) || { id: 'auto', agent, label: name };
     }
@@ -440,8 +461,8 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
         chatId: this.chat.id, id: message.id, text: message.text,
         prompt: h.promptFor(this, message.text, option, message),
         agent: option.agent, modelId: option.id, modelLabel: option.label,
-        ...(this.cloud ? { cloud: this.cloud.id } : {}),
-        ...(!this.cloud || this.cloud.id === 'codex' ? { model: option.model, ...(option.effort ? { effort: option.effort } : {}) } : {}),
+        ...(this.cloud ? { cloud: cloudOf(option.agent)?.id } : {}),
+        ...(!this.cloud || ['codex', 'gemini'].includes(option.agent) ? { model: option.model, ...(option.effort ? { effort: option.effort } : {}) } : {}),
         permissionMode: h.permissionFor(this, option),
         planMode: Boolean(message.planMode),
         ...(this.place.cwd ? { cwd: this.place.cwd } : {}),
@@ -457,19 +478,31 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       } catch (error) {
         if (codeOf(error) === 'CHAT_RUNNING') return; // started from another device; files do not change under a working agent
         if (codeOf(error) !== 'NO_REPO') throw error;
-        if (this.cloud) throw new Error(`${this.cloud.label} works on projects from GitHub. This folder is not a Git repository.`);
-        if (this.place.code !== false) this.post({ type: 'notice', text: `${textOf(error)} The agent on ${this.label} answers without your files.` });
+        if (this.cloud) throw new Error(`The clouds work on projects from GitHub. This folder is not a Git repository.`);
+        if (this.place.code !== false) this.post({ type: 'notice', text: `${textOf(error)} The agent ${this.where} answers without your files.` });
         this.chat.place = { ...this.place, code: false };
         return;
       }
-      const behind = this.cloud && !this.place.code ? leftBehind(this.cloud, done) : '';
-      if (behind) this.post({ type: 'notice', text: behind });
+      this.seenCode = done;
       const skipped = this.cloud ? [] : (done.skipped || []).map((item: Json) => item.path || item);
-      if (done.conflicts?.length) this.post({ type: 'notice', text: `${done.conflicts.length === 1 ? 'One file was' : `${done.conflicts.length} files were`} changed both here and on ${this.label}, so your newest edits were not sent: ${done.conflicts.slice(0, 5).join(', ')}. Bring the changes here first.` });
+      if (done.conflicts?.length) this.post({ type: 'notice', text: `${done.conflicts.length === 1 ? 'One file was' : `${done.conflicts.length} files were`} changed both here and ${this.where}, so your newest edits were not sent: ${done.conflicts.slice(0, 5).join(', ')}. Bring the changes here first.` });
       else if (skipped.length && !this.place.code) this.post({ type: 'notice', text: `Not sent to ${this.label}, because they are secret, very large or their own repository: ${skipped.slice(0, 6).join(', ')}${skipped.length > 6 ? ` and ${skipped.length - 6} more` : ''}.` });
       const committed: string[] = this.cloud ? [] : done.committedSecrets || [];
       if (committed.length) this.post({ type: 'notice', text: `Sent to ${this.label} as part of the repository, although the name looks like a secret: ${committed.slice(0, 6).join(', ')}${committed.length > 6 ? ` and ${committed.length - 6} more` : ''}. Whoever can clone the repository has ${committed.length === 1 ? 'it' : 'them'} too.` });
       this.chat.place = { ...this.place, code: true, cwd: done.cwd, branch: done.place?.branch, sentAt: Date.now() };
+    }
+
+    /** What this cloud does not see, said once for each of them. */
+    tellLeftBehind(option: Json) {
+      const cloud = this.cloud ? cloudOf(option.agent) : null;
+      if (!cloud) return;
+      const told: string[] = this.place.told || [];
+      if (this.seenCode && !told.includes(cloud.id)) {
+        const behind = leftBehind(cloud, this.seenCode);
+        if (behind) this.post({ type: 'notice', text: behind });
+        this.chat.place = { ...this.place, told: [...told, cloud.id] };
+      }
+      if (cloud.id !== 'codex' && this.tasks[0]?.provider === 'codex') this.post({ type: 'notice', text: `Codex keeps its changes in its own cloud. ${cloud.name} knows what was said, but not the files Codex changed.` });
     }
 
     async openThere() {
@@ -481,19 +514,32 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
     }
 
     /** Claude starts a session only from a terminal. After that, messages go out from here. */
-    async startInTerminal(text: string) {
-      if (this.cloud?.id !== 'claude' || this.place.task?.id) return;
+    async startInTerminal(text: string, option: Json) {
+      if (!this.cloud || option.agent !== 'claude' || this.task('claude')?.id) return;
       // A title somebody wrote in Slack or Teams is not for the agent.
       const title = this.place.borrowedTitle ? '' : this.chat.title;
       const session = await h.startClaudeSession(this, title || text.split('\n')[0]);
       if (!session) throw new Error('No session was started in Claude’s cloud, so your message was not sent.');
       const { cloud } = await this.link.call('clanker/hub.cloud', { chatId: this.chat.id, action: 'join', session });
-      this.chat.place = { ...this.place, task: cloud };
+      this.chat.place = { ...this.place, tasks: [cloud, ...this.tasks.filter((task) => task.provider !== 'claude')] };
     }
 
-    /** `fetch`: get the changes from Codex. `look`: see now whether Claude or Copilot has answered. */
-    async askCloud(action: string) {
-      await this.link.call('clanker/hub.cloud', { chatId: this.chat.id, action });
+    /** The hub has written a message for Gemini. The editor that gets hold of it opens the terminal. */
+    async handToGemini() {
+      if (this.handing || this.disposed) return;
+      this.handing = true;
+      const ask = (request: Json) => this.link.call('clanker/hub.cloud', { chatId: this.chat.id, provider: 'gemini', ...request });
+      try {
+        const { prompt } = await ask({ action: 'claim' });
+        if (!prompt) return;
+        const last = this.chat.messages.findLast((entry: Json) => entry.role === 'assistant' && entry.agent === 'gemini');
+        try { await h.startGemini(this, prompt, h.modelOption(last?.modelId)?.model || ''); } catch (error) { await ask({ action: 'release', prompt, note: textOf(error) }); }
+      } catch (error) { h.log.warn('remote', `Could not hand a message to Gemini: ${textOf(error)}`); } finally { this.handing = false; }
+    }
+
+    /** `fetch`: get the changes from Codex. `look`: see now whether a cloud has answered. */
+    async askCloud(action: string, provider?: string) {
+      await this.link.call('clanker/hub.cloud', { chatId: this.chat.id, action, ...(cloudOf(provider) ? { provider } : {}) });
       await this.pull();
     }
 
@@ -509,7 +555,8 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
         return false;
       }
       const busy = this.turn || this.starting;
-      if (message.steer === false && (busy || this.queuePaused || this.queue.length)) { this.enqueue({ ...message, text, id: message.id || crypto.randomUUID(), queued: true }); return; }
+      // A cloud does not stop when nobody listens any more, so a message after a running one waits for it.
+      if ((message.steer === false || this.cloud && this.turn) && (busy || this.queuePaused || this.queue.length)) { this.enqueue({ ...message, text, id: message.id || crypto.randomUUID(), queued: true }); return; }
       const version = ++this.startVersion;
       this.starting = true;
       message = { ...message, text, id: message.id || crypto.randomUUID(), context: verdict.context };
@@ -517,7 +564,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
         const reach = `Connecting to ${this.label}…`;
         await this.gate('remote', reach, this.link.ready());
         const paused = this.queuePaused;
-        if (this.turn) await this.gate('remote', `Stopping the running turn on ${this.label}…`, this.stopAndWait());
+        if (this.turn) await this.gate('remote', `Stopping the running turn ${this.where}…`, this.stopAndWait());
         const option = await this.gate('remote', reach, this.modelThere(message.modelId || this.host?.activeModelId || this.chat.modelId || 'auto'));
         const attachmentList = h.attachments(this, message.attachments);
         const [, , uploaded] = await this.gate(
@@ -525,7 +572,8 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
           `Sending your files to ${this.label}…`,
           Promise.all([this.sendCode(), this.openThere(), this.uploads(attachmentList)]),
         );
-        await this.gate('remote', 'Start the session with Claude in the terminal…', this.startInTerminal(text));
+        this.tellLeftBehind(option);
+        await this.gate('remote', 'Start the session with Claude in the terminal…', this.startInTerminal(text, option));
         const params = await this.paramsFor(message, option, uploaded);
         if (version !== this.startVersion) { this.post({ type: 'turn_complete' }); return false; }
         const sent = await this.link.call('clanker/hub.send', params);
@@ -543,7 +591,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
         this.queueChanged();
         this.redraw();
         this.post({ type: 'turn_complete' });
-        this.post({ type: 'notice', text: `${this.label} cannot be reached: ${textOf(error)} Your message is waiting and goes out when the connection is back.` });
+        this.post({ type: 'notice', text: `${capital(this.label)} cannot be reached: ${textOf(error)} Your message is waiting and goes out when the connection is back.` });
         return false;
       } finally {
         if (version === this.startVersion) this.starting = false;
@@ -581,7 +629,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       await this.link.call('clanker/hub.stop', { chatId: this.chat.id });
       const until = Date.now() + 15_000;
       while (this.turnId === turnId && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 50));
-      if (this.turnId === turnId) throw new Error(`The running turn on ${this.label} did not stop. Try again in a moment.`);
+      if (this.turnId === turnId) throw new Error(`The running turn ${this.where} did not stop. Try again in a moment.`);
     }
 
     stop() {
@@ -589,9 +637,9 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       this.starting = false;
       if (this.queue.length) this.pauseQueue(true);
       if (!this.turn) return;
-      if (!this.online) { this.post({ type: 'notice', text: `${this.label} cannot be reached, so the turn there keeps running. Stop it again when the connection is back.` }); return; }
-      if (this.cloud) this.post({ type: 'notice', text: `${this.cloud.name} finishes this step in its cloud. Here it is only no longer shown.` });
-      this.link.call('clanker/hub.stop', { chatId: this.chat.id }).catch((error: unknown) => this.post({ type: 'notice', text: `Could not stop the turn on ${this.label}: ${textOf(error)}` }));
+      if (!this.online) { this.post({ type: 'notice', text: `${capital(this.label)} cannot be reached, so the turn there keeps running. Stop it again when the connection is back.` }); return; }
+      if (this.cloud) this.post({ type: 'notice', text: `${cloudOf(this.turnAgent)?.name || 'The agent'} finishes this step in its cloud. Here it is only no longer shown.` });
+      this.link.call('clanker/hub.stop', { chatId: this.chat.id }).catch((error: unknown) => this.post({ type: 'notice', text: `Could not stop the turn ${this.where}: ${textOf(error)}` }));
     }
 
     /** Joins the running turn. An agent that cannot take it in the middle gets it right after. */
@@ -606,10 +654,10 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       try {
         const sent = await this.link.call('clanker/hub.send', { chatId: this.chat.id, id, text, attachments: await this.uploads(attachments), steer: true });
         this.post({ type: 'sideExchangeStart', id, prompt: text, mode: 'steer', agent: this.turnAgent || '', modelLabel: this.activeAssistantMessage?.modelLabel || '' });
-        this.post({ type: 'sideExchangeUpdate', id, status: 'injected', note: sent.state === 'steered' ? `Delivered to ${h.agentName(this.turnAgent || '') || 'the running turn'} on ${this.label}` : `Waiting on ${this.label}` });
+        this.post({ type: 'sideExchangeUpdate', id, status: 'injected', note: sent.state === 'steered' ? `Delivered to ${h.agentName(this.turnAgent || '') || 'the running turn'} ${this.where}` : `Waiting ${this.where}` });
       } catch (error) {
         this.enqueue({ ...message, id, text, attachments, queued: true });
-        this.post({ type: 'notice', text: `Could not reach the running turn on ${this.label}: ${textOf(error)} The message is in the queue.` });
+        this.post({ type: 'notice', text: `Could not reach the running turn ${this.where}: ${textOf(error)} The message is in the queue.` });
       }
       return true;
     }
@@ -619,7 +667,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       const card = this.pending.get(actionId);
       if (!card) return false;
       if (!this.online) {
-        this.post({ type: 'notice', text: `${this.label} cannot be reached. Answer again when the connection is back.` });
+        this.post({ type: 'notice', text: `${capital(this.label)} cannot be reached. Answer again when the connection is back.` });
         setTimeout(() => this.redraw(), 0);
         return false;
       }
@@ -687,6 +735,11 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       for (const turn of plan.send) {
         if (!this.queue.includes(turn)) continue; // taken back meanwhile
         const key = queueKey(turn);
+        if (this.cloud) {
+          const option = await this.modelThere(turn.modelId || this.chat.modelId || 'auto');
+          this.tellLeftBehind(option);
+          await this.startInTerminal(turn.text, option);
+        }
         await this.link.call('clanker/hub.send', await params(turn));
         told(turn, key);
         if (!this.hubQueue.order.includes(turn.id)) this.hubQueue.order.push(turn.id);
@@ -730,7 +783,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       const freshMarked = marks && this.place.result && Date.now() - (this.place.result.at || 0) < 5_000;
       const { result, skipped } = freshMarked ? { result: this.place.result, skipped: [] as string[] } : await this.fetchResult();
       if (skipped.length) this.post({ type: 'notice', text: `Not brought here from ${this.label}, because they are secret, very large or their own repository: ${skipped.slice(0, 6).join(', ')}${skipped.length > 6 ? ` and ${skipped.length - 6} more` : ''}.` });
-      if (!result) return { applied: false, conflicts: [], message: `There are no changes on ${this.label} to bring here.` };
+      if (!result) return { applied: false, conflicts: [], message: `There are no changes ${this.where} to bring here.` };
       if (result.applied) return { applied: true, conflicts: [] };
       const done = await this.deps.remoteNodes.call('clanker/nodes.applyCode', { ...this.codeParams(), ...(marks ? { marks } : {}) });
       if (done.applied) {
@@ -771,13 +824,13 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       }
       await this.link.ready();
       await this.pull();
-      if (this.turn) throw new Error(`A turn is running on ${this.label}. Stop it or wait for it.`);
+      if (this.turn) throw new Error(`A turn is running ${this.where}. Stop it or wait for it.`);
       if (this.hubQueue.order.length) await this.link.call('clanker/hub.update', { chatId: this.chat.id, remove: this.hubQueue.order });
-      const { task } = this.place;
-      if (this.place.cloud === 'codex' && task?.since && task.fetched !== task.since) throw Object.assign(new Error('Codex keeps its latest changes in its cloud.'), { code: 'CLOUD_KEEPS' });
+      const task = this.task('codex');
+      if (task?.since && task.fetched !== task.since) throw Object.assign(new Error('Codex keeps its latest changes in its cloud.'), { code: 'CLOUD_KEEPS' });
       if (!this.place.code) return;
-      const done = await this.applyResult({ marks }).catch((error: Error) => { throw Object.assign(new Error(`The changes on ${this.label} could not be brought here: ${textOf(error)}`), { code: 'NOT_BROUGHT' }); });
-      if (!done.applied && done.conflicts?.length) throw Object.assign(new Error(`${done.conflicts.length === 1 ? 'One file was' : `${done.conflicts.length} files were`} changed both here and on ${this.label}: ${done.conflicts.slice(0, 5).join(', ')}.`), { code: 'CONFLICTS', conflicts: done.conflicts });
+      const done = await this.applyResult({ marks }).catch((error: Error) => { throw Object.assign(new Error(`The changes ${this.where} could not be brought here: ${textOf(error)}`), { code: 'NOT_BROUGHT' }); });
+      if (!done.applied && done.conflicts?.length) throw Object.assign(new Error(`${done.conflicts.length === 1 ? 'One file was' : `${done.conflicts.length} files were`} changed both here and ${this.where}: ${done.conflicts.slice(0, 5).join(', ')}.`), { code: 'CONFLICTS', conflicts: done.conflicts });
     }
 
     async decideSuggestion({ id, accept, text }: Json) {

@@ -49,7 +49,7 @@ Checked with `scripts/verify-release-nodes.mts` and by hand with real agents on 
 |---|---|
 | Codex Cloud | pass with a real account, start to applied changes |
 | Claude's cloud | start and messages pass with a real account; the answer through a branch only with a stand-in |
-| Copilot's cloud, Slack, Teams | only with stand-ins |
+| Gemini in Antigravity's cloud, Copilot's cloud, Slack, Teams | only with stand-ins |
 
 ## Features that depend on the system
 

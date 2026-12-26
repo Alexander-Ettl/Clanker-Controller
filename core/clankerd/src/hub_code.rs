@@ -425,10 +425,8 @@ impl HubCode {
             .place(&params.chat_id)
             .filter(|p| p.project == params.project && Path::new(&p.dir).join(".git").exists());
 
-        let same_base = bundle.is_none()
-            && existing
-                .as_ref()
-                .is_some_and(|p| p.base == params.commit);
+        let same_base =
+            bundle.is_none() && existing.as_ref().is_some_and(|p| p.base == params.commit);
         if !same_base {
             let name = format!("refs/clanker/{}/base", params.chat_id);
             let imported = code::import_bundle(&repo, bundle.as_deref(), &params.commit, &name);
@@ -447,7 +445,8 @@ impl HubCode {
         };
         let wanted_name = clean_opt(params.user_name.as_deref());
         let wanted_email = clean_opt(params.user_email.as_deref());
-        let wanted_origin = clean_opt(params.origin.as_deref()).and_then(|v| code::public_remote(&v));
+        let wanted_origin =
+            clean_opt(params.origin.as_deref()).and_then(|v| code::public_remote(&v));
 
         let configure = |dir: &str| {
             code::configure_worktree(
@@ -547,7 +546,8 @@ impl HubCode {
     fn keep_result(&self, place: &Place) -> Result<code::Snapshot, RpcError> {
         let guard = self.project_lock(&place.project);
         let _guard = lock(&guard);
-        let snap = code::snapshot_in_root(Path::new(&place.dir), "Clanker: result").map_err(code_err)?;
+        let snap =
+            code::snapshot_in_root(Path::new(&place.dir), "Clanker: result").map_err(code_err)?;
         let name = format!("refs/clanker/{}/result", place.chat_id);
         let repo = self.repo(&place.project);
         if code::resolve_ref(&repo, &name).ok().as_deref() != Some(snap.commit.as_str()) {

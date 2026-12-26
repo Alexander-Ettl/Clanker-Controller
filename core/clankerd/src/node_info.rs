@@ -190,12 +190,10 @@ fn tool(agent: &str) -> Option<ToolInfo> {
         locate::locate(agent)?
     };
     let (version, (signed_in, models)) = thread::scope(|scope| {
-        let ver = scope.spawn(|| {
-            ask(&program, &["--version"]).and_then(|(_, text)| version_in(&text))
-        });
+        let ver =
+            scope.spawn(|| ask(&program, &["--version"]).and_then(|(_, text)| version_in(&text)));
         let auth = if agent == "gemini" {
-            ask(&program, &["models"])
-                .map_or((None, Vec::new()), |(ok, text)| agy_state(ok, &text))
+            ask(&program, &["models"]).map_or((None, Vec::new()), |(ok, text)| agy_state(ok, &text))
         } else {
             (signed_in(agent, &program), Vec::new())
         };

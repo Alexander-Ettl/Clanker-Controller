@@ -31,7 +31,7 @@ use crate::hub::{lock, ApprovalDisposition, Hub};
 use crate::hub_code::HubCode;
 use crate::node_info::ToolInfo;
 use crate::state::now_unix_ms;
-use crate::turn_journal::{now_iso_utc, TurnAccumulator, TurnSnapshot};
+use crate::turn_journal::{format_iso_utc_ms, now_iso_utc, TurnAccumulator, TurnSnapshot};
 
 /// Prefix of the ids of commands this module sends to the multiplexer.
 pub const CMD_ID_PREFIX: &str = "clankerd-hub:";
@@ -49,6 +49,14 @@ const LOOK_SOON: Duration = Duration::from_secs(20);
 const LOOK_LIMIT: Duration = Duration::from_secs(48 * 3600);
 /// Tests shorten the pause between two looks with this.
 const LOOK_ENV: &str = "CLANKER_CLOUD_LOOK_MS";
+/// A pause this much longer than planned means that the computer was asleep.
+const SLEPT: Duration = Duration::from_secs(30);
+/// Tests shorten it with this.
+const SLEPT_ENV: &str = "CLANKER_CLOUD_SLEPT_MS";
+/// How often an answer that a lost connection swallowed is asked for.
+const LOST_TRIES: u32 = 8;
+/// A message for a terminal is one argument of a command, and Windows allows 32,000 characters for all of them.
+const TERMINAL_CHARS: usize = 20_000;
 
 /// Marks a chat whose title was written by somebody in a channel.
 const BORROWED: &str = "titleBorrowed";
@@ -106,13 +114,14 @@ pub struct SendParams {
     /// Pause the queue when this message's turn comes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pause_before: bool,
-    /// Work in this provider's own cloud. Stays that way for the messages after it.
+    /// Work in this provider's own cloud. The messages after it stay in the clouds: in that of their agent, or the last one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cloud: Option<Cloud>,
 }
 
 /// `join`: go on in a session that was started in a terminal. `look`: see now whether an answer has arrived.
-/// `fetch`: get the changes from a cloud that keeps them.
+/// `fetch`: get the changes from a cloud that keeps them. `claim`: take the message that a terminal has to hand over;
+/// only one editor gets it. `release`: give it back, with the reason in `note`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CloudParams {
@@ -122,6 +131,10 @@ pub struct CloudParams {
     pub provider: Option<Cloud>,
     #[serde(default)]
     pub session: Option<String>,
+    #[serde(default)]
+    pub prompt: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -291,6 +304,9 @@ struct Turn {
     acc: TurnAccumulator,
     questions: BTreeMap<String, Value>,
     cloud: Option<Cloud>,
+    heard: Instant,
+    /// The connection to the cloud is gone; the turn there is not.
+    lost: bool,
 }
 
 struct Loaded {
@@ -405,10 +421,41 @@ fn preview_of(doc: &Map<String, Value>) -> String {
 }
 
 /// The conversation so far, for an agent that was not part of it. The newest messages win.
-fn briefing(messages: &[Value], text: &str) -> Option<String> {
+fn briefing(messages: &[Value], text: &str, limit: usize) -> Option<String> {
+    let said = retell(messages.iter().rev(), limit)?;
+    Some(format!(
+        "This conversation started before you joined it. What was said so far:\n\n{said}\n\nEnd of the earlier conversation. The user now writes:\n\n{text}"
+    ))
+}
+
+/// What the user and the agents of other providers said since this agent got its last message.
+fn meanwhile(messages: &[Value], agent: &str, since: u64, text: &str) -> Option<String> {
+    let since = format_iso_utc_ms(since);
+    let mut missed: Vec<&Value> = Vec::new();
+    let mut answered_by = None;
+    for message in messages.iter().rev() {
+        let field = |key: &str| message.get(key).and_then(Value::as_str);
+        if field("at").is_none_or(|at| at <= since.as_str()) {
+            continue;
+        }
+        if field("role") == Some("assistant") {
+            answered_by = field("agent");
+        }
+        if answered_by.is_some_and(|by| by != agent) {
+            missed.push(message);
+        }
+    }
+    let said = retell(missed.into_iter(), BRIEFING_CHARS)?;
+    Some(format!(
+        "Since your last answer the user went on with other agents. What was said:\n\n{said}\n\nEnd of that part. The user now writes to you:\n\n{text}"
+    ))
+}
+
+/// The newest messages that fit, in order. `messages` starts with the newest.
+fn retell<'a>(messages: impl Iterator<Item = &'a Value>, limit: usize) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     let mut size = 0;
-    for message in messages.iter().rev() {
+    for message in messages {
         let who = match message.get("role").and_then(Value::as_str) {
             Some("user") => "User",
             Some("assistant") => "Assistant",
@@ -424,8 +471,8 @@ fn briefing(messages: &[Value], text: &str) -> Option<String> {
         }
         let mut entry = format!("{who}:\n{said}");
         let length = entry.chars().count();
-        if size + length > BRIEFING_CHARS {
-            let room = BRIEFING_CHARS - size;
+        if size + length > limit {
+            let room = limit - size;
             if room > 400 {
                 let tail: String = entry.chars().skip(length - room).collect();
                 entry = format!("{who} (the beginning is left out):\n{tail}");
@@ -440,10 +487,7 @@ fn briefing(messages: &[Value], text: &str) -> Option<String> {
         return None;
     }
     parts.reverse();
-    Some(format!(
-        "This conversation started before you joined it. What was said so far:\n\n{}\n\nEnd of the earlier conversation. The user now writes:\n\n{text}",
-        parts.join("\n\n")
-    ))
+    Some(parts.join("\n\n"))
 }
 
 /// Whether a reply ends in the provider's own refusal: a spent limit, a lost sign-in, a blocked account. The tools report
@@ -910,6 +954,7 @@ impl HubChats {
                 // Somebody else took part, so the agents' own sessions no longer know everything.
                 doc.remove("sessions");
                 doc.remove("cloud");
+                doc.remove("clouds");
                 dirty = true;
             }
         }
@@ -1088,12 +1133,13 @@ impl HubChats {
             .upgrade()
             .ok_or_else(|| io_err("the hub is shutting down"))?;
         let chat_id = params.chat_id.clone();
-        let mut task = task_of(doc);
-        if let Some(cloud) = params.cloud {
-            if task.as_ref().is_none_or(|t| t.provider != cloud) {
-                task = Some(CloudTask::new(cloud));
-            }
-        }
+        let cloud = params.cloud.or_else(|| {
+            let last = task_of(doc)?.provider;
+            let chosen = params.agent.as_deref().and_then(Cloud::of_agent);
+            Some(chosen.unwrap_or(last))
+        });
+        let mut task =
+            cloud.map(|cloud| task_in(doc, cloud).unwrap_or_else(|| CloudTask::new(cloud)));
         let agent = params
             .agent
             .clone()
@@ -1148,7 +1194,8 @@ impl HubChats {
             },
         };
         let resume = match &task {
-            // A Claude session exists before the first message, but knows nothing of the chat yet.
+            // A Claude session exists before the first message, but knows nothing of the chat yet. Gemini begins a new
+            // conversation with every message.
             Some(task) => task.id.clone().filter(|_| task.since > 0),
             None => doc
                 .get("sessions")
@@ -1158,12 +1205,27 @@ impl HubChats {
                 .map(str::to_owned),
         };
         let prompt = params.prompt.clone().unwrap_or_else(|| params.text.clone());
-        let briefed = briefing(list(doc, "messages"), &prompt);
+        let limit = match cloud {
+            Some(Cloud::Gemini) => TERMINAL_CHARS,
+            _ => BRIEFING_CHARS,
+        };
+        let briefed = briefing(list(doc, "messages"), &prompt, limit);
         let fresh = params.fresh_prompt.clone().or(briefed);
         let (prompt, fresh_prompt) = match (&resume, fresh) {
             (Some(_), fresh) => (prompt, fresh),
             (None, Some(fresh)) => (fresh, None),
             (None, None) => (prompt, None),
+        };
+        let prompt = match &task {
+            Some(task) => {
+                let knows = resume.as_ref().map(|_| task.since);
+                let news = knows
+                    .and_then(|since| meanwhile(list(doc, "messages"), &agent, since, &prompt));
+                let branch = work_elsewhere(doc, task.provider, knows);
+                news.unwrap_or(prompt)
+                    + &branch.map_or_else(String::new, |b| cloud::work_so_far(&b))
+            }
+            None => prompt,
         };
 
         let seq = self.seq.fetch_add(1, Ordering::Relaxed);
@@ -1252,7 +1314,9 @@ impl HubChats {
             task.since = now_unix_ms();
             task.note = None;
             task.waiting = false;
-            doc.insert("cloud".into(), json!(task));
+            task.start = None;
+            task.tries = 0;
+            make_current(doc, task);
         }
         self.write(&chat_id, doc)?;
 
@@ -1266,7 +1330,9 @@ impl HubChats {
                 started_at,
                 acc,
                 questions: BTreeMap::new(),
-                cloud: task.as_ref().map(|t| t.provider),
+                cloud,
+                heard: Instant::now(),
+                lost: false,
             },
         );
         if let Some(task) = task.filter(|t| t.provider.answers_later()) {
@@ -1639,7 +1705,7 @@ impl HubChats {
         let name = task.provider.name();
         if agent != task.provider.agent() {
             return Err(cloud::fail(format!(
-                "This chat works in {name}’s cloud. Choose a model of {name}, or move the chat."
+                "{agent} has no cloud. Choose a model of Claude, Codex, Gemini or Copilot, or move the chat."
             )));
         }
         if let Some(busy) = &task.busy {
@@ -1690,11 +1756,24 @@ impl HubChats {
             let Some(this) = weak.upgrade() else { return };
             let agent = task.provider.agent().to_owned();
             let said = this.cloud_dir(&chat_id).and_then(|(dir, head)| {
-                cloud::say(&task, &chat_id, &dir, head.as_deref(), &prompt)
+                if task.provider == Cloud::Gemini {
+                    let repo = cloud::github_of(&dir)?;
+                    return Ok(Err(cloud::for_terminal(
+                        task.provider,
+                        &chat_id,
+                        &repo,
+                        &prompt,
+                    )));
+                }
+                cloud::say(&task, &chat_id, &dir, head.as_deref(), &prompt).map(Ok)
             });
             let event = match said {
-                Ok(said) => {
-                    this.change_task(&chat_id, |task| {
+                Ok(Err(message)) => {
+                    this.change_task(&chat_id, task.provider, |task| task.start = Some(message));
+                    clanker_core::stream_events::delta(&agent, "Gemini gets this in Antigravity’s cloud, through a terminal that your editor opens. The answer and the changes arrive here when Gemini has pushed them to GitHub.")
+                }
+                Ok(Ok(said)) => {
+                    this.change_task(&chat_id, task.provider, |task| {
                         task.id = said.id.or(task.id.take());
                         task.url = said.url;
                         task.waiting = true;
@@ -1719,14 +1798,16 @@ impl HubChats {
     }
 
     /// Changes what the chat remembers about its cloud, and tells everybody.
-    fn change_task(&self, chat_id: &str, change: impl FnOnce(&mut CloudTask)) {
+    fn change_task(&self, chat_id: &str, of: Cloud, change: impl FnOnce(&mut CloudTask)) {
         let mut chats = lock(&self.chats);
         let Ok(doc) = self.need(&mut chats, chat_id) else {
             return;
         };
-        let Some(mut task) = task_of(doc) else { return };
+        let Some(mut task) = task_in(doc, of) else {
+            return;
+        };
         change(&mut task);
-        doc.insert("cloud".into(), json!(task));
+        put_task(doc, &task);
         let rev = self.write(chat_id, doc);
         drop(chats);
         match rev {
@@ -1737,10 +1818,6 @@ impl HubChats {
 
     pub fn cloud(&self, params: CloudParams) -> Result<Value, RpcError> {
         let id = &params.chat_id;
-        let task = {
-            let mut chats = lock(&self.chats);
-            task_of(self.need(&mut chats, id)?)
-        };
         match params.action.as_str() {
             "join" => {
                 let session = params
@@ -1753,28 +1830,55 @@ impl HubChats {
                 let mut task = CloudTask::new(Cloud::Claude);
                 task.url = Some(cloud::claude_url(&session));
                 task.id = Some(session);
-                doc.insert("cloud".into(), json!(task));
+                make_current(doc, &task);
                 let rev = self.write(id, doc)?;
                 drop(chats);
                 self.changed(id, rev);
                 Ok(json!({ "cloud": task }))
             }
             "look" => {
-                if task.is_some_and(|t| t.provider.answers_later()) {
-                    self.look_at_cloud(id, true);
-                }
+                self.look_at_clouds(id, true, params.provider);
+                Ok(json!({}))
+            }
+            "claim" => {
+                let of = params.provider.unwrap_or(Cloud::Gemini);
+                let mut chats = lock(&self.chats);
+                let doc = self.need(&mut chats, id)?;
+                let mut task =
+                    task_in(doc, of).ok_or_else(|| cloud::bad("This chat is not in a cloud."))?;
+                let Some(prompt) = task.start.take() else {
+                    return Ok(json!({ "prompt": null })); // another editor was faster
+                };
+                task.waiting = true;
+                task.note = None;
+                put_task(doc, &task);
+                let rev = self.write(id, doc)?;
+                drop(chats);
+                self.changed(id, rev);
+                lock(&self.looks).insert(id.clone(), Instant::now() + look_soon());
+                Ok(json!({ "prompt": prompt }))
+            }
+            "release" => {
+                let of = params.provider.unwrap_or(Cloud::Gemini);
+                self.change_task(id, of, |task| {
+                    task.start = params.prompt;
+                    task.waiting = false;
+                    task.note = params.note;
+                });
                 Ok(json!({}))
             }
             "fetch" => {
-                let task = task.ok_or_else(|| cloud::bad("This chat is not in a cloud."))?;
-                if task.provider != Cloud::Codex || task.id.is_none() {
-                    return Err(cloud::bad("There is nothing to get yet."));
+                let task = {
+                    let mut chats = lock(&self.chats);
+                    task_in(self.need(&mut chats, id)?, Cloud::Codex)
                 }
+                .filter(|t| t.id.is_some())
+                .ok_or_else(|| cloud::bad("There is nothing to get yet."))?;
                 if self.is_running(id) || task.busy.is_some() {
                     return Err(cloud::fail("Wait until the running step has ended."));
                 }
                 let (dir, head) = self.cloud_dir(id)?;
-                self.change_task(id, |task| {
+                self.change_task(id, Cloud::Codex, |task| {
                     task.busy = Some("Getting the changes from Codex’s cloud…".to_owned());
                     task.note = None;
                 });
@@ -1783,7 +1887,7 @@ impl HubChats {
                     let Some(this) = weak.upgrade() else { return };
                     let got = cloud::codex_patch(&task, &id, &dir, head.as_deref())
                         .and_then(|commit| this.take_in(&id, &task, commit.as_deref(), &dir));
-                    this.change_task(&id, |task| {
+                    this.change_task(&id, Cloud::Codex, |task| {
                         task.busy = None;
                         match got {
                             Ok((seen, base, conflicts)) => {
@@ -1850,10 +1954,20 @@ impl HubChats {
                 if let Some(this) = weak.upgrade() {
                     this.find_open_tasks();
                 }
+                let mut woke = None;
                 loop {
-                    thread::sleep(look_soon().min(Duration::from_secs(2)));
+                    let pause = look_soon().min(Duration::from_secs(2));
+                    let before = now_unix_ms();
+                    thread::sleep(pause);
                     let Some(this) = weak.upgrade() else { break };
                     let now = Instant::now();
+                    let passed = Duration::from_millis(now_unix_ms().saturating_sub(before));
+                    if passed > pause + slept() {
+                        woke = Some(now);
+                    }
+                    if woke.is_some_and(|at| now.duration_since(at) > slept()) {
+                        this.end_silent_turns(woke.take());
+                    }
                     let due: Vec<String> = lock(&this.looks)
                         .iter()
                         .filter(|(_, at)| **at <= now)
@@ -1871,7 +1985,7 @@ impl HubChats {
                         let spawned = thread::Builder::new()
                             .name("clankerd-cloud-look".into())
                             .spawn(move || {
-                                this_clone.look_at_cloud(&id_clone, false);
+                                this_clone.look_at_clouds(&id_clone, false, None);
                                 lock(&this_clone.looking).remove(&id_clone);
                             });
                         if spawned.is_err() {
@@ -1880,6 +1994,23 @@ impl HubChats {
                     }
                 }
             });
+    }
+
+    /// A connection that did not survive the computer's sleep often just stays silent. The work in the cloud goes on, so
+    /// only the listening ends, and the answer is fetched.
+    fn end_silent_turns(&self, woke: Option<Instant>) {
+        let Some(woke) = woke else { return };
+        let silent: Vec<String> = lock(&self.turns)
+            .iter_mut()
+            .filter(|(_, t)| t.cloud == Some(Cloud::Codex) && t.heard < woke)
+            .map(|(id, t)| {
+                t.lost = true;
+                id.clone()
+            })
+            .collect();
+        for chat_id in silent {
+            let _ = self.stop(&chat_id);
+        }
     }
 
     /// After a restart: which chats still expect an answer.
@@ -1892,58 +2023,81 @@ impl HubChats {
                 continue;
             };
             // Most chats never were in a cloud; this saves reading them as JSON.
-            if !raw.windows(8).any(|w| w == b"\"cloud\":") {
+            if !raw.windows(7).any(|w| w == b"\"cloud\"") {
                 continue;
             }
             let Ok(Value::Object(doc)) = serde_json::from_slice::<Value>(&raw) else {
                 continue;
             };
-            if let (Some(id), Some(task)) = (text_of(&doc, "id"), task_of(&doc)) {
-                if task.waiting || task.unmerged || task.busy.is_some() {
-                    lock(&self.looks).insert(id.to_owned(), Instant::now());
-                }
+            let open = tasks_of(&doc)
+                .iter()
+                .any(|task| task.waiting || task.unmerged || task.busy.is_some());
+            if let (Some(id), true) = (text_of(&doc, "id"), open) {
+                lock(&self.looks).insert(id.to_owned(), Instant::now());
             }
         }
     }
 
-    fn look_at_cloud(&self, chat_id: &str, asked: bool) {
-        let task = {
+    /// `asked`: a person wants to know, about one provider or all.
+    fn look_at_clouds(&self, chat_id: &str, asked: bool, of: Option<Cloud>) {
+        let tasks = {
             let mut chats = lock(&self.chats);
-            match self.need(&mut chats, chat_id) {
-                Ok(doc) => task_of(doc),
-                Err(_) => None,
-            }
+            self.need(&mut chats, chat_id)
+                .map(|doc| tasks_of(doc))
+                .unwrap_or_default()
         };
         let age = |t: &CloudTask| Duration::from_millis(now_unix_ms().saturating_sub(t.since));
-        let Some(task) = task.filter(|t| {
-            t.provider.answers_later() && t.since > 0 && (asked || age(t) < LOOK_LIMIT)
-        }) else {
+        let open: Vec<CloudTask> = tasks
+            .into_iter()
+            .filter(|t| t.since > 0 && t.start.is_none() && (asked || age(t) < LOOK_LIMIT))
+            .filter(|t| t.provider.answers_later() || t.waiting)
+            .collect();
+        let pause = open
+            .iter()
+            .map(|task| match (task.waiting, age(task).as_secs()) {
+                (true, 0..=600) => look_soon(),
+                (true, 601..=3600) => look_soon() * 4,
+                _ => look_soon() * 20,
+            })
+            .min();
+        let Some(pause) = pause else {
             lock(&self.looks).remove(chat_id);
             // Nobody finishes what a hub that was switched off had begun.
             self.change_busy_task(chat_id);
             return;
         };
-        let pause = match (task.waiting, age(&task).as_secs()) {
-            (true, 0..=600) => look_soon(),
-            (true, 601..=3600) => look_soon() * 4,
-            _ => look_soon() * 20,
-        };
         lock(&self.looks).insert(chat_id.to_owned(), Instant::now() + pause);
-        if self.is_running(chat_id) {
-            return;
+        for task in open {
+            if of.is_none_or(|of| of == task.provider) && !self.is_running(chat_id) {
+                self.look_at_cloud(chat_id, &task, asked);
+            }
         }
+    }
+
+    fn look_at_cloud(&self, chat_id: &str, task: &CloudTask, asked: bool) {
         let found = self
             .cloud_dir(chat_id)
-            .and_then(|(dir, _)| Ok((cloud::look(&task, chat_id, &dir)?, dir)));
+            .and_then(|(dir, _)| Ok((cloud::look(task, chat_id, &dir)?, dir)));
+        let of = task.provider;
         match found {
-            Ok((Some(answer), dir)) => self.answer_arrived(chat_id, &task, answer, &dir),
+            Ok((Some(answer), dir)) => self.answer_arrived(chat_id, task, answer, &dir),
             Ok((None, _)) if asked => {
-                let note = format!("{} has not answered yet.", task.provider.name());
-                self.change_task(chat_id, |task| task.note = Some(note));
+                let note = format!("{} has not answered yet.", of.name());
+                self.change_task(chat_id, of, |task| task.note = Some(note));
             }
             Ok((None, _)) => {}
+            // Every try may cost a turn, so this one does not go on for ever.
+            Err(e) if of == Cloud::Codex => self.change_task(chat_id, of, |task| {
+                task.tries += 1;
+                if asked || task.tries >= LOST_TRIES {
+                    task.note = Some(e.message);
+                }
+                if task.tries >= LOST_TRIES {
+                    task.waiting = false;
+                }
+            }),
             // No connection for a while is normal on a laptop. Only a person who asked hears of it.
-            Err(e) if asked => self.change_task(chat_id, |task| task.note = Some(e.message)),
+            Err(e) if asked => self.change_task(chat_id, of, |task| task.note = Some(e.message)),
             Err(e) => clanker_core::log_line!("clankerd: looking for an answer: {}", e.message),
         }
     }
@@ -1953,11 +2107,11 @@ impl HubChats {
             let mut chats = lock(&self.chats);
             self.need(&mut chats, chat_id)
                 .ok()
-                .and_then(|doc| task_of(doc))
+                .and_then(|doc| task_in(doc, Cloud::Codex))
                 .is_some_and(|t| t.busy.is_some())
         };
         if busy {
-            self.change_task(chat_id, |task| {
+            self.change_task(chat_id, Cloud::Codex, |task| {
                 task.busy = None;
                 task.note = Some("Getting the changes was interrupted. Try again.".to_owned());
             });
@@ -1974,27 +2128,36 @@ impl HubChats {
             return;
         };
         // A message that went out meanwhile is still to be answered.
-        let Some(mut now) = task_of(doc).filter(|now| now.provider == task.provider) else {
+        let Some(mut now) = task_in(doc, task.provider) else {
             return;
         };
         let part = answer.commit.as_deref().or(task.id.as_deref());
-        let id = format!("cloud-{}", part.map_or("end", |c| &c[..c.len().min(16)]));
+        let id = match task.provider {
+            Cloud::Codex => format!("cloud-codex-{}", task.since),
+            _ => format!("cloud-{}", part.map_or("end", |c| &c[..c.len().min(16)])),
+        };
         let known = list(doc, "messages").iter().any(|m| id_is(m, &id));
         if !known {
             let mut reply = json!({
                 "id": id, "role": "assistant", "text": answer.text, "agent": task.provider.agent(),
                 "at": now_iso_utc(), "fromCloud": true,
             });
+            // Another provider's model may have been chosen since.
+            let asked = list(doc, "messages")
+                .iter()
+                .rev()
+                .find(|m| m.get("agent").and_then(Value::as_str) == Some(task.provider.agent()));
             for key in ["modelId", "modelLabel"] {
-                if let Some(value) = text_of(doc, key) {
-                    reply[key] = json!(value);
+                if let Some(value) = asked.and_then(|m| m.get(key)) {
+                    reply[key] = value.clone();
                 }
             }
             list_mut(doc, "messages").push(reply);
         }
         // An answer whose changes come in only now is not the answer to what was said since.
         if !known || answer.commit.is_none() {
-            now.waiting = now.since > task.since;
+            now.waiting = now.provider.answers_later() && now.since > task.since;
+            now.answered = Some(now_unix_ms());
         }
         now.branch = answer.branch.or(now.branch);
         match taken {
@@ -2013,11 +2176,13 @@ impl HubChats {
                 ));
             }
         }
-        if known && task_of(doc).as_ref() == Some(&now) {
+        if known && task_in(doc, now.provider).as_ref() == Some(&now) {
             return; // the same problem as at the last look
         }
-        doc.insert("cloud".into(), json!(now));
+        put_task(doc, &now);
         let rev = self.write(chat_id, doc);
+        self.next(chat_id, doc);
+        let rev = rev.map(|_| rev_of(doc));
         drop(chats);
         if let Ok(rev) = rev {
             self.changed(chat_id, rev);
@@ -2034,6 +2199,7 @@ impl HubChats {
                 return;
             };
             turn.acc.apply(event);
+            turn.heard = Instant::now();
             let mut state_changed = false;
             let mut job = None;
             match event {
@@ -2132,8 +2298,20 @@ impl HubChats {
             turns.remove(chat_id)
         };
         let Some(turn) = turn else { return };
-        let snapshot = turn.acc.snapshot();
+        let mut snapshot = turn.acc.snapshot();
         let refused = refused_by_provider(&snapshot.text);
+        let lost = turn.cloud == Some(Cloud::Codex)
+            && !refused
+            && (turn.lost
+                || snapshot.interrupted != Some(true)
+                    && snapshot
+                        .error
+                        .as_deref()
+                        .is_some_and(cloud::connection_lost));
+        if lost {
+            snapshot.interrupted = None;
+            snapshot.error = Some("The connection to Codex’s cloud was interrupted. Codex goes on there, and its answer follows here.".to_owned());
+        }
         let Ok(doc) = self.need(&mut chats, chat_id) else {
             return;
         };
@@ -2152,18 +2330,22 @@ impl HubChats {
             );
             if snapshot.interrupted == Some(true) {
                 message.insert("interrupted".into(), json!(true));
-            } else if !clean || refused {
+            } else if (!clean || refused) && !lost {
                 message.insert("failed".into(), json!(true));
             }
         }
-        if turn.cloud.is_some() {
+        if let Some(of) = turn.cloud {
             let session = snapshot
                 .session_id
                 .as_ref()
                 .filter(|id| cloud::is_task_id(id));
-            if let (Some(session), Some(mut task)) = (session, task_of(doc)) {
-                task.id = Some(session.clone());
-                doc.insert("cloud".into(), json!(task));
+            if let Some(mut task) = task_in(doc, of) {
+                task.id = session.cloned().or(task.id);
+                if lost && task.id.is_some() {
+                    task.waiting = true;
+                    lock(&self.looks).insert(chat_id.to_owned(), Instant::now() + look_soon());
+                }
+                put_task(doc, &task);
             }
         } else if let Some(session) = &snapshot.session_id {
             let sessions = doc.entry("sessions").or_insert_with(|| json!({}));
@@ -2173,7 +2355,7 @@ impl HubChats {
             // The other agents have not seen this turn, so their sessions are out of date.
             *sessions = json!({ turn.agent.clone(): { "id": session } });
         }
-        if (!clean || refused) && !list(doc, "queue").is_empty() {
+        if (!clean || refused) && !lost && !list(doc, "queue").is_empty() {
             doc.insert("queuePaused".into(), json!(true));
         }
         if let Err(e) = self.write(chat_id, doc) {
@@ -2191,6 +2373,10 @@ impl HubChats {
             || doc.get("queuePaused").and_then(Value::as_bool) == Some(true)
             || list(doc, "queue").is_empty()
         {
+            return;
+        }
+        // What waits may build on the answer that is still being fetched.
+        if task_in(doc, Cloud::Codex).is_some_and(|t| t.waiting) {
             return;
         }
         let first = |key: &str| {
@@ -2277,6 +2463,71 @@ fn task_of(doc: &Map<String, Value>) -> Option<CloudTask> {
         .and_then(|v| serde_json::from_value(v.clone()).ok())
 }
 
+/// Everything this chat has going on in the clouds, the one that got the last message first.
+fn tasks_of(doc: &Map<String, Value>) -> Vec<CloudTask> {
+    let others = doc.get("clouds").and_then(Value::as_array);
+    task_of(doc)
+        .into_iter()
+        .chain(
+            others
+                .into_iter()
+                .flatten()
+                .filter_map(|v| serde_json::from_value(v.clone()).ok()),
+        )
+        .collect()
+}
+
+fn task_in(doc: &Map<String, Value>, of: Cloud) -> Option<CloudTask> {
+    tasks_of(doc).into_iter().find(|t| t.provider == of)
+}
+
+fn set_tasks(doc: &mut Map<String, Value>, tasks: &[CloudTask]) {
+    let Some((current, others)) = tasks.split_first() else {
+        return;
+    };
+    doc.insert("cloud".into(), json!(current));
+    if others.is_empty() {
+        doc.remove("clouds");
+    } else {
+        doc.insert("clouds".into(), json!(others));
+    }
+}
+
+/// Saves a task without changing which one is current.
+fn put_task(doc: &mut Map<String, Value>, task: &CloudTask) {
+    let mut tasks = tasks_of(doc);
+    match tasks.iter_mut().find(|t| t.provider == task.provider) {
+        Some(old) => *old = task.clone(),
+        None => tasks.push(task.clone()),
+    }
+    set_tasks(doc, &tasks);
+}
+
+fn make_current(doc: &mut Map<String, Value>, task: &CloudTask) {
+    let mut tasks = tasks_of(doc);
+    tasks.retain(|t| t.provider != task.provider);
+    tasks.insert(0, task.clone());
+    set_tasks(doc, &tasks);
+}
+
+/// The branch with the newest work that the cloud of `of` may not know. `knows`: when it got its last message, if it
+/// still remembers it.
+fn work_elsewhere(doc: &Map<String, Value>, of: Cloud, knows: Option<u64>) -> Option<String> {
+    tasks_of(doc)
+        .into_iter()
+        .filter(|t| t.seen.is_some() && (t.provider != of || knows.is_none()))
+        .filter(|t| knows.is_none_or(|knows| t.answered > Some(knows)))
+        .max_by_key(|t| t.answered)
+        .and_then(|t| t.branch)
+}
+
+fn slept() -> Duration {
+    std::env::var(SLEPT_ENV)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .map_or(SLEPT, Duration::from_millis)
+}
+
 fn new_doc(chat_id: &str) -> Map<String, Value> {
     let mut doc = Map::new();
     doc.insert("id".into(), json!(chat_id));
@@ -2337,11 +2588,55 @@ mod tests {
             json!({ "role": "assistant", "text": "the answer" }),
             json!({ "role": "tool", "text": "ignored" }),
         ];
-        let text = briefing(&messages, "next?").unwrap();
+        let text = briefing(&messages, "next?", BRIEFING_CHARS).unwrap();
         assert!(text.contains("the answer") && text.ends_with("next?"));
         assert!(text.contains("the beginning is left out") && !text.contains("ignored"));
         assert!(text.chars().count() < BRIEFING_CHARS + 600);
-        assert!(briefing(&[], "hi").is_none());
+        assert!(briefing(&[], "hi", BRIEFING_CHARS).is_none());
+    }
+
+    #[test]
+    fn an_agent_hears_what_it_missed_and_nothing_else() {
+        let at = |s: u64| format_iso_utc_ms(s * 1000);
+        let messages = vec![
+            json!({ "role": "user", "text": "old", "at": at(1) }),
+            json!({ "role": "assistant", "agent": "claude", "text": "old answer", "at": at(1) }),
+            json!({ "role": "user", "text": "for codex", "at": at(5) }),
+            json!({ "role": "assistant", "agent": "codex", "text": "codex answer", "at": at(6) }),
+            json!({ "role": "assistant", "agent": "claude", "text": "own late answer", "at": at(7) }),
+        ];
+        let text = meanwhile(&messages, "claude", 2000, "go on").unwrap();
+        assert!(
+            text.contains("for codex") && text.contains("codex answer") && text.ends_with("go on"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("old") && !text.contains("own late"),
+            "{text}"
+        );
+        assert!(meanwhile(&messages, "claude", 8000, "x").is_none());
+    }
+
+    #[test]
+    fn every_cloud_keeps_its_own_task() {
+        let mut doc = new_doc("c");
+        let task = |of, since, branch: Option<&str>| CloudTask {
+            since,
+            answered: branch.map(|_| since + 1),
+            branch: branch.map(str::to_owned),
+            seen: branch.map(|_| "abc".to_owned()),
+            ..CloudTask::new(of)
+        };
+        make_current(&mut doc, &task(Cloud::Claude, 10, Some("claude/x")));
+        make_current(&mut doc, &task(Cloud::Codex, 20, None));
+        assert_eq!(doc["cloud"]["provider"], "codex");
+        put_task(&mut doc, &task(Cloud::Claude, 11, Some("claude/x")));
+        assert_eq!(doc["cloud"]["provider"], "codex", "an answer moves nothing");
+        assert_eq!(task_in(&doc, Cloud::Claude).unwrap().since, 11);
+        let branch = |of, knows| work_elsewhere(&doc, of, knows);
+        assert_eq!(branch(Cloud::Gemini, None).as_deref(), Some("claude/x"));
+        assert_eq!(branch(Cloud::Codex, Some(20)), None, "it is known there");
+        assert_eq!(branch(Cloud::Claude, Some(11)), None, "its own");
     }
 
     #[test]

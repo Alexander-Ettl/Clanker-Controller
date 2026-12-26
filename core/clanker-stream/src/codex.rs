@@ -25,10 +25,16 @@ pub use normalize::{
     APP_SERVER_APPROVAL_METHODS, APP_SERVER_QUESTION_METHOD, CODEX_AGENT,
 };
 
+/// What a turn in the cloud ends with when only the connection to it is gone.
+pub const CODEX_CLOUD_LOST: &str =
+    "The connection to Codex’s cloud was interrupted. Codex goes on there, and its answer follows here.";
+
 #[derive(Debug, Default)]
 struct CodexDriverState {
     normalizer: CodexNormalizer,
     active: bool,
+    /// The provider has the message; from here on a lost connection does not mean lost work.
+    turn_started: bool,
     turn_completed: bool,
     last_diagnostic: String,
     sign_in_diagnostic: String,
@@ -214,6 +220,7 @@ impl ProviderDriver for CodexDriver {
         let state = self.state_mut();
         state.normalizer.reset_for_turn(&req.cmd.cwd, recovering);
         state.active = true;
+        state.turn_started = false;
         state.turn_completed = false;
         state.last_diagnostic.clear();
         state.sign_in_diagnostic.clear();
@@ -243,6 +250,7 @@ impl ProviderDriver for CodexDriver {
 
         if field_str(Some(&raw), "type") == "turn.started" {
             state.normalizer.snapshot_repos();
+            state.turn_started = true;
         }
 
         if let Some(child_evs) = state.normalizer.consume_child_thread_event(&raw) {
@@ -319,6 +327,7 @@ impl ProviderDriver for CodexDriver {
             return Vec::new();
         }
         state.active = false;
+        state.turn_started = false;
         let mut actions = vec![DriverAction::KillChild];
         if interrupt {
             actions.push(DriverAction::Emit(turn_complete_interrupted(
@@ -330,10 +339,24 @@ impl ProviderDriver for CodexDriver {
     }
 
     fn finish(&mut self, status: DriverFinish) -> Vec<DriverAction> {
+        let cloud = self.cloud;
         let state = self.state_mut();
         state.active = false;
         if state.turn_completed {
             return Vec::new();
+        }
+        if cloud && state.turn_started && state.sign_in_diagnostic.is_empty() {
+            state.turn_completed = true;
+            return vec![
+                DriverAction::Emit(StreamEvent::Error {
+                    code: Some("CLOUD_LOST".to_owned()),
+                    message: CODEX_CLOUD_LOST.to_owned(),
+                    fatal: None,
+                    agent: Some(CODEX_AGENT.to_owned()),
+                    extra: std::collections::BTreeMap::new(),
+                }),
+                DriverAction::Emit(turn_complete(CODEX_AGENT)),
+            ];
         }
         let mut actions = Vec::new();
         let non_zero = status.exit_code.unwrap_or(0) != 0 || status.signal.is_some();

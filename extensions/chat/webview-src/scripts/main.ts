@@ -280,8 +280,9 @@
   });
   projectBar.append(worktreeChip);
 
-  // Which computer this chat runs on. Hidden until there is a second one to choose from.
+  // Where this chat runs. Hidden while there is nothing to choose: no project and no second computer.
   const COMPUTER_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.9" y="2.8" width="12.2" height="8.2" rx="1.6"/><path d="M5.8 13.4h4.4M8 11v2.4"/></svg>';
+  const CLOUD_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.6 12.4a2.9 2.9 0 0 1-.3-5.8 3.9 3.9 0 0 1 7.5-.6 3.2 3.2 0 0 1-.3 6.4z"/></svg>';
   let chatPlace = null;
   let placeBusy = '';
   let placeDismissed = '';
@@ -788,13 +789,17 @@
   projectAnchorPlace.addEventListener('click', (e) => { e.stopPropagation(); closeProjectAnchorMenu(); openPlaceMenu(projectAnchorPlace); });
   /** The chip and the strip above the composer, from what the host last said about this chat's computer. */
   function renderChatPlace() {
-    const { place, others } = chatPlace || {};
+    const { place, others, cloud } = chatPlace || {};
     const state = place ? (place.state === 'online' ? 'online' : place.state === 'connecting' ? 'connecting' : 'offline') : 'here';
-    const title = !place ? 'This chat runs on this computer. Click to run it on another one.'
-      : `This chat runs on ${place.label}${state === 'online' ? '' : state === 'connecting' ? ' (connecting…)' : ' (not connected)'}`;
+    const title = !place ? 'This chat runs on this computer. Click to run it in the cloud or on another computer.'
+      : `This chat runs ${place.cloud ? 'in the cloud' : `on ${place.label}`}${state === 'online' ? '' : state === 'connecting' ? ' (connecting…)' : ' (not connected)'}`;
     for (const chip of [placeChip, projectAnchorPlace]) {
-      chip.hidden = !place && !others;
+      chip.hidden = !place && !others && !cloud;
       chip.dataset.state = state;
+      if (Boolean(place?.cloud) !== (chip.dataset.cloud === 'true')) {
+        chip.dataset.cloud = String(Boolean(place?.cloud));
+        chip.querySelector('svg').outerHTML = place?.cloud ? CLOUD_SVG : COMPUTER_SVG;
+      }
       chip.title = title;
       chip.setAttribute('aria-label', title);
       chip.querySelector('span').textContent = place?.label || '';
