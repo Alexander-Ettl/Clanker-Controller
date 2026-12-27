@@ -2491,6 +2491,18 @@ class ChatRun {
     setImmediate(() => this.drain());
   }
 
+  /** Goes on from what another window saved of this chat. What is being typed here stays, the queue is the chat's. */
+  takeStored(stored: ExtensionChat) {
+    const { draft, draftAttachments } = this.chat;
+    this.chat = stored;
+    if (draft?.trim()) this.chat.draft = draft;
+    if (draftAttachments?.length) this.chat.draftAttachments = draftAttachments;
+    this.queue = (stored.turnQueue?.turns || []).map((turn) => ({ ...turn, queued: true, editing: false, scheduling: false }));
+    this.queuePaused = stored.turnQueue?.paused === true;
+    this.queueOrder = cleanQueueOrder(stored.turnQueue?.order);
+    for (const host of this.hosts) host.replay({ synced: true });
+  }
+
   /** Runs crash recovery that was deferred while clankerd boot discovery checked whether the turn survived. */
   completeDeferredCrashRecovery(): boolean {
     if (!this._deferredCrashRecovery) return false;
@@ -4200,6 +4212,8 @@ class ChatRun {
   drain() {
     if (this.dotsDispatching || this.disposed || this.turn || this.starting || this._reattachReconciling || this.runningPostTurnCheck || this.schedulingReset || this.externalCodexTurn || this.waitingQuestion || this.authHold || !this.queue.length) return;
     if (this.deps.chatWindowManager?.routines?.activeRunForChat(this.chat.id)) return;
+    // Both windows hold the chat's queue: what the other one has sent, or is about to, is not sent twice.
+    if (this.deps.chatWindowManager?.takeOutsideChanges?.(this, { force: true }) === 'busy' || !this.queue.length) return;
     const priority = this.queue[0]?.priority === true;
     if (this.queuePaused && !priority) return;
     const scheduler = this.deps.schedulerQueue;
@@ -4578,6 +4592,7 @@ class ChatRun {
     if (message.promptTitle) message = { ...message, promptTitle: cleanPromptTitle(message.promptTitle) };
     const rawText = String(message.text || '').trim();
     if (!rawText) return;
+    if (this.deps.chatWindowManager?.takeOutsideChanges?.(this, { force: true }) === 'busy') throw new Error('This chat is running in another IDE window. Continue it in that window.');
     if (message.fromOthers) rememberOthers(this.chat, rawText);
     const queuedReplyMod = getQueuedReplyMod();
     const queuedSourceKey = queuedReplyMod.buildQueuedSourceKey(queued || message);
@@ -6897,6 +6912,7 @@ class ChatWindowHost {
   }
 
   async handleMessage(message) {
+    this.deps?.chatWindowManager?.takeOutsideChanges?.(this.run);
     const shared = handleSharedHistoryAndSettingsMessage(message, {
       owner: this,
       deps: this.deps,
@@ -9521,7 +9537,7 @@ class ChatWindowHost {
     run.chat.textEntered = true;
     const files = safeAttachmentPaths(this.deps, message.attachments);
     if (files.length) run.chat.draftAttachments = files;
-    run.saveSoon();
+    try { run.saveSoon(); } catch { /* another window is running a turn in this chat: the draft stays in memory */ }
   }
 
   /** /undo and the reply's Undo button: the last turn's file changes go back to how the turn found them (after you confirm). */
@@ -13520,6 +13536,56 @@ class ChatWindowManager {
     this.idleChatBytes = 0;
   }
 
+  /** Whether an open chat could be behind its file: only an idle one, a running turn is this window's own. */
+  mayBeBehind(run) {
+    return Boolean(run?.chat && !run.disposed && !run.remote && !run.chat.place && !run.turn && !run.starting && !run.activeAssistantMessage && !run.externalCodexTurn
+      && !run._deferredCrashRecovery && !run._reattachReconciling && !run.streamEngine?.hasBackgroundAgents && this.deps.chatStore.changedOutside?.(run.chat.id));
+  }
+
+  /**
+   * The same chat can be open in two editor windows, each with its own copy in memory. Called before anything here changes an
+   * idle chat: when the other window saved it in between, this one continues from there, or it would write its old copy over
+   * the other's messages. 'busy' while a turn runs over there.
+   */
+  takeOutsideChanges(run, { force = false } = {}): '' | 'taken' | 'busy' {
+    if (!this.mayBeBehind(run)) return '';
+    if (!force && Date.now() < (run.busyElsewhereUntil || 0)) return 'busy'; // a long chat is not read again for every message of the page
+    return this.applyOutside(run, this.deps.chatStore.load(run.chat.id));
+  }
+  applyOutside(run, stored): '' | 'taken' | 'busy' {
+    if (!stored) return '';
+    // No living owner but still in progress: that window is reloading, or it died and its next start repairs the turn.
+    if (stored.messages.some((message) => message.inProgress)) {
+      const abandoned = !ownedByAnotherHost(stored) && Date.now() - Date.parse(String(stored.updatedAt || '')) > 60_000;
+      if (!abandoned) { run.busyElsewhereUntil = Date.now() + 2000; return 'busy'; }
+      recoverInterruptedChat(stored);
+    }
+    run.busyElsewhereUntil = 0;
+    this.deps.chatStore.cancelCheckpoint(run.chat.id);
+    this.deps.chatStore.noteShown(run.chat.id);
+    run.takeStored(stored);
+    if (run.chat.draft) this.deps.chatStore.checkpoint(run.chat, { settled: run.settledCount() });
+    return 'taken';
+  }
+  /** Keeps chats that are on screen here current while another window works in them. */
+  watchOutsideChanges(dir: string) {
+    const timers = new Map<string, ReturnType<typeof setTimeout>>();
+    const look = async (id: string) => {
+      timers.delete(id);
+      const run = this.runs.get(id);
+      if (!run?.hosts.size || !this.mayBeBehind(run)) return;
+      const stored = await this.deps.chatStore.loadAsync(id);
+      if (this.runs.get(id) === run && this.mayBeBehind(run) && this.applyOutside(run, stored) === 'busy') timers.set(id, setTimeout(() => void look(id), 3000));
+    };
+    const watcher = fs.watch(dir, (_event, name) => {
+      const id = /^\d+_([\w-]+)\.json$/.exec(String(name || ''))?.[1];
+      if (!id || !this.runs.has(id)) return;
+      clearTimeout(timers.get(id));
+      timers.set(id, setTimeout(() => void look(id), 400));
+    });
+    return { dispose: () => { watcher.close(); for (const timer of timers.values()) clearTimeout(timer); } };
+  }
+
   /** The window already showing `chatId`, if any (an editor tab before the sidebar). */
   hostFor(chatId) {
     return [...this.hosts].reverse().find((host) => host.chat.id === chatId) || null;
@@ -13546,6 +13612,7 @@ class ChatWindowManager {
     const deferCrashRecovery = Boolean(!daemonSession && this.daemonDiscoveryPromise && !this.daemonDiscoveryDone);
     const run = new Run(chat, { ...this.deps, ...scoped, chatWindowManager: this, activeDaemonSession: daemonSession, deferCrashRecovery });
     this.runs.set(chat.id, run);
+    this.deps.chatStore.noteShown?.(chat.id);
     if (daemonSession) {
       this.activeDaemonSessions?.delete(chat.id);
       void run.reattachDaemonSession(daemonSession);
@@ -13960,6 +14027,7 @@ class ChatWindowManager {
       run.streamEngine.dispose();
       run.settleSubagents?.();
       this.deps.chatStore.flush(run.chat.id); // persist pending edits; an unchanged chat needs no full snapshot write
+      this.deps.chatStore.noteClosed?.(run.chat.id);
       this.runs.delete(run.chat.id);
       if (cache) this.cacheIdleChat(run.chat);
       if (deferCleanup) this.scheduleCleanupEmptyChats();
@@ -14712,10 +14780,12 @@ class ChatWindowManager {
         run.syncQueueToDaemon?.({ immediate: true, allowWhenDisposed: true });
       }
       run.clearDaemonQueueSyncTimer?.();
+      const behind = this.mayBeBehind(run);
       run.disposed = true;
       run.clearConnectionRetry?.({ silent: true });
       run.syncAwake();
       run.startVersion++;
+      if (behind) { run.settleSubagents(); continue; } // another window has the newer copy
       if (!daemonQueueSurviving && run.queue.length) run.queuePaused = true;
       // An idle chat is on disk already, or in a checkpoint the flush below finishes. Writing every open chat again here took
       // longer than the editor waits for a reload, which left half-written copies behind.
@@ -18346,6 +18416,7 @@ function activate(context: import('vscode').ExtensionContext) {
   // An open window holds its chat in memory and saves it whole, so it takes
   // the new name too; otherwise its next save would put the old one back.
   function renameChat(id, title) {
+    chatWindowManager.takeOutsideChanges(chatWindowManager.runs.get(id)); // the rename starts from the file, so the open copy must not be older
     const chat = chatStore.rename(id, title);
     if (!chat) return;
     void codexThreadTitles.sync(chat, projects.get(chat.projectId));
@@ -19437,6 +19508,8 @@ function activate(context: import('vscode').ExtensionContext) {
     });
     context.subscriptions.push({ dispose: () => { clearTimeout(refreshTimer); watcher.close(); } });
   } catch { /* no watcher: a reload shows an icon that was set outside Settings */ }
+  // The same chat may be open in another IDE window, or be worked on by the runner for scheduled prompts.
+  try { context.subscriptions.push(chatWindowManager.watchOutsideChanges(chatStore.dir)); } catch { /* no watcher: it is looked up before anything here changes the chat */ }
   require('./lib/dots-github-host.ts').start(context, SESSION_DIR);
   // People & Agents: a Dot writing through the agent bridge (clankerd) appends to people/<id>.jsonl; light up the rail row.
   try {

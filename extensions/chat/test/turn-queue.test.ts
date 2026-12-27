@@ -1572,6 +1572,59 @@ test('revert restores the selected message with independent attachments and pres
   assert.deepEqual(f.deps.chatStore.load(originalId).messages, run.chat.messages);
 });
 
+test('one chat open in two editor windows: neither writes its old copy over what the other did', async t => {
+  const f = fixture(t), here = f.chat(), id = here.chat.id;
+  here.chat.messages = [{ role: 'user', text: 'First' }, { role: 'assistant', text: 'Reply', agent: 'claude', at: '2026-10-22T00:00:00.000Z' }];
+  here.save();
+  const manager = new ChatWindowManager('/panel', { ...f.deps, chatStore: new ChatStore(f.deps.sessionDir) });
+  t.after(() => { for (const run of manager.runs.values()) run.streamEngine.dispose(); manager.deps.chatStore.flush(); });
+  const there = manager.runFor(id), page = f.host(here);
+  const other = Object.assign(Object.create(ChatWindowHost.prototype), page, { run: null, panel: { webview: { postMessage() {}, asWebviewUri: uri => uri }, title: '' }, deps: { ...page.deps, chatStore: manager.deps.chatStore, chatWindowManager: manager } });
+  other.attach(there);
+  const disk = () => new ChatStore(f.deps.sessionDir).load(id);
+  const prompts = () => disk().messages.filter(entry => entry.role === 'user').map(entry => entry.text);
+  const say = async (run, text) => { await run.startTurn({ text, modelId: 'claude-sonnet-5-5-high', attachments: [] }); run.streamEngine.complete(); await settle(); };
+
+  await say(there, 'From there');
+  await page.handleMessage({ type: 'saveDraft', chatId: id, text: 'half typed here' });
+  assert.deepEqual(here.chat.messages.filter(entry => entry.role === 'user').map(entry => entry.text), ['First', 'From there'], 'caught up before the draft is saved');
+  assert.equal(page.messages.findLast(m => m.type === 'chatSynced').chat.id, id, 'and the page shows it');
+  await say(here, 'From here');
+  await say(there, 'There again');
+  assert.deepEqual(prompts(), ['First', 'From there', 'From here', 'There again']);
+
+  // A draft still waiting to be saved holds the old messages.
+  await page.handleMessage({ type: 'saveDraft', chatId: id, text: 'typed just before' });
+  await say(there, 'In between');
+  await f.deps.chatStore.written(id);
+  assert.equal(prompts().at(-1), 'In between');
+  f.manager.takeOutsideChanges(here);
+  assert.equal(here.chat.draft, 'typed just before', 'what is typed here stays');
+  await f.deps.chatStore.written(id);
+  assert.deepEqual([prompts().at(-1), disk().draft], ['In between', 'typed just before']);
+
+  // Both know the queue; what one of them has sent, the other must not send again.
+  there.queuePaused = true;
+  there.enqueue({ id: 'q1', text: 'Only once', modelId: 'claude-sonnet-5-5-high', attachments: [], queued: true });
+  f.manager.takeOutsideChanges(here);
+  assert.deepEqual(here.queue.map(turn => turn.text), ['Only once']);
+  there.pauseQueue(false);
+  assert.ok(await until(() => there.streamEngine.runs.at(-1).prompt.includes('Only once'), Boolean));
+  there.streamEngine.complete(); await settle();
+  const before = here.streamEngine.runs.length;
+  here.queuePaused = false;
+  await here.drain(); await settle();
+  assert.equal(here.streamEngine.runs.length, before);
+  assert.deepEqual(here.queue, []);
+
+  // While a turn runs over there, nothing starts here.
+  const running = disk();
+  running.messages.push({ role: 'user', text: 'Long one' }, { role: 'assistant', text: '', agent: 'claude', inProgress: true, hostPid: process.ppid });
+  fs.writeFileSync(f.deps.chatStore.fileFor(id), JSON.stringify(running));
+  await assert.rejects(here.startTurn({ text: 'Too early', modelId: 'claude-sonnet-5-5-high', attachments: [] }), /running in another IDE window/);
+  assert.equal(prompts().at(-1), 'Long one');
+});
+
 test('a fork keeps the picked model and agent profile, and still knows what somebody else wrote', async t => {
   const f = fixture(t), run = f.chat();
   run.chat.modelId = 'auto';

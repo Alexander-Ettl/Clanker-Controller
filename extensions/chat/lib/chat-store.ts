@@ -431,6 +431,12 @@ function findLastMessage(messages: ChatMessage[] | undefined): ChatSummary['last
   return null;
 }
 
+/** Which content a chat file holds. Without the ctime: linking the file as its backup changes that, not the chat. */
+function contentStamp(file: string): string {
+  const stat = fs.statSync(file, { throwIfNoEntry: false });
+  return stat ? `${stat.ino}:${stat.size}:${stat.mtimeMs}` : '-';
+}
+
 function snapshotStamp(file: string, dirEntries: Set<string> | null = null): string {
   const base = dirEntries ? path.basename(file) : '';
   let primary = '-';
@@ -546,6 +552,8 @@ class ChatStore {
   checkpoints: Map<string, PendingCheckpoint>;
   writes: Map<string, ChatWrite>;
   stamps: Map<string, string>;
+  seen: Map<string, string>;
+  shown: Map<string, string>;
   paths: Map<string, string>;
   heads: Map<string, SettledHead>;
   writeCost: Map<string, number>;
@@ -571,6 +579,8 @@ class ChatStore {
     this.checkpoints = new Map();
     this.writes = new Map();
     this.stamps = new Map();
+    this.seen = new Map(); // chat id -> the file as this process last read or wrote it
+    this.shown = new Map(); // the same for the copy an open chat works on, only for open chats: see changedOutside()
     this.paths = new Map();
     this.heads = new Map();
     this.writeCost = new Map();
@@ -786,6 +796,7 @@ class ChatStore {
     const nextStamp = snapshotStamp(file);
     if (ownedByAnotherHost(clean)) this.stamps.delete(file);
     else this.stamps.set(file, nextStamp);
+    this.noteWritten(clean.id, file);
     this.recovery?.enqueue(file, validateChat(file), { chat: clean });
     this.cancelCheckpoint(chat.id, { keepHead: settled > 0 });
     this.outputs.release(clean);
@@ -833,10 +844,11 @@ class ChatStore {
       const text = this.serialise(clean, settled);
       const payloadBytes = payloadByteLength(text);
       const backupEveryMs = payloadBytes >= LARGE_CHECKPOINT_BYTES ? LARGE_BACKUP_EVERY_MS : BACKUP_EVERY_MS;
-      if (await writeChatAsync(file, text, () => this.writes.get(id) === write, { trusted, recovery: this.recovery, backupEveryMs })) {
+      if (await writeChatAsync(file, text, () => this.writes.get(id) === write && !this.outdated(latest), { trusted, recovery: this.recovery, backupEveryMs })) {
         const nextStamp = snapshotStamp(file);
         if (ownedByAnotherHost(clean)) this.stamps.delete(file);
         else this.stamps.set(file, nextStamp);
+        this.noteWritten(id, file);
         if (!skipRecovery) this.recovery?.enqueue(file, validateChat(file), { checkpoint: true, chat: clean });
         this.outputs.release(clean);
         // Streaming checkpoints skip full search-index re-tokenization; final save() at turn completion updates it.
@@ -977,7 +989,11 @@ class ChatStore {
 
   flush(id: string | null = null): void {
     const dirty = new Map<string, { chat: Chat; settled: number }>([...this.writes.values(), ...this.checkpoints.values()].map(({ chat, settled = 0 }) => [chat.id, { chat, settled }]));
-    for (const { chat, settled } of dirty.values()) if (id === null || chat.id === id) this.save(chat, { settled });
+    for (const { chat, settled } of dirty.values()) {
+      if (id !== null && chat.id !== id) continue;
+      if (this.outdated(chat)) this.cancelCheckpoint(chat.id);
+      else this.save(chat, { settled });
+    }
   }
 
   cacheSummary(file: string, chat: Chat, stampVal: string = snapshotStamp(file), { indexSearch = true }: { indexSearch?: boolean } = {}): CachedSummary {
@@ -1340,9 +1356,35 @@ class ChatStore {
     return results;
   }
 
+  noteWritten(id: string, file: string): void {
+    const now = contentStamp(file);
+    this.seen.set(id, now);
+    if (this.shown.has(id)) this.shown.set(id, now);
+  }
+
+  /** A chat is open here and works on the state last read or written here. */
+  noteShown(id: string): void { this.shown.set(id, this.seen.get(id) || '-'); }
+  noteClosed(id: string): void { this.shown.delete(id); }
+
+  /** Another window, or the runner that works with the editor closed, has saved this chat since the open copy was read or saved here. */
+  changedOutside(id: string): boolean {
+    const shown = this.shown.get(id);
+    if (!shown || shown === '-') return false; // not open here, or never saved yet
+    const now = contentStamp(this.cachedFile(id));
+    return now !== '-' && now !== shown;
+  }
+  /**
+   * A background save of an idle chat (a draft, a name) whose file has moved on: it would put the old messages back. It is
+   * dropped; the open chat takes the new state and saves the draft on top of that (ChatWindowManager.applyOutside).
+   */
+  outdated(chat: Chat): boolean {
+    return !chat.place && !chat.messages.some((message) => message.inProgress) && this.changedOutside(chat.id);
+  }
+
   load(id: string): Chat | null {
     const file = this.cachedFile(id);
     const before = snapshotStamp(file);
+    this.seen.set(id, contentStamp(file));
     try {
       let chat: Chat | null;
       let recovered = false;
@@ -1364,6 +1406,7 @@ class ChatStore {
   async loadAsync(id: string): Promise<Chat | null> {
     const file = this.cachedFile(id);
     const before = snapshotStamp(file);
+    const seen = contentStamp(file);
     try {
       const result = await this.readSnapshotAsync(file);
       if (!result?.chat) return null;
@@ -1372,6 +1415,7 @@ class ChatStore {
         this.scheduleStates.set(id, { stamp: before, ...extractScheduleState(result.chat) });
       }
       if (result.recovered) this.recovery?.restoreAssets(result.chat);
+      this.seen.set(id, seen);
       return this.outputs.decode(result.chat);
     } catch { return null; }
   }
@@ -1390,6 +1434,7 @@ class ChatStore {
     }
     const file = this.cachedFile(chat.id);
     writeChat(file, this.outputs.encode(chat), this.recovery);
+    this.noteWritten(chat.id, file);
     this.recovery?.enqueue(file, validateChat(file), { chat });
     this.cancelCheckpoint(chat.id);
     this.outputs.release(chat);
@@ -1440,6 +1485,8 @@ class ChatStore {
     if (this.searchTexts.delete(file)) this.searchTextsDirty = true;
     this.searchIndex.remove(file);
     this.scheduleStates.delete(id);
+    this.seen.delete(id);
+    this.shown.delete(id);
     this.transcripts.delete(id);
     this.paths.delete(id);
     this.stamps.delete(file);
