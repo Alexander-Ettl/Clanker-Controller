@@ -1466,6 +1466,31 @@ test('a long chat cut off by a crash is recovered without a write on the host th
   clearTimeout(restarted.openTimer);
 });
 
+test('chats of a frozen editor process are taken over as soon as it is gone', async t => {
+  const f = fixture(t), first = f.chat(), id = first.chat.id;
+  const frozen = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  t.after(() => frozen.kill('SIGKILL'));
+  first.chat.turnQueue = { turns: [{ id: 'next', text: 'Next task', modelId: 'claude-opus-5-5-medium', attachments: [], queued: true }], order: ['turn:next'], paused: false };
+  first.chat.messages = [{ role: 'user', text: 'Long task' }, { role: 'assistant', agent: 'claude', modelId: 'claude-opus-5-5-medium', text: 'Half of it', inProgress: true, hostPid: frozen.pid }];
+  f.deps.chatStore.save(first.chat);
+  first.streamEngine.dispose(); f.manager.runs.delete(id);
+
+  const restarted = new ChatWindowManager('/panel', { ...f.deps, chatStore: new ChatStore(f.deps.sessionDir) });
+  t.after(() => { clearTimeout(restarted.openTimer); clearTimeout(restarted.takeOverTimer); for (const run of restarted.runs.values()) run.streamEngine.dispose(); });
+  const held = restarted.recoverCrashedChats();
+  assert.deepEqual([...held], [[id, frozen.pid]]);
+  restarted.takeOverWhenOwnerEnds(held, async () => new Map(), { everyMs: 20 });
+  await new Promise(r => setTimeout(r, 80));
+  assert.equal(restarted.runs.has(id), false, 'while the other process lives, its chat is left alone');
+
+  frozen.kill('SIGKILL');
+  await until(() => restarted.runs.get(id)?.streamEngine.runs.length, n => n === 1);
+  const run = restarted.runs.get(id);
+  assert.equal(run.chat.messages[1].interruptionReason, 'host_shutdown');
+  assert.equal(run.chat.messages.findLast(m => m.role === 'user').text, 'continue');
+  assert.deepEqual(run.queue.map(q => q.text), ['Next task']);
+});
+
 test('closing the editor writes only chats with something unsaved; a long chat keeps its background agents', async t => {
   const f = fixture(t);
   const long = f.chat(), idle = f.chat(), busy = f.chat();
@@ -3740,6 +3765,30 @@ test('unscheduleToQueue preserves attachments, pauseBefore, slot order, and chat
   await host.handleMessage({ type: 'unscheduleToQueue', chatId: run.chat.id, taskId: otherTaskId });
   assert.equal(run.queue.some(q => q.text === 'Other chat task'), false, 'task belongs to otherRun, not run');
   assert.equal(otherRun.queue.some(q => q.text === 'Other chat task'), true, 'resolved via task.chatId onto owning run');
+});
+
+test('an engine that dies under a turn does not stop the queue: it continues the turn first, and only once', async t => {
+  const f = fixture(t), run = f.chat();
+  await run.startTurn({ text: 'Long task', modelId: 'claude-opus-5-5-medium' });
+  run.enqueue({ id: 'next', text: 'Next task', modelId: 'claude-opus-5-5-medium', attachments: [], queued: true });
+  const crash = () => run.streamEngine.emit('event', { type: 'turn_complete', agent: 'claude', interrupted: true, interruptionReason: 'engine_stopped' });
+
+  run.streamEngine.emit('event', { type: 'delta', agent: 'claude', text: 'Half of it' });
+  crash();
+  assert.equal(run.chat.messages.findLast(m => m.role === 'assistant').interruptionReason, 'engine_stopped');
+  await until(() => run.streamEngine.runs.length, n => n === 2);
+  assert.equal(run.chat.messages.findLast(m => m.role === 'user').text, 'continue');
+  assert.deepEqual(run.queue.map(q => q.text), ['Next task']);
+
+  crash(); // down again at once: no second "continue", the queue goes on
+  await until(() => run.streamEngine.runs.length, n => n === 3);
+  assert.equal(run.chat.messages.findLast(m => m.role === 'user').text, 'Next task');
+  assert.equal(run.queue.length, 0);
+
+  run.enqueue({ id: 'later', text: 'Later task', modelId: 'claude-opus-5-5-medium', attachments: [], queued: true });
+  run.streamEngine.emit('event', { type: 'turn_complete', agent: 'claude', interrupted: true });
+  await settle();
+  assert.deepEqual(run.queue.map(q => q.text), ['Later task'], 'after a real Stop the queue still waits');
 });
 
 test('connection outages auto-retry 5 times immediately then every 5 minutes and resume overnight queues', async t => {

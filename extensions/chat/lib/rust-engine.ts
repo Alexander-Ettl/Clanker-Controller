@@ -2766,6 +2766,7 @@ class RustStreamEngine extends EventEmitter {
         type: 'turn_complete',
         agent,
         interrupted: true,
+        interruptionReason: 'engine_stopped',
       });
     }
   }

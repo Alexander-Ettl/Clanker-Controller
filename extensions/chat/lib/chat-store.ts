@@ -145,13 +145,17 @@ function writeTranscript(file: string, text: string): void {
   } finally { if (!renamed && fs.existsSync(temporary)) fs.unlinkSync(temporary); }
 }
 
-function ownedByAnotherHost(chat: { messages?: ChatMessage[] }): boolean {
-  return (chat.messages || []).some(message => {
-    const pid = message.hostPid;
-    if (!message.inProgress || typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0 || pid === process.pid) return false;
-    try { process.kill(pid, 0); return true; } catch (error) { return codeOf(error) === 'EPERM'; }
-  });
+function processAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch (error) { return codeOf(error) === 'EPERM'; }
 }
+/** The process id of the other, still living host that runs a turn in this chat; 0 when there is none. */
+function otherHostPid(chat: { messages?: ChatMessage[] }): number {
+  for (const { inProgress, hostPid: pid } of chat.messages || []) {
+    if (inProgress && typeof pid === 'number' && Number.isInteger(pid) && pid > 0 && pid !== process.pid && processAlive(pid)) return pid;
+  }
+  return 0;
+}
+function ownedByAnotherHost(chat: { messages?: ChatMessage[] }): boolean { return otherHostPid(chat) > 0; }
 
 function unfinishedReply(message: ChatMessage): boolean {
   return message.role === 'assistant' && (message.inProgress || (!message.at && !message.interrupted));
@@ -1581,4 +1585,4 @@ function extractScheduleState(chat: Chat | null): Omit<ScheduleStateRecord, 'sta
   };
 }
 
-module.exports = { scheduledChatHeld, ChatStore, markActive, ACTIVE_WINDOW_MS, DELETED_RETENTION_MS, deriveFallbackTitle, findLastMessage, recoverInterruptedChat, ownedByAnotherHost };
+module.exports = { scheduledChatHeld, ChatStore, markActive, ACTIVE_WINDOW_MS, DELETED_RETENTION_MS, deriveFallbackTitle, findLastMessage, recoverInterruptedChat, ownedByAnotherHost, otherHostPid, processAlive };

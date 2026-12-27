@@ -614,6 +614,8 @@ const ACTIVE_WINDOW_MS = 5 * 60 * 1000;
 const deriveFallbackTitle = lazyFn(getChatStoreMod, 'deriveFallbackTitle');
 const recoverInterruptedChat = lazyFn(getChatStoreMod, 'recoverInterruptedChat');
 const ownedByAnotherHost = lazyFn(getChatStoreMod, 'ownedByAnotherHost');
+const otherHostPid = lazyFn(getChatStoreMod, 'otherHostPid');
+const processAlive = lazyFn(getChatStoreMod, 'processAlive');
 const chatFolders = lazyProxy(() => require('./lib/chat-folders.ts'));
 const projectFolders = lazyProxy(() => require('./lib/project-folders.ts'));
 const getCodexThreadTitlesMod = lazyMod(() => require('./lib/codex-thread-titles.ts'));
@@ -2225,15 +2227,19 @@ function saveIdleChat(chatStore: AnyRecord, chat: ExtensionChat): ExtensionChat 
 const BACKGROUND_SAVE_MESSAGES = 500;
 const SUBAGENT_SNAPSHOT_MS = 500;
 const continueAfterCrash = () => vscode.workspace.getConfiguration('aiChatPanel').get('continueAfterCrash', true);
-function enqueueRestartRecoveryContinue(chat: ExtensionChat, reply: AnyRecord) {
+function recoveryTurn(chat: ExtensionChat, reply: AnyRecord) {
   const modelId = reply.modelId || (reply.agent && chatModelFor(chat, reply.agent)?.id);
-  if (modelId && modelId !== 'auto') {
-    const id = crypto.randomUUID();
-    const user = chat.messages.findLast(message => message.role === 'user');
+  if (!modelId || modelId === 'auto') return null;
+  const user = chat.messages.findLast(message => message.role === 'user');
+  return { id: crypto.randomUUID(), text: 'continue', modelId, attachments: [], restartRecovery: true,
+    ...(user?.planMode ? { planMode: true } : {}), ...(user?.verify ? { verify: true } : {}) };
+}
+function enqueueRestartRecoveryContinue(chat: ExtensionChat, reply: AnyRecord) {
+  const turn = recoveryTurn(chat, reply);
+  if (turn) {
     const queue = chat.turnQueue ||= {};
-    queue.turns = [{ id, text: 'continue', modelId, attachments: [], restartRecovery: true,
-      ...(user?.planMode ? { planMode: true } : {}), ...(user?.verify ? { verify: true } : {}) }, ...(queue.turns || [])];
-    queue.order = [`turn:${id}`, ...(queue.order || [])];
+    queue.turns = [turn, ...(queue.turns || [])];
+    queue.order = [`turn:${turn.id}`, ...(queue.order || [])];
   } else if (chat.turnQueue?.turns?.length) {
     chat.turnQueue.paused = true;
   }
@@ -2358,6 +2364,7 @@ class ChatRun {
   turnGuard?: any;
   hookLimitsNoted?: Set<string>;
   _reattachReconciling?: boolean;
+  engineStoppedAt?: number;
   _reattachedDaemon?: AnyRecord | null;
   _deferredCrashRecovery?: boolean;
   _daemonQueueSyncTimer?: ReturnType<typeof setTimeout> | null;
@@ -2451,6 +2458,23 @@ class ChatRun {
       this.chat.apiCostUsd = chatTotal(this.chat, deps.getCostMeter?.()?.live?.prices);
       this.chat.apiCostV = ledgerVersion;
     }
+  }
+
+  /**
+   * The engine process ended under a running turn. Nobody pressed Stop, so the queue goes on, led by the same "continue" as
+   * after an IDE crash. Not twice in ten minutes: a turn that takes the engine down again would otherwise run for ever.
+   */
+  resumeAfterEngineStop() {
+    const reply = this.chat.messages.findLast((message) => message.role === 'assistant');
+    const again = Date.now() - (this.engineStoppedAt || 0) < 10 * 60_000;
+    this.engineStoppedAt = Date.now();
+    const turn = reply && !reply.compact && !again && continueAfterCrash() ? recoveryTurn(this.chat, reply) : null;
+    if (turn) {
+      this.queue.unshift({ ...turn, queued: true, editing: false, scheduling: false });
+      this.queueOrder = [`turn:${turn.id}`, ...this.queueOrder];
+      this.queueChanged();
+    }
+    setImmediate(() => this.drain());
   }
 
   /** Runs crash recovery that was deferred while clankerd boot discovery checked whether the turn survived. */
@@ -5803,7 +5827,7 @@ class ChatRun {
         if (event.capStop) {
           this.activeAssistantMessage.interruptionReason = 'api_cap';
           event.interruptionReason = 'api_cap';
-        }
+        } else if (event.interruptionReason) this.activeAssistantMessage.interruptionReason = event.interruptionReason;
       }
       if (this.activeAssistantMessage && !this.activeAssistantMessage.compact) {
         const endedAt = Date.now();
@@ -6051,6 +6075,7 @@ class ChatRun {
     }
     // The next queued message follows a finished turn; a Stop pauses the queue until the next one arrives.
     if (event.type === 'turn_complete' && !event.interrupted && !autoCompact && !this.afterCompact && !spilledToApi && !this.pendingCapDecision) setImmediate(() => this.drain());
+    if (event.type === 'turn_complete' && event.interruptionReason === 'engine_stopped') this.resumeAfterEngineStop();
     this.syncAwake();
     if (this.routineObservers?.size) {
       for (const observer of [...this.routineObservers]) {
@@ -12287,6 +12312,8 @@ class ChatWindowManager {
   selectedProjectId?: string | null;
   supervisor?: any;
   activeDaemonSessions: Map<string, AnyRecord>;
+  sidebarWaitsFor?: string | null;
+  takeOverTimer?: ReturnType<typeof setTimeout>;
   daemonDiscoveryPromise: Promise<AnyRecord> | null;
   daemonDiscoveryDone: boolean;
   daemonServiceClient: any;
@@ -13535,7 +13562,9 @@ class ChatWindowManager {
     }
   }
 
-  recoverCrashedChats(activeDaemonSessions: Map<string, AnyRecord> | null = null) {
+  /** Returns the chats it had to leave because another live process runs them: chat id -> process id. `only`: just these chats. */
+  recoverCrashedChats(activeDaemonSessions: Map<string, AnyRecord> | null = null, only: Map<string, number> | null = null): Map<string, number> {
+    const held = new Map<string, number>();
     this.daemonDiscoveryDone = true;
     const activeMap = activeDaemonSessions instanceof Map
       ? activeDaemonSessions
@@ -13545,12 +13574,14 @@ class ChatWindowManager {
     }
     for (const { id, recoveryPending } of this.deps.chatStore.list()) {
       const daemonSession = activeMap.get(id) || null;
-      if (!recoveryPending && !daemonSession) continue;
+      if ((!recoveryPending && !daemonSession) || (only && !only.has(id))) continue;
       try {
         let run = this.runs.get(id);
         if (!run) {
           const chat = this.deps.chatStore.load(id);
-          if (!chat || ownedByAnotherHost(chat)) continue;
+          const owner = chat ? otherHostPid(chat) : 0;
+          if (owner) held.set(id, owner);
+          if (!chat || owner) continue;
           run = this.buildRun(chat, id, undefined, { activeDaemonSession: daemonSession });
         } else if (daemonSession && !run._reattachedDaemon && !run.turn) {
           this.activeDaemonSessions?.delete(id);
@@ -13564,6 +13595,29 @@ class ChatWindowManager {
       }
       catch (error) { log.error('queue', 'Could not restore a crashed chat:', error); }
     }
+    return held;
+  }
+  /**
+   * A frozen extension host lives on for some seconds after "Restart Extension Host" has started this one, and its chats look
+   * like those of another window. Once it is gone they are recovered as after any crash, and the sidebar shows its chat again.
+   * With a real other window this only looks at its process id, and stops after two minutes.
+   */
+  takeOverWhenOwnerEnds(held: Map<string, number>, activeSessions: () => Promise<Map<string, AnyRecord>>, { everyMs = 1500, forMs = 120_000 } = {}) {
+    if (!held.size) return;
+    const until = Date.now() + forMs;
+    const look = async () => {
+      const free = new Map([...held].filter(([, pid]) => !processAlive(pid)));
+      if (free.size) {
+        for (const id of free.keys()) held.delete(id);
+        this.recoverCrashedChats(await activeSessions().catch(() => new Map()), free);
+        const wanted = this.sidebarWaitsFor;
+        const shown = this.sidebar?.run;
+        if (wanted && free.has(wanted) && shown && this.isUntouched(shown) && !shown.chat.draft) this.sidebar.restoreChat(wanted);
+      }
+      if (held.size && Date.now() < until) wait();
+    };
+    const wait = () => { this.takeOverTimer = setTimeout(look, everyMs); this.takeOverTimer.unref?.(); };
+    wait();
   }
   projectDeps(id, worktree = null) {
     const context = this.deps.projects.context(id, { allowMissing: true, worktree });
@@ -14366,7 +14420,9 @@ class ChatWindowManager {
    */
   attachSidebar(view) {
     const panel = viewAsPanel(view);
-    const run = this.runFor(this.deps.sidebarState.get(SIDEBAR_CHAT_KEY)) || this.runFor(null);
+    const wanted = this.deps.sidebarState.get(SIDEBAR_CHAT_KEY);
+    const run = this.runFor(wanted) || this.runFor(null);
+    this.sidebarWaitsFor = run.chat.id === wanted ? null : wanted; // see takeOverWhenOwnerEnds
     this.sidebar = this.wire(panel, run);
     view.onDidDispose(() => { if (this.sidebar?.panel === panel) this.sidebar = null; });
   }
@@ -14609,6 +14665,7 @@ class ChatWindowManager {
   }
 
   dispose() {
+    clearTimeout(this.takeOverTimer);
     // Invalidate pending routing and stop queues before closing the webviews.
     const daemonSurviving = new Set();
     for (const run of this.runs.values()) {
@@ -19787,10 +19844,11 @@ function activate(context: import('vscode').ExtensionContext) {
     chatWindowManager.daemonDiscoveryPromise = bootProbe;
     void bootProbe.then((snap) => {
       if (chatManagerDisposed) return;
-      chatWindowManager.recoverCrashedChats(snap?.sessions instanceof Map ? snap.sessions : new Map());
+      const held = chatWindowManager.recoverCrashedChats(snap?.sessions instanceof Map ? snap.sessions : new Map());
+      chatWindowManager.takeOverWhenOwnerEnds(held, async () => (await listAllActiveSessions({ timeoutMs: 1200 }))?.sessions || new Map());
     });
   } else {
-    chatWindowManager.recoverCrashedChats();
+    chatWindowManager.takeOverWhenOwnerEnds(chatWindowManager.recoverCrashedChats(), async () => new Map());
   }
 }
 

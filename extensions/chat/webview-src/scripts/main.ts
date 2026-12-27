@@ -10113,6 +10113,7 @@
     appendNotice(reason === 'recovered_incomplete' ? 'Recovered output · No completed reply was recorded'
       : reason === 'host_shutdown' ? 'Interrupted by IDE restart · Saved output restored'
       : reason === 'api_cap' ? 'Stopped at API key cap'
+      : reason === 'engine_stopped' ? 'Interrupted by a Clanker engine failure · Output so far is saved'
       : 'Interrupted by user', null, { kind: 'interrupted' });
   }
 
