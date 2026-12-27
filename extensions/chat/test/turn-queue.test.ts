@@ -1537,6 +1537,10 @@ test('webview history pages preserve the full backend chat and reject requests f
   assert.equal(older.requestId, 7);
   assert.equal(older.messages[0].text, 'Prompt 76');
   assert.equal(older.messages[1].compactPreviousContext, undefined);
+  // The window unloads turns it no longer shows and asks where the first one it keeps is stored.
+  await host.handleMessage({ type: 'locateUserTurn', chatId: run.chat.id, userIndex: 95, requestId: 8 });
+  const { requestId, userIndex, index } = host.messages.findLast(message => message.type === 'userTurnLocated');
+  assert.deepEqual({ requestId, userIndex, index }, { requestId: 8, userIndex: 95, index: 190 });
   const count = host.messages.length;
   for (const [chatId, before] of [['other-chat', 100], [run.chat.id, -1], [run.chat.id, 1e20], [run.chat.id, 1.5]]) {
     await host.handleMessage({ type: 'requestChatHistory', chatId, before });

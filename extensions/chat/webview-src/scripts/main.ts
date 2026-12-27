@@ -17990,6 +17990,16 @@
       transcriptEl.classList.toggle('has-fade', active);
     }
   }
+  // While the tail glides, only the reader's own hand lets go of it. The scroll position also drops by itself: a finished
+  // turn folds up, the browser clamps scrollTop to the shorter page, and the next message has already made it longer again.
+  let scrollInputAt = -Infinity;
+  let pointerHeld = false;
+  const noteScrollInput = () => { scrollInputAt = performance.now(); };
+  const readerIsScrolling = () => pointerHeld || performance.now() - scrollInputAt < 500;
+  for (const type of ['wheel', 'touchmove']) transcriptEl.addEventListener(type, noteScrollInput, { passive: true });
+  window.addEventListener('keydown', (event) => { if (/^(?:Page(?:Up|Down)|Home|End|Arrow(?:Up|Down)| )$/.test(event.key)) noteScrollInput(); }, true);
+  window.addEventListener('pointerdown', () => { pointerHeld = true; }, true);
+  for (const type of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(type, () => { if (pointerHeld) noteScrollInput(); pointerHeld = false; }, true);
   transcriptEl.addEventListener('wheel', (event) => {
     if (event.deltaY < 0) {
       stickToEnd = false;
@@ -18002,11 +18012,12 @@
     scrollFrame = 0;
     const top = transcriptEl.scrollTop;
     updateTranscriptFade(top);
-    const maxScroll = maxTranscriptScroll(false);
+    // Letting go of the tail is decided on the real height: after a turn folds, the remembered one is still the taller page.
+    const maxScroll = maxTranscriptScroll(stickToEnd && top < lastScrollTop);
     const clampedAtBottom = maxScroll < lastMaxScroll && maxScroll - top <= 2;
     const scrollingUp = top < lastScrollTop && !clampedAtBottom;
     if (scrollingUp) {
-      if (maxScroll - top > 2) {
+      if (maxScroll - top > 2 && (!tailGlide || readerIsScrolling())) {
         stickToEnd = false;
         if (tailGlide) { cancelAnimationFrame(tailGlide); tailGlide = 0; }
       }
@@ -18050,7 +18061,7 @@
       const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000)); last = now;
       const position = transcriptEl.scrollTop + remainder;
       const gap = transcriptEl.scrollHeight - transcriptEl.clientHeight - position;
-      if (!stickToEnd || (transcriptEl.scrollTop < lastScrollTop - 1 && !isTranscriptNearBottom(2))) { stickToEnd = false; tailGlide = 0; return; }
+      if (!stickToEnd || (transcriptEl.scrollTop < lastScrollTop - 1 && !isTranscriptNearBottom(2) && readerIsScrolling())) { stickToEnd = false; tailGlide = 0; return; }
       if (gap < 0.6 || chatId !== currentChatId) { finish(); return; }
       const decay = Math.exp(-GLIDE_OMEGA * dt), carry = velocity + GLIDE_OMEGA * gap;
       const nextGap = (gap + carry * dt) * decay;
@@ -21469,6 +21480,10 @@
     }
   }
 
+  /** Where the host stored the reply that just ended, so a reaction to it reaches that message and no other. */
+  function markStoredReply(index) {
+    if (Number.isSafeInteger(index) && index >= 0 && lastEndedAssistantBubble) lastEndedAssistantBubble.dataset.messageIndex = String(index);
+  }
   function endAssistantTurn(at = new Date().toISOString()) {
     if (pendingAssistantBodies.size) {
       if (assistantRenderFrame) { cancelAnimationFrame(assistantRenderFrame); assistantRenderFrame = 0; }
@@ -21498,9 +21513,6 @@
     if (endTurn && endMs) endTurn.dataset.endedAt = String(endMs);
     if (last && !last.querySelector('.msg-actions')) {
       last.dataset.replyReactable = '1';
-      if (last.dataset.assistantIndex === undefined && !restoringHistory) {
-        last.dataset.assistantIndex = String(nextAssistantIndex++);
-      }
       const answerBtn = iconAction(REPLY_ICON, 'Answer this message', () => {
         const source = last.closest('.turn')?.querySelector('.msg-agent-label, .turn-agent, .msg-role')?.textContent?.trim()?.split(/\s*[·•]\s*/)[0] || 'AI';
         addReplyQuote(bubbleRaw(last).trim(), source, { bubble: last });
@@ -26322,6 +26334,51 @@
     settleFindLoad(true);
   }
 
+  // A chat that stays open for days would keep every turn in the page (83,000 nodes and freezes of ten seconds after a day
+  // of work). Once it is heavy and the reader is at the end, the turns far above go back to being unloaded history, exactly
+  // as if the chat had just been opened: scrolling up, Find and the message list load them again.
+  const UNLOAD_NODES = 12000;
+  const UNLOAD_KEEP_TURNS = 12;
+  const STILL_LIVE = '.is-running, .is-streaming, .ia-col-btn.is-run, [data-deferred="true"], :focus';
+  let unloadRequest = 0;
+  const canUnloadTurns = () => Boolean(currentChatId) && stickToEnd && !loadingHistory && !restoringHistory && !pendingRestorePrefix
+    && !chatFind.isOpen && !chatFind.isJumping && !transcriptEl.contains(getSelection()?.isCollapsed === false ? getSelection().anchorNode : null);
+  function requestTurnUnload() {
+    if (!canUnloadTurns() || transcriptEl.getElementsByTagName('*').length < UNLOAD_NODES) return;
+    const turns = [...transcriptEl.querySelectorAll<HTMLElement>(':scope > .turn')];
+    const pending = new Set([...pendingCards.values()].map((card) => card.closest('.turn')));
+    let keep = turns.length - UNLOAD_KEEP_TURNS;
+    const live = turns.findIndex((turn) => pending.has(turn) || turn.querySelector(STILL_LIVE));
+    if (live >= 0) keep = Math.min(keep, live);
+    if (keep < 3) return;
+    const userIndex = Number(turns[keep].querySelector<HTMLElement>('[data-user-index]')?.dataset.userIndex ?? NaN);
+    if (!Number.isSafeInteger(userIndex)) return;
+    vscode.postMessage({ type: 'locateUserTurn', chatId: currentChatId, userIndex, requestId: ++unloadRequest });
+  }
+  function unloadTurnsBefore(message) {
+    if (message.chatId !== currentChatId || message.requestId !== unloadRequest || !(message.index > historyStart) || !canUnloadTurns()) return;
+    const marker = transcriptEl.querySelector<HTMLElement>(`[data-user-index="${Number(message.userIndex)}"]`);
+    const first = marker?.closest<HTMLElement>('.turn');
+    if (!first || first.parentElement !== transcriptEl) return;
+    if (marker.dataset.clientTurnId && message.clientTurnId && marker.dataset.clientTurnId !== message.clientTurnId) return;
+    while (first.previousSibling) first.previousSibling.remove();
+    for (const [id, card] of toolCards) if (!card.isConnected) toolCards.delete(id);
+    for (const code of pendingHighlightQueue) if (!code.isConnected) pendingHighlightQueue.delete(code);
+    for (let i = inlineAgentGroups.length - 1; i >= 0; i--) {
+      const group = inlineAgentGroups[i];
+      if (group.el.isConnected) continue;
+      inlineAgentResizeObserver?.unobserve(group.el);
+      inlineAgentGroups.splice(i, 1);
+      for (const agent of group.agents) if (inlineAgentById.get(agent.id) === group) inlineAgentById.delete(agent.id);
+    }
+    historyStart = message.index;
+    historyUserStart = message.userIndex;
+    hasHistoryGaps = Boolean(transcriptEl.querySelector('.history-gap'));
+    syncTranscriptScroll();
+    scrollTranscriptToEnd(true);
+    updateTranscriptFade();
+  }
+
   // Inline rename: the name turns into a field. Enter or clicking away saves,
   // Esc cancels, and an empty name goes back to the first message.
   function editTitle(el, current, onSave) {
@@ -29245,6 +29302,7 @@
         settleAgents(Boolean(message.interrupted));
         if (awaitingInterruptAck) {
           if (message.runTelemetry && !isCompacting) appendRunTelemetryBar(lastEndedAssistantBubble || currentTurnEl, message.runTelemetry);
+          markStoredReply(message.replyIndex);
           awaitingInterruptAck = false;
           isCompacting = false;
           break;
@@ -29262,6 +29320,7 @@
           foldThought({ immediate: true });
           if (message.interrupted) appendInterruptedPill(message.interruptionReason); // interrupted host-side (voice turn / API cap)
           endAssistantTurn(undefined);
+          markStoredReply(message.replyIndex);
           if (message.runTelemetry) appendRunTelemetryBar(lastEndedAssistantBubble || currentTurnEl, message.runTelemetry);
           settleLiveImageGens(Boolean(message.interrupted));
           settleLiveCadCards(Boolean(message.interrupted));
@@ -29270,8 +29329,10 @@
         turnAnchor = null;
         activeTurnEmote = '';
         setBusy(false);
+        requestTurnUnload();
         break;
       }
+      case 'userTurnLocated': unloadTurnsBefore(message); break;
       case 'routing': {
         awaitingInterruptAck = false; // the new turn has started; nothing older can still arrive
         activeTurnEmote = '';

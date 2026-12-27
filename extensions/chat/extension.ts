@@ -5477,6 +5477,8 @@ class ChatRun {
       const reply = this.activeAssistantMessage;
       delete reply.inProgress;
       delete reply.hostPid;
+      // The window counts only what it has loaded, so it cannot know where this reply is stored; reactions need the real place.
+      if (!reply.compact) event.replyIndex = this.chat.messages.lastIndexOf(reply);
       const summary = reply.text.trim();
       const previousContext = reply.compactPreviousContext;
       delete reply.compactPreviousContext;
@@ -8163,6 +8165,13 @@ class ChatWindowHost {
             : { ...historyPage(this.chat.messages, message.before, after), rangeStart: after, rangeEnd: message.before };
         if (!page) break;
         this.panel.webview.postMessage({ type: 'chatHistory', chatId: this.chat.id, requestId: message.requestId, ...page, messages: this.webviewMessages(page.messages) });
+        break;
+      }
+      case 'locateUserTurn': {
+        if (message.chatId !== this.chat.id || !Number.isSafeInteger(message.userIndex)) break;
+        let seen = -1;
+        const index = this.chat.messages.findIndex((entry) => entry.role === 'user' && ++seen === message.userIndex);
+        this.panel.webview.postMessage({ type: 'userTurnLocated', chatId: this.chat.id, requestId: message.requestId, userIndex: message.userIndex, index, clientTurnId: this.chat.messages[index]?.clientTurnId || null });
         break;
       }
       case 'findInChat': {
