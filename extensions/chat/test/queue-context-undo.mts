@@ -93,13 +93,13 @@ try {
   const menu = page.locator('.image-context-menu.is-queue-menu');
   assert.equal(await menu.isVisible(), true);
   const menuTexts = await menu.locator('.image-context-item span').allTextContents();
-  assert.deepEqual(menuTexts, ['Move up', 'Move down', 'Send now', 'Pause before', 'Schedule prompt…', 'Change model', 'Copy', 'Select prompt', 'Delete']);
-  // Every menu item must have its own crisp icon (no blank icon slots) and the menu must stay compact (< 270px tall).
+  assert.deepEqual(menuTexts, ['Answer', 'Move up', 'Move down', 'Send now', 'Pause before', 'Schedule prompt…', 'Change model', 'Copy', 'Select prompt', 'Select all prompts', 'Delete']);
+  // Every menu item must have its own crisp icon (no blank icon slots) and the menu must stay compact (< 310px tall).
   const iconCount = await menu.locator('.image-context-item svg').count();
   assert.equal(iconCount, menuTexts.length, 'every queue context menu item has an icon');
 
   const menuBox = await menu.boundingBox();
-  assert.ok(menuBox.height < 270, `compact queue menu height expected < 270px, got ${menuBox.height}`);
+  assert.ok(menuBox.height < 310, `compact queue menu height expected < 310px, got ${menuBox.height}`);
   const stripBox = await page.locator('.turn-queue-strip').boundingBox();
   const clipX = Math.max(0, Math.floor(Math.min(stripBox.x, menuBox.x) - 8));
   const clipY = Math.max(0, Math.floor(Math.min(stripBox.y, menuBox.y) - 8));
