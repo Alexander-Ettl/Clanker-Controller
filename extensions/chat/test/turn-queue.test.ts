@@ -3959,9 +3959,13 @@ test('connection outages auto-retry 5 times immediately then every 5 minutes and
 
   await run.retryConnectionNow();
   await until(() => run.streamEngine.runs.length, (n) => n === 8);
+  assert.equal(run.activeAssistantMessage.historyMetrics.retryCount, 7);
+  assert.equal(run.activeAssistantMessage.historyMetrics.followUpKind, 'retry');
   run.streamEngine.emit('event', { type: 'delta', agent: 'codex', text: 'Overnight task completed!' });
   run.streamEngine.complete();
   await until(() => run.streamEngine.runs.length, (n) => n === 9);
+  assert.ok(Number.isInteger(run.activeAssistantMessage.historyMetrics.queueMs));
+  assert.equal(run.activeAssistantMessage.historyMetrics.retryCount, 0);
   assert.equal(run.connectionRetry, null);
   assert.equal(run.queuePaused, false, 'queue automatically resumes once connection recovers');
   assert.equal(run.streamEngine.runs.at(-1).agent, 'claude', 'queued follow-up task runs automatically');

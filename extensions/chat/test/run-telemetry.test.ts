@@ -406,6 +406,11 @@ test('QUOTA-02: ChatRun persists runTelemetry on chat.messages, emits on turn_co
   const saved1 = chatStore.load(run1.chat.id);
   const assistant1 = saved1.messages.findLast((m) => m.role === 'assistant');
   assert.deepEqual(assistant1.runTelemetry, tc1.runTelemetry);
+  assert.ok(assistant1.historyRunId);
+  assert.ok(Number.isInteger(assistant1.historyMetrics.firstTextMs));
+  assert.equal(assistant1.historyMetrics.queueMs, 0);
+  assert.equal(assistant1.hostVersion, require('../package.json').version);
+  assert.equal(assistant1.historyStartedAt, assistant1.runTelemetry.startedAt);
   assert.equal(saved1.messages[tc1.replyIndex], assistant1, 'the window learns where the reply is stored, for reactions to it');
 
   run2.streamEngine.emitStep({ type: 'delta', text: "You've hit your session limit. Resets in 2h 0m.", agent: 'claude' });
@@ -422,6 +427,20 @@ test('QUOTA-02: ChatRun persists runTelemetry on chat.messages, emits on turn_co
   assert.equal(tc2.runTelemetry.accountQuota.sharedWithConcurrent, true);
   assert.equal(tc2.runTelemetry.accountQuota.concurrentRuns, 2);
 
+  const checks = require('../lib/post-turn-checks.ts');
+  t.mock.method(checks, 'runPostTurnCommand', async () => ({ ok: false, exitCode: 2, durationMs: 41, output: 'sensitive diagnostic' }));
+  run1.deps.postTurnStore = { resolveForProject: () => ({ mode: 'command', command: 'fake-check', onlySubstantive: false, autoFix: false }) };
+  await run1.startTurn({ text: 'Still broken, please fix', modelId: 'claude-sonnet-5-5-high' });
+  run1.streamEngine.emitStep({ type: 'delta', text: 'Changed', agent: 'claude' });
+  run1.streamEngine.complete({ agent: 'claude' });
+  await new Promise(resolve => setImmediate(resolve));
+  chatStore.flush();
+  const checked = chatStore.load(run1.chat.id).messages.findLast(m => m.role === 'assistant');
+  assert.equal(checked.historyMetrics.followUpOf, assistant1.historyRunId);
+  assert.equal(checked.historyMetrics.followUpKind, 'possibleCorrection');
+  assert.deepEqual(checked.historyMetrics.verification, { status: 'failed', exitCode: 2, durationMs: 41 });
+  assert.ok(!JSON.stringify(checked.historyMetrics).includes('sensitive'));
+
   const legacyChat = chatStore.create(proj.id);
   legacyChat.messages.push(
     { role: 'user', text: 'Legacy prompt', at: new Date().toISOString() },
@@ -431,4 +450,60 @@ test('QUOTA-02: ChatRun persists runTelemetry on chat.messages, emits on turn_co
   const reloadedLegacy = chatStore.load(legacyChat.id);
   assert.equal(reloadedLegacy.messages[1].runTelemetry, undefined);
   assert.equal(reloadedLegacy.messages[1].text, 'Legacy reply');
+});
+
+test('history separates ready time, setup, response and engine retries', () => {
+  const { recordDispatch, scheduledTiming, observeRunEvent } = require('../lib/turn-record.ts');
+  const task = scheduledTiming({ createdAt: new Date(500).toISOString(), dispatchTime: new Date(900).toISOString(), retryCount: 2 });
+  const reply: Record<string, any> = { agent: 'claude' };
+  recordDispatch(reply, task, null, 1000, 1050);
+  const m = reply.historyMetrics;
+  assert.equal(m.queueMs, 100);
+  assert.equal(m.setupMs, 50);
+  assert.equal(m.retryCount, 2);
+  for (const event of [{type:'delta',text:' '}, {type:'thought',text:'x'}, {type:'delta',text:'x',agent:'codex'}, {type:'delta',text:'x',fallback:true}]) {
+    observeRunEvent(reply, event, 1090);
+  }
+  assert.equal(m.firstTextMs, undefined);
+  observeRunEvent(reply, { type: 'delta', text: 'first' }, 1150);
+  observeRunEvent(reply, { type: 'delta', text: 'later' }, 1190);
+  assert.equal(m.firstTextMs, 100);
+  observeRunEvent(reply, { type: 'notice', text: 'claude upstream is unavailable. Retrying in 2s' });
+  observeRunEvent(reply, { type: 'upstream_error', retries: 3 });
+  assert.equal(m.engineRetries, 3);
+  const next: Record<string, any> = {};
+  recordDispatch(next, { queued: true, text: 'Still broken' }, { historyRunId: 'one' }, 1200, 1210);
+  assert.equal(next.historyMetrics.queueMs, null);
+  assert.equal(next.historyMetrics.followUpKind, undefined);
+});
+
+test('history preserves run identity across replay and isolates reused tool IDs', () => {
+  const { recordRunStart, recordToolStart, recordToolEnd } = require('../lib/turn-record.ts');
+  const first: Record<string, any> = { role: 'assistant', text: '' };
+  const chat = { messages: [first] };
+  recordRunStart(first, 100);
+  const original = first.historyRunId;
+  assert.equal(recordRunStart(first, 200), 100);
+  assert.equal(first.historyRunId, original);
+  const start = { type: 'tool_start', name: 'bash', toolId: '1', startedAt: 110 };
+  recordToolStart(chat, first, start);
+  recordToolStart(chat, first, { ...start }, true);
+  assert.equal(chat.messages.length, 2);
+  const step = recordToolEnd(chat, { toolId: '1', output: 'a'.repeat(16001), durationMs: 40 });
+  assert.equal(step.historyRunId, original);
+  assert.equal(step.durationSource, 'event');
+  assert.equal(step.outputChars, 16001);
+  assert.equal(step.outputTruncated, true);
+  assert.equal(step.event.output.length, 16000);
+  const next = { ...first, historyRunId: undefined };
+  recordRunStart(next);
+  chat.messages.push(next);
+  assert.notEqual(next.historyRunId, original);
+  assert.equal(recordToolEnd(chat, { toolId: '1', output: 'late' }), undefined);
+  assert.equal(step.durationMs, 40);
+  recordToolStart(chat, next, { ...start, startedAt: Date.now() });
+  const result = recordToolEnd(chat, { toolId: '1', output: 'ok' });
+  assert.equal(result.durationSource, 'host');
+  assert.equal(result.historyRunId, next.historyRunId);
+  assert.equal(result.outputTruncated, false);
 });

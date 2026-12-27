@@ -73,6 +73,12 @@ test('a due prompt runs with the editor closed and lands in a chat that shows it
   assert.equal(chat.title, 'Scheduled: write the changelog');
   assert.deepEqual(chat.messages.map((m) => m.role), ['user', 'assistant']);
   assert.equal(chat.messages[1].text, 'Done at night.');
+  assert.ok(chat.messages[1].historyRunId);
+  assert.equal(chat.messages[1].historyMetrics.scheduled, true);
+  assert.ok(Number.isInteger(chat.messages[1].historyMetrics.firstTextMs));
+  assert.ok(Number.isInteger(chat.messages[1].historyMetrics.queueMs));
+  assert.equal(chat.messages[1].runTelemetry.stopReason, 'completed');
+  assert.equal(chat.messages[1].runTelemetry.startedAt, chat.messages[1].historyStartedAt);
   assert.equal(chat.messages[1].inProgress, undefined, 'a finished reply is not left looking busy');
   assert.equal(chat.messages[0].scheduled, true);
   assert.equal(chat.sessions.claude.id, 'fake-session-1');

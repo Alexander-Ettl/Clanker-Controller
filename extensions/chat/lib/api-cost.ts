@@ -44,7 +44,12 @@ function agyRiser() {
   let prevTokens = null;
   return (usage, tokens) => {
     if (usage) {
-      const total = withFresh(usage, tokens);
+      let total = withFresh(usage, tokens);
+      // Some old Antigravity replies reported extra output. Bound it by
+      // tokens (fresh + output) so a counter correction cannot replay the cache.
+      if (total.fresh > 0 && tokens > total.fresh && total.output > tokens - total.fresh) {
+        total = { ...total, output: tokens - total.fresh };
+      }
       const rise = usageRise(prevUsage, total);
       prevUsage = total;
       return rise;

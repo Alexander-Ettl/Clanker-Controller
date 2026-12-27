@@ -17,6 +17,7 @@ pub mod codex_server;
 pub mod cost;
 pub mod drivers;
 pub mod external_sessions;
+pub mod history;
 pub mod modules;
 pub mod multiplexer;
 pub mod process;

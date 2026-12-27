@@ -838,6 +838,11 @@ const networkFailure = lazyFn(getProviderAccessMod, 'networkFailure');
 const hasPhysicalNetworkInterface = lazyFn(getProviderAccessMod, 'hasPhysicalNetworkInterface');
 const checkOnline = lazyFn(getProviderAccessMod, 'checkOnline');
 const getTurnRecordMod = lazyMod(() => require('./lib/turn-record.ts'));
+const recordRunStart = lazyFn(getTurnRecordMod, 'recordRunStart');
+const recordDispatch = lazyFn(getTurnRecordMod, 'recordDispatch');
+const observeRunEvent = lazyFn(getTurnRecordMod, 'observeRunEvent');
+const recordToolStart = lazyFn(getTurnRecordMod, 'recordToolStart');
+const recordScheduledTelemetry = lazyFn(getTurnRecordMod, 'recordScheduledTelemetry');
 const recordProviderNotice = lazyFn(getTurnRecordMod, 'recordProviderNotice');
 const recordToolEnd = lazyFn(getTurnRecordMod, 'recordToolEnd');
 const recordThought = lazyFn(getTurnRecordMod, 'recordThought');
@@ -1487,7 +1492,8 @@ class SchedulerWatchdog {
     // P17-H: a headless run is a real chat, so it lands in the Recent tab.
     if (this.chatStore) {
       this.reply = { role: 'assistant', text: '', agent, ...(option.id ? { modelId: option.id, modelLabel: option.label } : {}), inProgress: true, hostPid: process.pid };
-      this.chat = this.chatStore.save({ ...this.chatStore.create(), projectId, title: `Scheduled: ${task.prompt.slice(0, 40)}`, messages: [{ role: 'user', text: task.prompt, agent, ...(task.modelId ? { modelId: task.modelId } : {}) }, this.reply] });
+      recordRunStart(this.reply);
+      this.chat = this.chatStore.save({ ...this.chatStore.create(), projectId, projectRoot: hooksDir, title: `Scheduled: ${task.prompt.slice(0, 40)}`, messages: [{ role: 'user', text: task.prompt, agent, at: new Date().toISOString(), scheduled: true, ...(task.modelId ? { modelId: task.modelId } : {}) }, this.reply] });
       this.onHistoryChange();
     }
     const { model, effort } = option;
@@ -1495,6 +1501,7 @@ class SchedulerWatchdog {
     const skillNote = this.knowledge && resolveAttachedSkillNotes(task.prompt, agent, {
       workspaceDir: context.workspaceDir, teamSkillRoots: this.knowledge.skillRootsFor(projectId),
     });
+    if (this.reply) recordDispatch(this.reply, getTurnRecordMod().scheduledTiming(task), null, this.reply.historyStartedAt);
     this.engine.start({ agent, prompt: [skillNote, knowledgeNote].filter(Boolean).map(note => note + '\n\n').join('') + appendInstructions(task.prompt, { systemPrompt: this.getSystemPrompt?.() || '', modelPrompt: promptFor(this.getModelPrompts?.(), option) }), model, effort, permissionMode: permissionFor(this.getModelSettings?.(), option, this.getPermissionMode?.() || 'ask'), attachments: task.attachments.map((attachment) => path.resolve(task.workspaceDir || this.queue.workspaceDir || this.workspaceDir, attachment.absolutePath || attachment.relativePath)), billing: { source: 'scheduled', quotas } });
   }
   projectAvailable(task) {
@@ -1508,6 +1515,7 @@ class SchedulerWatchdog {
   async handleEvent(event) {
     if (event.type === 'rate_limits' && event.agent === 'claude') recordClaudeUsage(event.windows);
     if (!this.activeTaskId) return;
+    observeRunEvent(this.reply, event);
     const broken = this.failed ? null : this.turnGuard?.check(event.type === 'subagent_event' && event.event ? { agent: event.agent, ...event.event } : event);
     if (broken) {
       this.failed = `${broken.reason} ${broken.subject.slice(0, 200)}`;
@@ -1520,8 +1528,7 @@ class SchedulerWatchdog {
     }
     if (event.type === 'tool_start' && this.chat) {
       if (!event.update) this.activeThought = finishThought(this.chat, this.activeThought);
-      if (!Number.isFinite(event.startedAt)) event.startedAt = Date.now();
-      this.chat.messages.push({ role: 'tool', event, offset: this.reply?.text.length, done: Boolean(event.done), ...(Number.isFinite(event.startedAt) ? { startedAt: event.startedAt } : {}) });
+      recordToolStart(this.chat, this.reply, event);
       this.chat = this.chatStore.save(this.chat);
     }
     if (event.type === 'tool_end' && this.chat) { recordToolEnd(this.chat, event); this.chat = this.chatStore.save(this.chat); }
@@ -1554,6 +1561,7 @@ class SchedulerWatchdog {
       delete this.reply.inProgress;
       delete this.reply.hostPid;
       this.reply.at = new Date().toISOString();
+      recordScheduledTelemetry(this.reply, event, this.failed, this.chat.messages);
       if (event.interrupted) this.reply.interrupted = true;
       this.chatStore.save(this.chat); this.chat = null; this.reply = null; this.onHistoryChange();
     }
@@ -2574,7 +2582,7 @@ class ChatRun {
       agent,
       modelId,
       modelLabel: reply.modelLabel || modelOpt?.label || agent,
-      startedAt: Date.now(),
+      startedAt: recordRunStart(reply),
       reattached: true,
     };
     this._reattachDiskText = typeof reply.text === 'string' ? reply.text : '';
@@ -2814,7 +2822,7 @@ class ChatRun {
   }
 
   /** Pushes the user message and the empty reply it streams into, then starts the agent. */
-  begin({ agent, user, reply, routing, run, contextReset = null, deliveredReactionIndices = null }) {
+  begin({ agent, user, reply, routing, run, contextReset = null, deliveredReactionIndices = null }, request = user, planningAt = Date.now()) {
     if (Array.isArray(deliveredReactionIndices) && deliveredReactionIndices.length) {
       getReplyReactionsMod().markReplyReactionsDelivered(this.chat.messages, deliveredReactionIndices);
     }
@@ -2871,9 +2879,11 @@ class ChatRun {
         run.billing = { ...(run.billing || {}), suppressNotice: true };
       }
     }
+    const previous = this.chat.messages.findLast(m => m.role === 'assistant' && !m.compact);
     this.chat.messages.push(user);
     reply.inProgress = true;
     reply.hostPid = process.pid;
+    recordRunStart(reply);
     this.activeAssistantMessage = reply;
     this.chat.messages.push(reply);
     this.chat.lastRunAt = new Date().toISOString();
@@ -2887,7 +2897,7 @@ class ChatRun {
     if (user.clientTurnId || user.scheduled || user.pipelineBuild || user.queued || user.contextHandoff || user.billingSwitch || user.autoSkill || user.questionAnswer) {
       for (const host of this.hosts) host.panel.webview.postMessage({ type: 'userMessage', clientTurnId: user.clientTurnId, text: user.text, at: user.at, scheduled: Boolean(user.scheduled), files: host.webviewFiles(user.attachments), contextHandoff: user.contextHandoff, ...(user.billingSwitch ? { billingSwitch: user.billingSwitch } : {}), ...(user.autoSkill ? { autoSkill: user.autoSkill } : {}), ...(user.questionAnswer ? { questionAnswer: user.questionAnswer } : {}) });
     }
-    this.turn = { ...routing, startedAt: Date.now() };
+    this.turn = { ...routing, startedAt: reply.historyStartedAt };
     try {
       const providerAccounts = require('./lib/provider-accounts.ts');
       const acctId = providerAccounts.accountId(agent);
@@ -2915,6 +2925,7 @@ class ChatRun {
     this.turnGuard = new commandGuard.TurnGuard(this.streamEngine.cwd);
     // Ensure a scoped ChatRun-lifetime control-plane token is present before spawning warm or fresh CLI processes.
     void this.ensureCtlEnv();
+    recordDispatch(reply, request, previous, planningAt);
     this.streamEngine.start({ ...run, compactAtTokens: vscode.workspace.getConfiguration('aiChatPanel').get('compactAtTokens', 0) });
     this.syncQueueToDaemon({ immediate: true });
     if (!reply.compact) this.deps.routing?.router.recordDestination?.(agent);
@@ -3166,12 +3177,14 @@ class ChatRun {
     // background: Claude started on its own (a background agent finished); nobody typed `text`.
     const user = { role: 'user', text, at: new Date().toISOString(), agent: 'claude', remote: true, ...(background ? { background: true } : {}) };
     const reply = { role: 'assistant', text: '', agent: 'claude', modelLabel: label, inProgress: true, hostPid: process.pid };
+    const startedAt = recordRunStart(reply);
+    recordDispatch(reply, user, null, startedAt);
     this.chat.messages.push(user, reply);
     this.activeAssistantMessage = reply;
     this.chat.lastRunAt = new Date().toISOString();
     this.saveSoon();
     this.considerWorkContext();
-    this.turn = { agentId: 'claude', modelLabel: label, startedAt: Date.now(), remote: true };
+    this.turn = { agentId: 'claude', modelLabel: label, startedAt, remote: true };
     this.post({ type: 'userMessage', text, at: user.at, background });
     this.post({ type: 'routing', agentId: 'claude', modelLabel: label });
     this.deps.notifyHistory();
@@ -3448,6 +3461,7 @@ class ChatRun {
     void this.drain();
   }
   queueChanged({ immediateDaemonSync = false }: { immediateDaemonSync?: boolean } = {}) {
+    for (const turn of this.queue) turn.historyQueuedAt ??= Date.now();
     this.chat.turnQueue = this.queueState();
     this.saveSoon();
     this.notifyQueueChanged();
@@ -4211,12 +4225,13 @@ class ChatRun {
   }
   heldCount(agent) { return this.authHold?.agent === agent ? this.queue.length : 0; }
   /** What to send again after a sign-in error ended a turn: its prompt if no work happened, else "continue" (the session carries on). */
-  resendAfterAuth(reply) {
+  resendAfterAuth(reply): { text: string; modelId: string; attachments?: string[]; retryOf?: string; retryCount?: number } {
     const at = this.chat.messages.indexOf(reply);
     const user = this.chat.messages[at - 1];
     if (at < 1 || user?.role !== 'user' || user.compact || !String(user.text || '').trim()) return { text: 'continue', modelId: this.chat.modelId };
     const worked = String(reply.text || '').trim().length > 400 || this.chat.messages.slice(at + 1).some((entry) => entry.role === 'tool');
-    return worked ? { text: 'continue', modelId: user.modelId } : { text: user.text, modelId: user.modelId, attachments: safeAttachmentPaths(this.deps, user.attachments) };
+    const retry = reply.historyRunId ? { retryOf: reply.historyRunId, retryCount: (reply.historyMetrics?.retryCount || 0) + 1 } : {};
+    return worked ? { ...retry, text: 'continue', modelId: user.modelId } : { ...retry, text: user.text, modelId: user.modelId, attachments: safeAttachmentPaths(this.deps, user.attachments) };
   }
 
   drain() {
@@ -4389,6 +4404,7 @@ class ChatRun {
       const native = await this.streamEngine.steerTurn(text, { attachments, mode });
       if (native?.ok) {
         if (mode === 'steer') {
+          if (this.activeAssistantMessage?.historyMetrics) this.activeAssistantMessage.historyMetrics.steers++;
           this.post({
             type: 'sideExchangeUpdate',
             id: exchangeId,
@@ -4599,6 +4615,7 @@ class ChatRun {
   }
 
   async startTurn(message, { origin = null, queued = null } = {}) {
+    const planningAt = Date.now();
     if (message.promptTitle) message = { ...message, promptTitle: cleanPromptTitle(message.promptTitle) };
     const rawText = String(message.text || '').trim();
     if (!rawText) return;
@@ -4897,7 +4914,7 @@ class ChatRun {
       }
       this.turnPaidKeySpend = null;
       await this.ensureCtlEnv();
-      this.begin(plan.begin);
+      this.begin(plan.begin, message, planningAt);
       if (queued) this.notifyQueueChanged();
       if (!message.queued) this.syncWindows(origin);
       if (message.pipeline) this.post({ type: 'notice', text: `Architect: ${modelOption(modelId).shortLabel} plans, then ${modelOption(this.pipeline.editorModel).shortLabel} builds. Stop ends it; the models are set in Settings (aiChatPanel.architectModel, aiChatPanel.editorModel).` });
@@ -5146,6 +5163,7 @@ class ChatRun {
       this.persistSubagents();
     }
     this.deps.onTelegramEvent?.(this, event);
+    if (!this._reattachReplaying && this.activeAssistantMessage) observeRunEvent(this.activeAssistantMessage, event);
     if (event.type === 'rate_limits' && event.agent === 'claude') recordClaudeUsage(event.windows);
     if (event.type === 'delta' && event.agyQuotaError && event.agent === 'gemini' && this.turnAgent === 'gemini') {
       const model = modelOption(this.activeAssistantMessage?.modelId) || { agent: 'gemini', model: this.turnModel };
@@ -5455,16 +5473,7 @@ class ChatRun {
     // `offset`: how much reply text came before this tool, so a reload shows them in order.
     if (event.type === 'tool_start') {
       if (!event.update) this.activeThought = finishThought(this.chat, this.activeThought);
-      if (!Number.isFinite(event.startedAt)) event.startedAt = Date.now();
-      const existing = (event.update || this._reattachReplaying) && event.toolId
-        ? this.chat.messages.findLast((entry) => entry.role === 'tool' && entry.event?.toolId === event.toolId)
-        : null;
-      if (existing) {
-        existing.event = { ...existing.event, ...event };
-        existing.done = Boolean(event.done);
-      } else {
-        this.chat.messages.push({ role: 'tool', event, offset: this.activeAssistantMessage?.text.length, done: Boolean(event.done), ...(Number.isFinite(event.startedAt) ? { startedAt: event.startedAt } : {}) });
-      }
+      recordToolStart(this.chat, this.activeAssistantMessage, event, this._reattachReplaying);
       if (!event.done) {
         this._turnHasTools = true;
         this.activeToolName = event.title || event.name || null;
@@ -5488,8 +5497,7 @@ class ChatRun {
     if (event.type === 'tool_end') {
       this.activeToolName = null;
       this.deps.onActivityChanged?.();
-      recordToolEnd(this.chat, event);
-      const step = event.toolId ? this.chat.messages.findLast((entry) => entry.role === 'tool' && entry.event?.toolId === event.toolId) : null;
+      const step = recordToolEnd(this.chat, event);
       const mergedTool = { ...(step?.event || {}), ...event };
       if (typeof mergedTool.output === 'string' && mergedTool.output) {
         try { this.toolSignalSniffer?.observeToolOutput?.(mergedTool.output); } catch { /* ignore sniffer errors */ }
@@ -5821,6 +5829,7 @@ class ChatRun {
                 modelId: limitModel?.id || this.chat.modelId,
                 attachments: nextAttachments,
                 apiKeyId: spillKey.id,
+                retryOf: reply.historyRunId,
                 ...(replyUser?.scheduled ? { scheduled: true } : {}),
                 ...(replyUser?.queued ? { queued: true } : {}),
               });
@@ -6026,6 +6035,7 @@ class ChatRun {
       }
       if (!event.interrupted && !autoCompact && !spilledToApi && !this.pipeline && !event.error && this.deps.postTurnStore) {
         this.runPostTurnCheck({
+          reply,
           undoCount,
           toolsCount: finishedToolsCount,
           replyText: finishedReplyText,
@@ -6237,7 +6247,7 @@ class ChatRun {
   }
 
   /** Evaluates and runs per-project POSTTURN-01 checks (Command with bounded auto-fix, or Skill with zero self-recursion). */
-  runPostTurnCheck({ undoCount, toolsCount, replyText, postTurnMeta, bounceDepth, modelId }) {
+  runPostTurnCheck({ reply = null, undoCount, toolsCount, replyText, postTurnMeta, bounceDepth, modelId }) {
     const store = this.deps.postTurnStore;
     if (!store) return;
     const projectId = this.chat.projectId || 'default';
@@ -6279,10 +6289,20 @@ class ChatRun {
         : null;
       const cwd = context?.workspaceDir || this.deps.workspaceDir || process.cwd();
       const checkVersion = this.startVersion;
+      const recordResult = (status, result = null) => {
+        if (this.disposed || !reply?.historyMetrics || !this.chat.messages.includes(reply)) return;
+        reply.historyMetrics.verification = {
+          status, exitCode: result?.exitCode ?? null, durationMs: result?.durationMs ?? null,
+        };
+        this.deps.chatStore.invalidateSettled?.(this.chat.id);
+        this.saveSoon();
+      };
+      recordResult('running');
       this.runningPostTurnCheck = true;
       this.post({ type: 'postTurnCheckState', chatId: this.chat.id, status: 'running', mode: 'command', command: plan.command });
       void postTurnChecks.runPostTurnCommand(plan.command, { cwd }).then((cmdResult) => {
         this.runningPostTurnCheck = false;
+        recordResult(cmdResult.ok ? 'passed' : cmdResult.timedOut ? 'timeout' : 'failed', cmdResult);
         if (this.disposed || this.startVersion !== checkVersion) return;
         this.post({
           type: 'postTurnCheckState',
@@ -6312,6 +6332,7 @@ class ChatRun {
             queued: true,
             priority: true,
             postTurnMeta: followUp.meta,
+            followUpOf: reply?.historyRunId,
           };
           this.queue.unshift(turn);
           this.queueOrder.unshift(`turn:${turn.id}`);
@@ -6321,6 +6342,7 @@ class ChatRun {
       }).catch((error) => {
         this.runningPostTurnCheck = false;
         log.warn('post-turn', 'Post-turn command failed to run:', error?.message || error);
+        if (reply?.historyMetrics?.verification?.status === 'running') recordResult('error');
         if (!this.disposed) {
           this.post({ type: 'postTurnCheckState', chatId: this.chat.id, status: 'failed', mode: 'command', command: plan.command });
           void this.drain();
@@ -14739,7 +14761,7 @@ class ChatWindowManager {
       else run.queueOrder.splice(at, 0, `scheduled:${task.id}`);
     }
     const modelId = task.model === 'auto' || task.modelId === 'auto' ? 'auto' : (task.modelId || chatModelFor(run.chat, task.model)?.id || 'auto');
-    run.enqueue({ id: task.id, text: task.prompt, modelId, attachments, scheduled: true, queued: true });
+    run.enqueue({ id: task.id, text: task.prompt, modelId, attachments, ...getTurnRecordMod().scheduledTiming(task), queued: true });
     this.deps.notifyHistory();
     return true;
   }
@@ -15506,8 +15528,10 @@ class LauncherViewProvider {
           liveAt: meter?.live?.fetchedAt || null,
           range: message.range || '30d',
           isCancelled: () => seq !== this.usageHistorySeq || !this.view,
-        }).then((data) => {
+        }).then(async (data) => {
           if (!data || seq !== this.usageHistorySeq) return;
+          const peakPrompt = await getUsageHistoryMod().peakPromptPreview(this.deps.chatStore, data.turnStats?.peak);
+          if (seq !== this.usageHistorySeq || !this.view) return;
           const attachIcon = (entry) => {
             if (!entry || !entry.id) return entry;
             const iconUri = iconById.get(String(entry.id)) || null;
@@ -15524,6 +15548,7 @@ class LauncherViewProvider {
           };
           const enriched = {
             ...data,
+            peakPrompt,
             byProject: Array.isArray(data.byProject) ? data.byProject.map(attachIcon) : [],
             projectStats: data.projectStats
               ? {

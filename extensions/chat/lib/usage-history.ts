@@ -187,7 +187,7 @@ function extractChatRecords(chat, livePrices = {}, now = Date.now(), { projectMa
   let prevClaudeCost = 0;
   const agyRise = agyRiser();
 
-  for (const entry of chat.messages) {
+  for (const [replyIndex, entry] of chat.messages.entries()) {
     if (entry?.role !== 'assistant') continue;
     const provider = String(entry.agent || chat.agent || 'claude').toLowerCase();
     const at = Date.parse(entry.at || chat.updatedAt || chat.createdAt) || now;
@@ -229,8 +229,15 @@ function extractChatRecords(chat, livePrices = {}, now = Date.now(), { projectMa
     const billing = entry.apiCost?.billing === 'apiKey' ? 'apiKey' : 'subscription';
     const clankerOverhead = extractTurnOverhead(entry.clankerOverhead, price, tok);
 
+    const t = entry.runTelemetry;
+    const runKey = entry.historyRunId ? `id:${entry.historyRunId}`
+      : Number.isSafeInteger(t?.startedAt) && Number.isSafeInteger(t?.endedAt) && t.endedAt > t.startedAt
+        ? `legacy:${t.startedAt}:${t.endedAt}:${provider}:${t.model || ''}` : null;
     records.push({
       chatId: chat.id || null,
+      forkedFrom: chat.forkedFrom || null,
+      replyIndex,
+      runKey,
       at,
       provider,
       modelId,
@@ -353,7 +360,26 @@ function summarizeRecords(records, { range = '30d', now = Date.now(), liveAt = n
   }
 
   let earliest = Infinity;
+  const seenRuns = new Set();
+  // Match untimed copies only against their direct parent, if still available.
+  const originals = new Map();
   for (const r of filtered) {
+    if (!r.runKey && r.chatId) originals.set(`${r.chatId}:${r.replyIndex}`, r);
+  }
+  let tokenTurns = 0;
+  let peak = null;
+  for (const r of filtered) {
+    if (!r.runKey && r.forkedFrom && r.forkedFrom !== r.chatId) {
+      const p = originals.get(`${r.forkedFrom}:${r.replyIndex}`);
+      if (p?.total > 0 && p.at === r.at && p.provider === r.provider && p.modelId === r.modelId
+        && p.input === r.input && p.output === r.output && p.cacheRead === r.cacheRead && p.cacheWrite === r.cacheWrite) continue;
+    }
+    if (r.runKey && seenRuns.has(r.runKey)) continue;
+    if (r.runKey) seenRuns.add(r.runKey);
+    if (r.total > 0) {
+      tokenTurns++;
+      if (!peak || r.total > peak.total || (r.total === peak.total && r.at > peak.at)) peak = r;
+    }
     if (r.at < earliest) earliest = r.at;
     if (r.chatId) chatSet.add(r.chatId);
     addUsage(totals, r);
@@ -568,6 +594,15 @@ function summarizeRecords(records, { range = '30d', now = Date.now(), liveAt = n
     generatedAt: new Date(now).toISOString(),
     prices: { verified: VERIFIED, liveAt },
     totals,
+    turnStats: {
+      count: tokenTurns,
+      average: tokenTurns ? totals.total / tokenTurns : null,
+      peak: peak && {
+        chatId: peak.chatId, replyIndex: peak.replyIndex, at: peak.at,
+        modelLabel: peak.modelLabel, projectLabel: peak.projectLabel,
+        total: peak.total, input: peak.input, output: peak.output, cache: peak.cache, estimated: peak.estimated,
+      },
+    },
     clankerOverhead,
     byProvider,
     byModel,
@@ -656,8 +691,8 @@ class UsageHistoryAggregator {
           now,
         });
         if (isCancelled()) return null;
-        // A daemon built before overhead tracking leaves `clankerOverhead` out, which would read as "nothing tracked": count here instead.
-        if (res && typeof res === 'object' && res.totals && res.clankerOverhead) return res;
+        // Older daemons omit whole sections. Count locally rather than displaying a misleading zero.
+        if (res?.totals && res.clankerOverhead && res.turnStats) return res;
         throw new Error('no usable answer');
       } catch (error) { require('./log.ts').fallback('usage', 'The Rust usage history failed; the JavaScript one ran instead', error); }
     }
@@ -690,7 +725,29 @@ class UsageHistoryAggregator {
   }
 }
 
+// Keep text out of usage RPCs and the per-chat aggregates. Resolve only the winning
+// turn in the local host, after the time range is known.
+async function peakPromptPreview(chatStore, peak) {
+  if (!peak?.chatId || !Number.isSafeInteger(peak.replyIndex) || peak.replyIndex < 1) return null;
+  try {
+    const chat = typeof chatStore.loadAsync === 'function' ? await chatStore.loadAsync(peak.chatId) : chatStore.load(peak.chatId);
+    const reply = chat?.messages?.[peak.replyIndex];
+    if (reply?.role !== 'assistant' || (reply.at && Date.parse(reply.at) !== peak.at)) return null;
+    for (let i = peak.replyIndex - 1; i >= 0; i--) {
+      const m = chat.messages[i];
+      if (m?.role !== 'user') continue;
+      if (m.compact) return 'Conversation compaction';
+      const text = require('./share-redact.ts').redactSecrets(String(m.text || '')).replace(/\s+/g, ' ').trim();
+      if (!text) return m.attachments?.length ? 'Attachment only' : null;
+      const preview = Array.from(text.slice(0, 480)).slice(0, 240).join('');
+      return preview.length < text.length ? preview + '…' : preview;
+    }
+  } catch { /* A deleted or inaccessible chat should not hide usage totals. */ }
+  return null;
+}
+
 module.exports = {
+  peakPromptPreview,
   extractChatRecords,
   summarizeRecords,
   UsageHistoryAggregator,

@@ -104,6 +104,13 @@ test('bundleStagedChatExtension deduplicates lib modules into a shared bundle, b
     const pathsMod = shared['paths.ts']();
     assert.equal(pathsMod.extensionRoot(), staged, 'paths.extensionRoot() must resolve staged root');
 
+    // Every recorded run names the build it ran on, read from the two bundles.
+    const digest = require('node:crypto').createHash('sha256');
+    for (const file of ['extension.bundle.js', path.join('lib', '_shared.bundle.js')]) digest.update(fs.readFileSync(path.join(staged, file)));
+    const reply = {};
+    shared['turn-record.ts']().recordDispatch(reply, {}, null, Date.now());
+    assert.equal(reply.historyMetrics.build, digest.digest('hex'));
+
     const rustEngine = shared['rust-engine.ts']();
     const { StreamEngine } = shared['stream-engine.ts']();
     assert.equal(typeof rustEngine.resolveCoreBinary, 'function');

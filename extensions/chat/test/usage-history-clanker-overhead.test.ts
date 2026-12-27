@@ -9,6 +9,7 @@ const {
 } = require('../lib/prompt-injections.ts');
 const {
   extractChatRecords,
+  peakPromptPreview,
   summarizeRecords,
   UsageHistoryAggregator,
 } = require('../lib/usage-history.ts');
@@ -179,7 +180,56 @@ test('usage-history aggregates exact clankerOverhead with cache-aware USD pricin
   assert.ok(ov.mcpUsd < (5200 * 3.0) / 1e6, 'resumed cached MCP schemas use discounted cached rate');
 });
 
-test('a daemon from before overhead tracking does not hide the tracked turns', async () => {
+test('turn stats exclude missing usage and copied runs and resolve only the latest peak locally', async () => {
+  const now = Date.parse('2026-12-25T14:00:00Z');
+  const at = new Date(now).toISOString();
+  const reply = { role: 'assistant', at, usage: { fresh: 10, cachedInput: 90, output: 20 } };
+  const chat = { id: 'one', messages: [
+    { ...reply, at: new Date(now - 9 * 86400000).toISOString(), usage: { fresh: 9999 } },
+    { ...reply, at: new Date(now - 1000).toISOString() },
+    { role: 'user', text: 'Check the logs   password=example012345 ' + 'x'.repeat(300) },
+    { role: 'tool' },
+    { ...reply, historyRunId: 'original' },
+    { role: 'assistant', at, apiCost: { usd: 2 } },
+    { ...reply, usage: { output: 30 }, runTelemetry: { startedAt: now - 60, endedAt: now } },
+  ] };
+  const records = extractChatRecords(chat, {}, now);
+  const fork = extractChatRecords({ id: 'two', messages: [chat.messages[4], chat.messages[6]] }, {}, now);
+  const result = summarizeRecords([...records, ...fork], { range: '7d', now });
+  const { count, average, peak } = result.turnStats;
+  assert.equal(result.totals.turns, 4);
+  assert.equal(count, 3);
+  assert.equal(average, 90);
+  assert.equal(peak.total, 120);
+  assert.equal(peak.replyIndex, 4);
+  assert.equal(peak.chatId, 'one');
+  assert.ok(!JSON.stringify(result).includes('Check the logs'));
+  const preview = await peakPromptPreview({ loadAsync: async (id) => id === 'one' ? chat : null }, peak);
+  assert.match(preview, /^Check the logs password=/);
+  assert.ok(!preview.includes('example012345'));
+  assert.equal(preview.length, 241);
+  assert.ok(preview.endsWith('…'));
+  assert.equal(await peakPromptPreview({ load: () => chat }, { ...peak, at: now - 1 }), null);
+  assert.equal(await peakPromptPreview({ load: () => null }, peak), null);
+  assert.deepEqual(summarizeRecords([], { now }).turnStats, { count: 0, average: null, peak: null });
+});
+
+test('a legacy Gemini output correction does not make the entire cache the peak turn', () => {
+  const records = extractChatRecords({ agent: 'gemini', messages: [
+    { role: 'assistant', tokens: 130, usage: { fresh: 100, output: 40, cachedInput: 1000 } },
+    { role: 'assistant', tokens: 142, usage: { fresh: 110, output: 32, cachedInput: 1010 } },
+  ] });
+  assert.deepEqual(records.map(r => r.total), [1130, 22]);
+  assert.equal(summarizeRecords(records).turnStats.peak.replyIndex, 0);
+  const parent = records.map(r => ({ ...r, chatId: 'original' }));
+  const fork = records.map(r => ({ ...r, chatId: 'fork', forkedFrom: 'original' }));
+  assert.equal(summarizeRecords(fork).turnStats.count, 2);
+  assert.equal(summarizeRecords([...fork, ...parent]).turnStats.count, 2);
+  fork[1].at++;
+  assert.equal(summarizeRecords([...fork, ...parent]).turnStats.count, 3);
+});
+
+test('a daemon predating overhead or turn stats falls back to local history', async () => {
   const at = '2026-12-25T12:00:00Z';
   const chat = { id: 'c1', updatedAt: at, messages: [{ role: 'assistant', agent: 'claude', modelId: 'claude-opus-5-6', at,
     usage: { fresh: 10, cachedInput: 5000, cacheWrite: 0, output: 20 },
@@ -191,7 +241,9 @@ test('a daemon from before overhead tracking does not hide the tracked turns', a
   const old = await compute({ totals: { turns: 1 } });
   assert.equal(old.clankerOverhead.trackedTurns, 1);
   assert.equal(old.clankerOverhead.totalTokens, 3346);
+  const preStats = await compute({ totals: { turns: 1 }, clankerOverhead: { trackedTurns: 1 } });
+  assert.equal(preStats.turnStats.average, 5030);
 
-  const current = { totals: { turns: 1 }, clankerOverhead: { trackedTurns: 1 } };
+  const current = { totals: { turns: 1 }, clankerOverhead: { trackedTurns: 1 }, turnStats: { count: 1 } };
   assert.equal(await compute(current), current, 'an up-to-date daemon is used as is');
 });

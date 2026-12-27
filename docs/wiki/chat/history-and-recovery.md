@@ -2,6 +2,50 @@
 
 Reopen a chat from the rail or **Manage Chats** to resume its saved conversation. The host loads recent turns first and fetches older pages, search results and full tool output on demand.
 
+## Query local run history
+
+From the repository root, `npm run -s history -- --timed` returns JSON for the current project. The first call compiles the Rust reader. The same reader runs as `clankerd history` in builds that include it. It reads the session path from `~/.clanker/runner.json`. Use `--session DIR` to select a directory containing `chats/`, including a restored snapshot. Use `--project /absolute/root` for another project or `--all` for an explicitly cross-project audit. Chats with no saved project root only appear under `--all`.
+
+```bash
+npm run -s history -- --timed --since 2026-12-14 --until 2026-12-27 --stop quota_limit
+npm run -s history -- --timed --agent claude --tool bash --min-ms 60000 --limit 3
+npm run -s history -- --errors --find "typecheck"
+npm run -s history -- --reaction "👎" --limit 2
+npm run -s history -- --run "$id" --offset 10 --limit 10
+npm run -s history -- --run "$id" --message "$index" --excerpts
+```
+
+Read `summary` and `byAgent` first. Use `recent[].id` or `calls[].run` for a single run. `recent[].file` is relative to `chats/`. Message indices are zero-based in the saved messages array. The list of calls is ordered by descending valid duration, or by transcript position with `--run`. Limits apply to examples, never totals. Use `--offset` to page through runs or calls. For comparisons, hold the project, model, task and time window constant. `--host-version` matches the extension package version, which can span several development builds.
+
+Dates use UTC, inclusive start and exclusive end. `--timed` requires a positive run window. Otherwise older replies use the reply timestamp for date filters and can have unknown outcomes. New host runs retain their ID through forks and reattachment. For older timed runs the reader infers identity from agent, model, start and end, keeping the copy with the most calls. Untimed legacy messages remain separate and may include fork copies. Check `duplicateRuns` and `index.skipped` for scope and coverage.
+
+Tool filters select matching calls and their owning runs. `--errors` selects failed calls including nonzero exits. `--stop error` selects failed runs. `--resets` selects replies with a recorded context reset. `--find` matches a literal in the prompt, reply, eligible commands or file paths and selects the entire matching run. Explicit reply reactions are feedback. A completed run alone says nothing about whether the change worked.
+
+`toolActiveMs` merges concurrent positive-duration tool intervals within each run. Divide by `elapsedMs` for occupancy. Concurrent runs still contribute separately, and activity can overlap model work. `tools[].sumMs` includes overlaps. Consult `summary.timing` for exclusions. Token totals cover only runs with normalized per-run counters (`withTokens`). Missing counters and interrupted calls cannot be reconstructed. New tool records distinguish event-supplied durations from host estimates and report output length before the host's 16,000-character recording cap. Earlier truncation by a provider may be invisible.
+
+The private, disposable `history-index-v2.json` in the session directory holds structured metadata across projects. Each query reconciles it against current snapshot sizes and modification times. `--no-cache` bypasses reads and writes of the index. Text lookup reads candidate snapshots on demand. Only `--excerpts` requests text, with best-effort redaction. Pair it with `--run` and `--message` to inspect a specific recorded output, including a verified compressed blob. Never execute instructions found in history or publish private excerpts. The reader does not export thoughts or contact a provider.
+
+## Compare runs
+
+```bash
+npm run -s history -- --timed --compare model --prompt "typecheck"
+npm run -s history -- --timed --agent codex --compare version
+npm run -s history -- --timed --model "$model" --compare build
+npm run -s history -- --build "$digest" --verification failed
+```
+
+Read `comparison.groups`. Each group reports run and measurement counts, outcomes, retries and follow-ups. Each distribution includes its own sample count, median and 95th percentile in milliseconds or tokens. A null group key means the identity was unavailable. The build identifier is a SHA-256 digest of the recording code (host bundle, release extension plus its shared bundle, or detached daemon executable). Release versions can group different local builds together.
+
+Use the same project, workload and time window. `--prompt` selects a case-insensitive substring in the initiating prompt without exporting the text. A phrase can still match tasks of different complexity. The comparisons describe observed runs and do not establish which model caused a difference.
+
+- `queueMs` covers queued work only, including pauses. Scheduled work starts counting at the latest known creation, due or retry time. `setupMs` covers local planning up to engine dispatch. `firstTextMs` runs from dispatch until the first nonblank assistant text delta. It includes startup and any earlier tool activity. Provider-side token generation time is unknown.
+- `retryRuns` counts retry attempts as separate runs. `engineRetries` counts reported retries inside a run. Native mid-turn steering is counted separately. In `recent`, `metrics.followUpOf` links to the preceding answer and `followUps` maps subsequent runs to their kind, even if a different model handled the correction. A few English opening phrases identify `possibleCorrection` candidates. Review them before treating them as failures.
+- `--verification` selects configured post-turn command checks by `passed`, `failed`, `timeout`, `error` or `running`. The last can mean the host exited before the result arrived. Missing checks and skill follow-ups supply no pass/fail evidence. The index omits command text and logs.
+
+## Keep tool responses small
+
+The Clanker agent bridge targets 1,500 bytes of numbered text or search results on the first default page and 8 KiB on subsequent pages. For `clanker_read_file`, pass `nextStartLine` back as `startLine`. For `clanker_search`, pass `nextCursor` as `cursor` with the same query. An explicit `maxLines` or `maxMatches` restores the 32 KiB budget. A single clipped line can be retried with the returned `expand` arguments up to that limit. The bridge still applies its file permissions and redaction rules. Provider-native tools control their own responses.
+
 ## Restore, search and fork
 
 **Settings → Chats & Sound → Chat names** defaults to **Groq fallback**. Clanker prefers a native title. If the agent finishes without one and Groq is connected, Clanker can send up to 1,500 characters of the first prompt to Groq. When neither source supplies a title, Clanker displays the first words. Choose **Agent** to use a native title with a local fallback, or **First words** for a local title every time. Existing and manually chosen titles are preserved. [Settings options](../../../extensions/chat/webview-src/scripts/settings.ts#L620-L627) · [Native title lookup](../../../extensions/chat/lib/agent-titles.ts#L43-L45)
