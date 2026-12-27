@@ -111,6 +111,8 @@ test('finishing keeps the cleaned text and the status; partial and unfinished re
   assert.deepEqual(list.map((entry) => path.basename(entry.dir)), [path.basename(empty), path.basename(crashed), path.basename(done)], 'newest first');
   assert.deepEqual(list.map((entry) => entry.needsAttention), [false, true, false]);
   assert.equal(list[1].segments, 2);
+  assert.deepEqual(await archive.listRecordingsInBackground(root), list);
+  assert.deepEqual(await archive.listRecordingsInBackground(path.join(root, 'missing')), []);
 });
 
 test('recordings older than seven days are deleted, younger ones and ones still being written are kept', () => {

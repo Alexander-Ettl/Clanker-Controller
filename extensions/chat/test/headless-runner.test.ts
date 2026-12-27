@@ -588,3 +588,24 @@ test('at night Claude is started with the project\'s command rules', { skip }, a
   assert.ok(args.includes('--dangerously-skip-permissions'));
   assert.match(fs.readFileSync(args[args.indexOf('--settings') + 1], 'utf8'), /PreToolUse/);
 });
+
+test('the editor keeps renewing its presence file and leaves nothing behind, even when closed during a renewal', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-presence-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const presence = new IdePresence(dir, { beatMs: 5 });
+  presence.start();
+  const first = fs.readFileSync(presence.file, 'utf8');
+  const end = Date.now() + 5000;
+  while (fs.readFileSync(presence.file, 'utf8') === first && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.notEqual(fs.readFileSync(presence.file, 'utf8'), first);
+  const rename = fs.promises.rename;
+  let entered, release;
+  const inRename = new Promise((resolve) => { entered = resolve; }), held = new Promise((resolve) => { release = resolve; });
+  t.mock.method(fs.promises, 'rename', async (...args) => { entered(); await held; return rename(...args); });
+  await inRename;
+  presence.dispose();
+  release();
+  while (fs.readdirSync(dir).length && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 5));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(fs.readdirSync(dir), []);
+});

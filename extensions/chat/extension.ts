@@ -18273,6 +18273,7 @@ function activate(context: import('vscode').ExtensionContext) {
   // A reload replays dozens of settled background agents in one go, each asking for a new list: the first is sent at once,
   // the rest of a burst as one, and never so often that listing takes more than a fifth of the host's time.
   const sendHistory = () => {
+    syncActivityIndicators();
     if (!chatWindowManager) return;
     const message = chatWindowManager.historyMessage();
     launcher?.postHistory(message);
@@ -18282,10 +18283,7 @@ function activate(context: import('vscode').ExtensionContext) {
   };
   const historyBurst = coalesce(sendHistory);
   context.subscriptions.push(historyBurst);
-  function notifyHistory() {
-    historyBurst.request();
-    syncActivityIndicators();
-  }
+  function notifyHistory() { historyBurst.request(); }
   watchdog = new SchedulerWatchdog({
     knowledge, queue: schedulerQueue, projects, workspaceDir, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, telegram: null, onQueueChange: notifySchedulerQueue, onQueueWait: (message) => chatWindowManager.runs.get(message.chatId)?.post(message), chatStore, onHistoryChange: notifyHistory, notify, isAgentEnabled: (agent) => cliAccounts.isEnabled(agent), resumeInChat: (task) => chatWindowManager?.resumeChat(task),
     launchRoutine: async (task) => {
@@ -19150,8 +19148,8 @@ function activate(context: import('vscode').ExtensionContext) {
     void host.dictateFromFolder(dir);
   }
   // A recording that never got its text (the IDE closed, the network was down) is offered once, 20 s after start.
-  setTimeout(() => {
-    const pending = voiceArchive.listRecordings(voiceDir).filter((recording) => recording.needsAttention && !recording.meta.noticed && !(voiceCapture.isRecording() && recording.dir === voiceCapture.dir));
+  setTimeout(async () => {
+    const pending = (await voiceArchive.listRecordingsInBackground(voiceDir)).filter((recording) => recording.needsAttention && !recording.meta.noticed && !(voiceCapture.isRecording() && recording.dir === voiceCapture.dir));
     if (!pending.length) return;
     for (const recording of pending) voiceArchive.updateMeta(recording.dir, { noticed: true });
     const text = pending.length === 1 ? `A voice recording needs recovery (${describeRecording(pending[0])}). The audio is kept for 7 days.` : `${pending.length} voice recordings need recovery. The audio is kept for 7 days.`;
