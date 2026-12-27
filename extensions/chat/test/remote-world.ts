@@ -155,6 +155,7 @@ exec env -i HOME='${home}' PATH=/usr/bin:/bin sh -c "$run"
       const repo = path.join(dir, 'project');
       fs.mkdirSync(repo, { recursive: true });
       git(repo, 'init', '-q', '-b', 'main');
+      git(repo, 'config', 'core.autocrlf', 'false'); // Git for Windows would bring files home with its own line ends
       fs.writeFileSync(path.join(repo, 'a.txt'), 'one\n');
       git(repo, 'add', '-A');
       git(repo, 'commit', '-q', '-m', 'start');
