@@ -1460,6 +1460,31 @@ test('a long chat cut off by a crash is recovered without a write on the host th
   clearTimeout(restarted.openTimer);
 });
 
+test('closing the editor writes only chats with something unsaved; a long chat keeps its background agents', async t => {
+  const f = fixture(t);
+  const long = f.chat(), idle = f.chat(), busy = f.chat();
+  long.chat.messages = Array.from({ length: 600 }, (_, i) => (i % 2 ? { role: 'assistant', agent: 'claude', text: `Reply ${i}`, at: '2026-12-20T00:00:00.000Z' } : { role: 'user', text: `Prompt ${i}` }));
+  idle.chat.messages = [{ role: 'user', text: 'Hello' }, { role: 'assistant', text: 'Hi', at: '2026-12-20T00:00:00.000Z' }];
+  long.save(); idle.save();
+  await busy.startTurn({ text: 'Working', modelId: 'gpt-6.1-sol-high' });
+  const before = long.chat.subagents;
+  for (let i = 0; i < 20; i++) {
+    long.handleStreamEvent({ type: 'subagent_start', id: `bridge:${i}`, agent: 'codex', external: true, historical: true, description: `Job ${i}` });
+    long.handleStreamEvent({ type: 'subagent_end', id: `bridge:${i}`, agent: 'codex', output: `Report ${i}` });
+  }
+  assert.equal(long.chat.subagents, before, 'one snapshot per burst, not one per event');
+  const { chatStore } = f.deps, save = chatStore.save, written = [];
+  chatStore.save = function (chat, ...rest) { written.push(chat.id); return save.call(this, chat, ...rest); };
+  const ids = { long: long.chat.id, idle: idle.chat.id, busy: busy.chat.id };
+  f.manager.dispose();
+  assert.deepEqual(new Set(written), new Set([ids.long, ids.busy]));
+  const disk = new ChatStore(f.deps.sessionDir);
+  assert.equal(disk.load(ids.long).subagents.length, 20);
+  assert.equal(disk.load(ids.long).subagents.at(-1).output, 'Report 19');
+  assert.equal(disk.load(ids.idle).messages.length, 2);
+  assert.equal(disk.load(ids.busy).messages.at(-1).interruptionReason, 'host_shutdown');
+});
+
 test('revert restores the selected message with independent attachments and preserves fork history', async t => {
   const f = fixture(t), run = f.chat();
   const image = path.join(f.deps.attachmentsDir, '1720000000000_screenshot.png');

@@ -254,6 +254,23 @@ function isBackupFresh(file: string, intervalMs: number): boolean {
   try { return Date.now() - fs.statSync(file + '.bak').mtimeMs < intervalMs; } catch { return false; }
 }
 
+// The snapshot about to be replaced becomes the backup by name alone: chat files are only ever swapped, never written in
+// place, so nothing is copied (seconds for a long chat). A disk without hard links gets the copy.
+let hardLinks = true;
+function keepAsBackup(file: string): void {
+  if (hardLinks) {
+    const staged = `${file}.bak.${crypto.randomUUID()}.tmp`;
+    try {
+      fs.linkSync(file, staged);
+      fs.renameSync(staged, file + '.bak');
+      return;
+    } catch (error) {
+      if (!isRenameContention(error) || !fs.existsSync(staged)) hardLinks = false;
+    } finally { if (fs.existsSync(staged)) fs.unlinkSync(staged); }
+  }
+  fs.copyFileSync(file, file + '.bak');
+}
+
 function commitChat(file: string, temporary: string, { trusted = null, recovery, backupEveryMs = BACKUP_EVERY_MS, stagedBackup = null }: CommitOptions = {}): void {
   if (recovery?.deleted(file)) throw new Error('This chat was deleted in another IDE window.');
   let previous: Chat | undefined;
@@ -273,9 +290,7 @@ function commitChat(file: string, temporary: string, { trusted = null, recovery,
       if (stagedBackup && fs.existsSync(stagedBackup)) {
         try { fs.renameSync(stagedBackup, file + '.bak'); }
         catch { fs.copyFileSync(file, file + '.bak'); }
-      } else {
-        fs.copyFileSync(file, file + '.bak');
-      }
+      } else keepAsBackup(file);
     }
   }
   try {
@@ -339,10 +354,10 @@ async function writeChatAsync(
       for (const part of parts) await fd.writeFile(part, 'utf8');
       await fd.sync();
     } finally { await fd.close(); }
-    // Stage `.bak` asynchronously off the extension-host thread so multi-MB chats never stall on `copyFileSync`.
+    // Without hard links, stage `.bak` asynchronously off the extension-host thread so multi-MB chats never stall on `copyFileSync`.
     const backupEveryMs = options?.backupEveryMs ?? BACKUP_EVERY_MS;
     const primaryBefore = primaryFileStamp(file);
-    if (primaryBefore && (!options?.trusted || !isBackupFresh(file, backupEveryMs))) {
+    if (!hardLinks && primaryBefore && (!options?.trusted || !isBackupFresh(file, backupEveryMs))) {
       const candidate = `${file}.bak.${crypto.randomUUID()}.tmp`;
       try {
         await fs.promises.copyFile(file, candidate);

@@ -2221,6 +2221,7 @@ function saveIdleChat(chatStore: AnyRecord, chat: ExtensionChat): ExtensionChat 
   return chat;
 }
 const BACKGROUND_SAVE_MESSAGES = 500;
+const SUBAGENT_SNAPSHOT_MS = 500;
 const continueAfterCrash = () => vscode.workspace.getConfiguration('aiChatPanel').get('continueAfterCrash', true);
 function enqueueRestartRecoveryContinue(chat: ExtensionChat, reply: AnyRecord) {
   const modelId = reply.modelId || (reply.agent && chatModelFor(chat, reply.agent)?.id);
@@ -2299,6 +2300,7 @@ class ChatRun {
   startVersion: number;
   subagentLog: AnyRecord[];
   subagentLogBytes: number;
+  subagentTimer?: ReturnType<typeof setTimeout> | null;
   turnPostTurnMeta: AnyRecord | null;
   turnBounceDepth: number;
   turnModel?: AnyRecord | null;
@@ -2727,6 +2729,7 @@ class ChatRun {
   /** A turn one window started: the others repaint with your message and the empty reply, then follow the stream. */
   syncWindows(origin) { for (const host of this.hosts) if (host !== origin) host.replay(); }
   save(options?: AnyRecord) {
+    if (this.subagentTimer) this.takeSubagentSnapshot();
     this.chat = this.deps.chatStore.save(this.chat, options);
     this.retitle();
   }
@@ -4978,19 +4981,30 @@ class ChatRun {
     }
   }
 
+  /**
+   * Stores the background agents with the chat. In a long chat the snapshot is built once per burst: a reload replays every
+   * finished job, and building it from the whole log for each of their events held the extension host for seconds.
+   */
   persistSubagents() {
     if (!this.subagentLog.length) return;
-    const snapshot = buildSubagentSnapshot(this.subagentLog);
-    if (snapshot.length) {
-      this.chat.subagents = snapshot;
-      // Coalesce bursty subagent lifecycle events (e.g. startup replay of dozens of completed jobs) on huge chats
-      // so we don't trigger hundreds of immediate multi-MB serializations back-to-back.
-      if (this.chat.messages.length >= BACKGROUND_SAVE_MESSAGES && typeof this.deps.chatStore.checkpoint === 'function') {
-        this.deps.chatStore.checkpoint(this.chat, { settled: this.settledCount(), delay: 1500 });
-      } else {
-        this.saveSoon();
-      }
+    if (this.chat.messages.length < BACKGROUND_SAVE_MESSAGES || typeof this.deps.chatStore.checkpoint !== 'function') {
+      if (this.takeSubagentSnapshot()) this.saveSoon();
+      return;
     }
+    if (this.subagentTimer) return;
+    this.subagentTimer = setTimeout(() => this.settleSubagents(), SUBAGENT_SNAPSHOT_MS);
+    this.subagentTimer.unref?.();
+  }
+  takeSubagentSnapshot(): boolean {
+    if (this.subagentTimer) clearTimeout(this.subagentTimer);
+    this.subagentTimer = null;
+    const snapshot = buildSubagentSnapshot(this.subagentLog);
+    if (snapshot.length) this.chat.subagents = snapshot;
+    return snapshot.length > 0;
+  }
+  /** Puts a snapshot that is still waiting into the chat and its next checkpoint. Whatever lets go of the run calls this first. */
+  settleSubagents() {
+    if (this.subagentTimer && this.takeSubagentSnapshot()) this.deps.chatStore.checkpoint(this.chat, { settled: this.settledCount(), delay: 1500 });
   }
 
   /** Says once per chat which rules never run, and where a PreToolUse rule cannot be checked before the command. */
@@ -13853,6 +13867,7 @@ class ChatWindowManager {
       run.revokeCtlEnv?.();
       run.disposeSideEngines?.();
       run.streamEngine.dispose();
+      run.settleSubagents?.();
       this.deps.chatStore.flush(run.chat.id); // persist pending edits; an unchanged chat needs no full snapshot write
       this.runs.delete(run.chat.id);
       if (cache) this.cacheIdleChat(run.chat);
@@ -14603,6 +14618,10 @@ class ChatWindowManager {
       run.syncAwake();
       run.startVersion++;
       if (!daemonQueueSurviving && run.queue.length) run.queuePaused = true;
+      // An idle chat is on disk already, or in a checkpoint the flush below finishes. Writing every open chat again here took
+      // longer than the editor waits for a reload, which left half-written copies behind.
+      const idle = !run.chat.place && !run.turn && !run.activeAssistantMessage && !surviving && !run.queue.length && !run.chat.turnQueue?.turns?.length;
+      if (idle && Boolean(run.chat.turnQueue?.paused) === run.queuePaused) { run.settleSubagents(); continue; }
       run.chat.turnQueue = run.queueState();
       if (surviving) {
         daemonSurviving.add(run);

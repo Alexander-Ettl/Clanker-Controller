@@ -617,6 +617,36 @@ test('ChatStore.trimMemory keeps scheduleStates and preserves settled heads on s
   assert.equal(meta.held, true);
 });
 
+test('ChatStore keeps the previous snapshot as .bak without copying it, and copies where hard links do not exist', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-chat-link-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  // Its own copy of the module: the store remembers that a disk has no hard links.
+  const key = require.resolve('../lib/chat-store.ts'), shared = require.cache[key];
+  delete require.cache[key];
+  const { ChatStore: Fresh } = require('../lib/chat-store.ts');
+  require.cache[key] = shared;
+  const store = new Fresh(root);
+  let chat = store.save({ ...store.create(), messages: [{ role: 'user', text: 'one' }] });
+  const file = store.fileFor(chat.id), text = (name) => JSON.parse(fs.readFileSync(name, 'utf8')).messages[0].text;
+  const age = () => fs.utimesSync(file + '.bak', new Date(0), new Date(0));
+  let copies = 0;
+  const copy = fs.copyFileSync;
+  t.mock.method(fs, 'copyFileSync', (...args) => { copies++; return copy(...args); });
+  chat = store.save({ ...chat, messages: [{ role: 'user', text: 'two' }] });
+  assert.deepEqual([text(file), text(file + '.bak'), copies], ['two', 'one', 0]);
+  assert.notEqual(fs.statSync(file).ino, fs.statSync(file + '.bak').ino);
+
+  age();
+  t.mock.method(fs, 'linkSync', () => { throw Object.assign(new Error('no links here'), { code: 'EPERM' }); });
+  chat = store.save({ ...chat, messages: [{ role: 'user', text: 'three' }] });
+  assert.deepEqual([text(file), text(file + '.bak'), copies], ['three', 'two', 1]);
+  age();
+  store.checkpoint({ ...chat, messages: [{ role: 'user', text: 'four' }] }, { delay: 0 });
+  await store.written(chat.id);
+  assert.deepEqual([text(file), text(file + '.bak'), copies], ['four', 'three', 1], 'a checkpoint copies off the host thread');
+  assert.deepEqual(fs.readdirSync(path.dirname(file)).filter((name) => name.endsWith('.tmp')), []);
+});
+
 test('ChatStore streaming checkpoint skips sync copyFileSync and scales writeCost for large chats', async (t) => {
   const { ChatStore } = require('../lib/chat-store.ts');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-chat-large-ckpt-'));
