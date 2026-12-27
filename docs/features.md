@@ -125,9 +125,9 @@ Every screenshot in this repository is the real chat renderer fed with fixture d
 
 | Feature | Status | How it works |
 |---|---|---|
-| **Chats on another computer** | Not released | **Settings → Remote → Run chats on another computer** sets up a server or PC over SSH. Turns go on there when the laptop sleeps, with that computer's own sign-ins, and changes come back when you apply them. [Guide](remote-and-cloud.md) |
-| **Provider clouds** | Not released | Run a chat in the cloud of Codex, Claude or Copilot through the provider's own command. [Guide](remote-and-cloud.md#provider-clouds) |
-| **Phone page, guests, Slack and Teams** | Not released, opt-in | A hub serves a page for paired devices, with an overview of what every agent there is doing. Guests and channels can only suggest; you send. [Guide](remote-and-cloud.md#phone-and-browser) |
+| **Chats on another computer** | Pre-release (v0.7.0) | **Settings → Remote → Run chats on another computer** sets up a server or PC over SSH. Turns go on there when the laptop sleeps, with that computer's own sign-ins, and changes come back when you apply them. [Guide](remote-and-cloud.md) |
+| **Provider clouds** | Pre-release (v0.7.0) | Run a chat in the cloud of Codex, Claude or Copilot through the provider's own command. [Guide](remote-and-cloud.md#provider-clouds) |
+| **Phone page, guests, Slack and Teams** | Pre-release (v0.7.0), opt-in | A hub serves a page for paired devices, with an overview of what every agent there is doing. Guests and channels can only suggest; you send. [Guide](remote-and-cloud.md#phone-and-browser) |
 | **Chat sharing** | Shipped | **Manage Chats → Share chat…** saves a `.clanker-share` file or Markdown, or makes an end-to-end encrypted link whose key stays in the URL fragment. Recipients open it read-only or fork it. |
 | **People & Agents** | Shipped (0.6.3) | See when a Dot checks in, track delivery, and send messages into a chat. Sharing a chat or skill with a co-worker copies an encrypted link for you to send. Anyone with the full link can open it until expiry. |
 | **Dot agent bridge** | Opt-in (0.6.3) | **Connect** publishes an authenticated MCP endpoint through Tailscale Funnel. A Dot can read selected projects’ chats, Git history and live files, including untracked files Git doesn’t ignore. **Disconnect** revokes access and leaves Funnel configured. [Access and controls](release-notes/v0.6.3.md#what-connecting-a-dot-allows) |
