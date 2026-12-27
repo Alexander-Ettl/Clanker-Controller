@@ -9,7 +9,7 @@ const os = require('node:os') as typeof import('node:os');
 const path = require('node:path') as typeof import('node:path');
 const { EventEmitter } = require('node:events') as typeof import('node:events');
 const { downloadUrl } = require('./vendor-asset-cache.ts');
-const { isNewer } = require('./desktop-apps.ts') as { isNewer: (latest: string, current: string) => boolean };
+const { compareVersions } = require('./release-version.ts') as { compareVersions: (a: string, b: string) => number };
 const { renderQrSvg } = require('./qr-svg.ts') as { renderQrSvg: (text: string, options?: Json) => string };
 
 type Json = Record<string, any>;
@@ -131,7 +131,7 @@ class RemotePanel extends EventEmitter {
         return {
           id: node.id, label: node.label, host: node.host, port: node.port || null, identityFile: node.identityFile || '', platform: info?.platform || node.platform || '',
           busy, checkedAt, state: link?.state || 'offline', problem: problem || (link?.error && link.state === 'offline' ? { code: codeOf(link.error), text: textOf(link.error) } : null),
-          phone, personal: { on: node.personal === true, busy: personal.busy, error: personal.error, there: personal.there, kept: personal.kept }, tools: info?.tools || null, version: info?.version || '', update: Boolean(info?.version && this.nodes.version && isNewer(this.nodes.version, info.version)),
+          phone, personal: { on: node.personal === true, busy: personal.busy, error: personal.error, there: personal.there, kept: personal.kept }, tools: info?.tools || null, version: info?.version || '', update: Boolean(info?.version && this.nodes.version && compareVersions(this.nodes.version, info.version) > 0),
         };
       }),
     };

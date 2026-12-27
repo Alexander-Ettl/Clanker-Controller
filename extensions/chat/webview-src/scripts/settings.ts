@@ -592,6 +592,14 @@
       <div class="cs-grp" data-role="accountsUpdatesGrp">
         <div class="cs-grp-head"><span class="cs-grp-title">Automatic Updates</span></div>
         <section class="cs-card">
+          <div class="cs-row" data-role="clankerUpdateRow" hidden>
+            <div class="cs-info"><span class="cs-title" data-role="clankerVersion">Clanker Controller</span><span class="cs-desc" data-role="clankerUpdateDesc" aria-live="polite"></span></div>
+            <button class="cs-btn is-small" data-role="clankerUpdateBtn" type="button">Check now</button>
+          </div>
+          <div class="cs-row">
+            <div class="cs-info"><span class="cs-title">Get beta versions</span><span class="cs-desc">Try new versions of Clanker first. It installs them by itself, and you choose when to reload.</span></div>
+            <button class="cs-switch" data-role="betaUpdates" role="switch" aria-checked="false" aria-label="Get beta versions" type="button"></button>
+          </div>
           <div class="cs-row">
             <div class="cs-info"><span class="cs-title">Automatically update idle CLIs</span><span class="cs-desc">Update connected providers silently when they have no active work and you have not typed with them for 30 seconds. Other providers can update while you chat. Turn off to update manually.</span></div>
             <button class="cs-switch" data-role="autoUpdateClis" role="switch" aria-checked="false" aria-label="Automatically update idle CLIs" type="button"></button>
@@ -5648,6 +5656,7 @@
       $('autoContinueOnLimit').setAttribute('aria-checked', String(services.autoContinueOnLimit !== false));
       for (const [key] of EDITOR_OPTIONS) $(key).setAttribute('aria-checked', String(services[key] === true));
       $('autoUpdateClis').setAttribute('aria-checked', String(services.autoUpdateClis === true));
+      showClankerUpdate(services.clankerUpdate);
       $('autoUpdateApps').setAttribute('aria-checked', String(services.autoUpdateApps === true));
       $('cliTelemetry').setAttribute('aria-checked', String(services.cliTelemetry !== false));
       $('confirmExternalLinks').setAttribute('aria-checked', String(services.confirmExternalLinks === true));
@@ -5830,6 +5839,8 @@
       vscode.postMessage({ type: 'setAutoContinueOnLimit', enabled });
     });
     for (const [key, type] of EDITOR_OPTIONS) bindOption($(key), type, vscode);
+    bindOption($('betaUpdates'), 'setBetaUpdates', vscode);
+    $('clankerUpdateBtn').addEventListener('click', () => vscode.postMessage({ type: $('clankerUpdateBtn').dataset.state === 'ready' ? 'useClankerUpdate' : 'checkClankerUpdate' }));
     $('autoUpdateClis').addEventListener('click', () => {
       const enabled = $('autoUpdateClis').getAttribute('aria-checked') !== 'true';
       $('autoUpdateClis').setAttribute('aria-checked', String(enabled));
@@ -5859,6 +5870,26 @@
     });
     const mediaVolInput = $('mediaVolume');
     const mediaVolOut = $('mediaVolumeOut');
+    function showClankerUpdate(update) {
+      const row = $('clankerUpdateRow'), button = $('clankerUpdateBtn'), beta = $('betaUpdates');
+      row.hidden = !update;
+      beta.setAttribute('aria-checked', String(update?.on === true));
+      beta.disabled = Boolean(update?.blocked);
+      if (!update) return;
+      const minutes = Math.max(0, Math.round((Date.now() - update.checkedAt) / 60_000));
+      const ago = minutes < 1 ? 'just now' : minutes < 60 ? `${minutes} min ago` : `${Math.round(minutes / 60)} h ago`;
+      const texts = {
+        checking: 'Looking for a new version…', installing: `Installing ${update.next}…`,
+        ready: `${update.next} is installed. Reload the window to use it.`, error: `The update did not work: ${update.error}`,
+        idle: update.checkedAt ? `No newer version. Checked ${ago}.` : 'Checks for a new version every four hours.',
+      };
+      $('clankerVersion').textContent = `Clanker Controller ${update.version}`;
+      $('clankerUpdateDesc').textContent = update.blocked || (update.follows ? texts[update.state] : 'Your editor keeps it up to date.');
+      button.hidden = Boolean(update.blocked) || !update.follows;
+      button.disabled = update.state === 'checking' || update.state === 'installing';
+      button.dataset.state = update.state;
+      button.textContent = { ready: 'Reload window', error: 'Try again' }[update.state] || 'Check now';
+    }
     function syncMediaVolumeSetting(vol) {
       const n = Number(vol);
       const next = Number.isFinite(n) ? Math.min(100, Math.max(0, Math.round(n))) : 100;

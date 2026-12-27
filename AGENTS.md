@@ -29,4 +29,4 @@ Git repo (`main`), V1 monorepo. Skip `README.md` for coding tasks—go straight 
 ## CI & Releases (mandatory wait)
 - Alexander's explicit instruction to publish or release authorizes merging that version's ready release PR, including in the owner lane, without another confirmation or label. Follow [release authorization](docs/github-first-agent-workflow.md#release-authorization) and R2, R6–R7.
 - Before tagging, merge through the PR and wait for green `CI` (`ci.yml`) on the merged `main` commit.
-- After pushing any `v*` tag: watch `Release` (`release.yml`, ~2–4m) via `gh run watch <id>` and confirm Open VSX, VS Code Marketplace, and GitHub Release all succeeded before finishing.
+- After pushing any `v*` tag: watch `Release` (`release.yml`, ~2–4m) via `gh run watch <id>` and confirm GitHub Release succeeded, and for a release also Open VSX and VS Code Marketplace, before finishing. Betas (`0.8.0-beta.1`) go only to GitHub: [names](docs/publishing.md#betas-and-releases).

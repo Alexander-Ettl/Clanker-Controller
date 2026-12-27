@@ -125,9 +125,9 @@ Every screenshot in this repository is the real chat renderer fed with fixture d
 
 | Feature | Status | How it works |
 |---|---|---|
-| **Chats on another computer** | Pre-release (0.8.0-beta.1) | **Settings → Remote → Run chats on another computer** sets up a server or PC over SSH. Turns go on there when the laptop sleeps, with that computer's own sign-ins, and changes come back when you apply them. [Guide](remote-and-cloud.md) |
-| **Provider clouds** | Pre-release (0.8.0-beta.1) | Run a chat in the cloud of Codex, Claude or Copilot through the provider's own command. [Guide](remote-and-cloud.md#provider-clouds) |
-| **Phone page, guests, Slack and Teams** | Pre-release (0.8.0-beta.1), opt-in | A hub serves a page for paired devices, with an overview of what every agent there is doing. Guests and channels can only suggest; you send. [Guide](remote-and-cloud.md#phone-and-browser) |
+| **Chats on another computer** | Pre-release (v0.7.0) | **Settings → Remote → Run chats on another computer** sets up a server or PC over SSH. Turns go on there when the laptop sleeps, with that computer's own sign-ins, and changes come back when you apply them. [Guide](remote-and-cloud.md) |
+| **Provider clouds** | Pre-release (v0.7.0) | Run a chat in the cloud of Codex, Claude or Copilot through the provider's own command. [Guide](remote-and-cloud.md#provider-clouds) |
+| **Phone page, guests, Slack and Teams** | Pre-release (v0.7.0), opt-in | A hub serves a page for paired devices, with an overview of what every agent there is doing. Guests and channels can only suggest; you send. [Guide](remote-and-cloud.md#phone-and-browser) |
 | **Chat sharing** | Shipped | **Manage Chats → Share chat…** saves a `.clanker-share` file or Markdown, or makes an end-to-end encrypted link whose key stays in the URL fragment. Recipients open it read-only or fork it. |
 | **People & Agents** | Shipped (0.6.3) | See when a Dot checks in, track delivery, and send messages into a chat. Sharing a chat or skill with a co-worker copies an encrypted link for you to send. Anyone with the full link can open it until expiry. |
 | **Dot agent bridge** | Opt-in (0.6.3) | **Connect** publishes an authenticated MCP endpoint through Tailscale Funnel. A Dot can read selected projects’ chats, Git history and live files, including untracked files Git doesn’t ignore. **Disconnect** revokes access and leaves Funnel configured. [Access and controls](release-notes/v0.6.3.md#what-connecting-a-dot-allows) |
@@ -152,6 +152,6 @@ Every screenshot in this repository is the real chat renderer fed with fixture d
 |---|---|
 | Windows 10/11 | A Windows CI job runs the unit tests. For 0.5.7 the packaged VSIX was also installed into real VS Code on Windows Server 2025, Windows 11 ARM, a profile path with spaces and non-ASCII characters, and a Windows 11 virtual machine. |
 | Linux | Verified on Ubuntu 24.04 (GNOME) and Kubuntu (KDE Plasma, Wayland): notifications, chimes, keep-awake, clipboard, dictation, process cleanup and Antigravity quota discovery. |
-| macOS | Preview since 0.8.0-beta.2. CI runs the tests on macOS and opens the package in real VS Code on Apple silicon and Intel. Not tried by a person yet: dictation, notifications and the sign-ins of the tools. |
+| macOS | Preview since 0.7.1. CI runs the tests on macOS and opens the package in real VS Code on Apple silicon and Intel. Not tried by a person yet: dictation, notifications and the sign-ins of the tools. |
 | Editors | VS Code (smoke-tested from 1.90 to the current stable) and Antigravity IDE. Other VS Code forks (Cursor, VSCodium) are not tested. Details: [support matrix](support-matrix.md). |
 | Standalone desktop app | **Preview** only: a GPUI technical demo of the shared core, not a release target. See [the roadmap](roadmap.md). |

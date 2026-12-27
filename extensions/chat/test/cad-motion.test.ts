@@ -210,7 +210,8 @@ test('exports write to a temporary name, survive a cancel, and refuse to replace
     picked = path.join(dir, 'half.glb');
     await send({ step: 'open', format: 'glb', name: 'half', frames: 1 }); await send({ step: 'frame', data: new ArrayBuffer(4) });
     exporter.handleWebviewMessage({ type: 'motionExport', requestId: 'a', step: 'cancel' });
-    await new Promise((r) => setTimeout(r, 40));
+    // The half file goes once its last write is done, which takes a busy Mac on CI longer than a fixed wait.
+    for (let i = 0; i < 1000 && fs.readdirSync(dir).length !== 2; i++) await new Promise((r) => setTimeout(r, 5));
     assert.deepEqual(fs.readdirSync(dir).sort(), ['frames', 'part.glb']);
   } finally { exporter.dispose(); fs.rmSync(dir, { recursive: true, force: true }); }
 });

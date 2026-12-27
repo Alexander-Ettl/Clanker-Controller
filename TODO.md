@@ -121,7 +121,7 @@ Buying hardware is your decision (budget). FREEZE-01 still applies to product sc
   - Open: ship it. The installed engine is still the old one until the next release or `node scripts/build-rust-core.mts`.
   - Check after a week of use that `coredumpctl list clankerd` stays empty.
   - _Created 2026-12-25 03:41 CET · Last edited 2026-12-25 03:41 CET_
-- **LAB-02 · macOS in CI and native release binaries** — In 0.8.0-beta.2: `darwin-arm64`, `darwin-x64` and `win32-arm64` are built, tested, opened in VS Code and published; `remote (macos-26)` runs a chat over real SSH.
+- **LAB-02 · macOS in CI and native release binaries** — In v0.7.1: `darwin-arm64`, `darwin-x64` and `win32-arm64` are built, tested, opened in VS Code and published; `remote (macos-26)` runs a chat over real SSH.
   - Open: Linux on ARM still gets the universal package without the Rust service.
   - GitHub retires `macos-15` on 2027-11-29 (runner-images#15456, 2026-12-03), so the Intel jobs need another image by then.
   - _Created 2026-12-21 17:24 CET · Last edited 2026-12-27 15:39 CET_

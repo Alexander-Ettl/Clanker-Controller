@@ -23,7 +23,6 @@ import { buildModules } from './build-modules.mts';
 import { fetchFastOcct } from './fetch-fast-occt.mts';
 
 const require = createRequire(import.meta.url);
-const { releaseName } = require('../extensions/chat/lib/release-name.ts');
 const { buildVendorManifest } = require('../extensions/chat/lib/vendor-asset-cache.ts');
 const PLATFORM_KEY_RE = /^(linux|win32|darwin)-(x64|arm64)$/;
 
@@ -112,7 +111,7 @@ function nameRemoteDaemons(sourceRoot, destBin) {
   const source = JSON.parse(fs.readFileSync(path.join(sourceRoot, 'manifest.json'), 'utf8'));
   const manifestPath = path.join(destBin, 'manifest.json');
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-  manifest.release = releaseName(JSON.parse(fs.readFileSync(path.join(path.dirname(destBin), 'package.json'), 'utf8')).version);
+  manifest.release = JSON.parse(fs.readFileSync(path.join(path.dirname(destBin), 'package.json'), 'utf8')).version;
   manifest.remoteDaemons = Object.fromEntries(Object.entries<any>(source.daemons || {}).filter(([platform]) => platform !== target)
     .map(([platform, daemon]) => [platform, { file: `clankerd-${platform}${platform.startsWith('win32') ? '.exe' : ''}`, sha256: daemon.sha256, size: daemon.size }]));
   fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
@@ -307,7 +306,7 @@ const EXTENSIONS = [
       applyVendorDiet(dest);
       // The package names the optional modules and their hashes; the archives themselves belong to the GitHub release.
       const { version } = JSON.parse(fs.readFileSync(path.join(dest, 'package.json'), 'utf8'));
-      const modules = await buildModules({ out: outDir, baseUrl: `https://github.com/${REPO}/releases/download/v${releaseName(version)}` });
+      const modules = await buildModules({ out: outDir, baseUrl: `https://github.com/${REPO}/releases/download/v${version}` });
       fs.mkdirSync(path.join(dest, 'modules'), { recursive: true });
       fs.renameSync(path.join(outDir, 'catalog.json'), path.join(dest, 'modules', 'catalog.json'));
       console.log(`[package] Built ${modules.length} module archives (${modules.map((m) => `${m.id}: ${Math.round(m.size / 1024)} KB`).join(', ')})`);
@@ -349,8 +348,8 @@ for (const ext of EXTENSIONS) {
   delete manifest.private; // vsce refuses to publish a private package
   fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 
-  if (preRelease && !/^\d+\.\d+\.\d+$/.test(String(manifest.version || ''))) {
-    console.error(`Pre-release versions must use numeric major.minor.patch (odd minor, e.g. 0.7.3), got "${manifest.version}".`);
+  if (preRelease && !/^\d+\.\d+\.\d+-beta\.[1-9]\d*$/.test(String(manifest.version || ''))) {
+    console.error(`A beta needs a version like 0.8.0-beta.1, got "${manifest.version}".`);
     process.exit(2);
   }
 
