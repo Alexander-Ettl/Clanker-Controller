@@ -106,7 +106,7 @@ Read it with care. API value carries a ±20% band, and models without a publishe
 |---|---|
 | **Windows 10/11** | Supported. CI runs on Windows. For 0.5.7 the packaged VSIX was also installed into real VS Code on Windows Server 2025, Windows 11 ARM and a Windows 11 VM. |
 | **Linux** | Supported. Verified on Ubuntu 24.04 (GNOME, X11 and Wayland) and Kubuntu (KDE Plasma, Wayland). The global dictation hotkey is Windows-only; on Linux bind a shortcut to [`~/.clanker/clanker-dictate`](scripts/linux/README.md) or use **Clanker Controller: Dictate** in the editor. |
-| **macOS** | Preview since 0.7.1. CI runs the tests on macOS and opens the package in real VS Code on Apple silicon and Intel. Not tried by a person yet: dictation, notifications and the sign-ins of the tools. |
+| **macOS** | Preview since 0.8.0-beta.2. CI runs the tests on macOS and opens the package in real VS Code on Apple silicon and Intel. Not tried by a person yet: dictation, notifications and the sign-ins of the tools. |
 | **Editors** | VS Code and Antigravity IDE. Cursor and VSCodium are not tested. |
 
 ## Where this is going

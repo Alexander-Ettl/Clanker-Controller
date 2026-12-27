@@ -17613,7 +17613,7 @@ function activate(context: import('vscode').ExtensionContext) {
       reveal: file => vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(file)),
       changed: () => { for (const host of chatWindowManager?.hosts || []) void host.panel.webview.postMessage({ type: 'feedbackInbox', reports: feedbackService.store.list() }); },
     },
-    context: () => ({ version: context.extension.packageJSON.version, editor: `${vscode.env.appName} ${vscode.version}`, theme: ['', 'light', 'dark', 'high contrast', 'high contrast light'][vscode.window.activeColorTheme.kind] || '' }),
+    context: () => ({ version: require('./lib/release-name.ts').releaseName(context.extension.packageJSON.version), editor: `${vscode.env.appName} ${vscode.version}`, theme: ['', 'light', 'dark', 'high contrast', 'high contrast light'][vscode.window.activeColorTheme.kind] || '' }),
     log: (...parts) => log.warn('feedback', ...parts),
   });
   context.subscriptions.push({ dispose: () => feedbackService?.dispose() });

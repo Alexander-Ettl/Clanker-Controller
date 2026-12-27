@@ -48,7 +48,7 @@ One list, one place per capability. The README, the site and the store page copy
 |---|---|
 | Windows 10/11 | Primary; a Windows CI job runs the unit tests. |
 | Linux | Verified on Ubuntu 24.04 (GNOME) and Kubuntu (KDE Plasma, Wayland, VS Code), an Ubuntu CI job runs the unit tests: notifications, chime, keep-awake, clipboard, media pause, dictation, process cleanup. The system-wide hotkey is replaced by `~/.clanker/clanker-dictate`. |
-| macOS | Preview since 0.7.1. CI runs the tests on macOS and opens the package in real VS Code on Apple silicon and Intel. Not tried by a person yet: dictation, notifications and the sign-ins of the tools. |
+| macOS | Preview since 0.8.0-beta.2. CI runs the tests on macOS and opens the package in real VS Code on Apple silicon and Intel. Not tried by a person yet: dictation, notifications and the sign-ins of the tools. |
 | Editors | VS Code and Antigravity IDE. |
 
 ## Not built yet

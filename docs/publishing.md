@@ -10,22 +10,34 @@ This repo ships **Clanker Controller** (`extensions/chat/`) and **Clanker Paper 
 
 ## Releasing from GitHub
 
-Pushing a tag `v<version>` that matches `extensions/chat/package.json` runs `.github/workflows/release.yml`. It checks the code, builds the packages, publishes them to Open VSX and the VS Code Marketplace, and attaches the `.vsix` files to a GitHub release. GitHub Actions uses the Trusted Publishing policy to authenticate to the Marketplace.
+Pushing a tag `v<name>` that fits the version in `extensions/chat/package.json` ([names](#names-and-channels)) runs `.github/workflows/release.yml`. It checks the code, builds the packages, publishes them to Open VSX and the VS Code Marketplace, and attaches the `.vsix` files to a GitHub release. GitHub Actions uses the Trusted Publishing policy to authenticate to the Marketplace.
 
-A tag build checks `OVSX_PAT` before packaging. A retry uses the workflow from the original tagged commit, skips already published packages and updates the existing GitHub release assets. Use a new version tag to pick up workflow changes. A manual run on a branch builds and uploads packages for inspection.
+A tag build checks `OVSX_PAT` before packaging. A retry uses the workflow from the original tagged commit, skips already published packages and updates the existing GitHub release assets. Use a new tag to pick up workflow changes. A manual run on a branch builds and uploads packages for inspection.
 
-## Pre-release channel (VS Code Marketplace, Open VSX, GitHub)
+## Names and channels
 
-VS Code Marketplace and Open VSX reject prerelease semver suffixes (`-beta`, `-rc`) and instead separate channels by minor-version parity on strict `major.minor.patch` versions:
+A pre-release is named after the main release it leads to, with a counter: `0.8.0-beta.1`, `0.8.0-beta.2`, … and then `0.8.0`. The dot before the counter matters: with it, `beta.10` sorts after `beta.9` ([Semantic Versioning, rule 11](https://semver.org/#spec-item-11)).
 
-- **Even minor (`0.6.x`, `0.8.x`, …)** — **Stable** channel. Every default user auto-updates to this line. Requires `docs/release-notes/v<version>.md` with a hosted visual collage (or `<!-- no-visual-changes -->`) and publishes both chat and theme packages.
-- **Odd minor (`0.7.x`, `0.9.x`, …)** — **Pre-release** channel. Pushing a tag like `v0.7.0` matching `extensions/chat/package.json` automatically:
+The VS Code Marketplace [takes only three plain numbers](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#prerelease-extensions) and never the same one twice, so a pre-release has a second number there, with an odd minor. `extensions/chat/lib/release-name.ts` turns that number into the name:
+
+| | `extensions/chat/package.json`, stores | Tag, GitHub release, release notes, app |
+|---|---|---|
+| Pre-release | `0.7.3` | `0.8.0-beta.3` |
+| Main release | `0.8.0` | `0.8.0` |
+
+- The last number is the beta counter. A new line starts at 1 (`0.9.1` is `0.10.0-beta.1`).
+- The first two betas of 0.8.0 were published before this rule: beta.1 is `0.7.0` and beta.2 is `0.7.1` in the stores, with the tags `v0.7.0` and `v0.7.1`. Those tags have to stay, because the published packages download the background service from them. There is no `0.7.2`.
+
+What a tag does:
+
+- **Main release** (even minor): every user gets it. It needs `docs/release-notes/v<name>.md` with a hosted visual collage (or `<!-- no-visual-changes -->`) and publishes both chat and theme packages.
+- **Pre-release** (odd minor): pushing a tag like `v0.8.0-beta.3` automatically:
   1. Packages the six `ai-chat-panel` VSIXs (`linux-x64`, `win32-x64`, `win32-arm64`, `darwin-arm64`, `darwin-x64`, universal) with `vsce package --pre-release` (leaving the stable `clanker-theme` package untouched).
-  2. Creates the GitHub Release flagged as **Pre-release** (`--prerelease`), attaching the `.vsix` files and optional `clanker-module-*.tgz` archives. If `docs/release-notes/v<version>.md` exists it is used (still blocking local image paths); otherwise GitHub generates release notes automatically so dogfood builds stay fast.
+  2. Creates the GitHub Release flagged as **Pre-release** (`--prerelease`), attaching the `.vsix` files and optional `clanker-module-*.tgz` archives. If `docs/release-notes/v<name>.md` exists it is used (still blocking local image paths); otherwise GitHub generates release notes automatically so dogfood builds stay fast.
   3. Publishes to **Open VSX** (`ovsx publish --pre-release`) and **VS Code Marketplace** (`vsce publish --pre-release`).
 
 **How to use it across your devices without affecting stable users:**
-- On your test machines, open **Clanker Controller** in VS Code or Antigravity IDE Extensions and click **Switch to Pre-Release Version** (or run `code --install-extension clanker-controller.ai-chat-panel --pre-release`). Those devices auto-update through `0.7.0 → 0.7.1 → …` while everyone else stays on `0.6.x`.
+- On your test machines, open **Clanker Controller** in VS Code or Antigravity IDE Extensions and click **Switch to Pre-Release Version** (or run `code --install-extension clanker-controller.ai-chat-panel --pre-release`). Those devices auto-update through `0.7.3 → 0.7.4 → …` while everyone else stays on `0.6.x`.
 - Raise the version in `extensions/chat/package.json` and `core/Cargo.toml` together (then `cargo update -w --offline` in `core` and `apps/desktop`). `npm run check` fails when they differ: other computers are offered the new background service only when its version is higher.
 - When the pre-release line is ready for all users, bump to the next even minor (`0.8.0`), write `docs/release-notes/v0.8.0.md` + collage, merge, and tag `v0.8.0`.
 - For a local pre-release packaging rehearsal:
