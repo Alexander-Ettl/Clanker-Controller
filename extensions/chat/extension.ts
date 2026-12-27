@@ -1195,6 +1195,12 @@ const fileManagerLabel = (platform = process.platform, env = process.env) => {
   return 'Reveal in File Manager';
 };
 const timePrefs = () => JSON.stringify({ locale: vscode.env.language || 'en', timeFormat: vscode.workspace.getConfiguration('aiChatPanel').get('timeFormat', '24h') });
+/** A clock time the way the chat shows it: 24h unless the user picked '12h' or 'auto' (the language's own convention). */
+const clockTime = (ms: number): string => {
+  const format: string = vscode.workspace.getConfiguration('aiChatPanel').get('timeFormat', '24h');
+  const hourCycle = format === '12h' ? 'h12' : format === 'auto' ? undefined : 'h23';
+  return new Date(ms).toLocaleTimeString(vscode.env?.language || 'en', { hour: '2-digit', minute: '2-digit', ...(hourCycle ? { hourCycle } : {}) });
+};
 
 const QUOTA_POLL_MS = 5000;
 const WATCHDOG_POLL_MS = 15000; // a timer that reaches 0 should not wait up to a minute for the next look
@@ -3975,7 +3981,8 @@ class ChatRun {
     this.usageTimer.unref?.();
     if (first) this.post({ type: 'notice', text: restartRecovery
       ? 'Continue is waiting for the interrupted model to have usage again.'
-      : `Every model Auto can use is out of usage. The queue stays as it is and Auto chooses again ${at ? `when the first one resets (${new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})` : 'as soon as one has usage again'}.` });
+      : `Every model Auto can use is out of usage. The queue stays as it is and Auto chooses again ${at ? `when the first one resets (${clockTime(at)})` : 'as soon as one has usage again'}.` });
+    if (first) for (const host of this.hosts) host.postTurnQueue?.();
   }
   usageChanged(quotas) {
     if (!this.usageWait || !this.usageWait.models.some((id) => { const model = modelOption(id); return model && !routingCapped(model, quotas); })) return;
@@ -10432,7 +10439,7 @@ class ChatWindowHost {
     const visibleTurns = state.turns.filter((turn) => !turn.questionAnswer);
     const visibleIds = new Set(visibleTurns.map((turn) => `turn:${turn.id}`));
     const visibleOrder = (state.order || []).filter((key) => !key.startsWith('turn:') || visibleIds.has(key));
-    this.panel.webview.postMessage({ type: 'turnQueue', chatId: run.chat.id, paused: state.paused, order: visibleOrder, turns: visibleTurns.map((turn) => ({ ...turn, files: this.webviewFiles(turn.attachments) })) });
+    this.panel.webview.postMessage({ type: 'turnQueue', chatId: run.chat.id, paused: state.paused, usageWait: Boolean(run.usageWait), order: visibleOrder, turns: visibleTurns.map((turn) => ({ ...turn, files: this.webviewFiles(turn.attachments) })) });
   }
   /** P17-Q: the @-mention list. The webview filters it locally, so one query per composer session. */
   async postWorkspaceFiles() {

@@ -3523,11 +3523,14 @@ test('with every model out of usage the Auto queue waits instead of pausing, and
   let current = state(0);
   quotaHook = () => current;
   t.after(() => { clearTimeout(run.usageTimer); });
+  const page = f.host(run);
   run.enqueue({ id: 'waits', text: 'Write the migration', modelId: 'auto', attachments: [], queued: true });
   await until(() => run.usageWait, Boolean);
   assert.equal(run.streamEngine.runs.length, 0);
   assert.equal(run.queuePaused, false, 'not paused: nothing for you to resume');
   assert.ok(run.usageWait.until > Date.now() + 3500000, 'waits for the first reset');
+  assert.equal(page.messages.findLast(m => m.type === 'turnQueue').usageWait, true, 'the queue header is told that it waits for usage');
+  assert.match(page.messages.findLast(m => m.type === 'notice').text, /resets \(\d\d:\d\d\)\./, 'the time is shown in 24h, like everywhere else');
   assert.deepEqual(run.queue.map(turn => turn.text), ['Write the migration']);
   run.usageChanged(current);
   assert.ok(run.usageWait);
@@ -3535,6 +3538,7 @@ test('with every model out of usage the Auto queue waits instead of pausing, and
   run.usageChanged(current);
   await until(() => run.streamEngine.runs.length, n => n === 1);
   assert.ok(run.streamEngine.runs[0].prompt.trimEnd().endsWith('Write the migration'));
+  assert.equal(page.messages.findLast(m => m.type === 'turnQueue').usageWait, false);
   run.streamEngine.complete();
 });
 

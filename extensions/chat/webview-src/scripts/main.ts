@@ -3756,7 +3756,7 @@
     const scheduled = isChatSwitching ? [] : scheduledHere();
     const queued = isChatSwitching ? [] : turnQueue;
     const due = scheduled.filter(dueNow).length, waiting = scheduled.length - due;
-    const queuedLabel = queuePaused ? ' queued' : (busy || !waiting) ? ' queued · sends after this turn' : ' queued · waits in order';
+    const queuedLabel = queuePaused ? ' queued' : queueUsageWait && !busy ? ' queued · waits for usage' : (busy || !waiting) ? ' queued · sends after this turn' : ' queued · waits in order';
     const parts = [queued.length + due && `${queued.length + due}${queuedLabel}`, waiting && `${waiting} scheduled`].filter(Boolean);
     if (queuePaused && parts.length) parts.push('paused');
     if (loading) parts.push(parts.length ? 'loading scheduled…' : (isChatSwitching ? 'Loading prompts…' : 'Loading scheduled prompts…'));
@@ -9243,6 +9243,7 @@
   let isCompacting = false;
   let activeCompactDivider = null;
   let queuePaused = false;
+  let queueUsageWait = false; // the host holds the queue until a model has usage again
   let awaitingInterruptAck = false; // the host's turn_complete for a turn this window already closed out
   let turnQueue = []; // { id, text, modelId, attachments }
   let pendingRevertSendFirst = false; // one-shot: after reverting with a paused carried queue, Enter sends the edited prompt first
@@ -28420,6 +28421,7 @@
         turnQueue = receiveQueueTurns(message.chat?.turnQueue?.turns, currentChatId);
         receiveQueueOrder(message.chat?.turnQueue?.order);
         queuePaused = message.chat?.turnQueue?.paused === true;
+        queueUsageWait = false; // the turnQueue message that follows says so if it still holds
         const pendingScheduled = message.chat?.scheduledPending;
         chatLoadingQueueCount = !schedulerQueueLoaded && (pendingScheduled === null || (typeof pendingScheduled === 'number' && pendingScheduled > 0)) ? pendingScheduled : 0;
         const isSameChatSync = message.type === 'chatSynced' && message.chat?.id === currentChatId;
@@ -28499,6 +28501,7 @@
         for (const warning of transcriptEl.querySelectorAll<HTMLElement>('.queue-usage-warning')) if (!turnQueue.some(turn => turn.id === warning.dataset.queueId)) warning.remove();
         for (const button of transcriptEl.querySelectorAll<HTMLElement>('.continue-at-reset')) if (hasQueuedContinue(button.dataset.resetAgent)) button.remove();
         queuePaused = message.paused === true;
+        queueUsageWait = message.usageWait === true;
         renderTurnQueue();
         renderComposerState();
         if (transportFocused) queueStrip.querySelector<HTMLElement>('.queue-transport')?.focus({ preventScroll: true });
