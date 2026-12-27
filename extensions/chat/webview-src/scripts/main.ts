@@ -24484,8 +24484,9 @@
   }
 
   const retryNote = (retries) => {
-    const count = Number(retries) || 5;
-    return count === 2 ? 'two' : String(count);
+    // Not every engine says how often it tried: then nothing is claimed.
+    const count = Number(retries) || 0;
+    return count ? ` after ${count === 1 ? 'one automatic retry' : `${count === 2 ? 'two' : count} automatic retries`}` : '';
   };
   let activeConnectionRetry = null;
   let connectionRetryTick = 0;
@@ -24603,7 +24604,7 @@
     return ` and resets in ${mins >= 1440 ? `${Math.floor(mins / 1440)}d ` : ''}${mins >= 60 ? `${Math.floor((mins % 1440) / 60)}h ` : ''}${mins % 60}m`;
   }
 
-  function appendUpstreamErrorCard({ agent, detail, kind, account, url, retries = 5, replaceReply, retryTurn = null, autoRetry = null, target = null }: Record<string, any>) {
+  function appendUpstreamErrorCard({ agent, detail, kind, account, url, retries = 0, replaceReply, retryTurn = null, autoRetry = null, target = null }: Record<string, any>) {
     const verify = kind === 'verify';
     const offline = kind === 'offline' || (!verify && navigator.onLine === false);
     const network = !verify && !offline && /\b(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|ERR_NETWORK|ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED)\b|fetch failed|socket hang up|network|no internet|no such host|dial tcp|connection (?:refused|reset|timed out|error)|disconnected|no response from/i.test(detail || '');
@@ -24631,12 +24632,12 @@
       : offline
       ? `${providerName} could not be reached because this device appears to be offline. Clanker will retry automatically until you're back online.`
       : network
-      ? `Network connection failed after ${retryNote(retries)} automatic retries. Clanker will keep retrying automatically until the connection returns.`
+      ? `Network connection failed${retryNote(retries)}. Clanker will keep retrying automatically until the connection returns.`
       : outOfUsage
       ? `${/Claude and GPT/i.test(detail) ? 'The Claude and GPT usage' : 'The usage'} is used up${resetNote(detail)}. Clanker sends your prompt again when it comes back, or choose another model.`
       : isCapacity
-      ? `The selected model is still at capacity after ${retryNote(retries)} automatic retries. Clanker will keep retrying automatically, or choose another model.`
-      : `The upstream service is unavailable after ${retryNote(retries)} automatic retries. Clanker will keep retrying automatically until it recovers.`;
+      ? `The selected model is still at capacity${retryNote(retries)}. Clanker will keep retrying automatically, or choose another model.`
+      : `The upstream service is unavailable${retryNote(retries)}. Clanker will keep retrying automatically until it recovers.`;
     const copyNodes: Node[] = [note];
     if (detail) {
       const pre = document.createElement('pre');
@@ -26014,6 +26015,11 @@
             return;
           }
           if (message.interrupted) appendInterruptedPill(message.interruptionReason);
+          else if (!text.trim() && ['error', 'quota_limit', 'timeout'].includes(message.runTelemetry?.stopReason)) {
+            // The card with the error lived only in the running window; without this the turn would just look empty.
+            const { stopLabel, stopReason, stopDetail } = message.runTelemetry;
+            appendNotice([stopLabel || RUN_STOP_LABELS[stopReason] || 'Failed', stopDetail].filter(Boolean).join(': '), null, { kind: 'interrupted' });
+          }
           endAssistantTurn(message.at || null);
           if (lastEndedAssistantBubble) {
             lastEndedAssistantBubble.dataset.messageIndex = String(firstIndex + index);
