@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { readJsonStore, writeJsonStore } = require('./json-store.ts');
 
 const ICON_TYPES = { '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.ico': 'image/x-icon' };
 const ICON_LIMIT = 256 * 1024; // the rail ships the icon inside the 'project' message, so it stays small
@@ -79,16 +80,21 @@ function realPath(file) {
 }
 const key = folder => process.platform === 'win32' ? folder.toLowerCase() : folder;
 
+const REMOVED_LIMIT = 200;
+const isList = value => Array.isArray(value);
+
 // User-local identities survive folder moves. No project code or history is stored in this registry.
 class ProjectRegistry {
   declare sessionDir: any;
   declare file: string;
+  declare removedFile: string;
   declare recovery: any;
   declare _listCache: any;
 
   constructor(sessionDir, recovery) {
     this.sessionDir = sessionDir;
     this.file = path.join(sessionDir, 'projects.json');
+    this.removedFile = path.join(sessionDir, 'projects-removed.json');
     this.recovery = recovery;
     this._listCache = null; // { stamp, items }
   }
@@ -141,7 +147,10 @@ class ProjectRegistry {
     const items = this.list();
     const existing = root && items.find(item => item.root && key(item.root) === key(root));
     if (existing) return existing;
-    const project = { id: crypto.randomUUID(), name: String(name || (root && path.basename(root)) || 'Planning').trim().slice(0, 120), root };
+    // A folder that comes back is the same project: its chats still carry the old id, and would belong to nothing under a new one.
+    const before = root && this.removed().find(item => key(item.root) === key(root) && !items.some(other => other.id === item.id));
+    const project: Record<string, any> = { id: before?.id || crypto.randomUUID(), name: String(name || (root && path.basename(root)) || 'Planning').trim().slice(0, 120), root };
+    if (before?.icon) try { checkIcon(iconFile(project, before.icon)); project.icon = before.icon; } catch { /* the picture is gone */ }
     items.push(project); this.write(items);
     return project;
   }
@@ -161,11 +170,18 @@ class ProjectRegistry {
     if (changes.name) project.name = String(changes.name).trim().slice(0, 120);
     this.write(items); return project;
   }
-  /** Unregisters a project. Its folder and the chats bound to it stay untouched. */
+  /** Folder projects that were unregistered, the latest first. */
+  removed() { return (readJsonStore(this.removedFile, isList).value || []).filter(item => typeof item?.id === 'string' && typeof item.root === 'string'); }
+  /** Unregisters a project. Its folder and the chats bound to it stay untouched, and adding the folder again brings it back. */
   remove(id) {
     const items = this.list(), at = items.findIndex(item => item.id === id);
     if (at < 0) throw new Error('Project not found.');
     const [project] = items.splice(at, 1);
+    if (project.root) {
+      const others = this.removed().filter(item => item.id !== project.id && key(item.root) !== key(project.root));
+      try { writeJsonStore(this.removedFile, [project, ...others].slice(0, REMOVED_LIMIT), isList); }
+      catch (error) { require('./log.ts').warn('projects', 'The removed project could not be remembered:', error?.message || error); }
+    }
     this.write(items); return project;
   }
   /** The project whose folder holds `file`. Roots are stored resolved, so a path that reaches them another way (8.3 short names, junctions, a subst drive) is resolved once if the plain match fails. */
