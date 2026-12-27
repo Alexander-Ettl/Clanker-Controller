@@ -612,6 +612,12 @@ class CliAccounts {
     const file = this.find(agent).path;
     const skipProbe = this.auth[agent] === 'signin' || (target.background && ['connected', 'ready'].includes(this.auth[agent]));
     const damage = file && !skipProbe ? await this.probe(agent, file) : '';
+    // Added for the first time, but already signed in through the CLI itself: nothing to sign in to.
+    if (!force && !target.background && !damage && ['connected', 'ready'].includes(this.auth[agent])) {
+      this.notes[agent] = '';
+      await this.check();
+      return;
+    }
     // A CLI that prints its sign-in link and reads the code back signs in without a terminal; one that does not falls through.
     // This returns once the link is up: the code is waited for in the background (an account switch must not wait on you).
     if (!damage && file && provider.pasteLogin && !(await this.pasteSignIn(agent, file, target)).noLink) return;
@@ -791,7 +797,7 @@ class CliAccounts {
       const { authStatus } = provider;
       const result = await this.run(file, authStatus.args, authStatus.timeoutMs || 8000, undefined, authStatus.input || '', agent);
       const status = authStatus.interpret(result, { env: { ...process.env, ...accountEnv(agent) }, home: this.home });
-      if (status === 'signin' && !result.timedOut && !result.signal && !result.spawnError) this.auth[agent] = status;
+      if (['signin', 'connected', 'ready'].includes(status) && !result.timedOut && !result.signal && !result.spawnError) this.auth[agent] = status;
       const failure = status === 'broken' ? launchFailure(result.stderr || result.stdout) : '';
       if (failure) {
         this.auth[agent] = 'broken';

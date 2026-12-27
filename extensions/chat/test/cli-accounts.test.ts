@@ -39,6 +39,8 @@ test('new profiles start with a welcome, legacy profiles keep their providers', 
 
 test('one or all CLIs open native sign-in; duplicate clicks reuse setup terminals', async () => {
   const f = fixture();
+  const signedIn = f.accounts.run;
+  f.accounts.run = async () => ({ ok: false, code: 1, stdout: '{"loggedIn":false}' });
   await f.accounts.connect('claude');
   assert.deepEqual(f.terminals[0].options.shellArgs, ['auth', 'login']);
   assert.equal(f.terminals[0].options.shellPath, f.paths.claude);
@@ -49,9 +51,10 @@ test('one or all CLIs open native sign-in; duplicate clicks reuse setup terminal
   assert.deepEqual(f.accounts.enabledAgents(), ['claude', 'codex', 'gemini']);
   assert.match(f.terminals[2].options.shellArgs.at(-1), /antigravity.google\/cli\/install.ps1/);
   assert.deepEqual(f.terminals[1].options.shellArgs, ['login']);
-  assert.equal(f.accounts.snapshot().providers.claude.auth, 'unknown', 'opening login is not authentication success');
+  assert.equal(f.accounts.snapshot().providers.claude.auth, 'signin', 'opening login is not authentication success');
   await f.accounts.connect('codex; Remove-Item C:/');
   assert.equal(f.terminals.length, 3);
+  f.accounts.run = signedIn;
   await f.accounts.check();
   assert.equal(f.accounts.snapshot().providers.claude.auth, 'connected');
   assert.equal(f.accounts.snapshot().providers.gemini.auth, 'missing');
@@ -64,6 +67,17 @@ test('one or all CLIs open native sign-in; duplicate clicks reuse setup terminal
   assert.equal(f.checks.some(check => check.args.includes('logout')), false);
   assert.equal(f.paths.codex, 'C:/Codex/codex.exe', 'remove keeps the installation');
   assert.deepEqual(fixture(f.saved()).accounts.enabledAgents(), ['claude', 'gemini']);
+});
+
+test('adding a CLI that is already signed in asks for no second sign-in', async () => {
+  const f = fixture();
+  await f.accounts.connect('claude');
+  assert.equal(f.terminals.length, 0);
+  assert.equal(f.accounts.snapshot().providers.claude.auth, 'connected');
+  assert.deepEqual(f.accounts.enabledAgents(), ['claude']);
+  assert.ok(f.checks.every((check) => !check.args.includes('login')));
+  await f.accounts.connect('claude', { force: true });
+  assert.equal(f.terminals.length, 1, 'signing in again on purpose still works');
 });
 
 test("Claude's setup terminal closes itself once signed in, and VS Code never brings it back", async (t) => {
