@@ -2086,6 +2086,8 @@ mod tests {
         let hub = Dir::new("hub");
         let repo = hub.0.join("repo.git");
         ensure_bare_repo(&repo).unwrap();
+        // The tests compare bytes; Git for Windows checks files out with CRLF unless told otherwise.
+        git(&repo, &["config", "core.autocrlf", "false"]).unwrap();
         let snap = snapshot(&from.0, "snap").unwrap();
         let bundle = create_bundle(&from.0, &[&snap.commit], &[])
             .unwrap()
