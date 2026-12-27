@@ -9508,7 +9508,20 @@ class ChatWindowHost {
     catch (error) {
       this.panel.webview.postMessage({ type: 'notice', text: error.message });
       this.panel.webview.postMessage({ type: 'turn_complete' });
+      this.keepUnsent(message);
     }
+  }
+  /** A prompt that could not even start is in no history yet: it stays the chat's draft, so a reload or another chat does not lose it. */
+  keepUnsent(message) {
+    const run = message.chatId ? this.deps.chatWindowManager.runs.get(message.chatId) : this.run;
+    const text = String(message.text || '').trim();
+    if (!run || run.turn || !text || message.fromOthers || run.chat.draft?.trim()) return;
+    if (run.chat.messages.findLast((entry) => entry.role === 'user')?.text === text) return;
+    run.chat.draft = text;
+    run.chat.textEntered = true;
+    const files = safeAttachmentPaths(this.deps, message.attachments);
+    if (files.length) run.chat.draftAttachments = files;
+    run.saveSoon();
   }
 
   /** /undo and the reply's Undo button: the last turn's file changes go back to how the turn found them (after you confirm). */

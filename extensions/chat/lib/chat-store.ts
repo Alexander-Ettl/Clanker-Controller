@@ -1406,7 +1406,9 @@ class ChatStore {
     this.cancelCheckpoint(id);
     const source = fs.existsSync(file) ? file : fs.existsSync(file + '.bak') ? file + '.bak' : null;
     const exists = Boolean(source);
-    if (source && snapshot) {
+    // A blank page that was opened and left again is nothing to recover: it would only fill Recently Deleted.
+    const blank = snapshot && !snapshot.messages?.length && !snapshot.draft?.trim() && !snapshot.draftAttachments?.length && !snapshot.turnQueue?.turns?.length && !snapshot.customTitle;
+    if (source && snapshot && !blank) {
       try {
         fs.mkdirSync(this.trashDir, { recursive: true });
         const fileName = path.basename(file);

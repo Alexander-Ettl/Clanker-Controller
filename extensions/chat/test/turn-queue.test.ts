@@ -1770,6 +1770,23 @@ test('switching deletes an empty chat and its backup and cancels its pending che
   assert.equal(fs.readdirSync(f.deps.chatStore.dir).some(name => name.includes(empty.chat.id)), false);
   await settle();
   assert.deepEqual(f.manager.listChats().map(chat => chat.id), [conversation.chat.id]);
+  assert.deepEqual(f.deps.chatStore.listDeleted(), [], 'a blank page is nothing to recover');
+  const drafted = f.chat(); drafted.chat.draft = 'Half a thought'; drafted.save();
+  f.deps.chatStore.delete(drafted.chat.id);
+  assert.deepEqual(f.deps.chatStore.listDeleted().map(chat => chat.id), [drafted.chat.id], 'an unsent draft is');
+});
+
+test('a prompt that cannot start stays as the draft of its chat', async t => {
+  const f = fixture(t), run = f.chat(), host = f.host(run);
+  run.save();
+  run.startTurn = async () => { throw new Error('Auto has no model to choose from yet.'); };
+  await host.handleMessage({ type: 'send', text: 'A long careful prompt', modelId: 'auto', attachments: [] });
+  assert.match(host.messages.findLast(m => m.type === 'notice').text, /no model/);
+  await until(() => f.deps.chatStore.load(run.chat.id)?.draft, Boolean);
+  assert.equal(f.deps.chatStore.load(run.chat.id).draft, 'A long careful prompt');
+  run.chat.draft = 'Already typing the next one';
+  await host.handleMessage({ type: 'send', text: 'Another', modelId: 'auto', attachments: [] });
+  assert.equal(run.chat.draft, 'Already typing the next one', 'never over something newer');
 });
 
 test('repeated new chats remove the empty predecessor and retain the active sidebar chat', t => {
