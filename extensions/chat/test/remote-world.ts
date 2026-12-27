@@ -96,7 +96,10 @@ async function remoteWorld(t, binary) {
   const live = process.env.CLANKER_LIVE_SSH || '';
   if (live && !process.env.CI) throw new Error('CLANKER_LIVE_SSH replaces the claude command of this account, so it only runs on CI.');
   const home = live ? os.homedir() : path.join(dir, 'home');
-  script(path.join(home, '.local', 'bin', 'claude'), FAKE_CLAUDE);
+  const windows = process.platform === 'win32'; // only with `live`: the stand-in for SSH is a shell script
+  script(path.join(home, '.local', 'bin', windows ? 'claude-stand-in' : 'claude'), FAKE_CLAUDE);
+  // npm installs the tools behind a batch file as well.
+  if (windows) script(path.join(home, '.local', 'bin', 'claude.cmd'), '@"%ProgramFiles%\\Git\\bin\\sh.exe" "%~dp0claude-stand-in" %*\r\n');
   script(path.join(dir, 'ssh'), live ? `#!/bin/sh
 if [ -e '${dir}/down' ]; then echo 'ssh: connect to host hub port 22: Connection refused' >&2; exit 255; fi
 echo $$ >> '${dir}/ssh.pids'
@@ -113,9 +116,9 @@ exec env -i HOME='${home}' PATH=/usr/bin:/bin sh -c "$run"
   // This computer's own hub and its tools, for chats in a provider's cloud: never the real ones.
   const laptop = path.join(dir, 'laptop');
   fs.mkdirSync(laptop, { recursive: true });
-  const endpoint = path.join(dir, 'd.sock');
+  const endpoint = windows ? `\\\\.\\pipe\\clanker-remote-${process.pid}` : path.join(dir, 'd.sock');
   const daemon = spawn(binary, ['--socket', endpoint, '--idle-timeout-ms', '0'], {
-    env: { ...process.env, HOME: laptop, PATH: '/usr/bin:/bin', CLANKER_CLOUD_LOOK_MS: '60', CLANKER_GITHUB: path.join(dir, 'github'), CLANKERD_TOKEN: TOKEN, CLANKER_SSH: path.join(dir, 'ssh'), CLANKER_NODES_FILE: path.join(dir, 'nodes.json') },
+    env: { ...process.env, ...(windows ? {} : { HOME: laptop, PATH: '/usr/bin:/bin', CLANKER_SSH: path.join(dir, 'ssh') }), CLANKER_CLOUD_LOOK_MS: '60', CLANKER_GITHUB: path.join(dir, 'github'), CLANKERD_TOKEN: TOKEN, CLANKER_NODES_FILE: path.join(dir, 'nodes.json') },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   await new Promise((resolve) => daemon.stdout.once('data', resolve));
@@ -172,7 +175,7 @@ exec env -i HOME='${home}' PATH=/usr/bin:/bin sh -c "$run"
       await until(() => { try { process.kill(pid, 'SIGTERM'); return false; } catch { return true; } }, 'the hub to end');
     }
     // A connection that got through just before may have started one that has not written its number down yet.
-    await until(() => { try { execFileSync('pkill', ['-f', path.join(home, '.clanker', 'bin', 'clankerd')]); return false; } catch { return true; } }, 'every hub over there to end');
+    if (!windows) await until(() => { try { execFileSync('pkill', ['-f', path.join(home, '.clanker', 'bin', 'clankerd')]); return false; } catch { return true; } }, 'every hub over there to end');
     for (const last of world.last) await last();
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
