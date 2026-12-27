@@ -5886,11 +5886,13 @@
     ctx.restore();
 
     // Leave room for the compact toolbar and avoid dimensioning the exaggerated solver mesh.
-    if ((cssW <= 380 && ['design', 'inspect', 'motion'].includes(state.panel)) || (motion && cssW <= 460) || loadShown) { ctx.restore(); return gizmoHits; }
+    if ((cssW <= 380 && ['design', 'inspect', 'motion'].includes(state.panel)) || loadShown) { ctx.restore(); return gizmoHits; }
     const dimText = scene.fea ? 'Deformation ×' + (Number.isFinite(scene.fea.meta.deformation_scale) ? scene.fea.meta.deformation_scale : '?') : `${formatBounds(scene.bounds, false)} ${scene.unit || 'mm'}`;
     ctx.font = '500 10px ui-monospace, SFMono-Regular, Menlo, monospace';
     const tw = ctx.measureText(dimText).width;
     const bx = cssW - tw - 22, by = floorH - 28, bw = tw + 14, bh = 18;
+    // With a timeline the centred toolbar (up to 206 px) sits on the same line; half a dimension says less than none.
+    if (motion && bx < cssW / 2 + 106) { ctx.restore(); return gizmoHits; }
     ctx.fillStyle = light ? 'rgba(255, 255, 255, 0.58)' : 'rgba(18, 21, 30, 0.52)';
     ctx.strokeStyle = light ? 'rgba(15, 23, 42, 0.09)' : 'rgba(255, 255, 255, 0.09)';
     ctx.lineWidth = 1;
