@@ -13,6 +13,12 @@ const { SchedulerQueue, isDue, resetObserved, freedBySwitch } = require('../lib/
 require('./model-fixture.ts').seedModels();
 process.env.GROQ_API_KEY = '';
 
+// A store's delayed index write puts its folder back after the test removed it; /tmp is often memory, so clear them at the end.
+const roots: string[] = [];
+const mkdtempSync = fs.mkdtempSync;
+fs.mkdtempSync = (...args) => { const dir = mkdtempSync(...args); roots.push(dir); return dir; };
+process.once('exit', () => { for (const dir of roots) fs.rmSync(dir, { recursive: true, force: true }); });
+
 class Engine extends EventEmitter {
   constructor(options = {}) { super(); this.cwd = options.cwd; }
   runs = [];
