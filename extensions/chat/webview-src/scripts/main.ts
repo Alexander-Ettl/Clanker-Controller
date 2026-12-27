@@ -10095,7 +10095,7 @@
       emptyMascot = null;
     }
     appendUserMessage(turn.text, undefined, turn.files, { clientTurnId: turn.id });
-    dropUndo(); // the last turn's undo is only for the last turn
+    dropLastTurnOffers();
     clearReplyRedoChips();
     if (connectionRetryTick) { clearInterval(connectionRetryTick); connectionRetryTick = 0; }
     activeConnectionRetry = null;
@@ -18501,6 +18501,11 @@
     transcriptEl.querySelectorAll('.undo-action').forEach((el) => el.remove());
     markDiffReviewsStale();
   }
+  /** Undo and "Approve & build" are for the last turn only, so they go when another one starts, whoever starts it. */
+  function dropLastTurnOffers() {
+    dropUndo();
+    transcriptEl.querySelectorAll('.plan-review-bar').forEach((el) => el.remove());
+  }
   function offerUndo(count: number, diff?: any) {
     dropUndo();
     const turn = count ? transcriptEl.lastElementChild : null; // the latest turn only, even when it ended in tools with no reply text
@@ -18835,7 +18840,7 @@
     if (!turn) return;
     const bar = document.createElement('div');
     bar.className = 'plan-review-bar';
-    const badge = Object.assign(document.createElement('span'), { className: 'plan-review-label', textContent: 'Plan ready — no files edited yet' });
+    const badge = Object.assign(document.createElement('span'), { className: 'plan-review-label', textContent: turn.querySelector('.undo-action') ? 'Plan ready — this turn also changed files' : 'Plan ready — no files edited yet' });
     const actions = document.createElement('div');
     actions.className = 'plan-review-actions';
     const approveBtn = Object.assign(document.createElement('button'), { type: 'button', className: 'plan-review-btn is-primary', textContent: 'Approve & build' });
@@ -29788,6 +29793,7 @@
           continueSentAfterLimit = true;
           transcriptEl.querySelectorAll('.continue-at-reset').forEach(button => button.remove());
         }
+        if (!message.compact) dropLastTurnOffers(); // a queued or scheduled prompt, or one sent from another window
         appendUserMessage(message.text || '', message.at || undefined, message.files || [], { scheduled: message.scheduled, clientTurnId: message.clientTurnId, background: isBackgroundPrompt(message), contextHandoff: message.contextHandoff, billingSwitch: message.billingSwitch, autoSkill: message.autoSkill });
         break;
       }

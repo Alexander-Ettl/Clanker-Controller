@@ -228,6 +228,24 @@ try {
     clip: { x: Math.max(0, Math.floor(pausedRowBox.x - 6)), y: Math.max(0, Math.floor(pausedRowBox.y - 6)), width: Math.ceil(pausedRowBox.width + 12), height: Math.ceil(pausedRowBox.height + 12) },
   });
 
+  // A queue held back by a usage limit says so instead of promising to send after a turn that is not running.
+  const queueLabel = () => page.locator('.turn-queue-strip').evaluate(el => el.textContent);
+  await send({ type: 'turnQueue', chatId: 'q-chat', turns: structuredClone(turns), paused: false, usageWait: true });
+  assert.match(await queueLabel(), /4 queued · waits for usage/);
+  await send({ type: 'turnQueue', chatId: 'q-chat', turns: structuredClone(turns), paused: false, usageWait: false });
+  assert.doesNotMatch(await queueLabel(), /waits for usage/);
+
+  // Undo and the plan's approval belong to the last turn, also when the next one comes from the queue and not from this composer.
+  await send({ type: 'chatLoaded', chat: { id: 'u-chat', messages: [{ role: 'user', text: 'Plan it' }, { role: 'assistant', agent: 'claude', text: 'The plan.' }] } });
+  await send({ type: 'planReviewOffer' });
+  assert.match(await page.locator('.plan-review-bar').innerText(), /no files edited yet/);
+  await send({ type: 'undoOffer', count: 2 });
+  await send({ type: 'planReviewOffer' });
+  assert.match(await page.locator('.plan-review-bar').innerText(), /also changed files/, 'the bar does not deny the changes listed above it');
+  assert.equal(await page.locator('.undo-action').count(), 1);
+  await send({ type: 'userMessage', text: 'Queued next', clientTurnId: 'next-1', at: new Date().toISOString() });
+  assert.equal(await page.locator('.undo-action, .plan-review-bar').count(), 0, 'the older turn keeps no button that would do nothing');
+
   assert.deepEqual(errors, [], 'zero page errors');
   console.log('queue-context-undo ok');
 } finally {
