@@ -4848,7 +4848,7 @@
     function triggerAcpProbe({ id, command, args }) {
       const key = String(id || 'acp').trim().toLowerCase() || 'acp';
       acpProbeState.set(key, { testing: true });
-      deferPaneRender('accounts', 'acpAgents', renderAcpAgents);
+      deferPaneRender('models', 'acpAgents', renderAcpAgents);
       vscode.postMessage({ type: 'testAcpAgent', id: key, command, args });
     }
 
@@ -4903,7 +4903,7 @@
         toggle.textContent = acpMoreOpen ? 'Hide catalog' : `+ ${extra.length} more`;
         toggle.addEventListener('click', () => {
           acpMoreOpen = !acpMoreOpen;
-          deferPaneRender('accounts', 'acpAgents', renderAcpAgents);
+          deferPaneRender('models', 'acpAgents', renderAcpAgents);
           if (acpMoreOpen) requestAnimationFrame(() => $('acpSearch')?.focus());
         });
         primaryChips.push(toggle);
@@ -5430,7 +5430,7 @@
       if (Array.isArray(payload.agents)) acpAgentsState = payload.agents;
       if (Array.isArray(payload.presets) && payload.presets.length) acpPresetsState = payload.presets;
       if (Array.isArray(payload.catalog)) unifiedCatalogState = payload.catalog;
-      deferPaneRender('accounts', 'acpAgents', renderAcpAgents);
+      deferPaneRender('models', 'acpAgents', renderAcpAgents);
       renderUnifiedProviders();
       renderAvailable();
       if (payload.error) {
@@ -5446,7 +5446,7 @@
     function acpProbeResult(payload: Record<string, any> = {}) {
       const id = String(payload.id || '').trim().toLowerCase();
       if (id) acpProbeState.set(id, { testing: false, ...payload });
-      deferPaneRender('accounts', 'acpAgents', renderAcpAgents);
+      deferPaneRender('models', 'acpAgents', renderAcpAgents);
       renderUnifiedProviders();
       const advId = ($('upAdvId')?.value || '').trim().toLowerCase();
       if (advId && (!id || advId === id)) {
@@ -5477,7 +5477,7 @@
 
     $('acpSearch')?.addEventListener('input', (event) => {
       acpFilterText = event.target.value || '';
-      deferPaneRender('accounts', 'acpAgents', renderAcpAgents);
+      deferPaneRender('models', 'acpAgents', renderAcpAgents);
     });
     $('acpAddBtn')?.addEventListener('click', () => openAcpForm({ id: '', label: '', command: '', args: ['acp'] }, { isEdit: false }));
     $('acpCancelBtn')?.addEventListener('click', () => closeAcpForm());
@@ -5524,7 +5524,7 @@
         ...(acpEditingColor ? { color: acpEditingColor } : {}),
       });
     });
-    deferPaneRender('accounts', 'acpAgents', renderAcpAgents);
+    deferPaneRender('models', 'acpAgents', renderAcpAgents);
 
     function cliConnections(next) {
       connections = next;
