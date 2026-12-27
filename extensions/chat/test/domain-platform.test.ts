@@ -2190,6 +2190,16 @@ function fixture() {
   return { dir, live, sets, results, settings, file: path.join(dir, FILE), cleanup: () => { settings.dispose(); fs.rmSync(dir, { recursive: true, force: true }); } };
 }
 
+/** Saves the settings file until its watcher has dealt with it. macOS starts a watcher late and can miss the first save. */
+async function save(f, text) {
+  const before = f.results.length;
+  for (let tries = 0; f.results.length === before && tries < 20; tries++) {
+    fs.writeFileSync(f.file, text);
+    for (let waited = 0; f.results.length === before && waited < 500; waited += 10) await wait(10);
+  }
+  assert.ok(f.results.length > before, 'the saved file was noticed');
+}
+
 test('the schema covers every aiChatPanel setting of the extension', () => {
   assert.ok(Object.keys(schema).length > 40);
   assert.ok(Object.keys(schema).every((key) => key.startsWith('aiChatPanel.')));
@@ -2241,8 +2251,7 @@ test('saving the file changes the live setting, and a partial edit is enough', a
   const f = fixture();
   try {
     f.settings.start();
-    fs.writeFileSync(f.file, JSON.stringify({ 'aiChatPanel.detailLevel': 5, 'aiChatPanel.timeFormat': '12h' }));
-    await wait(120);
+    await save(f, JSON.stringify({ 'aiChatPanel.detailLevel': 5, 'aiChatPanel.timeFormat': '12h' }));
     assert.equal(f.live['aiChatPanel.detailLevel'], 5);
     assert.equal(f.live['aiChatPanel.timeFormat'], '12h');
     assert.deepEqual(f.results.at(-1).applied.sort(), ['aiChatPanel.detailLevel', 'aiChatPanel.timeFormat']);
@@ -2256,8 +2265,7 @@ test('null resets a setting to its default', async () => {
   try {
     f.live['aiChatPanel.detailLevel'] = 5;
     f.settings.start();
-    fs.writeFileSync(f.file, JSON.stringify({ 'aiChatPanel.detailLevel': null }));
-    await wait(120);
+    await save(f, JSON.stringify({ 'aiChatPanel.detailLevel': null }));
     assert.equal('aiChatPanel.detailLevel' in f.live, false);
     assert.equal(JSON.parse(fs.readFileSync(f.file, 'utf8'))['aiChatPanel.detailLevel'], 3);
   } finally { f.cleanup(); }
@@ -2268,8 +2276,7 @@ test('a file with a mistake changes nothing, stays as written, and reports why',
   try {
     f.settings.start();
     const text = '{ "aiChatPanel.detailLevel": 4, "aiChatPanel.timeFormat": "bogus" }';
-    fs.writeFileSync(f.file, text);
-    await wait(120);
+    await save(f, text);
     assert.deepEqual(f.sets, []);
     assert.equal(fs.readFileSync(f.file, 'utf8'), text, 'the file is left for the user to fix');
     assert.equal(f.results.at(-1).ok, false);
@@ -2283,8 +2290,7 @@ test('a silent file edit cannot change permissions, but an explicit import can',
   const f = fixture();
   try {
     f.settings.start();
-    fs.writeFileSync(f.file, JSON.stringify({ 'aiChatPanel.permissionMode': 'ask', 'aiChatPanel.verifyCommand': 'rm -rf x', 'aiChatPanel.detailLevel': 2 }));
-    await wait(120);
+    await save(f, JSON.stringify({ 'aiChatPanel.permissionMode': 'ask', 'aiChatPanel.verifyCommand': 'rm -rf x', 'aiChatPanel.detailLevel': 2 }));
     assert.equal(f.live['aiChatPanel.detailLevel'], 2);
     assert.equal('aiChatPanel.permissionMode' in f.live, false);
     assert.equal('aiChatPanel.verifyCommand' in f.live, false);
