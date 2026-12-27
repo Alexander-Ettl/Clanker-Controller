@@ -13581,6 +13581,7 @@ class ChatWindowManager {
       clearTimeout(timers.get(id));
       timers.set(id, setTimeout(() => void look(id), 400));
     });
+    watcher.on('error', () => {}); // the folder went away: changes are still looked up before anything here changes the chat
     return { dispose: () => { watcher.close(); for (const timer of timers.values()) clearTimeout(timer); } };
   }
 

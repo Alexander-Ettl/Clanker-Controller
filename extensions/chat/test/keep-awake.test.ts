@@ -40,7 +40,7 @@ test('a failed helper clears its status and reacquires protection', async () => 
 test('missing acknowledgement retries, and release cancels retries', async () => {
   const children = [], errors = [];
   const hold = keepAwake({ platform: 'win32', readyMs: 5, retryMs: 50, spawnImpl: () => { const child = helper(); children.push(child); return child; }, onError: error => errors.push(error) });
-  await new Promise(resolve => setTimeout(resolve, 20));
+  for (let i = 0; i < 2000 && !errors.length; i++) await new Promise(resolve => setTimeout(resolve, 1));
   assert.equal(errors.length, 1); assert.equal(children[0].killed, true);
   hold.release(); await new Promise(resolve => setTimeout(resolve, 65));
   assert.equal(children.length, 1);

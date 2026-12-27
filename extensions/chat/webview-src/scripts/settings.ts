@@ -3805,9 +3805,16 @@
       key: '', accountId: null, cap: null, error: '', focus: null,
       adding: false, advanced: false,
       calibratingKeyId: null, calInput: '',
+      removingKeyId: null, removingTimer: null,
       refreshing: false, refreshStartedAt: 0, refreshBeforeKey: '',
       refreshOutcome: '', checkedAt: 0, fresh: false,
       refreshFinishTimer: null, refreshFallbackTimer: null, freshTimer: null,
+    };
+    const disarmKeyRemoval = () => {
+      clearTimeout(apiUi.removingTimer);
+      apiUi.removingKeyId = null;
+      const trash: HTMLElement | null = $('providers').querySelector('.cs-apikey-rm[data-armed]');
+      if (trash) { delete trash.dataset.armed; trash.title = trash.getAttribute('aria-label'); }
     };
     let lastGeminiApi = null;
     let lastApiValue = null;
@@ -4012,10 +4019,15 @@
           const trash = document.createElement('button');
           trash.type = 'button'; trash.className = 'cs-icon-btn is-danger cs-apikey-rm'; trash.innerHTML = ICON.trash;
           trash.title = `Remove ${rowLabel}`; trash.setAttribute('aria-label', `Remove ${rowLabel}`);
+          // Kept outside the button, which is made anew whenever the list is drawn.
+          if (apiUi.removingKeyId === key.id) { trash.dataset.armed = '1'; trash.title = 'Click again to remove'; }
           trash.addEventListener('click', () => {
-            if (trash.dataset.armed) { send({ op: 'remove', id: key.id }); return; }
+            const again = apiUi.removingKeyId === key.id;
+            disarmKeyRemoval();
+            if (again) { send({ op: 'remove', id: key.id }); return; }
+            apiUi.removingKeyId = key.id;
             trash.dataset.armed = '1'; trash.title = 'Click again to remove';
-            setTimeout(() => { delete trash.dataset.armed; trash.title = `Remove ${rowLabel}`; }, 4000);
+            apiUi.removingTimer = setTimeout(disarmKeyRemoval, 4000);
           });
           row.append(trash);
           list.append(row);
