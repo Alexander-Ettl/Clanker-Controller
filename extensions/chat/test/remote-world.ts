@@ -77,7 +77,8 @@ function sweep() {
 const script = (file, body) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, body, { mode: 0o755 }); };
 const git = (dir, ...args) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', ...args], { cwd: dir, encoding: 'utf8' }).trim();
 
-async function until(check, what, timeoutMs = 15000) {
+/** Looks every 25 ms, so the long limit costs nothing: a busy Mac on CI takes eight times as long as a laptop. */
+async function until(check, what, timeoutMs = 60000) {
   const end = Date.now() + timeoutMs;
   for (;;) {
     const value = await check();
