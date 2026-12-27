@@ -14,6 +14,10 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # Every system with a package of its own. The same list is in release.yml.
+  PLATFORMS: linux-x64,win32-x64,win32-arm64,darwin-arm64,darwin-x64
+
 jobs:
   changes:
     name: detect changes
@@ -111,7 +115,7 @@ jobs:
           PREVIEW=$(match '^(modules/|extensions/chat/lib/(clanker-preview|cad-programs|modules|module-run)\.(js|ts)$|extensions/chat/(media|webview-src/scripts)/cad-.*\.(js|ts)$|extensions/chat/test/clanker-preview.*|\.github/workflows/ci\.yml$)')
           ATLAS=$(match '^(apps/atlas/|docs/wiki/|scripts/(atlas-wiki|verify-atlas-wiki)\.mts$|\.github/workflows/ci\.yml$)')
 
-          # Windows JS runs on every `main` JS push and on PRs touching OS/process/shell/path/voice/packaging paths.
+          # Windows and macOS JS run on every `main` JS push and on PRs touching OS/process/shell/path/voice/packaging paths.
           # Pure webview CSS/UI or platform-agnostic PR edits stay fast on Linux only.
           if [ "$JS" = "true" ]; then
             if [ "$EVENT_NAME" = "push" ]; then
@@ -164,11 +168,15 @@ jobs:
         env:
           SKIP_RUST_DIFF: "1"
 
-  check-windows:
-    name: check (windows-latest)
+  check-windows-mac:
+    name: check (${{ matrix.os }})
     needs: [changes]
     if: needs.changes.outputs.js == 'true' && needs.changes.outputs.win_js == 'true'
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-26]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -224,7 +232,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-26]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -301,6 +309,15 @@ jobs:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             platform_key: win32-x64
+          - os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            platform_key: win32-arm64
+          - os: macos-26
+            target: aarch64-apple-darwin
+            platform_key: darwin-arm64
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            platform_key: darwin-x64
     runs-on: ${{ matrix.os }}
     env:
       CARGO_TERM_COLOR: always
@@ -340,18 +357,15 @@ jobs:
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
       - run: npm run sync:pdfjs -- --check
-      - name: Download linux-x64 clanker-core
+      - name: Download the Rust binaries of every platform
         uses: actions/download-artifact@v8
         with:
-          name: ci-clanker-core-linux-x64
-          path: ${{ runner.temp }}/clanker-bin/linux-x64
-      - name: Download win32-x64 clanker-core
-        uses: actions/download-artifact@v8
-        with:
-          name: ci-clanker-core-win32-x64
-          path: ${{ runner.temp }}/clanker-bin/win32-x64
+          pattern: ci-clanker-core-*
+          path: ${{ runner.temp }}/clanker-bin
+      - name: One folder per platform
+        run: cd "$RUNNER_TEMP/clanker-bin" && for d in ci-clanker-core-*; do mv "$d" "${d#ci-clanker-core-}"; done
       - name: Generate and verify bin/manifest.json
-        run: node scripts/build-rust-core.mts --out-dir "${{ runner.temp }}/clanker-bin" --manifest-only --verify --require-platforms linux-x64,win32-x64
+        run: node scripts/build-rust-core.mts --out-dir "${{ runner.temp }}/clanker-bin" --manifest-only --verify --require-platforms "${{ env.PLATFORMS }}"
       - name: Stage universal ai-chat-panel VSIX
         run: node scripts/package-marketplace.mts --publisher clanker-controller --only chat --bin-dir "${{ runner.temp }}/clanker-bin" --stage "${{ runner.temp }}/clanker-stage"
       - name: Upload staged ai-chat-panel VSIX
@@ -370,7 +384,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, windows-11-arm, macos-26, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -383,7 +397,7 @@ jobs:
           name: ci-ai-chat-panel-vsix
           path: ${{ runner.temp }}/vsix
       - name: Extract VSIX and verify bin/manifest.json + clanker-core/clankerd --version
-        run: node scripts/build-rust-core.mts --verify-vsix "${{ runner.temp }}/vsix" --require-platforms linux-x64,win32-x64
+        run: node scripts/build-rust-core.mts --verify-vsix "${{ runner.temp }}/vsix" --require-platforms "${{ env.PLATFORMS }}"
 
   # Installs the staged VSIX into a clean real VS Code on each OS and requires the sidebar chat to finish loading.
   # Catches "installs fine, sidebar spins forever", which unit tests and the binary-only vsix-smoke cannot see.
@@ -398,6 +412,9 @@ jobs:
           - { os: windows-latest, vscode: stable }
           - { os: ubuntu-latest, vscode: stable }
           - { os: windows-latest, vscode: 1.100.0 }
+          - { os: windows-11-arm, vscode: stable }
+          - { os: macos-26, vscode: stable }
+          - { os: macos-15-intel, vscode: stable }
           # The oldest version Playwright can drive. APIs that were still proposals there throw and can end our activation.
           - { os: ubuntu-latest, vscode: 1.90.0 }
     runs-on: ${{ matrix.os }}
@@ -438,7 +455,7 @@ jobs:
 
   ci-gate:
     name: CI Gate
-    needs: [changes, check-linux, check-windows, preview-e2e, atlas, rust, desktop, build-rust-core, package-vsix, vsix-smoke, editor-smoke]
+    needs: [changes, check-linux, check-windows-mac, preview-e2e, atlas, rust, desktop, build-rust-core, package-vsix, vsix-smoke, editor-smoke]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -455,7 +472,7 @@ jobs:
             const expected = {
               changes: true,
               "check-linux": flag("js"),
-              "check-windows": flag("js") && flag("win_js"),
+              "check-windows-mac": flag("js") && flag("win_js"),
               "preview-e2e": flag("preview_e2e"),
               atlas: flag("atlas"),
               rust: flag("rust"),

@@ -38,7 +38,9 @@ if (!vsixSource || !fs.existsSync(vsixSource)) {
 const { file: vsix, target: vsixTarget } = pickVsix(vsixSource);
 fs.mkdirSync(outDir, { recursive: true });
 
-const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-vscode-smoke-'));
+const mac = process.platform === 'darwin';
+// A socket path on macOS holds 103 characters, and its own temporary folder already takes half of them.
+const sandbox = fs.mkdtempSync(path.join(mac ? '/tmp' : os.tmpdir(), 'clanker-vscode-smoke-'));
 const userDataDir = path.join(sandbox, 'user-data');
 const extensionsDir = path.join(sandbox, 'extensions');
 const workspace = path.resolve(arg('workspace', path.join(sandbox, 'workspace')));
@@ -139,6 +141,8 @@ const child = cp.spawn(editor.exe, [
   '--skip-welcome', '--skip-release-notes',
   '--disable-telemetry', '--disable-updates', '--disable-gpu', '--no-sandbox',
   '--password-store=basic', // a throwaway profile needs no keyring, and waiting for one that never answers blocks old versions
+  // The same on macOS, where a dialog for the missing Keychain of the sandbox's home would block the whole editor.
+  ...(mac ? ['--use-mock-keychain', '--disable-extension', 'vscode.github-authentication'] : []),
 ], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: false, env: cleanEnv() });
 child.stdout.on('data', (d) => mainLog.push(String(d)));
 child.stderr.on('data', (d) => mainLog.push(String(d)));

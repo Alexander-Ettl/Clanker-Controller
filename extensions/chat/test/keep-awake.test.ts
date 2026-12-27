@@ -58,9 +58,17 @@ test('Linux holds a sleep inhibitor that ends with the IDE, and macOS asks caffe
   assert.equal(linux.hold.active, true);
   linux.hold.release(); assert.equal(linux.child.killed, true);
   const mac = run('darwin');
-  assert.equal(mac.command.cmd, 'caffeinate'); assert.ok(mac.command.args.includes(String(process.pid)));
+  assert.equal(mac.command.cmd, 'caffeinate'); assert.match(mac.command.args.at(-1), new RegExp(`kill -0 ${process.pid}`));
   mac.hold.release();
   assert.equal(keepAwake({ platform: 'freebsd', spawnImpl: () => { throw new Error('unused'); } }), null);
+});
+
+test('a real Mac does not sleep during a hold, and may again after it', { skip: process.platform !== 'darwin' && 'needs macOS' }, async () => {
+  const held = () => require('node:child_process').execFileSync('pmset', ['-g', 'assertions'], { encoding: 'utf8' }).includes('caffeinate');
+  const until = async (want: boolean) => { for (let i = 0; i < 50 && held() !== want; i++) await new Promise((resolve) => setTimeout(resolve, 100)); return held(); };
+  const hold = keepAwake({ reason: 'test' });
+  try { assert.equal(await until(true), true); assert.equal(hold.active, true); } finally { hold.release(); }
+  assert.equal(await until(false), false);
 });
 
 test('Linux turns the display off and locks when the lid closes during a hold, and back on when it opens', async () => {

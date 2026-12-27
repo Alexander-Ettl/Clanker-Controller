@@ -17,6 +17,8 @@ permissions:
 
 env:
   PUBLISHER: clanker-controller
+  # Every system with a package of its own. The same list is in ci.yml.
+  PLATFORMS: linux-x64,win32-x64,win32-arm64,darwin-arm64,darwin-x64
 
 jobs:
   check:
@@ -24,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-latest, macos-26]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -52,6 +54,15 @@ jobs:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             platform_key: win32-x64
+          - os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            platform_key: win32-arm64
+          - os: macos-26
+            target: aarch64-apple-darwin
+            platform_key: darwin-arm64
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            platform_key: darwin-x64
     runs-on: ${{ matrix.os }}
     env:
       CARGO_TERM_COLOR: always
@@ -165,32 +176,29 @@ jobs:
           JS
           echo "mode=file" >> "$GITHUB_OUTPUT"
 
-      - name: Download linux-x64 clanker-core
+      - name: Download the Rust binaries of every platform
         uses: actions/download-artifact@v8
         with:
-          name: release-clanker-core-linux-x64
-          path: ${{ runner.temp }}/clanker-bin/linux-x64
-
-      - name: Download win32-x64 clanker-core
-        uses: actions/download-artifact@v8
-        with:
-          name: release-clanker-core-win32-x64
-          path: ${{ runner.temp }}/clanker-bin/win32-x64
+          pattern: release-clanker-core-*
+          path: ${{ runner.temp }}/clanker-bin
+      - name: One folder per platform
+        run: cd "$RUNNER_TEMP/clanker-bin" && for d in release-clanker-core-*; do mv "$d" "${d#release-clanker-core-}"; done
 
       - name: Generate and verify bin/manifest.json
-        run: node scripts/build-rust-core.mts --out-dir "${{ runner.temp }}/clanker-bin" --manifest-only --verify --require-platforms linux-x64,win32-x64
+        run: node scripts/build-rust-core.mts --out-dir "${{ runner.temp }}/clanker-bin" --manifest-only --verify --require-platforms "$PLATFORMS"
 
       - name: Build the packages
         run: |
           # Per-platform VSIXs ship only their own native clankerd binary; the universal fallback (--no-bin)
-          # covers macOS / ARM64 with the pure-JS engine. Heavy optional vendor assets (OCCT WASM + PDF.js
+          # covers every other system with the pure-JS engine. Heavy optional vendor assets (OCCT WASM + PDF.js
           # cmaps/standard_fonts) are stripped into vendor-manifest.json and cached on demand via SHA-256.
           pre_args=()
           if [ "${{ steps.channel.outputs.is_prerelease }}" = "true" ]; then
             pre_args=(--pre-release)
           fi
-          node scripts/package-marketplace.mts --publisher "$PUBLISHER" --only chat --target linux-x64 --bin-dir "$RUNNER_TEMP/clanker-bin" --stage "$RUNNER_TEMP/clanker-publish" "${pre_args[@]}"
-          node scripts/package-marketplace.mts --publisher "$PUBLISHER" --only chat --target win32-x64 --bin-dir "$RUNNER_TEMP/clanker-bin" --stage "$RUNNER_TEMP/clanker-publish" "${pre_args[@]}"
+          for platform in ${PLATFORMS//,/ }; do
+            node scripts/package-marketplace.mts --publisher "$PUBLISHER" --only chat --target "$platform" --bin-dir "$RUNNER_TEMP/clanker-bin" --stage "$RUNNER_TEMP/clanker-publish" "${pre_args[@]}"
+          done
           node scripts/package-marketplace.mts --publisher "$PUBLISHER" --only chat --no-bin --stage "$RUNNER_TEMP/clanker-publish" "${pre_args[@]}"
           if [ "${{ steps.channel.outputs.is_prerelease }}" != "true" ]; then
             node scripts/package-marketplace.mts --publisher "$PUBLISHER" --only theme --stage "$RUNNER_TEMP/clanker-publish"
@@ -199,14 +207,17 @@ jobs:
       # A chat can run on a computer with another system: the extension gets that build from this release (bin/manifest.json has its hash).
       - name: Name the background service builds for other computers
         run: |
-          cp "$RUNNER_TEMP/clanker-bin/linux-x64/clankerd" "$RUNNER_TEMP/clanker-publish/out/clankerd-linux-x64"
-          cp "$RUNNER_TEMP/clanker-bin/win32-x64/clankerd.exe" "$RUNNER_TEMP/clanker-publish/out/clankerd-win32-x64.exe"
+          for platform in ${PLATFORMS//,/ }; do
+            case "$platform" in win32-*) ext=.exe ;; *) ext= ;; esac
+            cp "$RUNNER_TEMP/clanker-bin/$platform/clankerd$ext" "$RUNNER_TEMP/clanker-publish/out/clankerd-$platform$ext"
+          done
 
       - name: Smoke-test packaged ai-chat-panel VSIXs
         run: |
           version="${{ steps.channel.outputs.version }}"
-          node scripts/build-rust-core.mts --verify-vsix "${{ runner.temp }}/clanker-publish/out/ai-chat-panel-${version}-linux-x64.vsix" --require-platforms linux-x64
-          node scripts/build-rust-core.mts --verify-vsix "${{ runner.temp }}/clanker-publish/out/ai-chat-panel-${version}-win32-x64.vsix" --require-platforms win32-x64
+          for platform in ${PLATFORMS//,/ }; do
+            node scripts/build-rust-core.mts --verify-vsix "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}-${platform}.vsix" --require-platforms "$platform"
+          done
           node scripts/build-rust-core.mts --verify-vsix "${{ runner.temp }}/clanker-publish/out/ai-chat-panel-${version}.vsix" --skip-bin
 
       - uses: actions/upload-artifact@v7
@@ -253,11 +264,9 @@ jobs:
           is_prerelease="${{ steps.channel.outputs.is_prerelease }}"
           # Publish per-platform target VSIXs first, then the universal fallback last
           # so target-specific variants are never shadowed by a generic version entry.
-          chat_files=(
-            "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}-linux-x64.vsix"
-            "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}-win32-x64.vsix"
-            "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}.vsix"
-          )
+          chat_files=()
+          for platform in ${PLATFORMS//,/ }; do chat_files+=("$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}-${platform}.vsix"); done
+          chat_files+=("$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}.vsix")
           if [ "$is_prerelease" = "true" ]; then
             for f in "${chat_files[@]}"; do
               npx --yes ovsx publish "$f" --pre-release --skip-duplicate
@@ -273,11 +282,9 @@ jobs:
         run: |
           version="${{ steps.channel.outputs.version }}"
           is_prerelease="${{ steps.channel.outputs.is_prerelease }}"
-          chat_files=(
-            "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}-linux-x64.vsix"
-            "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}-win32-x64.vsix"
-            "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}.vsix"
-          )
+          chat_files=()
+          for platform in ${PLATFORMS//,/ }; do chat_files+=("$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}-${platform}.vsix"); done
+          chat_files+=("$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}.vsix")
           if [ "$is_prerelease" = "true" ]; then
             for f in "${chat_files[@]}"; do
               npx --yes @vscode/vsce publish --oidc --pre-release --packagePath "$f" --skip-duplicate
