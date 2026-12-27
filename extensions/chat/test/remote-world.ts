@@ -36,10 +36,42 @@ function findClankerd() {
   const target = process.env.CARGO_TARGET_DIR || path.join(os.homedir(), 'dev', 'clanker-cargo-target');
   const candidates = [process.env.CLANKERD_BIN, path.join(target, 'debug', 'clankerd'), path.join(target, 'release', 'clankerd'),
     path.join(__dirname, '..', 'bin', `${process.platform}-${process.arch}`, 'clankerd')];
-  return candidates.find((file) => {
+  const found = candidates.find((file) => {
     if (!file || !fs.existsSync(file)) return false;
     try { return /\bhub\b/.test(execFileSync(file, ['--help'], { encoding: 'utf8', timeout: 5000 })); } catch { return false; }
-  }) || null;
+  });
+  return found ? withoutSymbols(found) : null;
+}
+
+/**
+ * The debug build is about 140 MB, mostly symbols. Every scene copies it into its folders and holds it in memory a few times
+ * over, and /tmp often lives in memory as well: ten scenes at once took gigabytes. Without the symbols it is a sixth.
+ */
+function withoutSymbols(file) {
+  if (fs.statSync(file).size < 40 * 1024 * 1024) return file;
+  const slim = `${file}-slim`;
+  try {
+    if (fs.existsSync(slim) && fs.statSync(slim).mtimeMs >= fs.statSync(file).mtimeMs) return slim;
+    execFileSync('strip', ['-o', `${slim}.${process.pid}`, file], { stdio: 'ignore' });
+    fs.renameSync(`${slim}.${process.pid}`, slim);
+    return slim;
+  } catch { return file; } // no `strip` here
+}
+
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+let swept = false;
+/** A run that was cut off leaves its services running and its folders behind. The next one clears them away. */
+function sweep() {
+  if (swept) return;
+  swept = true;
+  for (const name of fs.readdirSync(os.tmpdir()).filter((entry) => entry.startsWith('clanker-remote-'))) {
+    const dir = path.join(os.tmpdir(), name);
+    let owner = 0;
+    try { owner = Number(fs.readFileSync(path.join(dir, 'owner'), 'utf8')); } catch { continue; }
+    if (!owner || alive(owner)) continue;
+    try { execFileSync('pkill', ['-KILL', '-f', `${dir}/`]); } catch { /* nothing runs there */ }
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
 }
 
 const script = (file, body) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, body, { mode: 0o755 }); };
@@ -57,7 +89,9 @@ async function until(check, what, timeoutMs = 15000) {
 
 /** Starts the two daemons and sets the second computer up. Everything is gone after the test. */
 async function remoteWorld(t, binary) {
+  sweep();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-remote-'));
+  fs.writeFileSync(path.join(dir, 'owner'), String(process.pid));
   const home = path.join(dir, 'home');
   script(path.join(home, '.local', 'bin', 'claude'), FAKE_CLAUDE);
   script(path.join(dir, 'ssh'), `#!/bin/sh
