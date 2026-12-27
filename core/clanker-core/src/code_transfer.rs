@@ -1739,7 +1739,7 @@ pub fn apply_result_in_root(
             return Ok(in_the_way(conflicts));
         }
         let changed = changes(root, &here.tree, &merged)?;
-        let blocked = blocked_by_other_files(root, &changed);
+        let blocked = blocked_by_other_files(root, &merged, &changed);
         if !blocked.is_empty() {
             return Ok(in_the_way(blocked));
         }
@@ -1806,7 +1806,7 @@ pub fn undo_apply_in_root(root: &Path, applied: &str) -> Result<ApplyOutcome> {
             return Ok(in_the_way(conflicts));
         }
         let changed = changes(root, &here.tree, &tree)?;
-        let blocked = blocked_by_other_files(root, &changed);
+        let blocked = blocked_by_other_files(root, &tree, &changed);
         if !blocked.is_empty() {
             return Ok(in_the_way(blocked));
         }
@@ -1852,8 +1852,18 @@ fn gives_way(root: &Path, path: &str, gone: &BTreeSet<&str>) -> bool {
     }
 }
 
-/// A new file must not replace one that the snapshot left out (ignored, secret or too large).
-fn blocked_by_other_files(root: &Path, changed: &[FileChange]) -> Vec<String> {
+/// Whether the file at `path` already has the content it has in `tree`.
+fn came_in_already(root: &Path, tree: &str, path: &str) -> bool {
+    fs::symlink_metadata(root.join(path)).is_ok_and(|m| m.is_file())
+        && git(root, &["hash-object", "--", path]).is_ok_and(|here| {
+            git(root, &["rev-parse", "--verify", &format!("{tree}:{path}")])
+                .is_ok_and(|there| here == there)
+        })
+}
+
+/// A new file must not replace one that the snapshot left out (ignored, secret or too large), unless both are
+/// the same: a computer that went off after writing it, but before noting so, finds its own file there.
+fn blocked_by_other_files(root: &Path, tree: &str, changed: &[FileChange]) -> Vec<String> {
     let gone: BTreeSet<&str> = changed
         .iter()
         .filter(|c| c.status == "deleted")
@@ -1861,7 +1871,7 @@ fn blocked_by_other_files(root: &Path, changed: &[FileChange]) -> Vec<String> {
         .collect();
     let mut blocked = BTreeSet::new();
     for change in changed.iter().filter(|c| c.status == "added") {
-        if !gives_way(root, &change.path, &gone) {
+        if !gives_way(root, &change.path, &gone) && !came_in_already(root, tree, &change.path) {
             blocked.insert(change.path.clone());
         }
         // Git would also clear away a file that stands where a folder has to be.
@@ -2534,6 +2544,28 @@ mod tests {
         assert!(!done.applied);
         assert_eq!(done.conflicts, ["ignored/keep.txt"]);
         assert_eq!(here.read("ignored/keep.txt"), "user\n");
+    }
+
+    /// As after a hub that ended between writing the files and noting it.
+    #[test]
+    fn a_secret_that_came_in_already_is_not_in_the_way() {
+        let here = laptop();
+        let (_hub, work, snap) = send(&here);
+        fs::write(work.join("local.env"), "agent\n").unwrap();
+        fs::write(work.join("other.txt"), "other\n").unwrap();
+        git(&work, &["add", "-f", "local.env"]).unwrap();
+        git(&work, &["commit", "-qm", "settings"]).unwrap();
+        let result = bring_back(&work, &here, &snap);
+        for _ in 0..2 {
+            let done = apply_result(&here.0, &snap.commit, &result.commit, UNDO, false).unwrap();
+            assert!(done.applied, "{done:?}");
+            assert_eq!(here.read("local.env"), "agent\n");
+            assert_eq!(here.read("other.txt"), "other\n");
+        }
+        here.write("local.env", "KEY=1\n");
+        let done = apply_result(&here.0, &snap.commit, &result.commit, UNDO, false).unwrap();
+        assert_eq!(done.conflicts, ["local.env"]);
+        assert_eq!(here.read("local.env"), "KEY=1\n");
     }
 
     #[test]
