@@ -144,6 +144,7 @@ const createSettingsFile = lazyFn(getSettingsFileMod, 'createSettingsFile');
 const settingsSchemaFrom = lazyFn(getSettingsFileMod, 'schemaFrom');
 const applyRecommendedSettings = lazyFn(getSettingsFileMod, 'applyRecommendedSettings');
 const log = lazyProxy(() => require('./lib/log.ts')); // the Logs popup and the "Clanker Controller" output channel
+const { coalesce } = require('./lib/coalesce.ts');
 const getResetCreditsMod = lazyMod(() => require('./lib/reset-credits.ts'));
 const ResetCredits = lazyCtor(getResetCreditsMod, 'ResetCredits');
 const { readQuotas, cachedQuotas, onDidChangeQuotas, recordClaudeUsage, claudeUsageAge, recordAntigravityLimit, recordUsageLimit, refreshQuotas, republishQuotas } = require('./lib/quota-bridge.ts');
@@ -2208,6 +2209,18 @@ async function planTurn(run, message, deps) {
   };
 }
 
+/**
+ * Saves a chat nothing is running in. A long one goes through the background checkpoint: writing it on the extension
+ * host's thread (with its fsync and .bak copy) froze the editor for ten seconds after a crash. Until that write lands the
+ * file still says the reply is unfinished, so a host that dies first recovers it again on the next start.
+ */
+function saveIdleChat(chatStore: AnyRecord, chat: ExtensionChat): ExtensionChat {
+  if (chat.messages.length < BACKGROUND_SAVE_MESSAGES || typeof chatStore.checkpoint !== 'function') return chatStore.save(chat);
+  chatStore.noteScheduleState?.(chat);
+  chatStore.checkpoint(chat, { settled: chat.messages.length, delay: 0 });
+  return chat;
+}
+const BACKGROUND_SAVE_MESSAGES = 500;
 const continueAfterCrash = () => vscode.workspace.getConfiguration('aiChatPanel').get('continueAfterCrash', true);
 function enqueueRestartRecoveryContinue(chat: ExtensionChat, reply: AnyRecord) {
   const modelId = reply.modelId || (reply.agent && chatModelFor(chat, reply.agent)?.id);
@@ -2364,7 +2377,7 @@ class ChatRun {
     if (recovered && interrupted && !reply.compact && continueAfterCrash()) {
       enqueueRestartRecoveryContinue(chat, reply);
     }
-    if (recovered || repaired) chat = deps.chatStore.save(chat);
+    if (recovered || repaired) chat = saveIdleChat(deps.chatStore, chat);
     // Codex's number is kept as recorded: its app-server reports each request's real context
     // size (thread/tokenUsage/updated: last.totalTokens). It used to be replaced on every load by
     // an estimate of the handoff briefing, which leaves out Codex's own turns, so a mostly-Codex
@@ -2451,7 +2464,7 @@ class ChatRun {
       this.queueOrder = cleanQueueOrder(this.chat.turnQueue?.order);
     }
     if (recovered) {
-      this.chat = this.deps.chatStore.save(this.chat);
+      this.chat = saveIdleChat(this.deps.chatStore, this.chat);
       this.notifyQueueChanged();
       for (const host of this.hosts) host.replay();
     }
@@ -2625,7 +2638,7 @@ class ChatRun {
     this.turnAgent = null;
     this.pending.clear();
     const recovered = recoverInterruptedChat(this.chat);
-    if (recovered) this.save();
+    if (recovered) { this.chat = saveIdleChat(this.deps.chatStore, this.chat); this.retitle(); }
     this.deps.onActivityChanged?.();
     this.deps.notifyHistory?.();
     if (wasDraining) this.deps.onDaemonDrainChanged?.();
@@ -2720,7 +2733,7 @@ class ChatRun {
   /** Non-blocking settled checkpoint for huge chats so queue clicks and turn starts never stall the host; small chats save synchronously. */
   saveSoon() {
     const settled = this.settledCount();
-    if (this.chat.messages.length >= 500 && typeof this.deps.chatStore.checkpoint === 'function') {
+    if (this.chat.messages.length >= BACKGROUND_SAVE_MESSAGES && typeof this.deps.chatStore.checkpoint === 'function') {
       this.deps.chatStore.noteScheduleState?.(this.chat);
       this.deps.chatStore.checkpoint(this.chat, { settled, delay: 0 });
       this.retitle();
@@ -4972,7 +4985,7 @@ class ChatRun {
       this.chat.subagents = snapshot;
       // Coalesce bursty subagent lifecycle events (e.g. startup replay of dozens of completed jobs) on huge chats
       // so we don't trigger hundreds of immediate multi-MB serializations back-to-back.
-      if (this.chat.messages.length >= 500 && typeof this.deps.chatStore.checkpoint === 'function') {
+      if (this.chat.messages.length >= BACKGROUND_SAVE_MESSAGES && typeof this.deps.chatStore.checkpoint === 'function') {
         this.deps.chatStore.checkpoint(this.chat, { settled: this.settledCount(), delay: 1500 });
       } else {
         this.saveSoon();
@@ -10341,16 +10354,7 @@ class ChatWindowHost {
     await picked?.run?.();
   }
 
-  postHistory() {
-    const enabled = chatFoldersEnabled();
-    this.panel.webview.postMessage({
-      type: 'history',
-      sessions: this.deps.chatWindowManager.listChats(),
-      deletedSessions: this.deps.chatWindowManager.listDeletedChats(),
-      folders: enabled ? this.deps.chatWindowManager.listFolders() : [],
-      chatFoldersEnabled: enabled,
-    });
-  }
+  postHistory(message = this.deps.chatWindowManager.historyMessage()) { this.panel.webview.postMessage(message); }
   async pushSchedulerQueue(attempt = 0) {
     const scheduler = this.deps.schedulerQueue;
     if (!scheduler) return;
@@ -13537,7 +13541,7 @@ class ChatWindowManager {
         }
         if (daemonSession) continue;
         if (run && run.queue.length) void run.drain();
-        else if (run) this.release(run);
+        else if (run) void this.releaseSaved(run);
       }
       catch (error) { log.error('queue', 'Could not restore a crashed chat:', error); }
     }
@@ -13857,6 +13861,12 @@ class ChatWindowManager {
     }
   }
 
+  /** Releases a run once its background save is on disk; release() itself would finish that save on this thread. */
+  async releaseSaved(run) {
+    await this.deps.chatStore.written?.(run.chat.id);
+    this.release(run);
+  }
+
   /** Releases a previously attached run on the next turn so switching to another chat paints first. */
   releaseDeferred(run) {
     setImmediate(() => this.release(run, { cache: true, deferCleanup: true }));
@@ -13948,6 +13958,19 @@ class ChatWindowManager {
     }));
   }
 
+  /** What every window's history list shows. It is the same for all of them, so one listing serves them all. */
+  historyMessage() {
+    const enabled = chatFoldersEnabled();
+    const listed = this.deps.chatStore.list(this.deps.projects?.resolver());
+    return {
+      type: 'history',
+      sessions: this.listChats(listed),
+      deletedSessions: this.listDeletedChats(),
+      folders: enabled ? this.listFolders(listed) : [],
+      chatFoldersEnabled: enabled,
+    };
+  }
+
   /** History in rail order: strictly one representative per fork family, sorted by pin, selection, activity, and recency. */
   listChats(rawSessions = null) {
     return chatFamilies.collapseForkFamilies(this.listRawChats(rawSessions), Date.now());
@@ -14000,9 +14023,9 @@ class ChatWindowManager {
   }
 
   /** Normalized chat folders, keeping only chats that still exist and remapping fork families to their active representative. */
-  listFolders() {
-    const raw = this.listRawChats();
-    const existing = new Set(this.deps.chatStore.list().map(session => session.id));
+  listFolders(listed = this.deps.chatStore.list(this.deps.projects?.resolver())) {
+    const raw = this.listRawChats(listed);
+    const existing = new Set(listed.map(session => session.id));
     const normalized = chatFolders.normalizeFolders(this.deps.chatFolderStore?.get(), existing);
     const collapsed = chatFamilies.collapseForkFamilies(raw, Date.now());
     return chatFamilies.remapFoldersToFamilies(normalized, raw, collapsed);
@@ -14285,11 +14308,13 @@ class ChatWindowManager {
   }
 
   listDeletedChats() {
-    const projectOf = this.deps.projects?.resolver();
-    return (this.deps.chatStore.listDeleted?.(projectOf) || []).map((session) => ({
+    const deleted = this.deps.chatStore.listDeleted?.(this.deps.projects?.resolver()) || [];
+    if (!deleted.length) return [];
+    const projectNames = new Map((this.deps.projects?.list() || []).map((project) => [project.id, project.name]));
+    return deleted.map((session) => ({
       ...session,
-      projectName: this.deps.projects?.get(session.projectId)?.name || (this.deps.projects ? 'Choose project' : null),
-      projectNames: [...new Set([...(session.touchedProjectIds || []), session.projectId])].map((id) => this.deps.projects?.get(id)?.name).filter(Boolean),
+      projectName: projectNames.get(session.projectId) || (this.deps.projects ? 'Choose project' : null),
+      projectNames: [...new Set([...(session.touchedProjectIds || []), session.projectId])].map((id) => projectNames.get(id)).filter(Boolean),
     }));
   }
 
@@ -17163,16 +17188,7 @@ class LauncherViewProvider {
     this.view?.webview.postMessage({ type: 'skillEntry', requestId: message.requestId, name, rel, ...result });
   }
 
-  postHistory() {
-    const enabled = chatFoldersEnabled();
-    this.view?.webview.postMessage({
-      type: 'history',
-      sessions: this.deps.chatWindowManager.listChats(),
-      deletedSessions: this.deps.chatWindowManager.listDeletedChats(),
-      folders: enabled ? this.deps.chatWindowManager.listFolders() : [],
-      chatFoldersEnabled: enabled,
-    });
-  }
+  postHistory(message = this.view && this.deps.chatWindowManager.historyMessage()) { this.view?.webview.postMessage(message); }
   async pushQuotas(quotas?: AnyRecord | null) {
     if (!this.view) return;
     this.view.webview.postMessage({ type: 'quotas', quotas: quotas || await readQuotas() });
@@ -18235,9 +18251,20 @@ function activate(context: import('vscode').ExtensionContext) {
     chime = chime && vol > 0 && vscode.workspace.getConfiguration('aiChatPanel').get<boolean>('completionSound', true) !== false;
     notifyReply({ appName: vscode.env.appName, chime, volume: vol / 100, toast: vscode.window.state.focused ? null : { agent, text, chatTitle } });
   }
+  // A reload replays dozens of settled background agents in one go, each asking for a new list: the first is sent at once,
+  // the rest of a burst as one, and never so often that listing takes more than a fifth of the host's time.
+  const sendHistory = () => {
+    if (!chatWindowManager) return;
+    const message = chatWindowManager.historyMessage();
+    launcher?.postHistory(message);
+    for (const host of chatWindowManager.hosts) {
+      try { host.postHistory(message); } catch (error) { log.warn('history', 'A window closed while its list was sent:', error); }
+    }
+  };
+  const historyBurst = coalesce(sendHistory);
+  context.subscriptions.push(historyBurst);
   function notifyHistory() {
-    launcher?.postHistory();
-    for (const host of chatWindowManager?.hosts || []) host.postHistory();
+    historyBurst.request();
     syncActivityIndicators();
   }
   watchdog = new SchedulerWatchdog({
@@ -18870,9 +18897,9 @@ function activate(context: import('vscode').ExtensionContext) {
   const storedLedger = context.globalState.get<AnyRecord>('apiValueLedger');
   const needsSeed = !storedLedger
     || storedLedger.v !== getApiCostMod().LEDGER_VERSION
-    || !storedLedger.byAgent?.codex
-    || !storedLedger.byAgent?.gemini
-    || !storedLedger.byAgent?.claude;
+    // Ledgers from before a CLI's costs were known lack that CLI. Once rebuilt, a missing CLI means it was never used:
+    // reading every chat again at each start would freeze the editor for seconds.
+    || (!storedLedger.rebuilt && !(storedLedger.byAgent?.codex && storedLedger.byAgent?.gemini && storedLedger.byAgent?.claude));
   if (needsSeed) {
     // Stream one chat at a time instead of loading every saved chat snapshot into a single array (hundreds of MB).
     const iterChats = function* () {

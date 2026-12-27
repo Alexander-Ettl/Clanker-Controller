@@ -830,6 +830,17 @@ class ChatStore {
     }).finally(() => { if (!write.error && this.writes.get(id) === write) this.writes.delete(id); });
   }
 
+  /** Resolves when no background write of this chat is pending (a failed one stays pending for flush() to retry). */
+  async written(id: string): Promise<void> {
+    for (;;) {
+      const pending = this.checkpoints.get(id);
+      if (pending) { if (pending.timer) clearTimeout(pending.timer); this.runCheckpoint(pending); }
+      const write = this.writes.get(id);
+      if (!write || write.error) return;
+      await write.promise;
+    }
+  }
+
   serialise(chat: Chat, settled: number): string | Buffer[] {
     const messages = chat.messages || [];
     if (!(settled > 0 && settled <= messages.length)) { this.heads.delete(chat.id); return JSON.stringify(this.outputs.encode(chat)); }

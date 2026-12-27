@@ -1432,6 +1432,34 @@ function fixture(t) {
   return { deps, manager, chat, host };
 }
 
+test('a long chat cut off by a crash is recovered without a write on the host thread, and survives a second crash', async t => {
+  const f = fixture(t), first = f.chat(), id = first.chat.id;
+  first.chat.messages = Array.from({ length: 600 }, (_, i) => (i % 2 ? { role: 'assistant', agent: 'claude', text: `Reply ${i}`, at: '2026-12-20T00:00:00.000Z' } : { role: 'user', text: `Prompt ${i}` }));
+  Object.assign(first.chat.messages[599], { inProgress: true, hostPid: 999999999 });
+  delete first.chat.messages[599].at;
+  first.save();
+  first.streamEngine.dispose(); f.manager.runs.delete(id);
+
+  continueAfterCrash = false;
+  t.after(() => { continueAfterCrash = undefined; });
+  const store = new ChatStore(f.deps.sessionDir);
+  const save = store.save; let saves = 0;
+  store.save = function (...args) { saves++; return save.apply(this, args); };
+  const restarted = new ChatWindowManager('/panel', { ...f.deps, chatStore: store });
+  restarted.recoverCrashedChats();
+  assert.equal(saves, 0, 'no synchronous write of the whole chat');
+  assert.equal(new ChatStore(f.deps.sessionDir).load(id).messages[599].inProgress, true, 'a host that dies now recovers it on the next start');
+  await store.written(id);
+  await settle();
+  assert.equal(restarted.runs.has(id), false, 'the idle chat is let go once it is on disk');
+  assert.equal(saves, 0);
+  const saved = new ChatStore(f.deps.sessionDir).load(id);
+  assert.equal(saved.messages.length, 600);
+  assert.equal(saved.messages[599].inProgress, undefined);
+  assert.equal(saved.messages[599].interruptionReason, 'host_shutdown');
+  clearTimeout(restarted.openTimer);
+});
+
 test('revert restores the selected message with independent attachments and preserves fork history', async t => {
   const f = fixture(t), run = f.chat();
   const image = path.join(f.deps.attachmentsDir, '1720000000000_screenshot.png');

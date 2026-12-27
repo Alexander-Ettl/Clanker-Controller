@@ -150,6 +150,9 @@ test('CostMeter.seed: calculates multi-agent totals from chat history (Claude, C
   assert.ok(msg.byAgent.gemini > 0);
   assert.ok(msg.totalUsd > 5.6);
   assert.deepEqual(broadcastMsg, msg);
+  assert.equal(meter.ledger.rebuilt, true, 'the next start must not read every chat again');
+  meter.record('claude', { usd: 1 });
+  assert.equal(meter.ledger.rebuilt, true);
 });
 
 test('chatCost: computes API cost of a chat from assistant turns', () => {
