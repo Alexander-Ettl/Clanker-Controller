@@ -98,6 +98,8 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
     pullAgain = false;
     pushing: Promise<void> | null = null;
     pushAgain = false;
+    againTimer: ReturnType<typeof setTimeout> | null = null;
+    againTries = 0;
     fromHub = false;
     problem = '';
     /** What the last look at the folder found that a cloud does not see. */
@@ -160,7 +162,40 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       this.problem = '';
       this.listening = false;
       this.postPlace();
-      this.listen().catch((error) => h.log.warn('remote', `Could not follow chat ${this.chat.id}: ${textOf(error)}`));
+      void this.follow();
+    }
+
+    async follow() {
+      try { await this.listen(); } catch (error) {
+        h.log.warn('remote', `Could not follow chat ${this.chat.id}: ${textOf(error)}`);
+        if (isUnreachable(error)) this.againSoon();
+      }
+    }
+
+    /**
+     * The files go over a connection of their own, and a busy computer refuses for a moment, so something can fail
+     * while this connection stays up. Then no `connected` follows that would try again. Longer waits each time.
+     */
+    againSoon() {
+      if (!this.online || this.disposed || this.againTimer) return;
+      this.againTimer = setTimeout(() => {
+        this.againTimer = null;
+        void this.again();
+      }, Math.min(1000 * 2 ** this.againTries++, 60_000));
+      this.againTimer.unref?.();
+    }
+
+    async again() {
+      if (!this.online || this.disposed) return;
+      if (!this.listening) await this.follow();
+      else { await this.pull(); await this.pushQueue(); }
+      if (!this.againTimer) this.againTries = 0;
+    }
+
+    calmAgain() {
+      if (this.againTimer) clearTimeout(this.againTimer);
+      this.againTimer = null;
+      this.againTries = 0;
     }
 
     /** From this answer on every event is new; what came before it is in the snapshot. */
@@ -184,6 +219,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
     }
 
     disconnected(error: Error) {
+      this.calmAgain();
       this.online = false;
       this.listening = false;
       this.problem = textOf(error);
@@ -193,6 +229,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
     unwatch() {
       if (this.watching) this.link.unwatch(this.chat.id, this.watching);
       this.watching = null;
+      this.calmAgain();
       this.disposed = true;
     }
 
@@ -313,16 +350,24 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
     /** Brings this chat up to date. Calls during a running one lead to exactly one more. */
     pull(): Promise<void> {
       if (this.pulling) { this.pullAgain = true; return this.pulling; }
-      this.pulling = (async () => {
+      this.pulling = this.pullAll();
+      return this.pulling;
+    }
+
+    /** `pulling` ends in the same step as the last look at `pullAgain`: a call between the two would be lost. */
+    async pullAll() {
+      try {
         do {
           this.pullAgain = false;
           await this.pullOnce();
         } while (this.pullAgain && this.online && !this.disposed);
-      })().catch((error) => {
+      } catch (error) {
         if (codeOf(error) === 'CHAT_UNKNOWN') this.goneThere();
-        else if (this.online) h.log.warn('remote', `Could not read chat ${this.chat.id}: ${textOf(error)}`);
-      }).finally(() => { this.pulling = null; });
-      return this.pulling!;
+        else if (this.online) {
+          h.log.warn('remote', `Could not read chat ${this.chat.id}: ${textOf(error)}`);
+          if (isUnreachable(error)) this.againSoon();
+        }
+      } finally { this.pulling = null; }
     }
 
     /** Not brought there yet, or deleted there. The next message brings the conversation and the code again. */
@@ -750,19 +795,24 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
 
     pushQueue(): Promise<void> {
       if (this.pushing) { this.pushAgain = true; return this.pushing; }
-      this.pushing = (async () => {
+      this.pushing = this.pushAll();
+      return this.pushing;
+    }
+
+    /** `pushing` ends in the same step as the last look at `pushAgain`: a message that arrived between the two would stay. */
+    async pushAll() {
+      try {
         do {
           this.pushAgain = false;
           await this.pushOnce();
         } while (this.pushAgain && this.online && !this.disposed);
-      })().catch((error) => {
-        if (isUnreachable(error)) return; // `connected` tries again
+      } catch (error) {
+        if (isUnreachable(error)) { this.againSoon(); return; } // without a connection `connected` tries again
         this.queuePaused = true;
         this.fromHub = true;
         try { super.queueChanged(); } finally { this.fromHub = false; }
         this.post({ type: 'notice', text: `A waiting message could not be sent to ${this.label}: ${textOf(error)} The queue is paused.` });
-      }).finally(() => { this.pushing = null; });
-      return this.pushing!;
+      } finally { this.pushing = null; }
     }
 
     async pushOnce() {

@@ -122,7 +122,11 @@ const binary = process.platform === 'win32' && !process.env.CLANKER_LIVE_SSH ? n
 // Each scene has its own two computers, so they run side by side.
 const scenes = [];
 // SCENE=phone runs only the scenes with that word in the name.
-const scene = (name, run) => { if (name.includes(process.env.SCENE || '')) scenes.push([name, run]); };
+const scene = (name, run) => {
+  if (!name.includes(process.env.SCENE || '')) return;
+  // Before the clean-up changes it: how things stood when it failed.
+  scenes.push([name, async (t) => { try { await run(t); } catch (error) { t.diagnostic(`${name}: ${t.standing?.()}`); throw error; } }]);
+};
 
 async function chatOnServer(t) {
   const world = await remoteWorld(t, binary);
@@ -152,6 +156,7 @@ async function chatOnServer(t) {
   const window = host(manager.runFor(chat.id));
   const run = await manager.setChatPlace(chat.id, world.node.id);
   const notices = () => posts.filter((message) => message.type === 'notice').map((message) => message.text);
+  t.standing = () => JSON.stringify({ link: run.link.state, online: run.online, listening: run.listening, starting: run.starting, pushing: Boolean(run.pushing), pulling: Boolean(run.pulling), again: Boolean(run.againTimer), turn: Boolean(run.turn), paused: run.queuePaused, queue: run.queue.length, sent: run.sent.size, opened: Boolean(run.chat.place?.opened), notices: notices() });
   return { world, repo, store, manager, run, window, posts, notices, idle: (r = run) => until(() => !r.turn && !r.starting && !r.pulling, 'the turn to end') };
 }
 const { MODEL_CATALOG } = require('../lib/model-catalog.ts');
@@ -297,21 +302,18 @@ scene('an answer that is lost while a chat moves costs no message', async (t) =>
   run.pauseQueue(false);
   await until(async () => (await there()).queue.find((item) => item.id === 'q1')?.text === 'edited', 'the edit to arrive after all');
 
+  // It breaks when the chat leaves, and once more while it is brought back.
   let handed = [];
+  let broken = 0;
   link.call = async (method, params, ...more) => {
+    if (params?.movedTo === '' && !broken++) throw Object.assign(new Error('Once more.'), { code: 'NODE_UNREACHABLE' });
     const answer = await call.call(link, method, params, ...more);
     if (params?.movedTo) handed = answer.left.map((item) => item.id);
     if (params?.movedTo) throw Object.assign(new Error('The line broke.'), { code: 'NODE_UNREACHABLE' });
     return answer;
   };
   await assert.rejects(manager.setChatPlace(chatId, null), /The line broke/);
-  // It breaks once more while the chat is brought back.
-  let broken = 0;
-  link.call = async (method, params, ...more) => {
-    if (params?.movedTo === '' && !broken++) throw Object.assign(new Error('Once more.'), { code: 'NODE_UNREACHABLE' });
-    return call.call(link, method, params, ...more);
-  };
-  await until(async () => { await run.pull(); return broken === 1; }, 'the second loss');
+  await until(async () => { await run.pull(); return broken >= 1; }, 'the second loss');
   assert.deepEqual(run.queue.map((turn) => turn.id), ['q1', 'p1'], 'they are still shown');
   await run.pull();
   link.call = call;
@@ -467,6 +469,38 @@ scene('a message waits while the other computer is away, and goes out once', asy
   await idle();
   assert.equal(run.queue.length, 0);
   assert.equal(world.read('input.log').match(/later please/g).length, 1);
+});
+
+scene('a message goes out although only the line for the files broke', async (t) => {
+  const { world, run, idle } = await chatOnServer(t);
+  const { nodes } = world;
+  const call = nodes.call;
+  let broken = 3;
+  nodes.call = function (method, params) {
+    if (method === 'clanker/nodes.sendCode' && broken-- > 0) return Promise.reject(Object.assign(new Error('hub does not answer.'), { code: 'NODE_UNREACHABLE' }));
+    return call.call(this, method, params);
+  };
+  assert.equal(await run.startTurn({ text: 'later please', modelId: claude() }), false);
+  assert.equal(run.link.state, 'online');
+  await until(() => run.chat.messages.some((entry) => entry.role === 'assistant' && /Second/.test(entry.text)), 'the answer');
+  await idle();
+  assert.equal(run.queue.length, 0);
+  assert.equal(world.read('input.log').match(/later please/g).length, 1);
+
+  // Back again, but the computer there is too busy at first to let the chat listen or read.
+  const { link } = run;
+  const ask = link.call;
+  const busy = new Set(['clankerd/attach_session', 'clanker/hub.chat']);
+  link.call = function (method, ...rest) {
+    if (busy.delete(method)) return Promise.reject(Object.assign(new Error('busy'), { code: 'SERVICE_BUSY' }));
+    return ask.call(this, method, ...rest);
+  };
+  world.cut();
+  await until(() => !run.online, 'the loss');
+  await until(() => run.listening && !busy.size && !run.againTimer, 'the chat to listen again');
+  await run.startTurn({ text: 'and now', modelId: claude() });
+  await idle();
+  assert.equal(run.chat.messages.filter((entry) => entry.role === 'assistant').length, 3);
 });
 
 scene('the queue stops at a spent limit instead of knocking again', async (t) => {
