@@ -3759,6 +3759,9 @@ test('connection outages auto-retry 5 times immediately then every 5 minutes and
   assert.equal(run.connectionRetry?.phase, 'immediate');
   assert.equal(run.connectionRetry?.attempt, 1);
   assert.equal(run.connectionRetry?.immediateMax, 5);
+  // Said on its own first, the countdown would draw a second card (or land on the card of an earlier turn).
+  assert.equal(host.messages.filter(m => m.type === 'connectionRetryState' && m.active).length, 0, 'the first countdown arrives inside the error card');
+  assert.equal(host.messages.findLast(m => m.type === 'upstream_error')?.autoRetry?.active, true);
 
   // Fail all 5 immediate retries + 1 poll retry, then succeed on poll #2
   for (let i = 1; i <= 5; i++) {

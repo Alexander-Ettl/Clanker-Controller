@@ -1998,6 +1998,8 @@ async function planTurn(run, message, deps) {
     const routedText = continuedPrompt(run.chat.messages, text);
     routingDecision = await deps.routing.router.route({ prompt: routedText, project: run.chat.projectId || deps.workspaceDir, project_name: deps.projects?.get(run.chat.projectId)?.name, project_aliases: [deps.workspaceDir, deps.projects?.get(run.chat.projectId)?.name], stack: projectStack(deps.workspaceDir), language: vscode.env.language, recent_work: run.chat.messages.filter(m=>m.role==='user'||m.role==='assistant').slice(-deps.routing.getConfig().policy.recent_messages), previous, manual_pick: option?.id, screenshot: routedImages(attachments).length > 0, attachments, context_tokens: run.chat.context?.tokens || 0, context_windows: Object.fromEntries(candidates.map(m => [m.id, modelWindow(deps, m, run.chat.context)])), context_pct: previous ? (run.chat.context?.tokens || 0) / modelWindow(deps, previous, run.chat.context) * 100 : 0, turns_since_switch: run.chat.routingTurns || 0, retry: message.retry === true, new_chat: message.newChat === true, ...(skillQuestion ? { skill_question: skillQuestion } : {}) }, candidates, quotas);
     if (routingDecision.exhausted) {
+      // A new setup: nothing is used up, there is just no model yet.
+      if (auto && !favorites.length) throw new Error('Auto has no model to choose from yet. Sign in to a CLI and star a model in Settings > Models.');
       const error = new Error('No enabled model can accept this prompt with the remaining quota and image/context requirements.');
       // Usage alone stands in the way: the queue waits for it to come back instead of pausing.
       if (!option && routingDecision.waiting_on) Object.assign(error, { code: 'AUTO_USAGE_WAIT', retryAt: routingDecision.retry_at, waitingOn: routingDecision.waiting_on });
@@ -3438,7 +3440,7 @@ class ChatRun {
       if (!silent) this.post({ type: 'connectionRetryState', chatId: this.chat.id, active: false, reason });
     }
   }
-  scheduleConnectionRetry({ retryTurn = null, queuedId = null, agent = '', kind = 'upstream', detail = '', immediateUsed = 0, pollCount = 0, resumeQueue = false, startedAt = null }: AnyRecord = {}) {
+  scheduleConnectionRetry({ retryTurn = null, queuedId = null, agent = '', kind = 'upstream', detail = '', immediateUsed = 0, pollCount = 0, resumeQueue = false, startedAt = null, announce = true }: AnyRecord = {}) {
     if (this.disposed || (!queuedId && !String(retryTurn?.text || '').trim())) return null;
     const prevStartedAt = startedAt || this.connectionRetry?.startedAt || Date.now();
     if (this.connectionRetry?.timer) clearTimeout(this.connectionRetry.timer);
@@ -3469,7 +3471,8 @@ class ChatRun {
     state.timer.unref?.();
     this.connectionRetry = state;
     this.syncAwake();
-    this.post(this.connectionRetryPayload(state));
+    // Without `announce` the caller's error card carries this: said earlier, the countdown would land on an older card or make a second one.
+    if (announce) this.post(this.connectionRetryPayload(state));
     return state;
   }
   async retryConnectionNow() {
@@ -4722,6 +4725,7 @@ class ChatRun {
             pollCount: prevRetry ? prevRetry.pollCount : 0,
             resumeQueue: Boolean(queued || this.queue.length || this.hasPendingScheduled()),
             startedAt: prevRetry?.startedAt || null,
+            announce: Boolean(queued || prevRetry),
           });
           const retryHint = scheduled
             ? (scheduled.phase === 'immediate'
@@ -4859,6 +4863,7 @@ class ChatRun {
         detail: errLine,
         immediateUsed: 0,
         resumeQueue: hadQueue,
+        announce: false,
       }) : null;
       this.post({ type: 'upstream_error', kind: 'offline', agent: reply?.agent || 'agent', detail: errLine, replaceReply: Boolean(onlyLine), retryTurn, autoRetry: scheduled ? this.connectionRetryPayload(scheduled) : null });
       if (hadQueue) {
@@ -5649,7 +5654,10 @@ class ChatRun {
         const immediateUsed = prevConnectionRetry
           ? prevConnectionRetry.immediateUsed
           : (engineExhausted ? immediateMs.length : 0);
+        const isNet = connectionError.kind === 'network';
+        const showCard = !upstreamFailure && !prevConnectionRetry && (isNet || !String(reply.text || '').trim());
         const scheduled = this.scheduleConnectionRetry({
+          announce: !showCard,
           retryTurn,
           agent: reply.agent,
           kind: connectionError.kind === 'network' ? 'offline' : (connectionError.kind || 'upstream'),
@@ -5659,12 +5667,9 @@ class ChatRun {
           resumeQueue: Boolean(prevConnectionRetry?.resumeQueue || hadQueue),
           startedAt: prevConnectionRetry?.startedAt || null,
         });
-        if (!upstreamFailure && !prevConnectionRetry) {
-          const isNet = connectionError.kind === 'network';
+        if (showCard) {
           if (isNet && connectionError.onlyLine) reply.text = '';
-          if (isNet || !String(reply.text || '').trim()) {
-            this.post({ type: 'upstream_error', kind: isNet ? 'offline' : 'upstream', agent: reply.agent, detail: connectionError.detail, replaceReply: Boolean(isNet && connectionError.onlyLine), retryTurn, autoRetry: scheduled ? this.connectionRetryPayload(scheduled) : null });
-          }
+          this.post({ type: 'upstream_error', kind: isNet ? 'offline' : 'upstream', agent: reply.agent, detail: connectionError.detail, replaceReply: Boolean(isNet && connectionError.onlyLine), retryTurn, autoRetry: scheduled ? this.connectionRetryPayload(scheduled) : null });
         }
         if (hadQueue) {
           this.pauseQueue(true);
