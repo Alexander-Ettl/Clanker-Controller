@@ -972,6 +972,25 @@
           <div class="cs-uh-kpi-val is-savings" data-role="uhCacheSavings">—</div>
           <div class="cs-uh-kpi-sub" data-role="uhCacheRate">Saved vs. uncached input</div>
         </div>
+        <section class="cs-uh-kpi cs-uh-turns" data-role="uhTurns" aria-label="Token use per turn">
+          <div class="cs-uh-turn-metrics">
+            <div>
+              <span class="cs-uh-kpi-label">Average tokens per turn</span>
+              <div class="cs-uh-kpi-val" data-role="uhAverage">—</div>
+              <div class="cs-uh-kpi-sub" data-role="uhAverageSub"></div>
+            </div>
+            <div>
+              <span class="cs-uh-kpi-label">Most tokens in one turn</span>
+              <div class="cs-uh-kpi-val" data-role="uhPeak">—</div>
+              <div class="cs-uh-kpi-sub" data-role="uhPeakSub"></div>
+            </div>
+          </div>
+          <div class="cs-uh-peak" data-role="uhPeakDetail" hidden>
+            <div class="cs-uh-peak-meta"><strong>Highest-usage prompt</strong><span data-role="uhPeakMeta"></span></div>
+            <div class="cs-uh-prompt" data-role="uhPeakPrompt" dir="auto"></div>
+            <div class="cs-uh-peak-split" data-role="uhPeakSplit"></div>
+          </div>
+        </section>
       </div>
 
       <div class="cs-grp">
@@ -8470,15 +8489,48 @@
       foot.textContent = parts.join(' · ');
     }
 
+    function renderUhTurns(data) {
+      const { count = 0, average, peak } = data.turnStats || {};
+      const exact = (n: number) => Math.round(n).toLocaleString();
+      $('uhAverage').textContent = count ? exact(average) : '—';
+      $('uhAverageSub').textContent = count
+        ? `${exact(count)} turn${count === 1 ? '' : 's'} with token data`
+        : 'No token data in this range';
+      $('uhPeak').textContent = peak ? exact(peak.total) : '—';
+      $('uhPeakSub').textContent = peak && average > 0
+        ? `${(peak.total / average).toLocaleString(undefined, { maximumFractionDigits: 1 })}× average${peak.estimated ? ' · Estimated split' : ''}` : '';
+      $('uhPeakDetail').hidden = !peak;
+      $('uhPeakPrompt').textContent = '';
+      $('uhPeakMeta').textContent = '';
+      $('uhPeakSplit').replaceChildren();
+      if (!peak) return;
+      const date = new Date(peak.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+      $('uhPeakMeta').textContent = [peak.projectLabel, peak.modelLabel, date].filter(Boolean).join(' · ');
+      $('uhPeakPrompt').textContent = data.peakPrompt || 'Prompt unavailable';
+      for (const [label, value, color] of [
+        ['Input', peak.input, UH_TYPE_COLORS.input],
+        ['Output', peak.output, UH_TYPE_COLORS.output],
+        ['Cache', peak.cache, UH_TYPE_COLORS.cache],
+      ]) {
+        const part = document.createElement('span');
+        part.style.setProperty('--segment', color);
+        part.textContent = `${label} ${exact(value)}`;
+        $('uhPeakSplit').append(part);
+      }
+    }
+
     function renderUsageHistory() {
       syncUhButtons();
       const data = uhState.data;
       if (!data) return;
       const t = data.totals || {};
       const activeProjCount = data.projectStats?.activeCount ?? (data.byProject?.length || 0);
+      renderUhTurns(data);
 
       $('uhTotalTokens').textContent = fmtTokens(t.total);
-      $('uhTotalTurns').textContent = `${(t.turns || 0).toLocaleString()} turns · ${(t.chats || 0).toLocaleString()} chats${activeProjCount ? ` · ${activeProjCount} projects` : ''}`;
+      const quantity = (n: number, label: string) => `${n.toLocaleString()} ${label}${n === 1 ? '' : 's'}`;
+      $('uhTotalTurns').textContent = [quantity(t.turns || 0, 'turn'), quantity(t.chats || 0, 'chat'),
+        ...(activeProjCount ? [quantity(activeProjCount, 'project')] : [])].join(' · ');
 
       const splitBar = $('uhSplitBar');
       splitBar.replaceChildren();
@@ -8551,7 +8603,12 @@
     function renderUhSkeleton() {
       uhState.showingSkeleton = true;
 
-      // 4 KPI cards: keep static labels visible, shimmer the numeric value & secondary line at matching height.
+      // Keep static labels visible while changing ranges. Never leave a previous prompt visible.
+      renderUhTurns({});
+      for (const name of ['uhAverage', 'uhPeak']) {
+        $(name).replaceChildren(makeSkel('cs-uh-skel-val', '48%'));
+        $(name + 'Sub').replaceChildren(makeSkel('cs-uh-skel-sub', '68%'));
+      }
       $('uhTotalTokens').replaceChildren(makeSkel('cs-uh-skel-val', '56%', 0));
       $('uhTotalTurns').replaceChildren(makeSkel('cs-uh-skel-sub', '78%', 1));
 

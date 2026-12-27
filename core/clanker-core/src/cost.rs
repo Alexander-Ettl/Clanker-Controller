@@ -205,7 +205,13 @@ impl AgyRiser {
     ) -> Option<UsageInput> {
         let parsed = parse_usage_input(usage, scalar_tokens)?;
         match parsed {
-            UsageInput::Structured(cur) => {
+            UsageInput::Structured(mut cur) => {
+                // Older Antigravity snapshots sometimes included extra output in
+                // usage.output. When that stopped, the drop looked like a new
+                // conversation and charged the entire cache to one reply.
+                if let Some(total) = scalar_tokens.filter(|n| cur.fresh > 0.0 && *n > cur.fresh) {
+                    cur.output = cur.output.min(total - cur.fresh);
+                }
                 let rise = match &self.prev_usage {
                     Some(prev)
                         if cur.fresh >= prev.fresh
@@ -788,6 +794,20 @@ mod tests {
         });
         let g_res = turn_cost("gemini-4-argon", None, Some(&g), &live, after).unwrap();
         assert!((g_res.usd - 4.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn agy_legacy_output_drop_does_not_replay_cache() {
+        let mut riser = AgyRiser::default();
+        let first = json!({"fresh":100,"output":40,"cachedInput":1000});
+        let second = json!({"fresh":110,"output":32,"cachedInput":1010});
+        riser.next(Some(&first), Some(130.0));
+        let next = riser.next(Some(&second), Some(142.0));
+        let counts = extract_tokens(next.as_ref());
+        assert_eq!(
+            (counts.input, counts.output, counts.cache_read),
+            (10.0, 2.0, 10.0)
+        );
     }
 
     #[test]

@@ -872,6 +872,9 @@ class ChatStore {
     }
   }
 
+  /** A late update to a completed message invalidates the cached serialized prefix. */
+  invalidateSettled(id: string): void { this.heads.delete(id); }
+
   serialise(chat: Chat, settled: number): string | Buffer[] {
     const messages = chat.messages || [];
     if (!(settled > 0 && settled <= messages.length)) { this.heads.delete(chat.id); return JSON.stringify(this.outputs.encode(chat)); }

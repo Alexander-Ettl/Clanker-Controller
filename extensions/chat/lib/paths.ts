@@ -35,6 +35,23 @@ function repoRoot(fromDir: string = __dirname): string {
   return parent;
 }
 
+/**
+ * SHA-256 of the host code that is running: `extension.bundle.js` plus the shared bundle of a release, or
+ * `out/extension.js` of a linked install. `null` when it runs from source, as in tests.
+ */
+function hostBuild(fromDir: string = __dirname): string | null {
+  const root = extensionRoot(fromDir);
+  const release = [path.join(root, 'extension.bundle.js'), path.join(root, 'lib', '_shared.bundle.js')];
+  const linked = path.relative(root, realDir(fromDir)).split(path.sep)[0] === 'out';
+  const files = release.every((file) => fs.existsSync(file)) ? release : linked ? [path.join(root, 'out', 'extension.js')] : [];
+  if (!files.length) return null;
+  try {
+    const hash = require('node:crypto').createHash('sha256');
+    for (const file of files) hash.update(fs.readFileSync(file));
+    return hash.digest('hex');
+  } catch { return null; }
+}
+
 /** Candidate directories for `packages/voice-router` (packaged bundle wins over monorepo checkout). */
 function voiceRouterDir({ env = process.env, fromDir = __dirname }: PathLookupOptions = {}): string {
   const base = path.basename(fromDir);
@@ -102,6 +119,7 @@ module.exports = {
   realDir,
   extensionRoot,
   repoRoot,
+  hostBuild,
   voiceRouterDir,
   coreTargetDirs,
   visorDir,

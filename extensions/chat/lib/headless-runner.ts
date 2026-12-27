@@ -15,7 +15,7 @@ const { ChatStore, scheduledChatHeld } = require('./chat-store.ts');
 const { ChatRecovery, recoveryDirectory } = require('./chat-recovery.ts');
 const { ProjectRegistry } = require('./projects.ts');
 const { RunnerLock } = require('./runner-lock.ts');
-const { recordProviderNotice, recordToolEnd, recordThought, finishThought, quotaAvailable } = require('./turn-record.ts');
+const { observeRunEvent, recordDispatch, scheduledTiming, recordProviderNotice, recordRunStart, recordScheduledTelemetry, recordToolStart, recordToolEnd, recordThought, finishThought, quotaAvailable } = require('./turn-record.ts');
 const { modelOption, taskModel, quotaFor, defaultModel, setModelCatalog, setFavoriteModels, setEnabledAgents } = require('./model-catalog.ts');
 const providers = require('./providers/index.ts');
 const { promptFor, permissionFor, resolveSystemPrompt, appendInstructions } = require('../webview-src/scripts/model-prompts.ts');
@@ -65,6 +65,7 @@ function runTurn({ engine, start, chat, reply, chatStore, signal, lock, guard = 
     const onAbort = () => engine.cancel();
     const onEvent = (event) => {
       if (lock && !lock.owns()) return done({ ownershipLost: true });
+      observeRunEvent(reply, event);
       // Nobody is here to answer a card, so a refused command ends the turn like one that started anyway.
       const broken = failed ? null : guard?.check(event.type === 'subagent_event' && event.event ? { agent: event.agent, ...event.event } : event);
       if (broken) {
@@ -76,8 +77,7 @@ function runTurn({ engine, start, chat, reply, chatStore, signal, lock, guard = 
         chatStore.checkpoint(chat);
       } else if (event.type === 'tool_start') {
         if (!event.update) activeThought = finishThought(chat, activeThought);
-        if (!event.done && !Number.isFinite(event.startedAt)) event.startedAt = Date.now();
-        chat.messages.push({ role: 'tool', event, offset: reply.text.length, done: Boolean(event.done), ...(Number.isFinite(event.startedAt) ? { startedAt: event.startedAt } : {}) });
+        recordToolStart(chat, reply, event);
         chatStore.save(chat);
       } else if (event.type === 'provider_notice') {
         if (recordProviderNotice(chat, event, reply)) chatStore.checkpoint(chat);
@@ -104,6 +104,7 @@ function runTurn({ engine, start, chat, reply, chatStore, signal, lock, guard = 
         activeThought = finishThought(chat, activeThought, { interrupted: Boolean(event.interrupted) });
         const outage = !event.interrupted ? accessFailure(reply.text || output) : null;
         if (outage) failed = `${outage.reason} ${outage.detail}`;
+        recordScheduledTelemetry(reply, event, failed, chat.messages);
         done({ failed, output, interrupted: Boolean(event.interrupted), outage, agent: event.agent });
       }
     };
@@ -224,9 +225,10 @@ async function runTask({ task, queue, chatStore, projects, knowledge, settings, 
   const permissionMode = permissionFor(settings?.modelSettings, option, settings?.permissionMode || 'ask');
   const reply: Record<string, any> = { role: 'assistant', text: '', agent, ...(option.id ? { modelId: option.id, modelLabel: option.label } : {}), inProgress: true, hostPid: process.pid };
   const user = { role: 'user', text: task.prompt, at: new Date().toISOString(), agent, ...(task.modelId ? { modelId: task.modelId } : {}), scheduled: true };
-  let chat = existing || { ...chatStore.create(), projectId, title: `Scheduled: ${task.prompt.slice(0, 40)}`, messages: [] };
+  let chat = existing || { ...chatStore.create(), projectId, projectRoot: workspaceDir, title: `Scheduled: ${task.prompt.slice(0, 40)}`, messages: [] };
   const session = existing?.sessions?.[agent] || null;
   const history = chat.messages.slice();
+  recordRunStart(reply);
   chat.messages.push(user, reply);
   chat = chatStore.save(chat);
   const engine = createEngine({ cwd: workspaceDir, models: settings?.models || {}, permissionMode, chatId: chat.id });
@@ -253,6 +255,7 @@ async function runTask({ task, queue, chatStore, projects, knowledge, settings, 
   };
   log(`running ${task.id} with ${agent} in ${workspaceDir}`);
   let result;
+  recordDispatch(reply, scheduledTiming(task), null, reply.historyStartedAt);
   try { result = await runTurn({ engine, start, chat, reply, chatStore, signal, lock, guard: new TurnGuard(workspaceDir) }); } finally { engine.dispose?.(); }
   if (result.ownershipLost || !lock.owns()) {
     chatStore.cancelCheckpoint(chat.id);
@@ -260,6 +263,7 @@ async function runTask({ task, queue, chatStore, projects, knowledge, settings, 
   }
 
   delete reply.inProgress; delete reply.hostPid;
+  if (!reply.runTelemetry) recordScheduledTelemetry(reply, result, result.failed);
   reply.at = new Date().toISOString();
   if (result.interrupted) reply.interrupted = true;
   if (result.failed && !reply.text.trim()) reply.text = `Scheduled turn failed: ${result.failed}`;

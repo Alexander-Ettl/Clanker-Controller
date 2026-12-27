@@ -1395,7 +1395,7 @@ fn tool_definitions() -> Value {
         {
             "name": "clanker_read_file",
             "title": "Read a project file",
-            "description": "Read a text file of a project you may see, with line numbers (secrets redacted). Page with startLine = nextStartLine. Path \"attachments/<attachmentId>\" reads an attachment; \"tasks/<taskId>\" reads a scoped task checkpoint.",
+            "description": "Read redacted, numbered text. Compact first page. Continue with startLine = nextStartLine or set maxLines for up to 32 KiB. For clippedLine retry with expand. Path \"attachments/<attachmentId>\" reads an attachment; \"tasks/<taskId>\" reads a scoped task checkpoint.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1412,7 +1412,7 @@ fn tool_definitions() -> Value {
         {
             "name": "clanker_search",
             "title": "Search a project",
-            "description": "Search the text files of a project you may see: case-insensitive substring, or a regular expression with regex true. Optional glob filter.",
+            "description": "Search project text by case-insensitive substring, or regular expression with regex true. Optional glob. Compact first page. Continue with cursor = nextCursor or set maxMatches for up to 32 KiB.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1421,6 +1421,7 @@ fn tool_definitions() -> Value {
                     "regex": { "type": "boolean" },
                     "glob": { "type": "string" },
                     "maxMatches": { "type": "integer", "minimum": 1, "maximum": 200 },
+                    "cursor": { "type": "integer", "minimum": 0 },
                 },
                 "required": ["projectId", "query"],
                 "additionalProperties": false,
@@ -1729,14 +1730,15 @@ fn tool_project_files(
             &root,
             text("path").unwrap_or(""),
             num("startLine", 1),
-            num("maxLines", 400),
+            num("maxLines", 0),
         ),
-        "clanker_search" => files::search(
+        "clanker_search" => files::search_page(
             &root,
             text("query").unwrap_or(""),
             args.get("regex").and_then(Value::as_bool).unwrap_or(false),
             text("glob"),
-            num("maxMatches", 50),
+            num("maxMatches", 0),
+            num("cursor", 0),
         ),
         _ => files::git_info(
             &root,

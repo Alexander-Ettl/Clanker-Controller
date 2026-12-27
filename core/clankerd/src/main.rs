@@ -240,6 +240,9 @@ fn main() -> ExitCode {
     let mut raw_args = std::env::args();
     let argv0 = raw_args.next();
     let args: Vec<String> = raw_args.collect();
+    if args.first().map(String::as_str) == Some("history") {
+        return ExitCode::from(clanker_core::history::run_cli(&args[1..]) as u8);
+    }
 
     // Multi-call entrypoint: `clankerd core [...]` or `argv[0]` ending in `clanker-core[.exe]`
     // dispatches directly to the stdio `clanker-core` sidecar without touching daemon env vars.

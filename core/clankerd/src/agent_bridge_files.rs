@@ -22,6 +22,17 @@ use sha2::{Digest, Sha256};
 const NOT_A_GIT_REPO_ERR: &str = "This project is not a git repository; file access needs git.";
 
 const MAX_RESPONSE_BYTES: usize = 32 * 1024;
+// Start with a small sample. Paging signals intent to read more, and an
+// explicit line/match count opts into the original response budget.
+fn response_budget(explicit: bool, continued: bool) -> usize {
+    if explicit {
+        MAX_RESPONSE_BYTES
+    } else if continued {
+        8192
+    } else {
+        1500
+    }
+}
 const MAX_READ_FILE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_SEARCH_FILE_BYTES: u64 = 1024 * 1024;
 const BINARY_PROBE_BYTES: usize = 8 * 1024;
@@ -231,7 +242,12 @@ pub fn read_file(
     let total_lines = lines.len();
 
     let start = start_line.max(1);
-    let max_lines = max_lines.clamp(MIN_READ_LINES, MAX_READ_LINES);
+    let budget = response_budget(max_lines != 0, start > 1);
+    let max_lines = if max_lines == 0 {
+        400
+    } else {
+        max_lines.clamp(MIN_READ_LINES, MAX_READ_LINES)
+    };
 
     let mut content = String::new();
     let mut end_line: usize = 0;
@@ -245,10 +261,9 @@ pub fn read_file(
             let line_no = start + offset;
             let formatted = format!("{line_no}\t{line}");
             let sep_len = usize::from(!content.is_empty());
-            if content.len() + sep_len + formatted.len() > MAX_RESPONSE_BYTES {
+            if content.len() + sep_len + formatted.len() > budget {
                 if content.is_empty() {
-                    let budget = MAX_RESPONSE_BYTES.saturating_sub(3);
-                    let cut = floor_char_boundary(&formatted, budget);
+                    let cut = floor_char_boundary(&formatted, budget - 3);
                     content.push_str(&formatted[..cut]);
                     content.push('…');
                     end_line = line_no;
@@ -275,6 +290,12 @@ pub fn read_file(
     obj.insert("sha256".into(), json!(sha256));
     obj.insert("content".into(), json!(content));
     obj.insert("truncated".into(), json!(truncated));
+    if clipped_single_line {
+        obj.insert("clippedLine".into(), json!(start));
+        if budget < MAX_RESPONSE_BYTES {
+            obj.insert("expand".into(), json!({"startLine":start,"maxLines":1}));
+        }
+    }
     if has_more_lines {
         obj.insert("nextStartLine".into(), json!(end_line + 1));
     }
@@ -289,10 +310,29 @@ pub fn search(
     glob: Option<&str>,
     max_matches: usize,
 ) -> Result<Value, String> {
+    search_page(root, query, regex, glob, max_matches, 0)
+}
+
+/// Cursor counts matching lines in the redacted, sorted project file set.
+pub fn search_page(
+    root: &Path,
+    query: &str,
+    regex: bool,
+    glob: Option<&str>,
+    max_matches: usize,
+    cursor: usize,
+) -> Result<Value, String> {
     if query.is_empty() {
         return Err("Search query must not be empty.".into());
     }
-    let max_matches = max_matches.clamp(MIN_SEARCH_MATCHES, MAX_SEARCH_MATCHES);
+    let budget = response_budget(max_matches != 0, cursor > 0);
+    let max_matches = if max_matches == 0 {
+        50
+    } else {
+        max_matches.clamp(MIN_SEARCH_MATCHES, MAX_SEARCH_MATCHES)
+    };
+    let mut skipped = 0;
+    let mut next_cursor = None;
     let norm_glob = validate_glob(glob)?;
 
     let matcher = if regex {
@@ -353,7 +393,12 @@ pub fn search(
             if !matcher.matches_line(line) {
                 continue;
             }
+            if skipped < cursor {
+                skipped += 1;
+                continue;
+            }
             if matches.len() >= max_matches {
+                next_cursor = Some(skipped + matches.len());
                 truncated = true;
                 break 'outer;
             }
@@ -366,7 +411,8 @@ pub fn search(
             let item_len = serde_json::to_string(&item)
                 .map(|s| s.len() + 1)
                 .unwrap_or(64);
-            if !matches.is_empty() && approx_bytes + item_len > MAX_RESPONSE_BYTES {
+            if !matches.is_empty() && approx_bytes + item_len > budget {
+                next_cursor = Some(skipped + matches.len());
                 truncated = true;
                 break 'outer;
             }
@@ -378,6 +424,7 @@ pub fn search(
     Ok(json!({
         "matches": matches,
         "filesScanned": files_scanned,
+        "nextCursor": next_cursor,
         "truncated": truncated,
     }))
 }
@@ -1506,6 +1553,57 @@ mod tests {
         let rust_only = list_files(repo.path(), Some("src/"), Some("*.rs"), 0, 50).unwrap();
         assert_eq!(rust_only["total"], 1);
         assert_eq!(rust_only["files"][0]["path"], "src/a.rs");
+    }
+
+    #[test]
+    fn adaptive_context_keeps_complete_lines_and_resumable_search() {
+        let repo = init_sample_repo("adaptive");
+        let root = repo.path();
+        let body = (0..100)
+            .map(|i| format!("needle {i} {}\n", "ä".repeat(60)))
+            .collect::<String>();
+        fs::write(root.join("src/a.rs"), &body).unwrap();
+        let first = read_file(root, "src/a.rs", 1, 0).unwrap();
+        assert!(first["content"].as_str().unwrap().len() <= 1500);
+        let line = first["nextStartLine"].as_u64().unwrap() as usize;
+        let more = read_file(root, "src/a.rs", line, 0).unwrap();
+        assert!(more["content"]
+            .as_str()
+            .unwrap()
+            .starts_with(&format!("{line}\tneedle ")));
+        assert!(more["content"].as_str().unwrap().len() > 1500);
+        assert_eq!(
+            read_file(root, "src/a.rs", 1, 100).unwrap()["truncated"],
+            false
+        );
+        let mut cursor = 0;
+        let mut seen = Vec::new();
+        loop {
+            let page = search_page(root, "needle", false, None, 0, cursor).unwrap();
+            if cursor == 0 {
+                assert!(page.to_string().len() <= 1500);
+            }
+            seen.extend(
+                page["matches"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|m| m["line"].as_u64().unwrap()),
+            );
+            let Some(next) = page["nextCursor"].as_u64() else {
+                break;
+            };
+            assert!(next as usize > cursor);
+            cursor = next as usize;
+        }
+        assert_eq!(seen, (1..=100).collect::<Vec<_>>());
+        fs::write(root.join("src/a.rs"), "🍎".repeat(700)).unwrap();
+        let long = read_file(root, "src/a.rs", 1, 0).unwrap();
+        assert_eq!(long["expand"], json!({"startLine":1,"maxLines":1}));
+        assert_eq!(
+            read_file(root, "src/a.rs", 1, 1).unwrap()["truncated"],
+            false
+        );
     }
 
     #[test]

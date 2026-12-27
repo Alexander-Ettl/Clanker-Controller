@@ -403,6 +403,9 @@ fn extract_turn_overhead(
 #[derive(Debug, Clone)]
 pub struct TurnUsageRecord {
     pub chat_id: Option<String>,
+    pub forked_from: Option<String>,
+    pub reply_index: usize,
+    pub run_key: Option<String>,
     pub at: i64,
     pub provider: String,
     pub model_id: String,
@@ -423,6 +426,19 @@ pub struct TurnUsageRecord {
     pub billing: String,
     pub estimated: bool,
     pub clanker_overhead: Option<TurnClankerOverheadRecord>,
+}
+
+// Forks preserve reply IDs and, on earlier builds, the original run boundaries.
+// Never merge legacy turns on a reply timestamp or prompt text alone.
+fn run_key(id: Option<&str>, telemetry: Option<&Value>, provider: &str) -> Option<String> {
+    if let Some(id) = id.filter(|id| !id.is_empty()) {
+        return Some(format!("id:{id}"));
+    }
+    let t = telemetry?;
+    let start = t["startedAt"].as_i64()?;
+    let end = t["endedAt"].as_i64()?;
+    let model = t["model"].as_str().unwrap_or_default();
+    (end > start).then(|| format!("legacy:{start}:{end}:{provider}:{model}"))
 }
 
 /// Extracts normalized per-turn token + cost records from one stored chat snapshot JSON.
@@ -453,7 +469,7 @@ pub fn extract_chat_records(
     let mut prev_claude_cost = 0.0f64;
     let mut agy_rise = AgyRiser::default();
 
-    for entry in messages {
+    for (reply_index, entry) in messages.iter().enumerate() {
         if entry.get("role").and_then(Value::as_str) != Some("assistant") {
             continue;
         }
@@ -587,6 +603,13 @@ pub fn extract_chat_records(
 
         records.push(TurnUsageRecord {
             chat_id: chat_id.clone(),
+            forked_from: chat["forkedFrom"].as_str().map(str::to_owned),
+            reply_index,
+            run_key: run_key(
+                entry["historyRunId"].as_str(),
+                entry.get("runTelemetry"),
+                &provider,
+            ),
             at,
             provider,
             model_id,
@@ -612,7 +635,7 @@ pub fn extract_chat_records(
     records
 }
 
-fn format_iso_utc(ms: i64) -> String {
+pub(crate) fn format_iso_utc(ms: i64) -> String {
     let days = ms.div_euclid(DAY_MS);
     let rem = ms.rem_euclid(DAY_MS);
     let (y, m, d) = civil_from_days(days);
@@ -775,6 +798,9 @@ pub fn summarize_records(
     let mut tot_api_usd = 0.0f64;
     let mut tot_cache_savings = 0.0f64;
     let mut tot_turns = 0usize;
+    let mut seen_runs = HashSet::new();
+    let mut token_turns = 0usize;
+    let mut peak: Option<&TurnUsageRecord> = None;
     let mut tot_estimated = 0usize;
     let mut tot_unpriced = 0usize;
     let mut ov_tracked_turns = 0usize;
@@ -813,9 +839,43 @@ pub fn summarize_records(
 
     let mut earliest: Option<i64> = None;
 
+    // Older forks predate telemetry. Only suppress a copied reply when the
+    // direct parent is present and the position, time and counters agree.
+    let originals: HashMap<_, _> = records
+        .iter()
+        .filter(|r| r.run_key.is_none())
+        .filter_map(|r| Some(((r.chat_id.as_deref()?, r.reply_index), r)))
+        .collect();
     for r in records {
         if cutoff > i64::MIN && r.at < cutoff {
             continue;
+        }
+        if r.run_key.is_none()
+            && r.forked_from
+                .as_deref()
+                .filter(|id| Some(*id) != r.chat_id.as_deref())
+                .and_then(|id| originals.get(&(id, r.reply_index)))
+                .is_some_and(|p| {
+                    p.at == r.at
+                        && p.provider == r.provider
+                        && p.model_id == r.model_id
+                        && p.input == r.input
+                        && p.output == r.output
+                        && p.cache_read == r.cache_read
+                        && p.cache_write == r.cache_write
+                        && p.total > 0.0
+                })
+        {
+            continue;
+        }
+        if r.run_key.as_ref().is_some_and(|id| !seen_runs.insert(id)) {
+            continue;
+        }
+        if r.total > 0.0 {
+            token_turns += 1;
+            if peak.is_none_or(|p| (r.total, r.at) > (p.total, p.at)) {
+                peak = Some(r);
+            }
         }
         earliest = Some(match earliest {
             Some(prev) => prev.min(r.at),
@@ -1262,6 +1322,16 @@ pub fn summarize_records(
             "estimatedTurns": tot_estimated,
             "unpricedTurns": tot_unpriced,
         },
+        "turnStats": {
+            "count": token_turns,
+            "average": (token_turns > 0).then_some(tot_total / token_turns as f64),
+            "peak": peak.map(|r| json!({
+                "chatId": r.chat_id, "replyIndex": r.reply_index, "at": r.at,
+                "modelLabel": r.model_label, "projectLabel": r.project_label,
+                "total": r.total, "input": r.input, "output": r.output, "cache": r.cache,
+                "estimated": r.estimated
+            }))
+        },
         "clankerOverhead": clanker_overhead_json,
         "byProvider": by_provider_json,
         "byModel": by_model_json,
@@ -1286,6 +1356,7 @@ pub fn summarize_records(
 #[serde(rename_all = "camelCase")]
 struct UsageChatFile {
     id: Option<String>,
+    forked_from: Option<String>,
     agent: Option<String>,
     model_id: Option<String>,
     project_id: Option<String>,
@@ -1310,6 +1381,8 @@ struct UsageApiCostFile {
 #[serde(rename_all = "camelCase")]
 struct UsageMsgFile {
     role: Option<String>,
+    history_run_id: Option<String>,
+    run_telemetry: Option<Value>,
     agent: Option<String>,
     at: Option<String>,
     model: Option<String>,
@@ -1395,7 +1468,7 @@ fn extract_usage_file_records(
     let mut prev_claude_cost = 0.0f64;
     let mut agy_rise = AgyRiser::default();
 
-    for entry in messages {
+    for (reply_index, entry) in messages.iter().enumerate() {
         if entry.role.as_deref() != Some("assistant") {
             continue;
         }
@@ -1512,6 +1585,13 @@ fn extract_usage_file_records(
 
         records.push(TurnUsageRecord {
             chat_id: chat.id.clone(),
+            forked_from: chat.forked_from.clone(),
+            reply_index,
+            run_key: run_key(
+                entry.history_run_id.as_deref(),
+                entry.run_telemetry.as_ref(),
+                &provider,
+            ),
             at,
             provider,
             model_id,
@@ -1648,6 +1728,66 @@ impl DaemonUsageCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_copy_needs_a_matching_parent() {
+        let now = 1_780_000_000_000;
+        let chat = json!({"id":"parent","messages":[{"role":"assistant","at":format_iso_utc(now),"tokens":400}]});
+        let mut fork = chat.clone();
+        fork["id"] = json!("child");
+        fork["forkedFrom"] = json!("parent");
+        let mut rows = extract_chat_records(&fork, &BTreeMap::new(), now, &HashMap::new());
+        let count = |r: &[TurnUsageRecord]| {
+            summarize_records(r, "all", now, None, &[])["turnStats"]["count"].clone()
+        };
+        assert_eq!(count(&rows), 1);
+        rows.extend(extract_chat_records(
+            &chat,
+            &BTreeMap::new(),
+            now,
+            &HashMap::new(),
+        ));
+        assert_eq!(count(&rows), 1);
+        rows[0].at += 1;
+        assert_eq!(count(&rows), 2);
+    }
+
+    #[test]
+    fn turn_stats_use_range_and_unique_positive_totals_without_prompt_text() {
+        let now = 1_780_000_000_000;
+        let chat = json!({"id":"chat","messages":[
+            {"role":"assistant","at":format_iso_utc(now-10*DAY_MS),"tokens":8000},
+            {"role":"assistant","at":format_iso_utc(now),"costUsd":1},
+            {"role":"user","text":"private prompt"},
+            {"role":"assistant","at":format_iso_utc(now),"historyRunId":"a","usage":{"fresh":10,"output":20,"cachedInput":90}},
+            {"role":"assistant","at":format_iso_utc(now),"runTelemetry":{"startedAt":1,"endedAt":2},"tokens":40}
+        ]});
+        let prices = BTreeMap::new();
+        let projects = HashMap::new();
+        let mut records = extract_chat_records(&chat, &prices, now, &projects);
+        let disk: UsageChatFile = serde_json::from_value(chat).unwrap();
+        let extracted = extract_usage_file_records(&disk, &prices, now, &projects);
+        assert_eq!(
+            summarize_records(&records, "all", now, None, &[]),
+            summarize_records(&extracted, "all", now, None, &[])
+        );
+        records.extend(extracted);
+        let s = summarize_records(&records, "7d", now, None, &[]);
+        assert_eq!(s["turnStats"]["count"], 2);
+        assert_eq!(s["turnStats"]["average"], 80.0);
+        assert_eq!(s["turnStats"]["peak"]["total"], 120.0);
+        assert_eq!(s["turnStats"]["peak"]["replyIndex"], 3);
+        assert_eq!(s["totals"]["total"], 160.0);
+        assert!(!s.to_string().contains("private prompt"));
+        assert_eq!(
+            summarize_records(&records, "all", now, None, &[])["turnStats"]["peak"]["total"],
+            8000.0
+        );
+        assert_eq!(
+            summarize_records(&[], "all", now, None, &[])["turnStats"],
+            json!({"count":0,"average":null,"peak":null})
+        );
+    }
 
     #[test]
     fn summarize_matches_js_structure_and_totals() {
