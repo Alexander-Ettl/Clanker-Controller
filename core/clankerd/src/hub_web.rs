@@ -180,6 +180,7 @@ pub struct HubWeb {
     tries_since: Mutex<Instant>,
     /// Slack and Teams, which know this page and are known to it.
     pub channels: OnceLock<Arc<HubChannels>>,
+    pub since: Instant,
 }
 
 fn bad(message: &str) -> RpcError {
@@ -380,6 +381,7 @@ impl HubWeb {
             tries: Mutex::default(),
             tries_since: Mutex::new(Instant::now()),
             channels: OnceLock::new(),
+            since: Instant::now(),
         })
     }
 

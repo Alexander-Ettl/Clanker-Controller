@@ -212,6 +212,33 @@ pub fn health(chats: &HubChats, hub_code: &HubCode, since: Instant) -> Value {
     })
 }
 
+/// Memory in use and the most there is, in MB. In a container both are the container's own.
+pub fn memory_mb() -> Option<(u64, u64)> {
+    let read = |path: &str| fs::read_to_string(path).ok();
+    let limited = || {
+        let max: u64 = read("/sys/fs/cgroup/memory.max")?.trim().parse().ok()?;
+        let now: u64 = read("/sys/fs/cgroup/memory.current")?.trim().parse().ok()?;
+        // Files kept in memory only because there is room do not count as used.
+        let spare = field(&read("/sys/fs/cgroup/memory.stat")?, "inactive_file").unwrap_or(0);
+        Some((now.saturating_sub(spare) / MB, max / MB))
+    };
+    let whole = || {
+        let info = read("/proc/meminfo")?;
+        let total = field(&info, "MemTotal:")?;
+        let free = field(&info, "MemAvailable:")?;
+        Some((total.saturating_sub(free) / 1024, total / 1024))
+    };
+    limited().or_else(whole)
+}
+
+/// The number behind a name in a list with one name per line.
+fn field(text: &str, name: &str) -> Option<u64> {
+    text.lines().find_map(|line| {
+        let mut words = line.split_whitespace();
+        (words.next()? == name).then(|| words.next()?.parse().ok())?
+    })
+}
+
 // --- Damaged files ---------------------------------------------------------------------------------
 
 /// Reads settings of the hub. A file that cannot be understood is put aside under another name, so that the next

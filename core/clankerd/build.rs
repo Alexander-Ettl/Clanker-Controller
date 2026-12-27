@@ -14,10 +14,16 @@ const FILES: &[(&str, &str)] = &[
     ("app.js", "text/javascript; charset=utf-8"),
     ("dom.js", "text/javascript; charset=utf-8"),
     ("markdown.js", "text/javascript; charset=utf-8"),
+    ("overview.js", "text/javascript; charset=utf-8"),
     ("view.js", "text/javascript; charset=utf-8"),
     ("style.css", "text/css; charset=utf-8"),
     ("icon.svg", "image/svg+xml"),
     ("icon.png", "image/png"),
+    ("agent-claude.svg", "image/svg+xml"),
+    ("agent-codex.svg", "image/svg+xml"),
+    ("agent-gemini.svg", "image/svg+xml"),
+    ("agent-copilot.svg", "image/svg+xml"),
+    ("agent-grok.svg", "image/svg+xml"),
     ("manifest.webmanifest", "application/manifest+json"),
 ];
 
@@ -46,6 +52,8 @@ fn main() {
     for path in [
         "apps/hub-web",
         "scripts/build-hub-web.mts",
+        "extensions/chat/webview-src/scripts/agent-icons.ts",
+        "extensions/chat/lib/acp-catalog.ts",
         "extensions/chat/media/icon.png",
         "extensions/chat/media/clanker-dark.svg",
     ] {

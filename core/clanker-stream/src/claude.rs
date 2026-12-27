@@ -1439,10 +1439,21 @@ fn normalize_claude_events(raw: &Value) -> Vec<ParsedClaudeEvent> {
                 .get("total_cost_usd")
                 .and_then(Value::as_f64)
                 .filter(|&c| c.is_finite() && c > 0.0);
+            // For a hub, which has nobody watching: the run failed, and what the tool said about it.
+            let mut extra = BTreeMap::new();
+            if raw.get("is_error").and_then(Value::as_bool) == Some(true) {
+                extra.insert("failed".to_owned(), Value::Bool(true));
+                let why = field_str(Some(raw), "result").trim();
+                if !why.is_empty() {
+                    let why: String = why.chars().take(500).collect();
+                    extra.insert("failure".to_owned(), Value::String(why));
+                }
+            }
             vec![wrap_simple(StreamEvent::TurnComplete(Box::new(
                 TurnCompletePayload {
                     agent: Some(AGENT_ID.to_owned()),
                     cost_usd,
+                    extra,
                     ..Default::default()
                 },
             )))]

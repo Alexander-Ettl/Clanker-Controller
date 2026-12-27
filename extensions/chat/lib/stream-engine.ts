@@ -1190,7 +1190,11 @@ function vendorEvent(raw: any, agent: string): NormalizedEvent | NormalizedEvent
   }
   if (raw?.type === 'control_cancel_request') return { type: 'approval_cancelled', actionId: String(raw.request_id), agent };
   // total_cost_usd is Claude Code's own figure for the turn (API-equivalent: a subscription isn't billed by it).
-  if (raw?.type === 'result' && 'session_id' in raw) return { type: 'turn_complete', agent, ...(raw.total_cost_usd > 0 ? { costUsd: raw.total_cost_usd } : {}) };
+  // `failed` and `failure` are for a hub (core/clankerd), which would otherwise file a refused run as done.
+  if (raw?.type === 'result' && 'session_id' in raw) {
+    const failure = raw.is_error === true && typeof raw.result === 'string' ? [...raw.result.trim()].slice(0, 500).join('') : '';
+    return { type: 'turn_complete', agent, ...(raw.total_cost_usd > 0 ? { costUsd: raw.total_cost_usd } : {}), ...(raw.is_error === true ? { failed: true, ...(failure ? { failure } : {}) } : {}) };
+  }
   // Session ids, so the agent's next turn in this chat resumes the same session.
   // Claude compacts on its own when the window runs full; say so in the transcript.
   if (raw?.type === 'system' && raw.subtype === 'compact_boundary') {

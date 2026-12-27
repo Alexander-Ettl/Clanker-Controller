@@ -36,6 +36,17 @@ What happens with your code:
 
 Turn on **Phone and browser** in the same settings card, then **Add a phone or browser** and scan the code. It works once and runs out after ten minutes. Every device has its own key and can be removed alone.
 
+On a wide screen the page is the hub's **overview**, with all chats beside it:
+
+- **Needs you**: what an agent asks, with the whole command. Allow, deny or answer right there. *Always allow* is only in the chat, where you see what led to it.
+- **Working**: the step each agent is at, for how long, how many steps failed, whether it has full access, and when nothing was heard from it for more than three minutes.
+- **Finished**: the last results, with what went wrong in the ones that failed.
+- **Server**: memory, free disk, how many agents may work at once, and which tools are signed in. In a container these are the container's own figures. It can't see the array, other containers or the rest of the machine.
+
+A phone shows the same in one list. A device that can only read sees all of it without the buttons; a guest sees only the shared chats. There is no terminal and no restart button, on purpose: a browser that was once paired must never be a way around the approvals.
+
+From a computer that already has SSH access, the page needs no open port: run `ssh -N -L 8377:127.0.0.1:8377 name` and open `http://localhost:8377`. `~/.clanker/bin/clankerd hub web on` switches the page on in a terminal over there and prints a code; `hub web` prints another one, `hub web off` ends it.
+
 | Reach | For |
 |---|---|
 | Your own devices in your Tailscale network | the normal choice: encrypted, nothing open to the internet |

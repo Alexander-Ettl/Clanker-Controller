@@ -309,6 +309,17 @@ pub struct ChatCard {
     pub queued: usize,
     pub suggestions: usize,
     pub archived: bool,
+    /// How the last reply ended: `done`, `failed` or `stopped`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
+    /// What went wrong in a reply that failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<String>,
+    /// Why the next message did not start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue_error: Option<String>,
     /// How its last message was run, for starting another chat the same way.
     #[serde(skip)]
     pub choice: Option<Value>,
@@ -333,6 +344,8 @@ pub struct Live {
     pub turn_id: String,
     pub agent: String,
     pub started_at: u64,
+    /// When the agent last said or did anything.
+    pub heard_at: u64,
     pub reply: Value,
     /// Requests for an approval and questions that wait for an answer.
     pub waiting: Vec<Value>,
@@ -499,6 +512,28 @@ fn preview_of(doc: &Map<String, Value>) -> String {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+fn last_reply(doc: &Map<String, Value>) -> Option<&Value> {
+    list(doc, "messages")
+        .iter()
+        .rev()
+        .find(|m| m.get("role").and_then(Value::as_str) == Some("assistant"))
+}
+
+/// How the last reply ended. `None`: there is none yet, or it is still being written.
+fn result_of(doc: &Map<String, Value>) -> Option<&'static str> {
+    let is = |m: &Value, key: &str| m.get(key).and_then(Value::as_bool) == Some(true);
+    let last = last_reply(doc)?;
+    if is(last, "inProgress") {
+        None
+    } else if is(last, "interrupted") {
+        Some("stopped")
+    } else if is(last, "failed") || last.get("error").is_some_and(|e| !e.is_null()) {
+        Some("failed")
+    } else {
+        Some("done")
+    }
 }
 
 /// The conversation so far, for an agent that was not part of it. The newest messages win.
@@ -873,6 +908,13 @@ impl HubChats {
             queued: list(doc, "queue").len(),
             suggestions: list(doc, "suggestions").len(),
             archived: doc.get("archived").and_then(Value::as_bool) == Some(true),
+            result: result_of(doc).map(str::to_owned),
+            error: result_of(doc)
+                .filter(|r| *r == "failed")
+                .and_then(|_| last_reply(doc)?.get("error")?.as_str())
+                .map(|why| why.chars().take(200).collect()),
+            permission_mode: text_of(doc, "permissionMode").map(str::to_owned),
+            queue_error: text_of(doc, "queueError").map(str::to_owned),
             choice: text_of(doc, "agent").map(|agent| {
                 let mut choice = json!({ "agent": agent });
                 for key in ["model", "modelId", "modelLabel", "effort"] {
@@ -1020,6 +1062,16 @@ impl HubChats {
         }))
     }
 
+    /// The chats an agent works in right now, the longest running first.
+    pub fn working(&self) -> Vec<String> {
+        let mut all: Vec<(u64, String)> = lock(&self.turns)
+            .iter()
+            .map(|(chat, t)| (t.started_at, chat.clone()))
+            .collect();
+        all.sort();
+        all.into_iter().map(|(_, chat)| chat).collect()
+    }
+
     /// The running reply without reading the whole chat, for viewers that follow along.
     pub fn live(&self, chat_id: &str) -> Option<Live> {
         let mut live = lock(&self.turns).get(chat_id).map(|t| {
@@ -1029,6 +1081,7 @@ impl HubChats {
                 turn_id: t.id.clone(),
                 agent: t.agent.clone(),
                 started_at: t.started_at,
+                heard_at: now_unix_ms().saturating_sub(t.heard.elapsed().as_millis() as u64),
                 reply: Value::Object(reply),
                 waiting: t.questions.values().cloned().collect(),
             }
@@ -2732,7 +2785,25 @@ impl HubChats {
                     state_changed = true;
                 }
                 StreamEvent::TurnComplete(payload) => {
-                    let clean = turn.acc.error().is_none()
+                    let failed = payload.extra.get("failed") == Some(&Value::Bool(true));
+                    let why = payload.extra.get("failure").and_then(Value::as_str);
+                    if let Some(why) = why.filter(|why| {
+                        failed
+                            && payload.interrupted != Some(true)
+                            && turn.acc.error().is_none()
+                            // Most of the time the agent said it already.
+                            && !turn.acc.snapshot().text.contains(why)
+                    }) {
+                        turn.acc.apply(&StreamEvent::Error {
+                            code: None,
+                            fatal: None,
+                            message: why.to_owned(),
+                            agent: Some(turn.agent.clone()),
+                            extra: BTreeMap::new(),
+                        });
+                    }
+                    let clean = !failed
+                        && turn.acc.error().is_none()
                         && payload.interrupted != Some(true)
                         && payload.cap_stop != Some(true)
                         && payload.cap_blocked != Some(true)

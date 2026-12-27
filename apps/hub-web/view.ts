@@ -9,13 +9,14 @@ export interface Question { id?: string; header?: string; question: string; mult
 export interface Ask { type: string; actionId: string; tool?: string; description?: string; command?: string; file?: string; preview?: string; canAlwaysAllow?: boolean; questions?: Question[] }
 export interface Queued { id: string; text: string; from?: string; hold?: boolean }
 export interface Suggestion { id: string; text: string; from?: string; at?: string }
-export interface Chat { id: string; title?: string; project?: string; agent?: string; modelLabel?: string; permissionMode?: string; archived?: boolean; messages: Message[]; total: number; rev: number; running: { turnId: string; agent: string; startedAt: number } | null; queue?: Queued[]; queuePaused?: boolean; suggestions?: Suggestion[]; hasCode?: boolean }
-export interface Card { id: string; title: string; project?: string; agent?: string; modelLabel?: string; preview: string; updatedAt: string; state: 'running' | 'waiting' | 'idle'; queued: number; suggestions: number; archived: boolean }
+export interface Chat { id: string; title?: string; project?: string; agent?: string; modelLabel?: string; permissionMode?: string; archived?: boolean; messages: Message[]; total: number; rev: number; running: { turnId: string; agent: string; startedAt: number } | null; queue?: Queued[]; queuePaused?: boolean; queueNote?: string; queueError?: string; suggestions?: Suggestion[]; hasCode?: boolean }
+export interface Card { id: string; title: string; project?: string; agent?: string; modelLabel?: string; preview: string; updatedAt: string; state: 'running' | 'waiting' | 'idle'; queued: number; suggestions: number; archived: boolean; result?: 'done' | 'failed' | 'stopped'; permissionMode?: string; queueError?: string; error?: string }
 
-export const AGENTS: Record<string, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', copilot: 'Copilot', grok: 'Grok' };
+export const AGENTS: Record<string, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', copilot: 'Copilot', grok: 'Grok', gh: 'GitHub' };
+const LOGOS = ['claude', 'codex', 'gemini', 'copilot', 'grok'];
 export const agentName = (agent = ''): string => AGENTS[agent] || agent || 'Agent';
 
-export const mark = (agent = ''): HTMLElement => h('span', { class: 'mark', data: { agent }, 'aria-hidden': 'true' });
+export const mark = (agent = ''): HTMLElement => (LOGOS.includes(agent) ? h('img', { class: 'mark', src: `/agent-${agent}.svg`, alt: '', width: 16, height: 16 }) : h('span', { class: 'mark', 'aria-hidden': 'true' }));
 
 export function button(label: string, onclick: (event: Event) => void, kind = ''): HTMLButtonElement {
   return h('button', { type: 'button', class: `btn ${kind}`.trim(), onclick }, label);
@@ -157,10 +158,11 @@ export function questions(ask: Ask, agent: string, answer: (body: Record<string,
     h('div', { class: 'row' }, send));
 }
 
-export function cardView(card: Card, open: boolean): HTMLElement {
-  const state = card.state === 'waiting' ? 'Needs you' : card.state === 'running' ? 'Working' : '';
-  return h('a', { class: 'card', href: `#/c/${encodeURIComponent(card.id)}`, 'aria-current': open ? 'page' : null, data: { state: card.state } },
+/** `now`: what its agent does at the moment, instead of the last saved text. */
+export function cardView(card: Card, open: boolean, now?: { text: string; code: boolean }): HTMLElement {
+  const state = card.state === 'waiting' ? 'Needs you' : card.state === 'running' ? 'Working' : card.result === 'failed' ? 'Failed' : '';
+  return h('a', { class: 'card', href: `#/c/${encodeURIComponent(card.id)}`, 'aria-current': open ? 'page' : null, data: { state: card.state, result: card.result } },
     h('span', { class: 'card-top' }, mark(card.agent), h('b', null, card.title), h('time', null, ago(card.updatedAt))),
-    h('span', { class: 'card-text' }, card.preview || 'No messages yet'),
+    h('span', { class: `card-text${now?.code ? ' mono' : ''}` }, now?.text || card.error || card.preview || 'No messages yet'),
     h('span', { class: 'card-meta' }, state ? h('em', null, state) : null, card.suggestions ? h('em', { class: 'suggested' }, `${card.suggestions} suggested`) : null, card.queued ? `${card.queued} waiting` : null, card.project ? h('span', null, card.project) : null));
 }

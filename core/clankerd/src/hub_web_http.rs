@@ -23,6 +23,7 @@ use tokio::sync::{broadcast, oneshot};
 use tokio::time::timeout;
 
 use crate::hub::lock;
+use crate::hub_care::{health, memory_mb};
 use crate::hub_chats::{
     AnswerParams, ApproveParams, DecideParams, GetParams, Live, OpenParams, SendParams,
     SuggestParams, UpdateParams, Watched,
@@ -30,6 +31,7 @@ use crate::hub_chats::{
 use crate::hub_code::{AttachParams, ChatParams};
 use crate::hub_web::{Device, HubWeb, Role};
 use crate::remote_gateway::{parse_query, percent_decode, read_line_capped};
+use crate::state::now_unix_ms;
 
 include!(concat!(env!("OUT_DIR"), "/web_assets.rs"));
 
@@ -60,6 +62,7 @@ const LAST_MESSAGES: usize = 60;
 const COOKIE_AGE: u64 = 400 * 24 * 3600;
 const OUTPUT_CHARS: usize = 6_000;
 const DIFF_CHARS: usize = 24_000;
+const STEP_CHARS: usize = 300;
 const SECURITY_HEADERS: &str = "X-Content-Type-Options: nosniff\r\n\
     X-Frame-Options: DENY\r\n\
     Referrer-Policy: no-referrer\r\n\
@@ -851,6 +854,13 @@ fn api(web: &HubWeb, device: &Device, request: &Request, body: Vec<u8>) -> Resul
             owner()?;
             return Ok(Reply::json(200, &choices(web)?));
         }
+        (false, "/api/server") if device.role != Role::Guest => {
+            return Ok(Reply::json(200, &server_view(web)));
+        }
+        // Apart from the rest, because asking every tool can take seconds.
+        (false, "/api/tools") if device.role != Role::Guest => {
+            return Ok(Reply::json(200, &tools_state(web)));
+        }
         (true, "/api/chats") => {
             owner()?;
             return new_chat(web, device, read(&body)?);
@@ -965,6 +975,32 @@ fn api(web: &HubWeb, device: &Device, request: &Request, body: Vec<u8>) -> Resul
         }
         _ => Err(missing()),
     }
+}
+
+/// How the computer under the agents is doing.
+fn server_view(web: &HubWeb) -> Value {
+    let mut view = health(&web.chats, &web.code, web.since);
+    if let Some((used, max)) = memory_mb() {
+        view["memoryMb"] = json!(used);
+        view["maxMemoryMb"] = json!(max);
+        if used * 10 >= max * 9 {
+            view["ok"] = json!(false);
+            if let Some(problems) = view["problems"].as_array_mut() {
+                problems.push(json!("Memory is almost full."));
+            }
+        }
+    }
+    view
+}
+
+fn tools_state(web: &HubWeb) -> Value {
+    let tools: Vec<Value> = web
+        .tools
+        .get(false)
+        .iter()
+        .map(|t| json!({ "agent": t.agent, "version": t.version, "signedIn": t.signed_in }))
+        .collect();
+    json!({ "tools": tools })
 }
 
 /// What a new chat can start with: projects that were sent here, and the models used here before.
@@ -1148,7 +1184,13 @@ fn chat_view(device: &Device, got: &Value) -> Value {
     if !guest {
         view.extend(pick(
             doc,
-            &["project", "permissionMode", "queuePaused", "queueNote"],
+            &[
+                "project",
+                "permissionMode",
+                "queuePaused",
+                "queueNote",
+                "queueError",
+            ],
         ));
         let queue: Vec<Value> = doc["queue"]
             .as_array()
@@ -1177,11 +1219,59 @@ fn list_view(web: &HubWeb, device: &Device) -> Value {
                 card.project = None;
                 card.queued = 0;
                 card.suggestions = 0;
+                card.permission_mode = None;
+                card.queue_error = None;
+                card.error = None;
             }
             serde_json::to_value(card).ok()
         })
         .collect();
     json!({ "chats": cards })
+}
+
+/// What every agent is doing right now. Guests never get this: it names commands and files.
+fn now_view(web: &HubWeb, device: &Device) -> Value {
+    let chats: Vec<Value> = web
+        .chats
+        .working()
+        .into_iter()
+        .filter(|id| device.sees(id))
+        .filter_map(|id| {
+            let live = web.chats.live(&id)?;
+            Some(doing(&id, &live))
+        })
+        .collect();
+    json!(chats)
+}
+
+fn doing(chat_id: &str, live: &Live) -> Value {
+    let tools = live.reply["tools"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    let is = |tool: &Value, key: &str| tool[key] == json!(true);
+    let step = tools.iter().rfind(|t| !is(t, "done")).map(|tool| {
+        let mut step = pick(tool, &["name", "title", "file"]);
+        if let Some(command) = tool["command"].as_str().filter(|c| !c.is_empty()) {
+            step.insert("command".into(), json!(short(command, STEP_CHARS)));
+        }
+        step
+    });
+    let said = live.reply["text"]
+        .as_str()
+        .and_then(|text| text.split("\n\n").filter(|p| !p.trim().is_empty()).last())
+        .map(|part| short(part.trim(), STEP_CHARS));
+    json!({
+        "id": chat_id,
+        "agent": live.agent,
+        "startedAt": live.started_at,
+        // To ten seconds, so that a busy agent alone is no news.
+        "heardAt": live.heard_at / 10_000 * 10_000,
+        "steps": tools.len(),
+        "failed": tools.iter().filter(|t| is(t, "done") && is(t, "error")).count(),
+        "step": step,
+        "said": said,
+        "waiting": live.waiting.iter().map(waiting_view).collect::<Vec<_>>(),
+    })
 }
 
 // --- Following along -------------------------------------------------------------------------------
@@ -1290,11 +1380,14 @@ struct Page {
     /// The chat as it was sent last.
     shown: Option<Value>,
     list: Option<Value>,
+    now: Option<Value>,
 }
 
 #[derive(Default, Clone, Copy)]
 struct Due {
     list: bool,
+    /// What every agent is doing, for a page that shows no single chat.
+    now: bool,
     chat: bool,
     live: bool,
 }
@@ -1315,6 +1408,14 @@ impl Page {
             }
         }
         let Some(chat_id) = self.chat.clone() else {
+            if due.now && self.device.role != Role::Guest {
+                let now = now_view(web, &self.device);
+                if self.now.as_ref() != Some(&now) {
+                    // The time of this computer, for a phone whose clock is wrong.
+                    add("now", &json!({ "at": now_unix_ms(), "chats": now }));
+                    self.now = Some(now);
+                }
+            }
             return Some(out);
         };
         if !self.device.sees(&chat_id) {
@@ -1376,9 +1477,11 @@ async fn follow(
         told: Told::default(),
         shown: None,
         list: None,
+        now: None,
     };
     let mut due = Due {
         list: true,
+        now: true,
         chat: true,
         live: true,
     };
@@ -1395,20 +1498,22 @@ async fn follow(
                     Ok(Note::Chat(id) | Note::Live(id, _)) if !page.device.sees(&id) => {}
                     Ok(Note::Chat(id)) => {
                         due.list = true;
+                        due.now |= page.chat.is_none();
                         due.chat |= page.chat.as_deref() == Some(&*id);
                     }
                     Ok(Note::Live(id, asks)) => {
                         due.list |= asks;
+                        due.now |= page.chat.is_none();
                         due.live |= page.chat.as_deref() == Some(&*id);
                     }
                     Ok(Note::All) | Err(broadcast::error::RecvError::Lagged(_)) => {
-                        due = Due { list: true, chat: true, live: true };
+                        due = Due { list: true, now: true, chat: true, live: true };
                     }
                     Err(broadcast::error::RecvError::Closed) => return Ok(()),
                 }
                 wait = if due.chat || due.live {
                     FLUSH.saturating_sub(looked.elapsed())
-                } else if due.list {
+                } else if due.list || due.now {
                     last_list.map_or(Duration::ZERO, |at| LIST_FLUSH.saturating_sub(at.elapsed()))
                 } else {
                     KEEPALIVE.saturating_sub(last.elapsed())
@@ -1419,16 +1524,18 @@ async fn follow(
             _ = from_page.read(&mut silent) => return Ok(()),
             () = tokio::time::sleep(wait) => {}
         }
-        let list_now = due.list && last_list.is_none_or(|at| at.elapsed() >= LIST_FLUSH);
+        let slow = last_list.is_none_or(|at| at.elapsed() >= LIST_FLUSH);
         let now = Due {
-            list: list_now,
+            list: due.list && slow,
+            now: due.now && slow,
             ..due
         };
         due = Due {
-            list: due.list && !list_now,
+            list: due.list && !slow,
+            now: due.now && !slow,
             ..Due::default()
         };
-        if list_now {
+        if now.list || now.now {
             last_list = Some(Instant::now());
         }
         let web = Arc::clone(&web);
@@ -1444,7 +1551,7 @@ async fn follow(
         let text = match text {
             None => "event: signedout\ndata: {}\n\n".to_owned(),
             Some(text) if text.is_empty() && last.elapsed() < KEEPALIVE => {
-                wait = if due.list {
+                wait = if due.list || due.now {
                     LIST_FLUSH
                 } else {
                     KEEPALIVE.saturating_sub(last.elapsed())
@@ -1461,7 +1568,11 @@ async fn follow(
             return to_page.shutdown().await;
         }
         last = Instant::now();
-        wait = if due.list { LIST_FLUSH } else { KEEPALIVE };
+        wait = if due.list || due.now {
+            LIST_FLUSH
+        } else {
+            KEEPALIVE
+        };
     }
 }
 
@@ -1474,6 +1585,7 @@ mod tests {
             turn_id: "t".into(),
             agent: "claude".into(),
             started_at: 1,
+            heard_at: 12_345,
             reply: json!({ "text": text, "tools": tools }),
             waiting: vec![
                 json!({ "type": "approval_required", "actionId": "a", "command": "rm x" }),
@@ -1518,6 +1630,28 @@ mod tests {
         );
         assert_eq!(view["files"][0], "photo.png");
         assert!(!view.to_string().contains("hidden") && !view.to_string().contains("/home"));
+    }
+
+    #[test]
+    fn the_overview_says_what_an_agent_does_now() {
+        let got = doing(
+            "c",
+            &live(
+                "I look.\n\nNow the build.",
+                json!([
+                    { "name": "Bash", "command": "npm test", "done": true, "error": true, "output": "long" },
+                    { "name": "Bash", "command": "npm run build" },
+                ]),
+            ),
+        );
+        assert_eq!(got["step"]["command"], "npm run build");
+        assert_eq!(got["said"], "Now the build.");
+        assert_eq!((&got["steps"], &got["failed"]), (&json!(2), &json!(1)));
+        assert_eq!(got["heardAt"], 10_000);
+        assert_eq!(got["waiting"][0]["command"], "rm x");
+        assert!(!got.to_string().contains("long"));
+        // Between two steps there is none.
+        assert!(doing("c", &live("", json!([{ "done": true }])))["step"].is_null());
     }
 
     #[test]

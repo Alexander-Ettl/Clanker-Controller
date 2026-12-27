@@ -153,6 +153,16 @@ fn run_hub_command(command: &str, args: &[String]) -> ExitCode {
                 ExitCode::from(3)
             }
         },
+        Some("web") => match web_page(&home, args.get(1).map(String::as_str)) {
+            Ok(text) => {
+                println!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(err) => {
+                eprintln!("clankerd: {err}");
+                ExitCode::FAILURE
+            }
+        },
         Some(what @ ("backup" | "restore")) => {
             let Some(folder) = args.get(1) else {
                 eprintln!("clankerd: which folder? `clankerd hub {what} <FOLDER>`");
@@ -296,6 +306,46 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// The hub's page from a terminal on that computer, for one without an editor. `on` keeps the reach chosen
+/// before; at first that is this computer only.
+fn web_page(home: &clankerd::hub_home::HubHome, what: Option<&str>) -> Result<String, String> {
+    use serde_json::json;
+    let ask = |params| {
+        clankerd::link::ask(
+            home,
+            clankerd::hub_web::METHOD_HUB_WEB,
+            params,
+            Some(std::time::Duration::from_secs(10)),
+        )
+    };
+    match what {
+        Some("off") => {
+            ask(json!({ "action": "set", "enabled": false }))?;
+            return Ok("The page is off.".into());
+        }
+        Some("on") => {
+            clankerd::link::connect_or_start(home)?;
+            ask(json!({ "action": "set", "enabled": true }))?;
+        }
+        None => {}
+        Some(_) => return Err("`clankerd hub web`, with `on` or `off`".into()),
+    }
+    let state = ask(json!({ "action": "status" }))?;
+    if state["enabled"] != true {
+        return Err("the page is off; `clankerd hub web on` starts it".into());
+    }
+    if let Some(problem) = state["problem"].as_str() {
+        return Err(problem.to_owned());
+    }
+    let invite = ask(json!({ "action": "invite", "role": "owner" }))?;
+    let text = |value: &serde_json::Value| value.as_str().unwrap_or("").to_owned();
+    Ok(format!(
+        "Address  {}\nCode     {}  (once, for 10 minutes; it gives full control of the chats here)",
+        text(&state["url"]),
+        text(&invite["code"])
+    ))
 }
 
 #[cfg(test)]

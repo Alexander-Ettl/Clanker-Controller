@@ -1,5 +1,6 @@
 // The hub's page for a phone or any browser. Everything shown comes from the hub, and every tap is a request to it.
 import { ago, h, icon, newId } from './dom.ts';
+import { doingLine, drawOverviewInto, needsYou, problemsOf, serverFacts, serverSheet, type Doing, type Server, type ToolState } from './overview.ts';
 import { agentName, approval, button, cardView, diff, iconButton, mark, messageView, questions, type Ask, type Card, type Chat, type Folds, type Message, type Tool } from './view.ts';
 
 interface Me { device: { id: string; name: string; role: 'owner' | 'viewer' | 'guest' }; host: string; version: string }
@@ -31,6 +32,12 @@ let live: Live | null = null;
 let liveMessage: Message | null = null;
 let waiting: Ask[] = [];
 let showOld = false;
+let doing = new Map<string, Doing>();
+/** How far the hub's clock is ahead of this device's. */
+let ahead = 0;
+let server: Server | null = null;
+let tools: ToolState[] | null = null;
+let overview: { facts: HTMLElement; body: HTMLElement } | null = null;
 let source: EventSource | null = null;
 let heard = 0;
 let offline = false;
@@ -52,6 +59,9 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
   if (res.status === 401 && path !== 'pair') signedOut();
   throw new Failure(data.error?.code || 'ERROR', data.error?.text || 'That did not work.');
 }
+
+/** A container without a name of its own has a number for one. */
+const named = (who: Me): Me => ({ ...who, host: /^[0-9a-f]{12}$/.test(who.host || '') ? 'Server' : who.host });
 
 let toastTimer = 0;
 function toast(text: string): void {
@@ -76,6 +86,7 @@ function clearAll(): void {
   source = null;
   store.forget();
   attached.clear(); edits.clear(); outgoing.clear();
+  doing.clear(); server = null; tools = null; overview = null;
   me = null; cards = null; chat = null; live = null; liveMessage = null; waiting = [];
 }
 
@@ -97,7 +108,7 @@ function drawPairing(code: string, problem = ''): void {
     try {
       const next = await call<Me>('pair', { code: codeField.value, name: nameField.value });
       clearAll();
-      me = next;
+      me = named(next);
       history.replaceState(null, '', '#/');
       begin();
     } catch (error) { note.textContent = (error as Error).message; submit.disabled = false; }
@@ -121,7 +132,8 @@ function connect(): void {
     setOffline(false);
     use(JSON.parse((event as MessageEvent<string>).data) as T);
   });
-  on<{ chats: Card[] }>('chats', (data) => { cards = data.chats; drawList(); drawHead(); });
+  on<{ chats: Card[] }>('chats', (data) => { cards = data.chats; drawList(); drawHead(); drawOverview(); });
+  on<{ at: number; chats: Doing[] }>('now', (data) => { ahead = data.at - Date.now(); doing = new Map(data.chats.map((d) => [d.id, d])); drawList(); drawOverview(); drawState(); });
   on<Chat>('chat', (data) => { chat = data; missing = false; live = null; liveMessage = null; if (!data.running) waiting = []; settleOutgoing(); drawChat(); });
   on<Live>('live', applyLive);
   on<{ chatId: string }>('gone', () => { chat = null; missing = true; drawChat(); });
@@ -184,28 +196,86 @@ function drawFrame(): void {
   listBox = h('div', { class: 'cards' });
   drawnList = '';
   const list = h('section', { class: 'list' },
-    h('header', { class: 'bar' }, h('h1', null, me?.host || 'Shared chats'), iconButton('more', 'This device', deviceMenu), isOwner() ? iconButton('plus', 'New chat', () => { location.hash = '#/new'; }, 'primary') : null),
-    listBox);
+    h('header', { class: 'bar' }, h('h1', null, me?.device.role === 'guest' ? 'Shared chats' : h('a', { href: '#/' }, me?.host || 'Overview')), iconButton('more', 'This device', deviceMenu), isOwner() ? iconButton('plus', 'New chat', () => { location.hash = '#/new'; }, 'primary') : null),
+    me?.device.role === 'guest' ? null : h('div', { class: 'phone-state' }, stateButton()), listBox);
   app.replaceChildren(list, h('main', { class: 'main' }), h('div', { class: 'offline', role: 'status' }, 'Reconnecting…'));
   page = null;
 }
 
 function drawList(): void {
   if (!listBox) return;
-  const now = JSON.stringify([cards, chatId, showOld, Math.floor(Date.now() / 60_000)]);
+  const now = JSON.stringify([cards, chatId, showOld, [...doing.values()].map((d) => [d.id, doingLine(d)]), Math.floor(Date.now() / 60_000)]);
   if (now === drawnList) return;
   drawnList = now;
   if (!cards) { listBox.replaceChildren(h('p', { class: 'empty' }, 'Loading…')); return; }
   const shown = cards.filter((c) => !c.archived);
   const old = cards.filter((c) => c.archived);
-  const group = (title: string, some: Card[]): Node[] => (some.length ? [h('h2', null, title), ...some.map((c) => cardView(c, c.id === chatId))] : []);
+  // Only known while no chat is open: the hub sends it to the start screen.
+  const line = (c: Card): { text: string; code: boolean } | undefined => { const at = chatId ? undefined : doing.get(c.id); return at && c.state !== 'idle' ? doingLine(at) : undefined; };
+  const mine = (c: Card): boolean => (isOwner() ? needsYou(c) : c.state === 'waiting');
+  const group = (title: string, some: Card[]): Node[] => (some.length ? [h('h2', null, title), ...some.map((c) => cardView(c, c.id === chatId, line(c)))] : []);
   listBox.replaceChildren(
-    ...group('Needs you', shown.filter((c) => c.state === 'waiting' || (isOwner() && c.suggestions > 0))),
-    ...group('Working', shown.filter((c) => c.state === 'running' && !(isOwner() && c.suggestions > 0))),
-    ...group('Recent', shown.filter((c) => c.state === 'idle' && !(isOwner() && c.suggestions > 0))),
+    ...group('Needs you', shown.filter(mine)),
+    ...group('Working', shown.filter((c) => c.state === 'running' && !mine(c))),
+    ...group('Recent', shown.filter((c) => c.state === 'idle' && !mine(c))),
     ...(old.length ? [button(showOld ? 'Hide archived' : `Archived (${old.length})`, () => { showOld = !showOld; drawList(); }, 'quiet')] : []),
     ...(showOld ? old.map((c) => cardView(c, c.id === chatId)) : []),
     ...(cards.length ? [] : [h('p', { class: 'empty' }, isOwner() ? 'No chats on this computer yet. Start one with +, or move a chat here in the editor.' : 'Nothing has been shared with you yet.')]));
+}
+
+// --- Start screen ----------------------------------------------------------------------------------------
+
+/** How the computer is, in a few words; a click says more. */
+function stateButton(): HTMLButtonElement {
+  return h('button', { type: 'button', class: 'server-state', hidden: true, onclick: openServer });
+}
+
+function drawState(): void {
+  const problems = problemsOf(server, tools || []);
+  for (const node of document.querySelectorAll<HTMLButtonElement>('.server-state')) {
+    node.hidden = !server;
+    node.dataset.ok = String(!problems.length);
+    node.replaceChildren(h('i', { class: 'dot' }), !problems.length ? 'Server is fine' : problems.length === 1 ? problems[0] : `${problems.length} things need a look`, icon('chevron'));
+  }
+  if (overview && server) overview.facts.replaceChildren(...serverFacts(server, doing.size).map(([name, value]) => h('span', null, `${name} `, h('b', null, value))));
+}
+
+async function loadServer(): Promise<void> {
+  if (!me || me.device.role === 'guest') return;
+  try { server = await call<Server>('server'); drawState(); } catch { /* the page says when the hub is away */ }
+}
+/** Asks every tool on that computer, which takes a moment, so only at the start and when somebody looks. */
+async function loadTools(): Promise<void> {
+  if (!me || me.device.role === 'guest') return;
+  try { tools = (await call<{ tools: ToolState[] }>('tools')).tools; drawState(); } catch { /* as above */ }
+}
+
+function openServer(): void {
+  const body = h('div', { class: 'server' }, serverSheet(server, tools));
+  sheet(me?.host || 'Server', () => [body]);
+  const again = (): void => body.replaceChildren(...serverSheet(server, tools));
+  void loadServer().then(again);
+  void loadTools().then(again);
+}
+
+function openOverview(): void {
+  const main = app.querySelector<HTMLElement>('.main');
+  if (!main) return;
+  if (me?.device.role === 'guest') { main.replaceChildren(h('p', { class: 'empty' }, 'Choose a chat.')); return; }
+  const facts = h('p', { class: 'server-facts' });
+  const body = h('div', { class: 'overview' }, h('p', { class: 'empty' }, 'Loading…'));
+  main.replaceChildren(h('header', { class: 'bar' }, h('div', { class: 'title' }, h('h1', null, 'Overview')), facts, stateButton()), h('div', { class: 'scroll' }, body));
+  overview = { facts, body };
+  drawState();
+  drawOverview();
+  void loadServer();
+}
+
+function drawOverview(): void {
+  if (!overview || !cards) return;
+  drawOverviewInto(overview.body, { cards, doing, now: Date.now() + ahead, owner: isOwner(), answer: async (id, ask, body) => {
+    try { await call(`chats/${id}/${ask.type === 'question_required' ? 'answer' : 'approve'}`, body); } catch (error) { say(error); throw error; }
+  } });
 }
 
 function deviceMenu(): void {
@@ -393,7 +463,7 @@ async function older(): Promise<void> {
 
 function drawExtra(): void {
   if (!page || !chat) return;
-  const { queue = [], suggestions = [], queuePaused } = chat;
+  const { queue = [], suggestions = [], queuePaused, queueNote, queueError } = chat;
   const id = chat.id;
   const parts: Node[] = [];
   for (const out of outgoing.get(id) || []) {
@@ -404,6 +474,8 @@ function drawExtra(): void {
     parts.push(h('section', { class: 'queue' }, h('h2', null, queuePaused ? 'Paused' : 'Next', queuePaused ? button('Continue', () => { call(`chats/${id}/update`, { paused: false }).catch(say); }, 'quiet') : null),
       queue.map((q) => h('div', { class: 'queued' }, h('p', null, q.text), q.hold ? h('span', { class: 'note' }, 'being edited') : null, isOwner() ? iconButton('close', 'Remove from the queue', () => { call(`chats/${id}/update`, { remove: [q.id] }).catch(say); }) : null))));
   }
+  if (queueError) parts.push(h('p', { class: 'problem' }, queueError));
+  else if (queueNote && queue.length) parts.push(h('p', { class: 'note' }, queueNote));
   for (const idea of suggestions) {
     const own = !isOwner();
     const field = h('textarea', { rows: 1, data: { idea: idea.id }, value: edits.get(idea.id) ?? idea.text, 'aria-label': 'Suggested message', oninput: () => { edits.set(idea.id, field.value); accept.disabled = !field.value.trim(); field.style.height = 'auto'; field.style.height = `${field.scrollHeight}px`; } });
@@ -416,7 +488,7 @@ function drawExtra(): void {
     if (!own) requestAnimationFrame(() => { field.style.height = `${field.scrollHeight}px`; });
   }
   // Typing in a suggestion must survive a redraw that has nothing to do with it.
-  const now = JSON.stringify([queue, suggestions, queuePaused, outgoing.get(id)]);
+  const now = JSON.stringify([queue, suggestions, queuePaused, queueNote, queueError, outgoing.get(id)]);
   if (drawn.get(page.extra) === now) return;
   drawn.set(page.extra, now);
   const before = document.activeElement instanceof HTMLTextAreaElement ? document.activeElement : null;
@@ -555,21 +627,22 @@ function route(): void {
     chat = null; live = null; liveMessage = null; waiting = []; missing = false;
     connect();
   }
+  overview = null;
   if (isNew) void newChat();
   else if (next) { if (page?.id !== next) openPage(next); drawChat(); } else {
     page = null;
     document.title = me.host || 'Clanker';
-    app.querySelector('.main')?.replaceChildren(h('p', { class: 'empty' }, 'Choose a chat.'));
+    openOverview();
   }
   drawList();
 }
 
-function begin(): void { app.replaceChildren(); route(); }
+function begin(): void { app.replaceChildren(); route(); void loadServer(); void loadTools(); }
 
 window.addEventListener('hashchange', route);
-window.setInterval(() => { if (!document.hidden) drawList(); }, 60_000);
+window.setInterval(() => { if (!document.hidden) { drawList(); drawOverview(); void loadServer(); } }, 30_000);
 if (/^#pair=/.test(location.hash)) route();
-else call<Me>('me').then((got) => { me = got; begin(); }, (error: Failure) => {
+else call<Me>('me').then((got) => { me = named(got); begin(); }, (error: Failure) => {
   if (error.code === 'NOT_PAIRED') return; // the page for a code is there already
   const offline = error.code === 'OFFLINE';
   app.replaceChildren(h('div', { class: 'pair' }, h('h1', null, offline ? 'The hub cannot be reached' : 'This did not work'), h('p', null, offline ? 'Is Tailscale on, and is the computer running?' : error.message), button('Try again', () => location.reload(), 'primary')));

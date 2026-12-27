@@ -1,7 +1,7 @@
 // The hub's web page in a browser, against a real hub with a scripted agent: pairing, a chat that runs, an approval, a
 // question, the queue, a new chat, a guest. node extensions/chat/test/hub-web-ui.mts
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import net from 'node:net';
@@ -43,6 +43,16 @@ const go = async (name) => { while (!fs.existsSync(process.env.HOME + '/' + name
     fs.writeFileSync(process.env.HOME + '/question.json', (await lines.next()).value);
     fs.writeFileSync('header.ts', 'export const help = "/support";\n');
     say('**Both links work again.**\n\n| Link | Before | Now |\n|---|---|---|\n| Shop | /old-shop | /shop |\n| Help | /old-help | /support |\n\n1. Changed ' + '\u0060src/header.ts\u0060' + '\n2. Added a check that runs with the tests\n\n<img src=x onerror="document.title=\'hacked\'"> stays text, and so does [this](javascript:alert(1)).');
+  } else if (/slow tests/.test(prompt)) {
+    say('First the unit tests.\n\n**Now** the browser tests, one suite after the other.\n\n');
+    use('t1', 'Bash', { command: 'npm run lint' });
+    used('t1', 'one warning', true);
+    use('t2', 'Bash', { command: 'npm run test:browser -- --workers 2' });
+    await go('two');
+    used('t2', 'ok');
+  } else if (/old server/.test(prompt)) {
+    out({ type: 'result', subtype: 'error_during_execution', is_error: true, session_id: 's1', result: 'The address does not answer.' });
+    process.exit(1);
   } else say('Done: ' + 'a short answer.');
   out({ type: 'result', subtype: 'success', is_error: false, session_id: 's1', result: 'x' });
   process.exit(0);
@@ -78,6 +88,12 @@ try {
   };
   await call('clankerd/authenticate', { token: state.token });
   await call('clanker/hub.web', { action: 'set', enabled: true, reach: 'local', port: 0 });
+  // The same from a terminal on that computer, where there may be no editor.
+  const terminal = (...words: string[]): string => execFileSync(binary, ['hub', 'web', ...words], { env: { HOME: home, PATH: '/usr/bin:/bin' }, encoding: 'utf8', stdio: 'pipe' });
+  assert.equal(terminal('off'), 'The page is off.\n');
+  assert.throws(() => terminal(), /the page is off/);
+  const shown = terminal('on');
+  assert.match(shown, /^Address {2}http:\/\/\S+:\d+\nCode {5}\w{5}-\w{5} /);
 
   // A project that was sent here, the way the editor does it.
   const repo = path.join(home, 'site');
@@ -157,7 +173,7 @@ try {
   await phone.locator('.messages').getByText('Done: a short answer.').waitFor();
   assert.equal(await phone.locator('.queued').count(), 0, 'the waiting message went out by itself');
   assert.notEqual(await phone.title(), 'hacked');
-  assert.equal(await phone.locator('.messages img, .messages a').count(), 0, 'text from an agent is never markup');
+  assert.equal(await phone.locator('.messages img:not(header > .mark), .messages a').count(), 0, 'text from an agent is never markup');
   await phone.locator('.msg.agent').first().evaluate((node) => node.scrollIntoView({ block: 'end' }));
   await shoot(phone, 'phone-reply');
   await phone.getByRole('button', { name: 'Changed files' }).click();
@@ -220,6 +236,72 @@ try {
   await idea.getByRole('button', { name: 'Send as my message' }).click();
   await wide.locator('.msg.user', { hasText: 'Link the logo to the start page' }).waitFor();
   await guest.locator('.msg.user', { hasText: 'Link the logo to the start page' }).waitFor();
+
+  // The start screen: who needs a person, what is worked on and what ended, with one chat in each state.
+  await wide.setViewportSize({ width: 1440, height: 900 });
+  await wide.getByRole('link', { name: os.hostname() }).click();
+  await wide.locator('.need').getByText('A guest suggested a message.').waitFor();
+  await wide.locator('.need .row-head').click();
+  await wide.locator('.idea').getByRole('button', { name: 'Dismiss' }).click();
+  await wide.getByRole('link', { name: os.hostname() }).click();
+  await wide.locator('.overview').getByText('Nothing is running.').waitFor();
+  const send = (chatId: string, text: string, more: any = {}): Promise<any> => call('clanker/hub.send', { chatId, id: `${chatId}-${text.length}`, text, agent: 'claude', model: 'sonnet', modelLabel: 'Claude Sonnet 5.5', permissionMode: 'ask', ...more });
+  await send('chat-5', 'Copy the files from the old server');
+  await send('chat-6', 'Run the slow tests', { permissionMode: 'fullAccess' });
+  fs.rmSync(path.join(home, 'one'), { force: true });
+  await send('chat-7', 'Fix the header links again');
+  fs.writeFileSync(path.join(home, 'one'), '');
+  const need = wide.locator('.need', { hasText: 'Fix the header links again' });
+  await need.getByText('npm install --save-dev linkcheck').waitFor();
+  await need.getByText('I’ll check where the links are built.').waitFor();
+  assert.equal(await need.getByRole('button', { name: 'Always allow' }).count(), 0, 'for good is decided in the chat');
+  const work = wide.locator('.work', { hasText: 'Run the slow tests' });
+  await work.getByText('npm run test:browser -- --workers 2').waitFor();
+  assert.match(await work.innerText(), /Full access[^]*2 steps[^]*1 failed/);
+  const broken = wide.locator('.ended', { hasText: 'Copy the files from the old server' });
+  await broken.getByText('Failed').waitFor();
+  await broken.getByText('The address does not answer.').waitFor();
+  assert.equal(await wide.locator('.overview img.mark').first().evaluate((node: any) => node.complete && node.naturalWidth > 0), true, 'the mark of the agent is a picture that loads');
+  await wide.locator('.server-facts').getByText(/^2 of \d+$/).waitFor();
+  await wide.locator('.main .server-state').waitFor();
+  await shoot(wide, 'overview-light');
+  await wide.emulateMedia({ colorScheme: 'dark' });
+  await shoot(wide, 'overview-dark');
+  await wide.locator('.main .server-state').click();
+  await wide.locator('.sheet').getByText('Signed in', { exact: true }).waitFor();
+  await shoot(wide, 'server-dark');
+  await wide.getByRole('button', { name: 'Close' }).click();
+  await phone.goto(`${url}/#/`);
+  await phone.locator('.card', { hasText: 'Run the slow tests' }).getByText('npm run test:browser -- --workers 2').waitFor();
+  await phone.locator('.card', { hasText: 'Fix the header links again' }).getByText('Wants to run npm install --save-dev linkcheck').waitFor();
+  await shoot(phone, 'phone-overview');
+
+  // Somebody who may only read sees the question but cannot answer it. A guest gets nothing of all this.
+  const typed = await open({ viewport: { width: 1280, height: 800 } });
+  await typed.goto(url);
+  await typed.getByLabel('Code').fill(/Code +(\S+)/.exec(terminal())![1]);
+  await typed.getByRole('button', { name: 'Connect' }).click();
+  await typed.locator('.overview').waitFor();
+  const viewer = await open({ viewport: { width: 1280, height: 800 }, colorScheme: 'light' });
+  await pairWith(viewer, { role: 'viewer', name: 'Wall screen' });
+  await viewer.locator('.need').getByText('Waiting for the owner.').waitFor();
+  assert.equal(await viewer.locator('.need').getByRole('button').count(), 0);
+  for (const what of ['server', 'tools']) assert.ok((await guest.request.get(`${url}/api/${what}`)).status() >= 400, `a guest cannot ask for ${what}`);
+  const heard = await guest.evaluate(() => new Promise<string>((resolve) => { const from = new EventSource('/api/events'); let all = ''; for (const name of ['chats', 'now']) from.addEventListener(name, (event) => { all += name + (event as MessageEvent).data; }); setTimeout(() => { from.close(); resolve(all); }, 1500); }));
+  assert.ok(/^chats/.test(heard) && !/now\{|linkcheck|slow tests|permissionMode|does not answer/.test(heard), 'a guest hears only of the shared chat');
+
+  // Allow from here. A half-typed answer to the question that follows survives news from the other chat.
+  await need.getByRole('button', { name: 'Allow', exact: true }).click();
+  await need.getByText('Where should “Help” point?').waitFor();
+  await need.getByLabel('Your own answer').fill('Nowh');
+  fs.writeFileSync(path.join(home, 'two'), '');
+  await wide.locator('.ended', { hasText: 'Run the slow tests' }).waitFor();
+  assert.equal(await need.getByLabel('Your own answer').evaluate((node: any) => node === document.activeElement && node.value), 'Nowh', 'typing goes on');
+  await need.getByLabel('Your own answer').fill('Nowhere');
+  await need.getByRole('button', { name: 'Answer' }).click();
+  await wide.locator('.ended', { hasText: 'Fix the header links again' }).getByText('Done').waitFor();
+  await wide.locator('.overview').getByText('Nothing is running.').waitFor();
+  assert.match(fs.readFileSync(path.join(home, 'question.json'), 'utf8'), /Nowhere/);
 
   // Taking the phone away signs it out while it is open.
   const { devices } = await call('clanker/hub.web', { action: 'status' });
