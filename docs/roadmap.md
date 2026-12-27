@@ -82,7 +82,7 @@ Planned, not scheduled. Nothing here ships before the freeze ends.
 | **LID-01** Lid-closed agents | Keep active runs alive safely with the laptop lid closed. Today the closed-editor timer only runs due prompts while the machine is awake. |
 | **SERVER-01** Multiple machines | A run-on switcher, personal server sync and agents across machines. |
 | **VCS-01** More forges | Non-Git version control (jj, Perforce, Mercurial), GitLab, Forgejo and Bitbucket, and Linear and Jira. |
-| **MAC-01** macOS and remote workspaces | Verify `caffeinate`, dictation hotkeys, keychain sign-out, and SSH and Dev Container workspaces. |
+| **MAC-01** macOS and remote workspaces | Try dictation, notifications and the tools' sign-ins on a real Mac, and SSH and Dev Container workspaces. The tests run on macOS since v0.7.1. |
 | **IDE-01** JetBrains / Android Studio | A thin plugin that reuses the shared core and frontend. Not on the V1 path. |
 | **HOST-UI-01** Cross-app look | One visual language across VS Code, JetBrains, Blender, Onshape and standalone hosts. |
 | **HOST-01** Standalone desktop app | Revived only if funding allows. Left: match the extension's look and features, fix Linux packaging and provision signing certificates. |

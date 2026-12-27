@@ -121,13 +121,10 @@ Buying hardware is your decision (budget). FREEZE-01 still applies to product sc
   - Open: ship it. The installed engine is still the old one until the next release or `node scripts/build-rust-core.mts`.
   - Check after a week of use that `coredumpctl list clankerd` stays empty.
   - _Created 2026-12-25 03:41 CET · Last edited 2026-12-25 03:41 CET_
-- **LAB-02 · macOS in CI and native release binaries** — `release.yml` builds `clanker-core` only for `linux-x64` and `win32-x64`. macOS and Windows-ARM users get the universal no-binary VSIX, and nothing checks it.
-  - Add `darwin-arm64`, `darwin-x64` and `win32-arm64`. `build-rust-core.mts` already maps those targets.
-  - Add `macos-26` and `macos-15-intel` jobs to `ci.yml` and `editor-smoke.yml`.
-  - Disable the GitHub Authentication extension in the macOS test profile: a Keychain dialog blocks VS Code on `macos-26` (KingOfKalk/vscode-ext-opencode#433, 2026-12-16).
-  - Make the new jobs required only after 3 green runs in a row.
-  - GitHub retires `macos-15` on 2027-11-29 (runner-images#15456, 2026-12-03).
-  - _Created 2026-12-21 17:24 CET · Last edited 2026-12-21 17:24 CET_
+- **LAB-02 · macOS in CI and native release binaries** — In v0.7.1: `darwin-arm64`, `darwin-x64` and `win32-arm64` are built, tested, opened in VS Code and published; `remote (macos-26)` runs a chat over real SSH.
+  - Open: Linux on ARM still gets the universal package without the Rust service.
+  - GitHub retires `macos-15` on 2027-11-29 (runner-images#15456, 2026-12-03), so the Intel jobs need another image by then.
+  - _Created 2026-12-21 17:24 CET · Last edited 2026-12-27 15:39 CET_
 - **LAB-03 · Support matrix** — Written: [docs/support-matrix.md](docs/support-matrix.md), with the test and the expected engine for each system.
   - Decided 2026-12-25: the minimum VS Code version is 1.90. Antigravity IDE (1.107) and SideX (1.110) are above it; check the forks again before raising it further.
   - Untested: macOS, Linux ARM64, Antigravity by a script, Cursor, VSCodium, SideX.
@@ -214,7 +211,7 @@ Buying hardware is your decision (budget). FREEZE-01 still applies to product sc
 - **ACP-04 · Show ACP usage and supported quota rings** — _shipped:_ `extensions/chat/lib/acp-quota.js` tracks per-provider ACP `usage_update` context occupancy, session cost, and rate-limit status, rendering the usage ring when quota/reset data is reported and an honest `"Quota unavailable"` state with context/cost/rate-limit telemetry otherwise (`quota-sources.js`, `quota-bridge.js`, `launcher.js`, `main.js`, `settings.js`).
 - **BENCH-01 · v1 head-to-head workflow benchmark** — Reproducible multi-step workflow and auto-parallel orchestration benchmark suite.
 - **SEARCH-01 · Full conversation message search** — Shipped zero-dependency incremental inverted token index (`extensions/chat/lib/chat-search-index.js` persisted to `chat-search-index.json` alongside `chat-summaries.json`, wired into `ChatStore.searchMessages`); 200-chat cold-restart benchmark verifies ≤2 candidate file reads in <65ms.
-- **MAC-01 · macOS & remote workspaces** — Verify `caffeinate`, macOS dictation hotkeys, keychain sign-out, and SSH/DevContainer remote workspaces.
+- **MAC-01 · macOS & remote workspaces** — On a real Mac: dictation (ffmpeg, microphone permission), notifications, the tools' sign-ins in a hub started over SSH, and SSH/DevContainer workspaces. Missing there: progress in the Dock, a global dictation key, scheduled prompts with the editor closed. _Created 2026-12-27 15:39 CET · Last edited 2026-12-27 15:39 CET_
 - **TELEMETRY-01 · Opt-out harmless product telemetry & Agy telemetry controls** — Define privacy-first optional telemetry and confirm Antigravity telemetry flags.
 - **TS-01 · Incremental TypeScript / JSDoc strictness** — Expanded `tsconfig.json` `npm run typecheck` coverage 4× from 4 to 16 `// @ts-check` modules under `extensions/chat/lib/`; continue rolling out across remaining engine/provider modules.
 - **CONTEXT-03 · Optional early compaction** — Shipped configurable auto-compaction threshold (`aiChatPanel.autoCompactThresholdPercent`, 50%–95%, default 90%, Settings slider) + manual early compaction (`/compact [focus]`, `aiChatPanel.compactContext` command, `extensions/chat/lib/compaction-policy.js`).

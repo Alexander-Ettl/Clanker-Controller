@@ -14,7 +14,7 @@ A **hub** is Clanker's background service (`clankerd`) on a computer of yours: a
 
 ## Another computer
 
-1. Make sure `ssh name` works in a terminal without a question. Windows, Linux x64 and Tailscale addresses are fine.
+1. Make sure `ssh name` works in a terminal without a question. Windows, macOS, Linux x64 and Tailscale addresses are fine. On a Mac, switch on **System Settings → General → Sharing → Remote Login** first; on Windows, install the optional feature **OpenSSH Server**.
 2. **Settings → Remote → Run chats on another computer → Add a computer…** Clanker copies its service to `~/.clanker` there and lists the agent tools it finds.
 3. If a tool isn't signed in, press **Sign in**. A terminal opens on that computer with the tool's own sign-in. Clanker never copies one.
 4. In a chat, choose the computer in the menu left of the composer.
@@ -28,7 +28,7 @@ What happens with your code:
 - Deleting a chat removes its worktree over there. Files of the agent that Clanker never brings home, such as a new `.env`, are kept there in `~/.clanker/hub/kept/`, and you're told where. After 30 days they and the chat's result are cleared away. The tools' own session files stay with the tools.
 - Both computers need Git 2.38 or newer.
 
-**Start again when that computer restarts** sets up a user service on Linux with systemd, or a task in your desktop session on Windows. In a container, add `~/.clanker/bin/clankerd hub start` to its start command. Set `PATH` there so that it contains the folder of the tools, usually `~/.local/bin`; otherwise the hub doesn't find them.
+**Start again when that computer restarts** sets up a user service on Linux with systemd, a task in your desktop session on Windows, or a login item on a Mac. In a container, add `~/.clanker/bin/clankerd hub start` to its start command. Set `PATH` there so that it contains the folder of the tools, usually `~/.local/bin`; otherwise the hub doesn't find them.
 
 **Use my skills and instructions there** copies your personal skills, `CLAUDE.md` and `AGENTS.md` and keeps them current. It never overwrites a file that was written or changed over there, and switching it off removes only what it placed. Settings of Clanker itself travel with VS Code's Settings Sync.
 
@@ -133,6 +133,6 @@ These follow the published terms as read in December 2026 and are not legal advi
 | You see | Do this |
 |---|---|
 | The computer can't be reached | Run `ssh name` in a terminal. On Windows the "OpenSSH Server" service must run and start by itself |
-| A tool "is not signed in" on Windows although it is | Its sign-in belongs to the desktop session. Sign in to Windows once, then connect again |
+| A tool "is not signed in" on Windows or a Mac although it is | Its sign-in belongs to the desktop session. Log in at that computer once, then connect again |
 | "This name is not set as the address of this page" | Enter that name as the address for your devices |
 | "Files in this folder keep changing" | Something writes to the project, such as a watcher. Stop it and apply again |
