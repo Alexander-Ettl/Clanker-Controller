@@ -221,6 +221,8 @@ try {
   }
   assert.ok(ready, `Clanker chat webview never finished loading within ${timeoutMs}ms (${lastState})`);
   log('chat webview ready');
+  // What a person sees at the first start: the guide slides open and fills.
+  await page.waitForTimeout(1500);
   await page.screenshot({ path: path.join(outDir, 'ready.png') });
 
   // The optional modules of this version are offered, straight from the packaged catalog. --install-modules also installs them,
