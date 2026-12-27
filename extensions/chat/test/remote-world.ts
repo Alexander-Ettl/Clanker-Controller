@@ -130,6 +130,8 @@ exec env -i HOME='${home}' PATH=/usr/bin:/bin sh -c "$run"
       try { pid = JSON.parse(fs.readFileSync(path.join(at, '.clanker', 'hub', 'daemon.json'), 'utf8')).pid; } catch { continue; /* it never started */ }
       await until(() => { try { process.kill(pid, 'SIGTERM'); return false; } catch { return true; } }, 'the hub to end');
     }
+    // A connection that got through just before may have started one that has not written its number down yet.
+    await until(() => { try { execFileSync('pkill', ['-f', path.join(home, '.clanker', 'bin', 'clankerd')]); return false; } catch { return true; } }, 'every hub over there to end');
     for (const last of world.last) await last();
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });

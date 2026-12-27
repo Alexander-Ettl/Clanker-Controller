@@ -36,7 +36,9 @@ function sendIpc(pipePath, payload) {
 }
 
 test('routing-command IPC enforces token auth, frame limits, smoke precondition, and clean dispose', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-routing-cmd-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-routing-cmd-'));
+  // As deep as the editor's storage folder, which is longer than a socket path may be.
+  const dir = path.join(root, 'x'.repeat(100));
   const state = new Map();
   const context = {
     globalState: {
@@ -47,7 +49,7 @@ test('routing-command IPC enforces token auth, frame limits, smoke precondition,
   const handle = routingCommand.serve(context, { router: {} }, () => [], dir, async () => ({}));
   t.after(() => {
     handle.dispose();
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
   });
 
   const endpointFile = path.join(dir, 'router-endpoint.json');
