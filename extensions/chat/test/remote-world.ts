@@ -92,9 +92,16 @@ async function remoteWorld(t, binary) {
   sweep();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-remote-'));
   fs.writeFileSync(path.join(dir, 'owner'), String(process.pid));
-  const home = path.join(dir, 'home');
+  // On a throwaway computer (CI) the real `ssh` can go to a real account, whose hub then starts the way a user's does.
+  const live = process.env.CLANKER_LIVE_SSH || '';
+  if (live && !process.env.CI) throw new Error('CLANKER_LIVE_SSH replaces the claude command of this account, so it only runs on CI.');
+  const home = live ? os.homedir() : path.join(dir, 'home');
   script(path.join(home, '.local', 'bin', 'claude'), FAKE_CLAUDE);
-  script(path.join(dir, 'ssh'), `#!/bin/sh
+  script(path.join(dir, 'ssh'), live ? `#!/bin/sh
+if [ -e '${dir}/down' ]; then echo 'ssh: connect to host hub port 22: Connection refused' >&2; exit 255; fi
+echo $$ >> '${dir}/ssh.pids'
+exec /usr/bin/ssh "$@"
+` : `#!/bin/sh
 while [ "$1" != "--" ]; do shift; done
 shift; shift
 if [ -e '${dir}/down' ]; then echo 'ssh: connect to host hub port 22: Connection refused' >&2; exit 255; fi
@@ -169,7 +176,7 @@ exec env -i HOME='${home}' PATH=/usr/bin:/bin sh -c "$run"
     for (const last of world.last) await last();
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
-  const node = await nodes.save({ label: 'Home server', host: 'hub' });
+  const node = await nodes.save({ label: 'Home server', host: live || 'hub' });
   await nodes.install(node.id);
   return { ...world, node };
 }

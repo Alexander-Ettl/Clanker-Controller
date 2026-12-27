@@ -308,7 +308,8 @@ mod tests {
                 "not here",
             ),
             ("echo '{\"block\": tru'", "cannot be read"),
-            ("/no/such/program", "not found"),
+            // Each shell has its own words for it.
+            ("/no/such/program", "/no/such/program:"),
         ] {
             let error = ask(refused, &message).unwrap_err();
             assert_eq!(error.code, ERR_RULES);

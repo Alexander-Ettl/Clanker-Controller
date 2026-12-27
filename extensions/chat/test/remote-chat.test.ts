@@ -858,5 +858,6 @@ scene('a chat that began on the phone opens here, and a deleted one is gone over
 });
 
 test('with another computer', { skip: binary ? false : 'no clankerd with a hub is built here', concurrency: 10 }, async (t) => {
-  await Promise.all(scenes.map(([name, run]) => t.test(name, run)));
+  // Over a real connection there is one account for all of them, so only the first one, the whole way there and back.
+  await Promise.all((process.env.CLANKER_LIVE_SSH ? scenes.slice(0, 1) : scenes).map(([name, run]) => t.test(name, run)));
 });
