@@ -46,6 +46,7 @@ try {
     });
     const provider = page.locator('.cs-card.cs-provider[data-agent="gemini"]').first();
     const box = provider.locator('.cs-apikeys');
+    await box.locator('.cs-apikey').nth(3).waitFor(); // the pane draws on the next frame, later on a busy machine
     assert.equal(await box.count(), 1);
     assert.equal(await box.locator('.cs-apikey').count(), 4);
     assert.equal(await box.locator('[data-field="label"]').count(), 0, 'no separate key name field');
