@@ -28,7 +28,7 @@ What happens with your code:
 - Deleting a chat removes its worktree over there. Files of the agent that Clanker never brings home, such as a new `.env`, are kept there in `~/.clanker/hub/kept/`, and you're told where. After 30 days they and the chat's result are cleared away. The tools' own session files stay with the tools.
 - Both computers need Git 2.38 or newer.
 
-**Start again when that computer restarts** sets up a user service on Linux with systemd, or a task in your desktop session on Windows. In a container, add `~/.clanker/bin/clankerd hub start` to its start command.
+**Start again when that computer restarts** sets up a user service on Linux with systemd, or a task in your desktop session on Windows. In a container, add `~/.clanker/bin/clankerd hub start` to its start command. Set `PATH` there so that it contains the folder of the tools, usually `~/.local/bin`; otherwise the hub doesn't find them.
 
 **Use my skills and instructions there** copies your personal skills, `CLAUDE.md` and `AGENTS.md` and keeps them current. It never overwrites a file that was written or changed over there, and switching it off removes only what it placed. Settings of Clanker itself travel with VS Code's Settings Sync.
 
@@ -57,7 +57,7 @@ If you open the page under a name of your own, such as `https://hub.example.com`
 
 A phone can read, send, approve, answer questions and start chats. It can't give full access; a chat that got it in the editor keeps it, and the page shows that.
 
-A hub in a container with its own network needs the page's port (8377) published by the container.
+A hub in a container with its own network needs the page's port (8377) published by the container. Choose "Everyone in that computer's networks" as its reach, which here means the container's own network, and enter the server's address for your devices. Publish the port on the server's Tailscale address only, for example `-p 100.64.0.7:8377:8377`, and the page stays inside your Tailscale network. On Unraid, `http://100.64.0.7:8377/` as the template's **WebUI** puts the page into the container's menu.
 
 ## Inviting somebody
 
