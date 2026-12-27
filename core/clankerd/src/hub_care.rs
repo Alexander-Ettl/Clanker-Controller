@@ -214,6 +214,21 @@ pub fn health(chats: &HubChats, hub_code: &HubCode, since: Instant) -> Value {
 
 /// Memory in use and the most there is, in MB. In a container both are the container's own.
 pub fn memory_mb() -> Option<(u64, u64)> {
+    if cfg!(target_os = "macos") {
+        let ask = |program: &str, args: &[&str]| {
+            let out = std::process::Command::new(program)
+                .args(args)
+                .output()
+                .ok()?;
+            String::from_utf8(out.stdout).ok()
+        };
+        let total: u64 = ask("/usr/sbin/sysctl", &["-n", "hw.memsize"])?
+            .trim()
+            .parse()
+            .ok()?;
+        let free = mac_free_bytes(&ask("/usr/bin/vm_stat", &[])?)?;
+        return Some((total.saturating_sub(free) / MB, total / MB));
+    }
     let read = |path: &str| fs::read_to_string(path).ok();
     let limited = || {
         let max: u64 = read("/sys/fs/cgroup/memory.max")?.trim().parse().ok()?;
@@ -229,6 +244,26 @@ pub fn memory_mb() -> Option<(u64, u64)> {
         Some((total.saturating_sub(free) / 1024, total / 1024))
     };
     limited().or_else(whole)
+}
+
+/// What `vm_stat` calls free, or keeps only because there is room.
+fn mac_free_bytes(text: &str) -> Option<u64> {
+    let page: u64 = text
+        .split("page size of ")
+        .nth(1)?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()?;
+    let pages = |name: &str| -> Option<u64> {
+        let line = text.lines().find_map(|line| line.strip_prefix(name))?;
+        line.trim().trim_end_matches('.').parse().ok()
+    };
+    Some(
+        page * (pages("Pages free:")?
+            + pages("Pages inactive:")?
+            + pages("Pages speculative:").unwrap_or(0)),
+    )
 }
 
 /// The number behind a name in a list with one name per line.
@@ -1019,5 +1054,22 @@ fn put_work(hub_code: &HubCode, place: &Place, work: &Value, files: &Path) -> Re
         Ok(())
     } else {
         Err(unread.join(", "))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn free_memory_of_a_mac_is_read_from_vm_stat() {
+        let text = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                               10.\nPages active:                             99.\nPages inactive:                           20.\nPages speculative:                         2.\n";
+        assert_eq!(super::mac_free_bytes(text), Some(32 * 16384));
+        assert_eq!(super::mac_free_bytes("vm_stat: nothing"), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn this_mac_says_how_much_memory_it_uses() {
+        let (used, total) = super::memory_mb().unwrap();
+        assert!(used > 0 && used < total, "{used} of {total}");
     }
 }

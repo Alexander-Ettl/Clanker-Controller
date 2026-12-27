@@ -36,10 +36,42 @@ function findClankerd() {
   const target = process.env.CARGO_TARGET_DIR || path.join(os.homedir(), 'dev', 'clanker-cargo-target');
   const candidates = [process.env.CLANKERD_BIN, path.join(target, 'debug', 'clankerd'), path.join(target, 'release', 'clankerd'),
     path.join(__dirname, '..', 'bin', `${process.platform}-${process.arch}`, 'clankerd')];
-  return candidates.find((file) => {
+  const found = candidates.find((file) => {
     if (!file || !fs.existsSync(file)) return false;
     try { return /\bhub\b/.test(execFileSync(file, ['--help'], { encoding: 'utf8', timeout: 5000 })); } catch { return false; }
-  }) || null;
+  });
+  return found ? withoutSymbols(found) : null;
+}
+
+/**
+ * The debug build is about 140 MB, mostly symbols. Every scene copies it into its folders and holds it in memory a few times
+ * over, and /tmp often lives in memory as well: ten scenes at once took gigabytes. Without the symbols it is a sixth.
+ */
+function withoutSymbols(file) {
+  if (fs.statSync(file).size < 40 * 1024 * 1024) return file;
+  const slim = `${file}-slim`;
+  try {
+    if (fs.existsSync(slim) && fs.statSync(slim).mtimeMs >= fs.statSync(file).mtimeMs) return slim;
+    execFileSync('strip', ['-o', `${slim}.${process.pid}`, file], { stdio: 'ignore' });
+    fs.renameSync(`${slim}.${process.pid}`, slim);
+    return slim;
+  } catch { return file; } // no `strip` here
+}
+
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+let swept = false;
+/** A run that was cut off leaves its services running and its folders behind. The next one clears them away. */
+function sweep() {
+  if (swept) return;
+  swept = true;
+  for (const name of fs.readdirSync(os.tmpdir()).filter((entry) => entry.startsWith('clanker-remote-'))) {
+    const dir = path.join(os.tmpdir(), name);
+    let owner = 0;
+    try { owner = Number(fs.readFileSync(path.join(dir, 'owner'), 'utf8')); } catch { continue; }
+    if (!owner || alive(owner)) continue;
+    try { execFileSync('pkill', ['-KILL', '-f', `${dir}/`]); } catch { /* nothing runs there */ }
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
 }
 
 const script = (file, body) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, body, { mode: 0o755 }); };
@@ -57,10 +89,23 @@ async function until(check, what, timeoutMs = 15000) {
 
 /** Starts the two daemons and sets the second computer up. Everything is gone after the test. */
 async function remoteWorld(t, binary) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-remote-'));
-  const home = path.join(dir, 'home');
-  script(path.join(home, '.local', 'bin', 'claude'), FAKE_CLAUDE);
-  script(path.join(dir, 'ssh'), `#!/bin/sh
+  sweep();
+  // macOS reaches its temporary folder through a link, and Git answers with the real path.
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-remote-')));
+  fs.writeFileSync(path.join(dir, 'owner'), String(process.pid));
+  // On a throwaway computer (CI) the real `ssh` can go to a real account, whose hub then starts the way a user's does.
+  const live = process.env.CLANKER_LIVE_SSH || '';
+  if (live && !process.env.CI) throw new Error('CLANKER_LIVE_SSH replaces the claude command of this account, so it only runs on CI.');
+  const home = live ? os.homedir() : path.join(dir, 'home');
+  const windows = process.platform === 'win32'; // only with `live`: the stand-in for SSH is a shell script
+  script(path.join(home, '.local', 'bin', windows ? 'claude-stand-in' : 'claude'), FAKE_CLAUDE);
+  // npm installs the tools behind a batch file as well.
+  if (windows) script(path.join(home, '.local', 'bin', 'claude.cmd'), '@"%ProgramFiles%\\Git\\bin\\sh.exe" "%~dp0claude-stand-in" %*\r\n');
+  script(path.join(dir, 'ssh'), live ? `#!/bin/sh
+if [ -e '${dir}/down' ]; then echo 'ssh: connect to host hub port 22: Connection refused' >&2; exit 255; fi
+echo $$ >> '${dir}/ssh.pids'
+exec /usr/bin/ssh "$@"
+` : `#!/bin/sh
 while [ "$1" != "--" ]; do shift; done
 shift; shift
 if [ -e '${dir}/down' ]; then echo 'ssh: connect to host hub port 22: Connection refused' >&2; exit 255; fi
@@ -72,9 +117,9 @@ exec env -i HOME='${home}' PATH=/usr/bin:/bin sh -c "$run"
   // This computer's own hub and its tools, for chats in a provider's cloud: never the real ones.
   const laptop = path.join(dir, 'laptop');
   fs.mkdirSync(laptop, { recursive: true });
-  const endpoint = path.join(dir, 'd.sock');
+  const endpoint = windows ? `\\\\.\\pipe\\clanker-remote-${process.pid}` : path.join(dir, 'd.sock');
   const daemon = spawn(binary, ['--socket', endpoint, '--idle-timeout-ms', '0'], {
-    env: { ...process.env, HOME: laptop, PATH: '/usr/bin:/bin', CLANKER_CLOUD_LOOK_MS: '60', CLANKER_GITHUB: path.join(dir, 'github'), CLANKERD_TOKEN: TOKEN, CLANKER_SSH: path.join(dir, 'ssh'), CLANKER_NODES_FILE: path.join(dir, 'nodes.json') },
+    env: { ...process.env, ...(windows ? {} : { HOME: laptop, PATH: '/usr/bin:/bin', CLANKER_SSH: path.join(dir, 'ssh') }), CLANKER_CLOUD_LOOK_MS: '60', CLANKER_GITHUB: path.join(dir, 'github'), CLANKERD_TOKEN: TOKEN, CLANKER_NODES_FILE: path.join(dir, 'nodes.json') },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   await new Promise((resolve) => daemon.stdout.once('data', resolve));
@@ -111,6 +156,7 @@ exec env -i HOME='${home}' PATH=/usr/bin:/bin sh -c "$run"
       const repo = path.join(dir, 'project');
       fs.mkdirSync(repo, { recursive: true });
       git(repo, 'init', '-q', '-b', 'main');
+      git(repo, 'config', 'core.autocrlf', 'false'); // Git for Windows would bring files home with its own line ends
       fs.writeFileSync(path.join(repo, 'a.txt'), 'one\n');
       git(repo, 'add', '-A');
       git(repo, 'commit', '-q', '-m', 'start');
@@ -131,11 +177,11 @@ exec env -i HOME='${home}' PATH=/usr/bin:/bin sh -c "$run"
       await until(() => { try { process.kill(pid, 'SIGTERM'); return false; } catch { return true; } }, 'the hub to end');
     }
     // A connection that got through just before may have started one that has not written its number down yet.
-    await until(() => { try { execFileSync('pkill', ['-f', path.join(home, '.clanker', 'bin', 'clankerd')]); return false; } catch { return true; } }, 'every hub over there to end');
+    if (!windows) await until(() => { try { execFileSync('pkill', ['-f', path.join(home, '.clanker', 'bin', 'clankerd')]); return false; } catch { return true; } }, 'every hub over there to end');
     for (const last of world.last) await last();
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
-  const node = await nodes.save({ label: 'Home server', host: 'hub' });
+  const node = await nodes.save({ label: 'Home server', host: live || 'hub' });
   await nodes.install(node.id);
   return { ...world, node };
 }

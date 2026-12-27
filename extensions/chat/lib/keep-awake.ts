@@ -21,7 +21,7 @@ function helperFor(platform, reason = 'A task is running') {
   const why = String(reason || '').replace(/[\r\n]+/g, ' ').trim() || 'A task is running';
   if (platform === 'win32') return ['powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(SCRIPT, 'utf16le').toString('base64')]];
   if (platform === 'linux') return ['systemd-inhibit', ['--what=sleep', '--who=Clanker Controller', `--why=${why}`, '--mode=block', 'sh', '-c', WATCH]];
-  if (platform === 'darwin') return ['caffeinate', ['-i', '-w', String(process.pid), 'sh', '-c', 'echo awake; sleep 86400']]; // not yet run on a Mac
+  if (platform === 'darwin') return ['caffeinate', ['-i', 'sh', '-c', WATCH]]; // caffeinate ignores its own -w beside a command
   return null;
 }
 

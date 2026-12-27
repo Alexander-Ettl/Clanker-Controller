@@ -152,6 +152,6 @@ Every screenshot in this repository is the real chat renderer fed with fixture d
 |---|---|
 | Windows 10/11 | A Windows CI job runs the unit tests. For 0.5.7 the packaged VSIX was also installed into real VS Code on Windows Server 2025, Windows 11 ARM, a profile path with spaces and non-ASCII characters, and a Windows 11 virtual machine. |
 | Linux | Verified on Ubuntu 24.04 (GNOME) and Kubuntu (KDE Plasma, Wayland): notifications, chimes, keep-awake, clipboard, dictation, process cleanup and Antigravity quota discovery. |
-| macOS | Untested. |
+| macOS | Preview since 0.7.1. CI runs the tests on macOS and opens the package in real VS Code on Apple silicon and Intel. Not tried by a person yet: dictation, notifications and the sign-ins of the tools. |
 | Editors | VS Code (smoke-tested from 1.90 to the current stable) and Antigravity IDE. Other VS Code forks (Cursor, VSCodium) are not tested. Details: [support matrix](support-matrix.md). |
 | Standalone desktop app | **Preview** only: a GPUI technical demo of the shared core, not a release target. See [the roadmap](roadmap.md). |

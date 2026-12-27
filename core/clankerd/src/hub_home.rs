@@ -154,6 +154,13 @@ impl HubHome {
         if self.start_on_the_desktop(exe) {
             return Ok(());
         }
+        #[cfg(target_os = "macos")]
+        if *self == Self::standard()
+            && crate::autostart::start_in_login_session(exe, &self.0)
+            && self.wait_ready(Duration::from_secs(6)).is_some()
+        {
+            return Ok(());
+        }
         let log_path = self.log_file();
         if fs::metadata(&log_path).is_ok_and(|m| m.len() > LOG_LIMIT) {
             let _ = fs::rename(&log_path, self.0.join("hub.old.log"));

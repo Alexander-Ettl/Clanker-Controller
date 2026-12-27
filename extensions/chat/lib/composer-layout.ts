@@ -2,10 +2,12 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { isAppId } = require('./composer-apps.ts');
 
 // The composer is a taskbar: the + menu lists everything, and the pins say what sits in the bar and in which order.
 // Like a desktop taskbar it has two ends: `pins` run from + rightwards, `pinsRight` sit against send (dictate by default).
-// Built-in ids name a composer control or a + menu action; a skill is `skill:<name>`. Plus and Send are always there.
+// Built-in ids name a composer control or a + menu action; a skill is `skill:<name>`,
+// a connected MCP server `mcp:<name>`, a plugin `plugin:<name>`. Plus and Send are always there.
 const BUILTIN_IDS = ['model', 'plan', 'perm', 'place', 'schedule', 'polish', 'mic', 'files', 'sketch', 'addMcp', 'extensions', 'worktree', 'parallelSplit', 'manageSkills'];
 const DEFAULT_PINS = ['model', 'place'];
 const DEFAULT_PINS_RIGHT = ['mic'];
@@ -13,7 +15,7 @@ const DEFAULT_PINS_RIGHT = ['mic'];
 /** 2: where a chat runs moved into the bar. An older layout gets it once, after the model and its permissions; unpinning it then sticks. */
 const LAYOUT_VERSION = 2;
 
-const isPinId = (id) => BUILTIN_IDS.includes(id) || /^skill:\S{1,120}$/.test(id);
+const isPinId = (id) => BUILTIN_IDS.includes(id) || /^skill:\S{1,120}$/.test(id) || isAppId(id);
 
 /** A stored layout, or the default for someone who never pinned anything (their old + menu favorite skills come along). */
 function normalizeComposerLayout(raw, { favorites = [] } = {}) {

@@ -66,7 +66,7 @@ function guard(system, extra = {}) {
   return { g, execs };
 }
 
-test('editor core and agent CLIs drop to floor; language servers go to 500; child tools are never shielded and runaway tools go to 800', () => {
+test('editor core and agent CLIs drop to floor; language servers go to 500; child tools go above the desktop and runaway tools to 800', () => {
   const system = fakeSystem({
     extraProcs: [
       [16, 14, AGENT_SCOPE, '/usr/bin/node test/leak.mjs', 200, 4500],
@@ -76,7 +76,7 @@ test('editor core and agent CLIs drop to floor; language servers go to 500; chil
   g.tick();
   assert.deepEqual([10, 11, 12, 14].map(system.adj), [100, 100, 100, 100], 'extension host, main, renderer and direct agent CLI at the floor');
   assert.equal(system.adj(13), HELPER_ADJ, 'Pylance is the first editor helper the kernel may take');
-  assert.equal(system.adj(15), 200, 'small child tool call is NOT shielded down to floor and not misclassified as a language server');
+  assert.equal(system.adj(15), HELPER_ADJ, 'a small tool call goes before the desktop (200), whose value it would otherwise undercut');
   assert.equal(system.adj(16), RUNAWAY_CHILD_ADJ, 'runaway child tool (>20% RAM) goes to 800 so kernel kills it before editor or desktop apps');
   assert.deepEqual([20, 21, 22, 23, 24, 25].map(system.adj), [300, 300, 200, 200, 200, -900], 'no work: other apps keep their values');
 });
@@ -210,6 +210,75 @@ test('emergency stop never picks the daemon that carries the running turns', () 
   assert.deepEqual(signals, [19]);
   g.tick();
   assert.equal(system.adj(18), 100, 'the daemon is shielded like the editor');
+});
+
+// 2026-12-27: a test started 80 copies of clankerd below an agent. They had the service's name, so they were shielded and
+// never stopped, and the kernel took the desktop instead, three times.
+const testCopies = (count, cgroup) => Array.from({ length: count }, (_, i) => [100 + i, 41, cgroup, `/target/debug/clankerd --socket /tmp/clanker-remote-${i}/d.sock --idle-timeout-ms 0`, 100, 250]);
+const crash = (cgroup = EDITOR) => [
+  [40, 1, EDITOR, '/repo/extensions/chat/bin/linux-x64/clankerd --shared --state-file /run/user/1000/clankerd/session.json', 200, 40],
+  [30, 40, cgroup, '/home/user/.local/bin/claude -p --input-format stream-json', 200, 250],
+  [41, 30, cgroup, '/usr/bin/node --test remote-chat.test.ts', 100, 90],
+  [42, 30, cgroup, '/usr/bin/node mcp-server.js', 100, 140],
+  ...testCopies(40, cgroup),
+];
+
+test('a test copy of clankerd is a tool: the kernel takes it before the desktop, and the emergency stop ends the whole command', () => {
+  const system = fakeSystem({ memTotalKb: 16000000, memAvailableKb: 400000, extraProcs: crash() });
+  const signals = [], stops = [];
+  const { g } = guard(system, { signal: (pid, sig) => signals.push([pid, sig]), onEmergencyStop: (info) => stops.push(info), now: () => 50000 });
+  g.tick();
+  assert.ok(system.adj(139) > system.adj(23) && system.adj(41) > system.adj(23), 'after the tools, not before them, comes the desktop shell');
+  assert.deepEqual([system.adj(40), system.adj(30)], [100, 100], 'the real service and the agent stay shielded');
+  g.checkMemory();
+  assert.deepEqual(signals.map(([pid]) => pid).sort((a, b) => a - b), [41, ...Array.from({ length: 40 }, (_, i) => 100 + i)], 'the command with all its processes; not the agent, its other tools or the service');
+  assert.deepEqual([stops.length, stops[0].name, stops[0].rssMb], [1, 'node', 10090]);
+});
+
+test('orphans of an agent in its slice are tools too, but the shared service never is', () => {
+  const system = fakeSystem({ extraProcs: [
+    [50, 1, AGENT_SCOPE, '/target/debug/clankerd --socket /tmp/x/d.sock', 100, 250],
+    [51, 1, AGENT_SCOPE, '/repo/bin/linux-x64/clankerd --shared --state-file /run/user/1000/clankerd/session.json', 200, 40],
+  ] });
+  guard(system).g.tick();
+  assert.deepEqual([system.adj(50), system.adj(51)], [HELPER_ADJ, 100]);
+});
+
+test('an agent that the service started moves into the limited slice once, with its tools', () => {
+  const system = fakeSystem({ extraProcs: [...crash(), [60, 1, EDITOR, '/home/user/.local/bin/claude', 200, 100]] });
+  let failing = 1;
+  const { g, execs } = guard(system, { listAgentPids: () => [], exec: (file, args, _options, done) => { execs.push([file, ...args]); done?.(file === 'busctl' && args.includes('41') && failing-- > 0 ? new Error('No such process') : null); } });
+  const moves = () => execs.filter(([file]) => file === 'busctl').map((args) => { const at = args.indexOf('au'); return args.slice(at + 2, at + 2 + Number(args[at + 1])).map(Number); });
+  g.tick();
+  g.tick();
+  const all = [30, 41, 42, ...Array.from({ length: 40 }, (_, i) => 100 + i)];
+  const byService = moves().filter((pids) => pids.includes(30));
+  assert.deepEqual(byService.map((pids) => pids.length), [all.length, 1], 'all of it; when a tool ended meanwhile, the agent alone; and not again');
+  assert.deepEqual([...byService[0]].sort((a, b) => a - b), all.sort((a, b) => a - b));
+  assert.ok(!moves().some((pids) => pids.includes(60) || pids.includes(40) || pids.includes(10)), 'not a CLI you run in a terminal, not the service, not the editor');
+});
+
+test('agents together may use what the rest of the system leaves below the limit', () => {
+  const system = fakeSystem({ memTotalKb: 16384000, memAvailableKb: 8192000, extraProcs: crash(AGENT_SCOPE) });
+  const stat = (mb) => system.files.set(`/sys/fs/cgroup${USER}/${AGENT_SLICE}/memory.stat`, `anon ${mb * 1048576}\nfile ${5000 * 1048576}\nshmem ${1000 * 1048576}\n`);
+  stat(2000);
+  const { g, execs } = guard(system, { maxRamPercent: () => 95 });
+  g.scopeProbed = true;
+  const caps = () => execs.filter((args) => args.includes('set-property')).map((args) => args.at(-1));
+  g.tick();
+  // 16000 MB, 8000 used, 3000 of it by agents: the others need 5000, so 15200 - 5000 stays for agents.
+  assert.deepEqual(caps(), ['MemoryMax=10200M']);
+  g.tick();
+  assert.equal(caps().length, 1, 'unchanged');
+  system.files.set('/proc/meminfo', 'MemTotal: 16384000 kB\nMemAvailable: 4096000 kB\n');
+  g.tick();
+  assert.equal(caps().at(-1), 'MemoryMax=6200M', 'other apps grew by 4000 MB');
+  system.files.set('/proc/meminfo', 'MemTotal: 16384000 kB\nMemAvailable: 100000 kB\n');
+  g.tick();
+  assert.equal(caps().at(-1), 'MemoryMax=3128M', 'never below what they use');
+  g.enabled = () => false;
+  g.tick();
+  assert.equal(caps().at(-1), 'MemoryMax=infinity');
 });
 
 test('emergency stop strips space-joined Chromium renderer flags from info.name', () => {

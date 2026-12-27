@@ -96,10 +96,10 @@ test('RustStreamEngine does not emit daemon_stalled when start_turn is acknowled
 });
 
 test('RustStreamEngine attachToExistingTurn probes active_pids and detects a wedged daemon after reload', async () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-wedged-sock-'));
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-') /* a socket path on macOS holds 103 characters */);
   const endpoint = process.platform === 'win32'
     ? `\\\\.\\pipe\\clanker-wedged-${process.pid}-${Date.now()}`
-    : path.join(tmpDir, 'wedged.sock');
+    : path.join(tmpDir, 'w.sock');
   const receivedCmds: any[] = [];
   const sockets = new Set<any>();
   const server = net.createServer((socket: any) => {

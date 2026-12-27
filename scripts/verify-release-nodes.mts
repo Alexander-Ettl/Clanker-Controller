@@ -67,7 +67,8 @@ async function send(host: string, name: string, bytes: Buffer): Promise<void> {
 async function sendCode(host: string, known: string[], work: string): Promise<void> {
   const file = path.join(work, `${crypto.randomUUID()}.bundle`);
   const have = known.filter((id) => { try { git('cat-file', '-e', `${id}^{commit}`); return true; } catch { return false; } });
-  if (have.includes(commit)) return;
+  // An older commit than the last one there is part of what it has.
+  if (have.some((id) => { try { git('merge-base', '--is-ancestor', commit, id); return true; } catch { return false; } })) return;
   const ref = `refs/clanker/release-check/${process.pid}-${path.basename(file, '.bundle')}`;
   git('update-ref', ref, commit);
   try { git('bundle', 'create', '-q', file, ref, ...have.map((id) => `^${id}`)); } finally { git('update-ref', '-d', ref); }

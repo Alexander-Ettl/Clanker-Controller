@@ -296,7 +296,7 @@ impl World {
         };
         sh("git init -q -b main && git add -A && git -c user.name=T -c user.email=t@example.com commit -qm start && git bundle create -q ../bundle HEAD");
         let commit = sh("git rev-parse HEAD");
-        let data = sh("base64 -w0 ../bundle");
+        let data = sh("openssl enc -base64 -A -in ../bundle");
         let put = self.ok(
             "clanker/code.put",
             json!({ "upload": "", "offset": 0, "data": data }),
@@ -558,8 +558,8 @@ fn a_call_from_teams_needs_a_fresh_signature_and_counts_once() {
             .write_all(body.as_bytes())
             .unwrap();
         let raw = child.wait_with_output().unwrap().stdout;
-        let mut b64 = Command::new("base64")
-            .arg("-w0")
+        let mut b64 = Command::new("openssl")
+            .args(["enc", "-base64", "-A"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()

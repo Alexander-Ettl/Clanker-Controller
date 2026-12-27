@@ -34,7 +34,7 @@ case "$input" in
   *"go silent"*) echo $$ > "$HOME/silent"; exec sleep 60 ;;
   *"as a patch"*)
     cd "$cloud" && eval "$(printf '%s\n' "$input" | grep '^git add')" > "$HOME/patch"
-    [ -e "$HOME/garble" ] && sed -i 's/from the cloud/from a cloud/' "$HOME/patch"
+    [ -e "$HOME/garble" ] && sed 's/from the cloud/from a cloud/' "$HOME/patch" > "$HOME/patch.new" && mv "$HOME/patch.new" "$HOME/patch"
     if [ -s "$HOME/patch" ]; then { echo '~~~~~~patch'; cat "$HOME/patch"; echo '~~~~~~'; } | say; else echo EMPTY | say; fi ;;
   *) echo "line from the cloud: $input" | head -n 1 >> "$cloud/cloud.txt"; echo "Did it in the cloud." | say ;;
 esac

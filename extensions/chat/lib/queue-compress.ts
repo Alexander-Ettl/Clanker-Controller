@@ -5,6 +5,7 @@
 // All mutations keep original source turns in `combined.sources` so nothing is ever lost.
 
 const path = require('node:path') as typeof import('node:path');
+const { attachLine, attachedBy } = require('./composer-apps.ts') as { attachLine: (id: string) => string; attachedBy: (line: string) => string };
 const { redact, privateProject, config: normalizeRoutingConfig } = require('./routing.ts') as {
   redact: (text: string, secrets?: readonly (string | null | undefined)[]) => string;
   privateProject: (ctx: { project?: string; project_aliases?: string[] }, config: unknown) => boolean;
@@ -201,7 +202,6 @@ const MAX_COPILOT_CHARS = 4000;
 const MAX_AUTO_IMAGES = 4;
 const MAX_AUTO_FILES = 6;
 const IMAGE_EXT_RE = /\.(?:png|jpe?g|gif|webp|bmp|svg|avif|heic)$/i;
-const SKILL_LINE_RE = /^use\s+skill\s+([a-z0-9._:/-]+)\s*$/i;
 const QUOTE_HEADER_RE = /^>\s*\[([^\]]+)\](?:\(([^)]+)\))?\s*$/;
 const BARE_CONTINUE_RE = /^(?:continue|go on|keep going|resume)\.?$/i;
 const QUOTED_TODO_RE = /^(?:please )?(?:add|write)(?: (?:this|it))?(?: down)? (?:as (?:a )?(?:possible )?|(?:in|into|to) (?:the )?)?to-?do[.!]?$/i;
@@ -224,10 +224,9 @@ function splitLeadingSkills(text: string | null | undefined): SplitSkillsResult 
       if (skills.length) { i++; continue; }
       break;
     }
-    const match = trimmed.match(SKILL_LINE_RE);
-    if (!match) break;
-    const name = match[1].trim();
-    if (name && !skills.includes(name)) skills.push(name);
+    const name = attachedBy(trimmed); // a skill's name, or the id of an MCP server or plugin
+    if (!name) break;
+    if (!skills.includes(name)) skills.push(name);
     i++;
   }
   return { skills, body: lines.slice(i).join('\n').trim() };
@@ -425,7 +424,7 @@ function buildCombinedPrompt(turns: readonly QueueTurn[], { title = '' }: BuildC
   });
 
   const prefix: string[] = [];
-  if (firstSkills.length) prefix.push(firstSkills.map((s) => `use skill ${s}`).join('\n'));
+  if (firstSkills.length) prefix.push(firstSkills.map(attachLine).join('\n'));
   if (sharedQuote) prefix.push(sharedQuote);
 
   const heading = quotedTodos
@@ -846,7 +845,7 @@ async function tightenCombinedPrompt(
     }
   }
   const prefix: string[] = [];
-  if (skills.length) prefix.push(skills.map((s) => `use skill ${s}`).join('\n'));
+  if (skills.length) prefix.push(skills.map(attachLine).join('\n'));
   if (quotes.length) prefix.push(quotes.map((q) => q.raw).join('\n\n'));
   return {
     text: prefix.length ? `${prefix.join('\n\n')}\n\n${tightened}` : tightened,

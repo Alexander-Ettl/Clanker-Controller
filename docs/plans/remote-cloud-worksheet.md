@@ -122,6 +122,7 @@ Status: ☐ open · ◐ in progress · ☑ built and tested · ★ also proven o
 | Slack and Teams with the real services | need a workspace and its administrator | an app in a test workspace |
 | Notifications on a locked phone | browsers allow them only over HTTPS | decide on `tailscale serve`, then build web push |
 | Changes from Codex's cloud without a short turn | Codex has no command for it | wait for one, see `cloud.rs` |
-| macOS, and ARM computers as a hub | no binary (LAB-02) and no such computer here | LAB-02 |
+| Linux on ARM as a hub | no binary | one more entry in the build matrix |
+| Real tools signed in on a Mac | only stand-ins ran there, in CI | a Mac, one sign-in per tool, one short chat |
 | A hub hosted for customers | rule 6: written answers of the providers come first | ask them |
 | A hub that starts again after a real restart | the switch works on Windows, but no computer was restarted with it on; the container has to start the hub itself | restart once with it on |

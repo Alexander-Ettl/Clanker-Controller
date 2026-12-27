@@ -812,6 +812,7 @@ const linkBundledSkills = lazyFn(getSkillsLinkMod, 'linkBundledSkills');
 const linkModuleSkills = lazyFn(getSkillsLinkMod, 'linkModuleSkills');
 const getModulesMod = lazyMod(() => require('./lib/modules.ts'));
 const getLinkIconsMod = lazyMod(() => require('./lib/link-icons.ts'));
+const getComposerAppsMod = lazyMod(() => require('./lib/composer-apps.ts'));
 const getModuleHostMod = lazyMod(() => require('./lib/module-host.ts'));
 /** "RESOURCE_EXHAUSTED: <pool> quota reached. Resets in 3h21m." when this Antigravity model's pool is empty by the usage gauge; else null. */
 function spentPoolNotice(agent, modelId) {
@@ -1110,6 +1111,11 @@ let sidebarControlWrites = Promise.resolve();
 const openFailedToolCards = () => vscode.workspace.getConfiguration('aiChatPanel').get<boolean>('openFailedToolCards', false) === true;
 const linkIconsEnabled = () => vscode.workspace.getConfiguration('aiChatPanel').get<boolean>('linkIcons', true) !== false;
 let linkIcons = null; // icons of sites linked in the composer (lib/link-icons.ts), one for all windows
+const siteIcon = (host: string): Promise<string | null> => {
+  linkIcons ||= new (getLinkIconsMod().LinkIcons)({ dir: path.join(SESSION_DIR, 'link-icons') });
+  return linkIcons.icon(host);
+};
+const extensionConfig = (workspaceDir: string) => ({ workspaceDir, env: { ...process.env, ...accountEnv('codex'), ...accountEnv('copilot'), ...accountEnv('grok') }, geminiHome: accountEnv('gemini').HOME || os.homedir() });
 const suggestActiveFileEnabled = () => vscode.workspace.getConfiguration('aiChatPanel').get<boolean>('suggestActiveFile', true) !== false;
 const systemPromptConfig = () => {
   const cfg = vscode.workspace.getConfiguration('aiChatPanel');
@@ -1810,7 +1816,7 @@ function cleanUiPick(raw) {
 function promptTextForTitle(raw) {
   const lines = String(raw || '').replace(/\r\n?/g, '\n').split('\n');
   let i = 0;
-  while (i < lines.length && /^use skill \S+/i.test(lines[i].trim())) i++;
+  while (i < lines.length && (/^use skill \S+/i.test(lines[i].trim()) || getComposerAppsMod().attachedBy(lines[i]))) i++;
   while (i < lines.length && !lines[i].trim()) i++;
   const body = lines.slice(i).join('\n').trim();
   return body || String(raw || '').trim();
@@ -1976,7 +1982,9 @@ async function planTurn(run, message, deps) {
   const codexCommand = slashAgent === 'codex' ? await deps.codexCommands.resolve(text) : null;
   const auto = requested === 'auto' && !slashAgent;
   const autoAccounts = accounts || deps.authGate?.accounts;
-  const favorites = auto ? favoriteAgents(autoAccounts?.enabledAgents()) : [];
+  // Auto chooses among the agents that have the MCP servers and plugins attached to this prompt.
+  const favorites = auto ? getComposerAppsMod().agentsWithApps(text, favoriteAgents(autoAccounts?.enabledAgents()),
+    () => getComposerAppsMod().composerApps(discoverCliExtensions(extensionConfig(deps.workspaceDir || '')), run.claudeExtensions)) : [];
   const available = auto && autoAccounts
     ? await run.gate('auth', 'Checking sign-in…', autoAccounts.checkAutoAgents(favorites))
     : favorites;
@@ -7821,9 +7829,17 @@ class ChatWindowHost {
       case 'copyFilePath': await this.copyFileRef(message.path, message.mode, message.fallbackPaths); break;
       case 'linkIcon': {
         if (!linkIconsEnabled() || typeof message.host !== 'string') break;
-        linkIcons ||= new (getLinkIconsMod().LinkIcons)({ dir: path.join(SESSION_DIR, 'link-icons') });
-        const icon = await linkIcons.icon(message.host);
+        const icon = await siteIcon(message.host);
         if (icon) void this.panel?.webview.postMessage({ type: 'linkIcon', host: message.host, icon });
+        break;
+      }
+      case 'appIcon': { // the logo of a connected MCP server or plugin: its own file, else its site's icon
+        const apps = getComposerAppsMod();
+        const found = discoverCliExtensions(extensionConfig(this.run?.deps?.workspaceDir || ''));
+        const app = apps.composerApps(found, this.run?.claudeExtensions).find((item) => item.id === message.id);
+        const site = app ? app.host : apps.connectorSite(message.id);
+        const icon = (app && apps.pluginIcon(app.pluginId, found.paths)) || (site && linkIconsEnabled() ? await siteIcon(site) : null);
+        if (icon) void this.panel?.webview.postMessage({ type: 'appIcon', id: message.id, icon });
         break;
       }
       case 'openUrl': {
@@ -16104,7 +16120,7 @@ class LauncherViewProvider {
   }
 
   extensionConfig(workspaceDir) {
-    return { workspaceDir, env: { ...process.env, ...accountEnv('codex'), ...accountEnv('copilot'), ...accountEnv('grok') }, geminiHome: accountEnv('gemini').HOME || os.homedir() };
+    return extensionConfig(workspaceDir);
   }
 
   activeWorkspaceDir() {
@@ -17369,13 +17385,15 @@ class LauncherViewProvider {
         : (process.env.CLOUDFLARE_ACCOUNT_ID && process.env.CLOUDFLARE_API_TOKEN ? 'cloudflare' : 'none');
     const byName = new Map(skills.map((s) => [s.name, s]));
     const favorites = pinned.map((name) => byName.get(name)).filter(Boolean);
-    const { mcps, plugins } = discoverCliExtensions(this.extensionConfig(workspaceDir));
+    const found = discoverCliExtensions(this.extensionConfig(workspaceDir));
+    const { mcps, plugins } = found;
     const runtime = (this.chatHost || this.deps.chatWindowManager?.activeHost)?.run?.claudeExtensions;
     for (const [list, loaded] of [[mcps, runtime?.mcps], [plugins, runtime?.plugins]]) {
       for (const item of loaded || []) {
         if (!list.some(entry => entry.name === item.name && (entry.provider.startsWith('claude') || entry.provider === 'workspace'))) list.push({ ...item, provider: 'claude' });
       }
     }
+    const apps = getComposerAppsMod().composerApps(found, runtime).map(({ id, kind, label, agents }) => ({ id, kind, label, agents }));
     this.view?.webview.postMessage({
       type: 'skills',
       ...catalog,
@@ -17387,6 +17405,7 @@ class LauncherViewProvider {
       ...(Object.keys(renames).length ? { renamedSkills: renames } : {}),
       presets: getSkillPrefsMod().PRESET_LIST.map(([id, label]) => ({ id, label, svg: presets[id] || '' })),
       extensions: { mcps, plugins },
+      apps,
     });
   }
 

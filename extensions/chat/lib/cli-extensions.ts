@@ -274,7 +274,8 @@ function discoverCliExtensions(opts: Record<string, any> = {}) {
     plugins.push({ name, provider: 'grok', file: path.join(paths.grokPlugins, name), enabled: true });
   }
 
-  return { mcps, plugins, paths };
+  const connectors = (Array.isArray(claudeJson?.claudeAiMcpEverConnected) ? claudeJson.claudeAiMcpEverConnected : []).map(String);
+  return { mcps, plugins, paths, connectors };
 }
 
 // Cache local marketplace catalogs by mtime so opening Apps & MCP stays instant (< 5ms).

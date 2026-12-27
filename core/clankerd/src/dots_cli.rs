@@ -119,8 +119,13 @@ fn git(root: &Path, args: &[&str]) -> Result<String, String> {
     }
 }
 
-fn normalized(p: &str) -> String {
-    p.replace('\\', "/").trim_end_matches('/').to_lowercase()
+/// A project opened through a link is the same folder, and the system names a working folder without the links.
+fn normalized(p: &Path) -> String {
+    let p = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    p.to_string_lossy()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_lowercase()
 }
 
 /// (projectId, root) for the chat: `--project`, else the registered project containing `cwd`.
@@ -131,7 +136,7 @@ fn resolve_project(
 ) -> Result<(String, PathBuf), String> {
     let list = load_projects(&session.join("projects.json"))
         .map_err(|_| "Clanker's project list could not be read.".to_owned())?;
-    let cwd_n = normalized(&cwd.to_string_lossy());
+    let cwd_n = normalized(cwd);
     let mut best: Option<(String, PathBuf, usize)> = None;
     for p in &list.projects {
         let (Some(id), Some(root)) = (
@@ -143,7 +148,7 @@ fn resolve_project(
         if wanted.is_some_and(|w| w == id) {
             return Ok((id.to_owned(), PathBuf::from(root)));
         }
-        let root_n = normalized(root);
+        let root_n = normalized(Path::new(root));
         if wanted.is_none()
             && (cwd_n == root_n || cwd_n.starts_with(&format!("{root_n}/")))
             && best.as_ref().is_none_or(|b| root_n.len() > b.2)
@@ -504,5 +509,24 @@ pub fn run(args: &[String]) -> i32 {
             }
         }
         std::thread::sleep(POLL);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_project_opened_through_a_link_is_found_from_its_real_folder() {
+        let dir = std::env::temp_dir().join(format!("clanker-dots-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("real/src")).unwrap();
+        std::os::unix::fs::symlink(dir.join("real"), dir.join("link")).unwrap();
+        let list = json!([{ "id": "p", "name": "P", "root": dir.join("link") }]);
+        std::fs::write(dir.join("projects.json"), list.to_string()).unwrap();
+        let found = resolve_project(&dir, None, &dir.join("real/src")).unwrap();
+        assert_eq!(found, ("p".to_owned(), dir.join("link")));
+        assert!(resolve_project(&dir, None, &dir).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

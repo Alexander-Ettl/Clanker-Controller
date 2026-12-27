@@ -118,7 +118,7 @@ test('the queue is changed there only where it differs', () => {
   assert.deepEqual(queueFromHub([{ id: 'b', text: 'b' }, { id: 'phone', text: 'edited there', modelId: 'm' }], list.filter((t) => t.id !== 'b'), sent).map((t) => t.text), ['edited there', 'fresh'], 'taken back here, changed there');
 });
 
-const binary = process.platform === 'win32' ? null : findClankerd();
+const binary = process.platform === 'win32' && !process.env.CLANKER_LIVE_SSH ? null : findClankerd();
 // Each scene has its own two computers, so they run side by side.
 const scenes = [];
 // SCENE=phone runs only the scenes with that word in the name.
@@ -858,5 +858,6 @@ scene('a chat that began on the phone opens here, and a deleted one is gone over
 });
 
 test('with another computer', { skip: binary ? false : 'no clankerd with a hub is built here', concurrency: 10 }, async (t) => {
-  await Promise.all(scenes.map(([name, run]) => t.test(name, run)));
+  // Over a real connection there is one account for all of them, so only the first one, the whole way there and back.
+  await Promise.all((process.env.CLANKER_LIVE_SSH ? scenes.slice(0, 1) : scenes).map(([name, run]) => t.test(name, run)));
 });

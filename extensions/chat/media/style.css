@@ -5808,6 +5808,17 @@ body.vscode-light { --kind-skill: #7148dd; --kind-mcp: #0d8a7f; --kind-plugin: #
 .skill-mark.is-monogram { font: 700 8.5px/1 var(--font-text); letter-spacing: 0.02em; }
 /* Attached to this draft: the tile fills, so an attached skill reads at once without the button changing shape. */
 .composer-skill[aria-pressed='true'] .kind-tile { color: var(--surface-primary); background: var(--kind-color); box-shadow: none; }
+/* A connected MCP server or plugin shows its own logo and nothing else; one without a logo keeps its kind's tile and an abbreviation.
+   A logo keeps its colours when attached, so a ring in the accent colour marks it. */
+.app-mark.is-monogram { font: 700 8.5px/1 var(--font-text); letter-spacing: 0.02em; }
+.app-mark.has-logo, .attachment-chip > .app-mark.has-logo, .composer-pin:hover .app-mark.has-logo, .plus-option:hover .app-mark.has-logo { background: var(--app-color, transparent); box-shadow: none; overflow: hidden; }
+.app-mark img { width: 100%; height: 100%; object-fit: contain; display: block; pointer-events: none; }
+.app-mark:is([data-art='dark'], [data-art='light']) img { width: 72%; height: 72%; }
+body:not(.vscode-light) .app-mark.has-logo[data-art='dark'] { background: #f3f3f5; }
+body.vscode-light .app-mark.has-logo[data-art='light'] { background: #2b2d31; }
+.composer-app[aria-pressed='true'] .app-mark { outline: 1.5px solid var(--accent); outline-offset: 2px; }
+.composer-app[aria-pressed='true'] .app-mark.is-monogram { color: var(--surface-primary); background: var(--kind-color); box-shadow: none; }
+.app-chip > .app-mark.is-monogram { font-size: 12px; }
 /* The legend in the + menu: a swatch before a one-kind group's title, a named swatch per kind after a mixed one's. */
 .kind-key { display: inline-flex; align-items: center; gap: 4px; margin-left: 10px; vertical-align: -0.5px; font-weight: 500; color: var(--text-tertiary); }
 .kind-key::before { content: ''; width: 7px; height: 7px; border-radius: 2.5px; corner-shape: squircle; background: var(--kind-color); }
