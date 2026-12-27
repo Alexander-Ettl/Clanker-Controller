@@ -80,14 +80,36 @@
     }
     return extrasPromise;
   }
+  /**
+   * A worker built from the fetched source. In the editor the assets are on another origin: PDF.js then has a worker import its
+   * script from there, which a webview does not serve to workers, and it falls back to reading the PDF on the panel's own thread.
+   */
+  let workerUrl: Promise<string> | null = null;
+  async function ownWorker(): Promise<Worker | null> {
+    const source = `${base}pdf.worker.min.mjs`;
+    if (new URL(source).origin === window.location.origin) return null;
+    try {
+      workerUrl ||= fetch(source).then(async (response) => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return URL.createObjectURL(new Blob([await response.arrayBuffer()], { type: 'text/javascript' }));
+      });
+      return new Worker(await workerUrl, { type: 'module' });
+    } catch { workerUrl = null; return null; }
+  }
   async function load(uri) {
-    const [pdfjs, extras] = await Promise.all([pdfLibrary(), pdfExtras()]);
-    return pdfjs.getDocument({
+    const [pdfjs, extras, port] = await Promise.all([pdfLibrary(), pdfExtras(), ownWorker()]);
+    const worker = port && new pdfjs.PDFWorker({ port });
+    const task = pdfjs.getDocument({
       url: uri,
       ...(extras ? { cMapUrl: extras.cMapUrl, cMapPacked: true, standardFontDataUrl: extras.standardFontDataUrl } : {}),
       wasmUrl: `${base}wasm/`,
       isEvalSupported: false,
+      ...(worker ? { worker, useWorkerFetch: false } : {}), // that worker cannot reach the fonts and decoders either
     });
+    // PDF.js ends only the workers it made itself.
+    const destroy = task.destroy.bind(task);
+    if (worker) task.destroy = async () => { try { await destroy(); } finally { worker.destroy(); port.terminate(); } };
+    return task;
   }
   async function render(pdf, number, width, page = null, targetCanvas: HTMLCanvasElement | null = null) {
     page ||= await pdf.getPage(number);
