@@ -119,7 +119,7 @@ impl World {
         );
         let id = node["id"].as_str().unwrap().to_owned();
         let node = ok(client, "clanker/nodes.install", json!({ "nodeId": id }));
-        assert_eq!(node["platform"], format!("linux-{}", arch()));
+        assert_eq!(node["platform"], clankerd::node_info::platform());
         id
     }
 
@@ -169,14 +169,6 @@ impl Drop for World {
         } else {
             let _ = std::fs::remove_dir_all(&self.dir);
         }
-    }
-}
-
-fn arch() -> &'static str {
-    if cfg!(target_arch = "aarch64") {
-        "arm64"
-    } else {
-        "x64"
     }
 }
 
