@@ -3035,17 +3035,26 @@
     const lines = String(raw || '').split(/\r?\n/);
     const skills = [];
     let i = 0, match;
-    while ((match = /^use skill (.+)$/.exec(lines[i] || ''))) {
-      if (/\s/.test(match[1]) && !plusCatalog.skills.some(skill => skill.name === match[1])) break;
-      skills.push(match[1]);
+    while (true) {
+      // An attached MCP server or plugin (lib/composer-apps.ts) travels with the skills, under its id: `mcp:<name>`, `plugin:<name>`.
+      if ((match = /^use (MCP|plugin) (?:"([^"]+)"|([^\s"]+))$/.exec(lines[i] || ''))) skills.push(`${match[1].toLowerCase()}:${(match[2] || match[3]).toLowerCase()}`);
+      else if ((match = /^use skill (.+)$/.exec(lines[i] || ''))) {
+        if (/\s/.test(match[1]) && !plusCatalog.skills.some(skill => skill.name === match[1])) break;
+        skills.push(match[1]);
+      } else break;
       i++;
     }
     if (skills.length && lines[i] === '') i++;
     return { skills, body: lines.slice(i).join('\n') };
   }
   function withSkillLines(text, skills) {
-    return [skills.map(name => `use skill ${name}`).join('\n'), text].filter(Boolean).join('\n\n');
+    const appLine = (id) => { const name = appName(id); return `use ${appKind(id) === 'mcp' ? 'MCP' : 'plugin'} ${/\s/.test(name) ? `"${name}"` : name}`; };
+    // Skills first: the host reads them from the first lines.
+    const lines = [...skills.filter((id) => !appKind(id)).map(name => `use skill ${name}`), ...skills.filter(appKind).map(appLine)];
+    return [lines.join('\n'), text].filter(Boolean).join('\n\n');
   }
+  const appKind = (id) => /^(mcp|plugin):/.exec(String(id))?.[1] || '';
+  const appName = (id) => String(id).slice(String(id).indexOf(':') + 1);
   function extractLeadingQuotes(raw, { attachmentsOnly = false } = {}) {
     const { skills, body: src } = splitSkillLines(raw);
     if (!/^\s*>/.test(src)) return { skills, quotes: [], body: src };
@@ -4211,7 +4220,7 @@
     if (appsHub) { appsHub.show(tab); return; }
     void Promise.all([lazyFallback.loadStylesheetOnce('settingsCss'), lazyFallback.loadStylesheetOnce('appsHubCss'), lazyFallback.loadScriptOnce('appsHub')])
       .then(() => {
-        if (!appsHub && window.initAppsHub) appsHub = window.initAppsHub({ vscode, modal: appsModal });
+        if (!appsHub && window.initAppsHub) appsHub = window.initAppsHub({ vscode, modal: appsModal, pins: { has: isPinned, set: setPinned, icon: appIcon } });
         if (appsHub && !appsModal.el.hidden) appsHub.show(tab);
       })
       .catch(() => showToast('Could not open Apps & MCP.'));
@@ -8219,7 +8228,7 @@
     branch: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M14 5.5C14 4.121 12.879 3 11.5 3C10.121 3 9 4.121 9 5.5C9 6.682 9.826 7.669 10.93 7.928C10.744 8.546 10.177 9 9.5 9H6.5C5.935 9 5.419 9.195 5 9.512V4.949C6.14 4.717 7 3.707 7 2.5C7 1.121 5.879 0 4.5 0C3.121 0 2 1.121 2 2.5C2 3.708 2.86 4.717 4 4.949V11.05C2.86 11.282 2 12.292 2 13.499C2 14.878 3.121 15.999 4.5 15.999C5.879 15.999 7 14.878 7 13.499C7 12.317 6.174 11.33 5.07 11.071C5.256 10.453 5.823 9.999 6.5 9.999H9.5C10.723 9.999 11.74 9.115 11.954 7.953C13.116 7.738 14 6.723 14 5.5ZM3 2.5C3 1.673 3.673 1 4.5 1C5.327 1 6 1.673 6 2.5C6 3.327 5.327 4 4.5 4C3.673 4 3 3.327 3 2.5ZM6 13.5C6 14.327 5.327 15 4.5 15C3.673 15 3 14.327 3 13.5C3 12.673 3.673 12 4.5 12C5.327 12 6 12.673 6 13.5ZM11.5 7C10.673 7 10 6.327 10 5.5C10 4.673 10.673 4 11.5 4C12.327 4 13 4.673 13 5.5C13 6.327 12.327 7 11.5 7Z"/></svg>',
     sliders: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M3 5h6M12 5h1M3 11h1M7 11h6"/><circle cx="10.5" cy="5" r="1.5"/><circle cx="5.5" cy="11" r="1.5"/></svg>',
   };
-  let plusCatalog = { favorites: [], skills: [], extensions: { mcps: [], plugins: [] } };
+  let plusCatalog = { favorites: [], skills: [], extensions: { mcps: [], plugins: [] }, apps: [] };
   let plusCatalogLoaded = false;
   const plusMenu = createIslandMenu('plus-menu', 'Add skills, files and tools');
   plusMenu.id = 'plusMenu';
@@ -8264,7 +8273,106 @@
       btn.setAttribute('aria-label', label);
     }
   }
+  // ---------- Connected MCP servers and plugins (lib/composer-apps.ts), attached to a draft and pinned like skills ----------
+  const appLabel = (id) => plusCatalog.apps.find((app) => app.id === id)?.label
+    || appName(id).split(/[-_.\s]+/).filter(Boolean).map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
+  const attachedLabel = (id) => (appKind(id) ? appLabel(id) : id);
+  const APP_KIND_NAMES = { mcp: 'MCP', plugin: 'Plugin' };
+  // Its logo: a brand mark from the Apps & MCP page, else the picture the host finds for it, else its abbreviation.
+  const appIcons = new Map<string, string>();
+  const appIconsAsked = new Set<string>();
+  let appMarksReady: Promise<unknown> | null = null;
+  function appIcon(id) {
+    if (!appIcons.has(id) && !appIconsAsked.has(id)) { appIconsAsked.add(id); vscode.postMessage({ type: 'appIcon', id }); }
+    return appIcons.get(id) || '';
+  }
+  function appMark(id) {
+    const mark = document.createElement('span');
+    mark.className = 'app-mark kind-tile';
+    mark.dataset.kind = appKind(id);
+    mark.dataset.app = id;
+    mark.setAttribute('aria-hidden', 'true');
+    drawAppMark(mark);
+    return mark;
+  }
+  function drawAppMark(mark) {
+    const id = mark.dataset.app;
+    const brand = window.appBrandMark?.(appName(id), appLabel(id));
+    const icon = !brand && window.appBrandMark ? appIcon(id) : '';
+    mark.classList.toggle('has-logo', Boolean(brand || icon));
+    mark.classList.toggle('is-monogram', !brand && !icon);
+    if (brand) { mark.innerHTML = brand.svg; mark.style.setProperty('--app-color', brand.color); }
+    else if (icon) {
+      const img = new Image();
+      img.alt = '';
+      img.draggable = false;
+      img.onload = () => { mark.dataset.art = artTone(img); };
+      img.onerror = () => { appIcons.set(id, ''); drawAppMark(mark); };
+      img.src = icon;
+      mark.replaceChildren(img);
+    } else mark.textContent = skillAbbreviation(appLabel(id));
+    if (!window.appBrandMark) {
+      appMarksReady ||= Promise.resolve(lazyFallback.loadScriptOnce('appsHub')).catch(() => {}).then(() => { window.appBrandMark ||= () => null; redrawAppMarks(); });
+    }
+  }
+  function redrawAppMarks(id = '') {
+    for (const mark of document.querySelectorAll<HTMLElement>('.app-mark')) if (!id || mark.dataset.app === id) drawAppMark(mark);
+  }
+  /** A see-through logo drawn in black or white needs a plate of the other tone on one of the themes. */
+  function artTone(img) {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 16;
+    const pen = canvas.getContext('2d', { willReadFrequently: true });
+    try {
+      pen.drawImage(img, 0, 0, 16, 16);
+      const data = pen.getImageData(0, 0, 16, 16).data;
+      let seen = 0, light = 0;
+      for (let i = 0; i < data.length; i += 4) { seen += data[i + 3]; light += data[i + 3] * Math.max(data[i], data[i + 1], data[i + 2]) / 255; }
+      if (!seen || seen > 0.8 * 255 * 256) return 'full';
+      return light / seen < 0.35 ? 'dark' : light / seen > 0.85 ? 'light' : 'colour';
+    } catch { return 'full'; }
+  }
+  /** One press attaches the app, the next takes it off again. */
+  function toggleApp(id) {
+    const on = !selectedSkills.includes(id);
+    selectedSkills = on ? [...selectedSkills, id] : selectedSkills.filter((item) => item !== id);
+    renderAttachments();
+    renderComposerState();
+    promptInput.focus();
+    const app = on ? plusCatalog.apps.find((item) => item.id === id) : null;
+    if (app?.agents.length && activeAgent !== 'auto' && !app.agents.includes(activeAgent)) {
+      showToast(`${app.label} is set up for ${app.agents.map((agent) => AGENT_LABELS[agent] || agent).join(', ')}, not for ${AGENT_LABELS[activeAgent] || activeAgent}.`);
+    }
+  }
+  function appChip(id, removable) {
+    const chip = document.createElement('div');
+    chip.className = 'attachment-chip skill-chip app-chip';
+    chip.title = `The agent is asked to use ${appLabel(id)}`;
+    const mark = appMark(id);
+    mark.classList.add('skill-chip-mark');
+    const label = document.createElement('span');
+    label.className = 'attachment-label';
+    const title = document.createElement('span');
+    title.className = 'attachment-name';
+    title.textContent = appLabel(id);
+    const caption = document.createElement('span');
+    caption.className = 'attachment-meta';
+    caption.textContent = APP_KIND_NAMES[appKind(id)];
+    label.append(title, caption);
+    chip.append(mark, label);
+    if (removable) {
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'attachment-remove';
+      remove.textContent = '×';
+      remove.setAttribute('aria-label', `Remove ${appLabel(id)}`);
+      remove.onclick = () => toggleApp(id);
+      chip.append(remove);
+    }
+    return chip;
+  }
   function skillChip(name, removable, { auto = null } = {}) {
+    if (appKind(name)) return appChip(name, removable);
     const chip = document.createElement('div');
     const isAuto = Boolean(auto);
     chip.className = `attachment-chip skill-chip${isAuto ? ' is-auto' : ''}`;
@@ -8385,7 +8493,7 @@
   // What an item is, at a glance: a skill sits in a violet tile (its icon or its abbreviation), an MCP action in a teal one, a
   // plugin action in an amber one; Clanker's own controls and tools stay bare glyphs. The + menu headers carry the same swatch.
   const PIN_KINDS = { skill: 'Skill', mcp: 'MCP', plugin: 'Plugins' };
-  const pinKind = (id) => (String(id).startsWith('skill:') ? 'skill' : id === 'addMcp' ? 'mcp' : id === 'extensions' ? 'plugin' : '');
+  const pinKind = (id) => (String(id).startsWith('skill:') ? 'skill' : appKind(id) ? appKind(id) : id === 'addMcp' ? 'mcp' : id === 'extensions' ? 'plugin' : '');
   function kindTile(kind, svg) {
     const tile = document.createElement('span');
     tile.className = 'kind-tile';
@@ -8508,9 +8616,21 @@
         data: { plusAction: 'skills' }, disabled: !plusCatalogLoaded, onPick: openSkillSettings,
       }));
     }
+    // Connected servers and plugins, pinned ones first.
+    const appGroup = (kind, title) => {
+      const all = [...composerLayout.pins, ...composerLayout.pinsRight];
+      const slot = (app) => (all.includes(app.id) ? all.indexOf(app.id) : all.length);
+      const apps = plusCatalog.apps.filter((app) => app.kind === kind).sort((a, b) => slot(a) - slot(b));
+      return apps.length ? [group(title, apps.map((app) => app.id), apps.map((app) => makeRow({
+        pin: app.id, icon: appMark(app.id), label: app.label, sub: app.agents.map((agent) => AGENT_LABELS[agent] || agent).join(', '),
+        title: `Ask the agent to use ${app.label}`, data: { app: app.id }, onPick: () => { if (!selectedSkills.includes(app.id)) toggleApp(app.id); },
+      })), [kind])] : [];
+    };
     plusMenu.replaceChildren(
       group('Composer', composerControls().map((item) => item.id), controls),
       group('Attach & CLI tools', PLUS_ACTIONS.map((item) => item.id), actions, ['mcp', 'plugin']),
+      ...appGroup('mcp', 'MCP servers'),
+      ...appGroup('plugin', 'Plugins'),
       group('Skills', skills.map((skill) => `skill:${skill.name}`), skillRows, ['skill']),
     );
   }
@@ -8518,7 +8638,8 @@
     const skills = plusCatalog.skills.map(s => [`skill:${s.name}`, s.name, 'Attach skill']);
     const commands = (slashCommands || []).filter(c => c.panel || activeAgent === 'auto' || c.agent === activeAgent)
       .map(c => [`cmd:${c.agent}:${c.name}`, '/' + c.name, (c.panel ? 'Clanker' : c.agent) + ' · ' + (c.description || '')]);
-    return [...COMPOSER_FEATURES, ...skills, ...commands];
+    const apps = plusCatalog.apps.map(app => [app.id, app.label, app.kind === 'mcp' ? 'Attach MCP server' : 'Attach plugin']);
+    return [...COMPOSER_FEATURES, ...apps, ...skills, ...commands];
   }
 
   function publishAtlasCatalog() {
@@ -8542,6 +8663,7 @@
     report(item[1] + ' · ' + item[2]);
     if (control) return control.run();
     if (id.startsWith('skill:')) { attachSkill(id.slice(6)); promptInput.focus(); return; }
+    if (appKind(id)) { if (!selectedSkills.includes(id)) toggleApp(id); return; }
     if (id === 'plus' || id === 'skills') return openPlusMenu();
     if (id === 'queue') { queuePinned = true; renderQueue(); openModal(queueModal); return; }
     if (id === 'steer') return sendPrompt({ steer: true });
@@ -9021,6 +9143,13 @@
       });
       return btn;
     }
+    if (appKind(id)) {
+      btn.classList.add('composer-app');
+      btn.dataset.kind = appKind(id);
+      btn.append(appMark(id));
+      btn.addEventListener('click', () => toggleApp(id));
+      return btn;
+    }
     const action = PLUS_ACTIONS.find((item) => item.id === id);
     if (!action) return null;
     const kind = pinKind(id);
@@ -9030,8 +9159,15 @@
     btn.addEventListener('click', action.run);
     return btn;
   }
-  /** Pinned skills show whether they are attached to this draft, and refresh their icon when the catalogue arrives. */
+  /** Pinned skills and apps show whether they are attached to this draft, and refresh their icon when the catalogue arrives. */
   function syncSkillPins() {
+    for (const btn of composerBar.querySelectorAll<HTMLElement>('.composer-app')) {
+      const id = btn.dataset.pin;
+      const on = selectedSkills.includes(id);
+      btn.setAttribute('aria-pressed', String(on));
+      btn.title = `${APP_KIND_NAMES[appKind(id)]} · ${appLabel(id)}${on ? ' (attached; click to remove)' : ' · click to use it in this prompt'}`;
+      btn.setAttribute('aria-label', btn.title);
+    }
     for (const btn of composerBar.querySelectorAll<HTMLElement>('.composer-skill')) {
       const name = btn.dataset.pin.slice(6);
       const on = selectedSkills.includes(name);
@@ -9045,7 +9181,9 @@
   // Every item has one place in the DOM: its strip, in pin order; unpinned controls wait at the end of the left strip.
   const pinElement = (id) => BAR_CONTROLS[id] || [...composerBar.querySelectorAll<HTMLElement>('.composer-pin')].find((el) => el.dataset.pin === id);
   // Once the skill catalogue is loaded, deleted or unknown skill pins stay off the bar instead of leaving ghost monograms.
-  const isAvailablePin = (id) => !id.startsWith('skill:') || !plusCatalogLoaded || plusCatalog.skills.some((skill) => skill.name === id.slice(6));
+  // A server or plugin that is not set up here (another project's, or removed) also waits off the bar, and keeps its place.
+  const isAvailablePin = (id) => !plusCatalogLoaded || (appKind(id) ? plusCatalog.apps.some((app) => app.id === id)
+    : !id.startsWith('skill:') || plusCatalog.skills.some((skill) => skill.name === id.slice(6)));
   function applyComposerLayout({ deferFit = false } = {}) {
     const { pins, pinsRight } = composerLayout;
     const all = [...pins, ...pinsRight];
@@ -10521,7 +10659,7 @@
     }
 
     // 4. Skills.
-    for (const skill of skills) {
+    for (const skill of skills.map(attachedLabel)) {
       re.lastIndex = 0;
       if (re.test(skill)) return { kind: 'skill', badge: 'skill', matchText: skill };
     }
@@ -12134,7 +12272,9 @@
       addPart(iconHtml, quotes.length, sing, plur, tip, 'is-quote');
     }
     // 3. Skills
-    if (skills.length) addPart(PLUS_ICONS.skill, skills.length, 'skill', 'skills', skills.join('\n'), 'is-skill');
+    const named = skills.filter((id) => !appKind(id)), apps = skills.filter(appKind);
+    if (named.length) addPart(PLUS_ICONS.skill, named.length, 'skill', 'skills', named.join('\n'), 'is-skill');
+    if (apps.length) addPart(PLUS_ICONS.mcp, apps.length, 'app', 'apps', apps.map(appLabel).join('\n'), 'is-app');
     // 4. Photos
     if (photoFiles.length) {
       addPart(
@@ -16249,7 +16389,7 @@
     for (const rawLine of text.split(/\r?\n/)) {
       let line = rawLine.trim();
       if (!line || /^```/.test(line) || /^[-*_]{3,}$/.test(line)) continue;
-      if (/^(?:PROJECT:|use skill\b|You are running in Clanker|Clanker settings:|Attachment available locally:|\*\*(?:Today'?s date|Hard recency filter)\b)/i.test(line)) continue;
+      if (/^(?:PROJECT:|use skill\b|use (?:MCP|plugin) (?:"[^"]+"|\S+)$|You are running in Clanker|Clanker settings:|Attachment available locally:|\*\*(?:Today'?s date|Hard recency filter)\b)/i.test(line)) continue;
       line = line
         .replace(/^#+\s*/, '')
         .replace(/^[>\-*•]+\s*/, '')
@@ -29670,6 +29810,7 @@
           favorites: Array.isArray(message.favorites) ? message.favorites : [],
           skills: Array.isArray(message.skills) ? message.skills : [],
           extensions: message.extensions || { mcps: [], plugins: [] },
+          apps: Array.isArray(message.apps) ? message.apps : [],
         };
         plusCatalogLoaded = true;
         syncAutoSkillChips(plusCatalog.skills);
@@ -29775,7 +29916,11 @@
         break;
       }
       case 'skillIconGenerated': chatSettings.skillIconGenerated(message); break;
-      case 'linkIcon': void typingAssist?.linkIcon(message.host, message.icon); break;
+      case 'linkIcon':
+        if (!message.host) { appIcons.clear(); appIconsAsked.clear(); redrawAppMarks(); } // the setting changed
+        void typingAssist?.linkIcon(message.host, message.icon);
+        break;
+      case 'appIcon': appIcons.set(message.id, message.icon); redrawAppMarks(message.id); appsHub?.refresh(); break;
       case 'typingPrefs': typingAssist?.prefs(message.prefs); chatSettings.typingPrefs(message); break;
       case 'typingResult': typingAssist?.result(message); break;
       case 'dictionaryChanged': typingAssist?.reset({ keepIgnore: true }); break;

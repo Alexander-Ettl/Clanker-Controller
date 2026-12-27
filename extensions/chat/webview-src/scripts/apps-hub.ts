@@ -11,6 +11,7 @@
     close: svg('<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>'),
     link: svg('<path d="M9.5 3.5h3v3M12.5 3.5 7.5 8.5M11 9.5v3H3.5V5h3"/>'),
     key: svg('<circle cx="5.5" cy="10.5" r="2.5"/><path d="m7.3 8.7 5.2-5.2M10.5 5.5l1.5 1.5"/>'),
+    pin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="pin-head" d="M9.2 3.5h5.6l-.5 6 3.2 3.6H6.5l3.2-3.6z"/><path d="M12 13.1v7.4"/></svg>',
     file: svg('<path d="M4 2.5h5l3 3v8H4z"/><path d="M9 2.5v3h3"/>'),
   };
   const HARNESSES: ReadonlyArray<readonly [string, string]> = [
@@ -62,13 +63,17 @@
     }
     return '';
   };
-  const tile = (name: string, accent?: string, size = '', id = ''): string => {
+  // Near-black brand colours (GitHub, Notion, Vercel) fall back to a neutral tile so the white mark stays visible on dark themes.
+  const markColor = (mark: string): string => {
+    const brand = /--ah-brand:([^"]+)"/.exec(mark)?.[1] || '';
+    return /^#(?:0{6}|181717|172b4d)$/i.test(brand) ? '#4b5058' : brand;
+  };
+  window.appBrandMark = (...names) => { const svg = markFor(...names); return svg ? { svg, color: markColor(svg) } : null; };
+  const tile = (name: string, accent?: string, size = '', id = '', icon = ''): string => {
     const mark = markFor(id, name);
+    if (!mark && icon) return `<span class="ah-tile has-picture${size}" aria-hidden="true"><img src="${esc(icon)}" alt=""></span>`;
     if (mark) {
-      // The catalog's curated accent wins; near-black brand colours (GitHub, Notion, Vercel) fall back to a
-      // neutral tile so the white mark stays visible on dark themes.
-      const brand = /--ah-brand:([^"]+)"/.exec(mark)?.[1] || '';
-      const color = accent || (/^#(?:0{6}|181717|172b4d)$/i.test(brand) ? '#4b5058' : brand);
+      const color = accent || markColor(mark); // the catalog's curated accent wins
       return `<span class="ah-tile has-mark${size}" style="--ah-accent:${esc(color)}" aria-hidden="true">${mark}</span>`;
     }
     const color = accent || `hsl(${hue(name)} 52% 52%)`;
@@ -76,7 +81,7 @@
   };
   const harnessChip = (id: string, extra = ''): string => `<span class="ah-chip" data-h="${esc(id.replace('-local', ''))}">${esc(HARNESS_LABEL[id] || id)}${extra}</span>`;
 
-  window.initAppsHub = function initAppsHub({ vscode, modal }): ClankerAppsHubApi {
+  window.initAppsHub = function initAppsHub({ vscode, modal, pins }): ClankerAppsHubApi {
     const body = modal.body as HTMLElement;
     body.classList.add('cs', 'ah');
     body.innerHTML = `
@@ -145,6 +150,14 @@
       const hay = text.toLowerCase();
       return words.every((w) => hay.includes(w));
     };
+    /** An app's picture from the host, only for one without a brand mark of ours. */
+    const picture = (id: string, name: string) => (pins && !markFor(id.slice(id.indexOf(':') + 1), name) ? pins.icon(id) : '');
+    const pinButton = (id: string, name: string) => {
+      if (!pins) return '';
+      const on = pins.has(id);
+      const label = on ? `Take ${name} off the composer` : `Show ${name} as a button in the composer`;
+      return `<button type="button" class="cs-btn is-small is-quiet ah-icon-btn ah-pin" data-pin-app="${esc(id)}" aria-pressed="${on}" title="${esc(label)}" aria-label="${esc(label)}">${ICON.pin}</button>`;
+    };
     const empty = (title: string, text: string) => `<div class="ah-empty"><strong>${esc(title)}</strong><span>${esc(text)}</span></div>`;
 
     function renderDiscover(): string {
@@ -152,7 +165,7 @@
       const cats = (hub?.categories || []).map((c) => `<button type="button" class="ah-cat" data-cat="${esc(c.id)}" aria-pressed="${c.id === category}">${esc(c.label)}</button>`).join('');
       const cards = connectors.map((c) => `
         <button type="button" class="ah-card" data-open="${esc(c.id)}">
-          ${tile(c.name, c.accent, '', c.id)}
+          ${tile(c.name, c.accent, '', c.id, picture(`mcp:${c.id}`, c.name))}
           <span class="ah-card-text"><span class="ah-card-name">${esc(c.name)}${c.connected ? `<span class="ah-on">${ICON.check}Connected</span>` : ''}</span><span class="ah-card-desc">${esc(c.description)}</span></span>
         </button>`).join('');
       return `<div class="ah-cats" role="group" aria-label="Category">${cats}</div>
@@ -176,7 +189,7 @@
           <span class="ah-note-links">${Object.values(pages).map((p: any) => `<button type="button" class="cs-btn is-small is-quiet" data-url="${esc(p.url)}">${ICON.link}<span>${esc(p.label)}</span></button>`).join('')}</span></div>` : '';
       return `<div class="ah-detail">
         <button type="button" class="cs-btn is-small is-quiet ah-back" data-back>${ICON.back}<span>All apps</span></button>
-        <div class="ah-hero">${tile(c.name, c.accent, ' is-large', c.id)}<div><h3>${esc(c.name)}</h3><p>${esc(c.description)}</p><span class="ah-badge">${esc(c.badge)}</span></div></div>
+        <div class="ah-hero">${tile(c.name, c.accent, ' is-large', c.id, picture(`mcp:${c.id}`, c.name))}<div><h3>${esc(c.name)}</h3><p>${esc(c.description)}</p><span class="ah-badge">${esc(c.badge)}</span></div></div>
         ${cloud}
         <section class="ah-section"><h4>Use it in</h4>${targetPicker(c.id, connected)}</section>
         <section class="ah-section ah-facts"><div>${ICON.key}<span>${auth}</span></div><div>${svg('<rect x="2.5" y="3.5" width="11" height="9" rx="1.5"/><path d="m5 7 2 1.5L5 10M8.5 10.5h2.5"/>')}<span>${how}</span></div></section>
@@ -192,20 +205,21 @@
       const plugins = (hub?.plugins || []).filter((p) => matches(`${p.displayName} ${p.id} ${p.description} ${p.provider}`));
       const mcpRows = mcps.map((m) => `
         <li class="ah-row">
-          ${tile(m.displayName, undefined, '', m.name)}
+          ${tile(m.displayName, undefined, '', m.name, picture(`mcp:${m.id}`, m.displayName))}
           <div class="ah-row-text"><span class="ah-row-name">${esc(m.displayName)}<span class="ah-kind">${esc(m.transport === 'stdio' ? 'Local' : 'Remote')}</span></span><span class="ah-row-sub">${esc(m.summary)}</span>
             <span class="ah-row-chips">${m.instances.map((i) => harnessChip(i.target, `<button type="button" class="ah-chip-x" data-remove="${esc(m.name)}" data-target="${esc(i.target)}" aria-label="Remove ${esc(m.displayName)} from ${esc(HARNESS_LABEL[i.target] || i.target)}" title="Remove from ${esc(HARNESS_LABEL[i.target] || i.target)}">${ICON.close}</button>`)).join('')}</span></div>
           <div class="ah-row-actions">
+            ${m.instances.some((i) => i.enabled) ? pinButton(`mcp:${m.id}`, m.displayName) : ''}
             ${m.supportsOAuth && m.instances.some((i) => i.target === 'codex') ? `<button type="button" class="cs-btn is-small is-quiet" data-signin="${esc(m.name)}" data-provider="codex" title="Sign in for Codex">${ICON.key}<span>Sign in</span></button>` : ''}
             <button type="button" class="cs-btn is-small is-quiet ah-icon-btn" data-config="${esc(m.instances[0]?.file || '')}" title="Open config file" aria-label="Open config file for ${esc(m.displayName)}">${ICON.file}</button>
           </div>
         </li>`).join('');
       const pluginRows = plugins.map((p) => `
         <li class="ah-row">
-          ${tile(p.displayName)}
+          ${tile(p.displayName, undefined, '', '', picture(`plugin:${p.name.toLowerCase()}`, p.displayName))}
           <div class="ah-row-text"><span class="ah-row-name">${esc(p.displayName)}${p.version ? `<span class="ah-kind">${esc(p.version)}</span>` : ''}</span><span class="ah-row-sub">${esc(p.description || p.sourceLabel || p.id)}</span>
             <span class="ah-row-chips">${harnessChip(p.provider)}${p.sourceLabel ? `<span class="ah-chip is-plain">${esc(p.sourceLabel)}</span>` : ''}</span></div>
-          <div class="ah-row-actions">${p.toggleable
+          <div class="ah-row-actions">${p.enabled ? pinButton(`plugin:${p.name.toLowerCase()}`, p.displayName) : ''}${p.toggleable
             ? `<button class="cs-switch" type="button" role="switch" aria-checked="${p.enabled}" aria-label="${esc(p.displayName)} enabled" data-toggle="${esc(p.id)}" data-provider="${esc(p.provider)}"${busy ? ' disabled' : ''}></button>`
             : `<span class="ah-kind" title="Managed by ${esc(HARNESS_LABEL[p.provider] || p.provider)}">Managed</span>`}</div>
         </li>`).join('');
@@ -284,6 +298,7 @@
       if (d.cat) { category = d.cat; render(); return; }
       if (d.open) { detailId = d.open; render(); (view.querySelector('.ah-back') as HTMLElement)?.focus(); view.scrollTop = 0; return; }
       if (d.back !== undefined) { const id = detailId; detailId = ''; render(); view.querySelector<HTMLElement>(`[data-open="${CSS.escape(id)}"]`)?.focus(); return; }
+      if (d.pinApp) { const id = d.pinApp; pins?.set(id, !pins.has(id)); render(); view.querySelector<HTMLElement>(`[data-pin-app="${CSS.escape(id)}"]`)?.focus(); return; }
       if (d.kind) { setKind(el.closest('.ah-form') as HTMLElement, d.kind); return; }
       if (d.target && el.classList.contains('ah-target')) {
         const id = tab === 'custom' ? '__custom' : detailId;
@@ -320,6 +335,7 @@
     let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
     return {
+      refresh() { if (hub) render(); },
       show(nextTab?: string) {
         if (nextTab && TABS.some(([id]) => id === nextTab)) { tab = nextTab; detailId = ''; }
         render();
