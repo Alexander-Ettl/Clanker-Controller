@@ -270,8 +270,12 @@ function commitChat(file: string, temporary: string, { trusted = null, recovery,
   if (exists) {
     const fresh = Boolean(trusted) && isBackupFresh(file, backupEveryMs);
     if (!fresh) {
-      if (stagedBackup && fs.existsSync(stagedBackup)) fs.renameSync(stagedBackup, file + '.bak');
-      else fs.copyFileSync(file, file + '.bak');
+      if (stagedBackup && fs.existsSync(stagedBackup)) {
+        try { fs.renameSync(stagedBackup, file + '.bak'); }
+        catch { fs.copyFileSync(file, file + '.bak'); }
+      } else {
+        fs.copyFileSync(file, file + '.bak');
+      }
     }
   }
   try {
