@@ -471,7 +471,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, windows-11-arm, macos-26, macos-15-intel]
+        # Not macos-26: editor-smoke and remote start the same binary there, and GitHub has few of these runners. A job that
+        # gets none within 15 minutes is cancelled.
+        os: [ubuntu-latest, windows-latest, windows-11-arm, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
