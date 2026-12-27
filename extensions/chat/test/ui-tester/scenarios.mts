@@ -525,7 +525,7 @@ export const scenarios = [
     const setup = page.locator('#cliSetupModal');
     await setup.getByRole('button', { name: 'Go to setup' }).click();
     if (variant.startsWith('custom')) await setup.getByRole('radio', { name: /Custom/ }).click();
-    assert.equal(await setup.locator('.cs-impact-row.is-on').count(), variant.startsWith('custom') ? 0 : 6);
+    assert.equal(await setup.locator('.cs-impact-row.is-on').count(), variant.startsWith('custom') ? 0 : 5);
     assert.equal(await page.evaluate(() => window.sent.some(message => /^set(WorkspaceSync|EditorShortcuts|OpenChatOnStartup|OomGuard|AutoUpdateClis|SessionWarmup)$/.test(message.type))), false);
     await page.waitForTimeout(350); // let the slider land
   } })),
@@ -557,7 +557,7 @@ export const scenarios = [
     await setup.getByRole('button', { name: 'Continue with Custom' }).click();
     await setup.getByRole('button', { name: 'Next: favorite models' }).click();
     await setup.getByRole('button', { name: 'Next: optional settings' }).click();
-    assert.equal(await setup.getByRole('switch', { checked: false }).count(), 6);
+    assert.equal(await setup.getByRole('switch', { checked: false }).count(), 5);
     assert.equal(await page.evaluate(() => window.sent.some(message => /^set(WorkspaceSync|EditorShortcuts|OpenChatOnStartup|OomGuard|AutoUpdateClis|SessionWarmup)$/.test(message.type))), false);
   } })),
   ...['dark', 'light', 'empty', 'busy'].map(state => ({ id: `onboarding-models-${state}`, focus: '#cliSetupModal .fs-modal-sheet', setup: async page => {

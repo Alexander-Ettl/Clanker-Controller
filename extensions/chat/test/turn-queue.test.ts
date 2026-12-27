@@ -2563,7 +2563,7 @@ test('graceful host disposal flushes the final text and invalidates planned queu
   assert.equal(f.deps.chatStore.checkpoints.size, 0);
 });
 
-test('Explorer adds a project without warning while other chats keep running', async t => {
+test('Open in Explorer shows a project without adding it; Add to This Window adds it while other chats keep running', async t => {
   const f = fixture(t), run = f.chat(), other = f.chat(), host = f.host(run);
   const projects = new ProjectRegistry(f.deps.sessionDir);
   const project = projects.add('Workspace', f.deps.workspaceDir);
@@ -2578,9 +2578,13 @@ test('Explorer adds a project without warning while other chats keep running', a
   vscodeStub.window = { showWarningMessage: () => assert.fail('Adding a project must not warn'), showErrorMessage: message => assert.fail(message) };
   vscodeStub.commands = { executeCommand: async (...args) => commands.push(args) };
   run.handleStreamEvent({ type: 'delta', text: 'Flush before switching' });
+  const revealed = [];
+  host.deps.projectFilesView = { reveal: async id => revealed.push(id), projectsChanged() {} };
   await host.openProjectExplorer();
+  assert.deepEqual([revealed, additions, commands], [[project.id], 0, []]);
+  const manager = Object.assign(Object.create(ChatWindowManager.prototype), { runs: new Map([[run.chat.id, run], [other.chat.id, other]]), deps: f.deps });
+  assert.equal(manager.addProjectFolder(project), true);
   assert.equal(additions, 1);
-  assert.deepEqual(commands, [['workbench.view.explorer']]);
   assert.ok(run.state);
   assert.ok(other.state);
   assert.equal(run.streamEngine.disposed, undefined);
@@ -2588,6 +2592,8 @@ test('Explorer adds a project without warning while other chats keep running', a
   assert.equal(f.deps.chatStore.load(run.chat.id).messages.at(-1).text, 'Flush before switching');
   vscodeStub.workspace.workspaceFolders = [{ uri: { fsPath: project.root } }];
   await host.openProjectExplorer();
+  assert.deepEqual([revealed.length, commands], [1, [['workbench.view.explorer']]], 'an open folder is shown where it already is');
+  manager.addProjectFolder(project);
   assert.equal(additions, 1, 'a folder already in Explorer is not added twice');
   delete vscodeStub.workspace.workspaceFolders;
 });

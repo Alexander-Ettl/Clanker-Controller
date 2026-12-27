@@ -2152,7 +2152,7 @@ const { schemaFrom, validate, jsonSchema, createSettingsFile, applyRecommendedSe
 const pkg = require('../package.json');
 const schema = schemaFrom(pkg);
 test('recommendations preserve explicit choices and apply only missing settings', async () => {
-  const overrides = { oomGuard: { globalValue: false }, chatNames: { workspaceValue: 'local' }, syncWorkspaceFolders: { workspaceFolderValue: false } };
+  const overrides = { oomGuard: { globalValue: false }, chatNames: { workspaceValue: 'local' } };
   const writes = {};
   const config = {
     inspect: key => overrides[key] || {},
@@ -2161,7 +2161,8 @@ test('recommendations preserve explicit choices and apply only missing settings'
   };
   assert.equal(schema['aiChatPanel.chatNames'].default, 'groq');
   const result = await applyRecommendedSettings(config, 'global');
-  assert.deepEqual(result.skipped, ['syncWorkspaceFolders', 'oomGuard', 'chatNames']);
+  assert.deepEqual(result.skipped, ['oomGuard', 'chatNames']);
+  assert.equal('syncWorkspaceFolders' in writes, false, 'opening every project as a workspace folder is not recommended');
   assert.deepEqual(writes, { enableEditorShortcuts: true, openChatOnStartup: true, autoUpdateClis: true, sessionWarmup: true });
   assert.deepEqual((await applyRecommendedSettings(config, 'global')).applied, []);
 });
@@ -3144,9 +3145,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { ProjectRegistry } = require('../lib/projects.ts');
-const { createWorkspaceProjectSync, isWorktreeWindow, planWorkspaceUpdate } = require('../lib/workspace-sync.ts');
+const { createWorkspaceProjectSync, isWorktreeWindow, offerProjectsSection, planWorkspaceUpdate } = require('../lib/workspace-sync.ts');
 
-function makeFixture(t, { initialFolders = [], enabled = true, canRemove = () => true, worktreeRoot } = {}) {
+function makeFixture(t, { initialFolders = [], enabled = true, worktreeRoot } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-ws-sync-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const sessionDir = path.join(tmp, 'session');
@@ -3164,7 +3165,6 @@ function makeFixture(t, { initialFolders = [], enabled = true, canRemove = () =>
     name,
   }));
   const calls = [];
-  const warnings = [];
   const changes = [];
   let beforeCount = 0;
   let sync;
@@ -3195,9 +3195,7 @@ function makeFixture(t, { initialFolders = [], enabled = true, canRemove = () =>
     projects,
     isEnabled: () => enabled,
     beforeUpdate: () => { beforeCount++; },
-    canRemoveProject: canRemove,
     onProjectsChanged: (info) => { changes.push(info); },
-    notifyWarning: (msg) => { warnings.push(msg); },
     worktreeRoot: worktreeRoot || path.join(tmp, 'worktrees'),
   });
   t.after(() => sync.dispose());
@@ -3209,7 +3207,6 @@ function makeFixture(t, { initialFolders = [], enabled = true, canRemove = () =>
     sync,
     mkDir,
     calls,
-    warnings,
     changes,
     get beforeCount() { return beforeCount; },
     setEnabled: (val) => { enabled = val; },
@@ -3298,7 +3295,7 @@ test('Clanker rename, relocate, and remove mirror cleanly to VS Code Explorer', 
   assert.ok(f.projects.get(pA.id) && f.projects.get(pC.id));
 });
 
-test('VS Code Explorer add, rename, and remove mirror cleanly back to Clanker projects', async (t) => {
+test('a folder added or renamed in Explorer updates the project; closing it never unregisters the project', async (t) => {
   const f = makeFixture(t);
   const a = f.mkDir('A');
   const b = f.mkDir('B');
@@ -3322,33 +3319,19 @@ test('VS Code Explorer add, rename, and remove mirror cleanly back to Clanker pr
   assert.equal(f.projects.get(pA.id).name, 'Alpha Two', 'preserves project identity on Explorer rename');
   assert.equal(f.projects.list().length, 2);
 
-  // User removes Beta from VS Code Explorer -> unregistered from Clanker.
+  // User closes Beta in VS Code Explorer: only this window changes.
   f.vscode.workspace.workspaceFolders = [{ uri: { fsPath: a }, name: 'Alpha Two' }];
-  const remRes = await f.sync.handleWorkspaceChange({
-    added: [],
-    removed: [{ uri: { fsPath: b }, name: 'Beta' }],
-  });
-  assert.equal(remRes.removed.length, 1);
-  assert.deepEqual(f.projects.list().map(p => p.name), ['Alpha Two']);
-});
+  await f.sync.handleWorkspaceChange({ added: [], removed: [{ uri: { fsPath: b }, name: 'Beta' }] });
+  assert.deepEqual(f.projects.list().map(p => p.name), ['Alpha Two', 'Beta']);
 
-test('removing a folder from Explorer with a running chat keeps the project and restores Explorer', async (t) => {
-  let busyId = null;
-  const f = makeFixture(t, { canRemove: (project) => project.id !== busyId });
-  const a = f.mkDir('A');
-  const pA = f.projects.add('Alpha', a);
-  busyId = pA.id;
-  f.vscode.workspace.workspaceFolders = [];
-
-  const res = await f.sync.handleWorkspaceChange({
-    added: [],
-    removed: [{ uri: { fsPath: a }, name: 'Alpha' }],
-  });
-  assert.equal(res.removed.length, 0);
-  assert.ok(f.projects.get(pA.id), 'running project stays registered');
-  assert.equal(f.warnings.length, 1);
-  assert.match(f.warnings[0], /running work/);
-  assert.equal(f.vscode.workspace.workspaceFolders.length, 1, 'restored back into Explorer');
+  // It stays closed when sync runs for another reason, until it is asked for by name or by the manual command.
+  assert.equal(f.sync.syncToWorkspace().changed, false);
+  assert.equal(f.sync.syncToWorkspace({ reopen: [b] }).changed, true);
+  await f.emitLastUpdate();
+  assert.deepEqual(f.vscode.workspace.workspaceFolders.map(x => x.name), ['Alpha Two', 'Beta']);
+  f.vscode.workspace.workspaceFolders = [{ uri: { fsPath: a }, name: 'Alpha Two' }];
+  await f.sync.handleWorkspaceChange({ added: [], removed: [{ uri: { fsPath: b }, name: 'Beta' }] });
+  assert.equal(f.sync.syncToWorkspace({ force: true }).changed, true, 'the manual command brings every project back');
 });
 
 test('overlapping sync calls queue until onDidChangeWorkspaceFolders arrives', async (t) => {
@@ -3386,9 +3369,20 @@ test('isolated /worktree open windows neither import into projects nor pull all 
   assert.deepEqual(f.sync.importWorkspaceFolders(), []);
   assert.equal(f.projects.list().length, 1, 'worktree folder is not registered as a project');
 
-  const res = f.sync.syncToWorkspace();
-  assert.equal(res.skipped, true);
+  assert.equal(f.sync.syncToWorkspace().skipped, true);
+  assert.equal(f.sync.syncToWorkspace({ force: true }).worktree, true, 'the manual command leaves it alone too');
+
+  // Another folder in the window does not end its isolation, and the worktree is still no project.
+  f.vscode.workspace.workspaceFolders.push({ uri: { fsPath: repo }, name: 'Repo' });
+  assert.equal(isWorktreeWindow(f.vscode.workspace.workspaceFolders, wtRoot), true);
+  assert.equal(f.sync.syncToWorkspace({ force: true }).worktree, true);
   assert.equal(f.calls.length, 0);
+
+  // A worktree folder that is added to a normal window is not registered as a project either.
+  f.vscode.workspace.workspaceFolders = [{ uri: { fsPath: repo }, name: 'Repo' }, { uri: { fsPath: wtFolder }, name: 'fix-bug' }];
+  await f.sync.handleWorkspaceChange({ added: [f.vscode.workspace.workspaceFolders[1]], removed: [] });
+  assert.equal(f.sync.importWorkspaceFolders().length, 1);
+  assert.deepEqual(f.projects.list().map(p => p.name), ['Repo']);
 });
 
 test('disabling syncWorkspaceFolders preserves project names and still allows manual sync', async (t) => {
@@ -3408,6 +3402,39 @@ test('disabling syncWorkspaceFolders preserves project names and still allows ma
   assert.equal(f.sync.syncToWorkspace({ force: true }).changed, true);
   assert.equal(f.calls.length, 1);
   assert.deepEqual(f.vscode.workspace.workspaceFolders.map(x => x.name), ['Alpha']);
+});
+
+test('the one-time question turns sync off before it reopens the window with one folder', async () => {
+  const run = async ({ answer, folders = ['/r/one', '/r/two'], busy = false, asked = false, scope = 'globalValue', stuck = false }: Record<string, any>) => {
+    let on = true;
+    const log = [];
+    const vscode = {
+      ConfigurationTarget: { Global: 'global', Workspace: 'workspace' },
+      workspace: {
+        workspaceFolders: folders.map(dir => ({ uri: { fsPath: dir }, name: path.basename(dir) })),
+        getConfiguration: () => ({ get: () => on, inspect: () => ({ [scope]: true }), update: async (key, value, target) => { log.push(`${target} ${key}=${value}`); if (!stuck) on = value; } }),
+      },
+      window: {
+        showInformationMessage: async (text, ...buttons) => { log.push(buttons.length ? `ask: ${buttons.join(' | ')}` : 'info'); return buttons.find(b => b === answer); },
+        showWarningMessage: async () => { log.push('warning'); },
+      },
+      commands: { executeCommand: async (command, uri, options) => { log.push(`${command} ${uri.fsPath} ${JSON.stringify(options)}`); } },
+    };
+    let done = asked;
+    const result = await offerProjectsSection({ vscode, asked: { get: () => done, set: value => { done = value; } }, projectRoot: () => '/r/two', isBusy: () => busy, beforeReopen: () => log.push('saved'), showSection: () => log.push('section') });
+    return { result, log, done, on };
+  };
+  const reopen = 'Turn Off and Reopen Only two';
+  assert.deepEqual(await run({ answer: reopen }), {
+    result: 'reopened', done: true, on: false,
+    log: [`ask: ${reopen} | Turn Off | Keep Syncing`, 'global syncWorkspaceFolders=false', 'saved', 'vscode.openFolder /r/two {"forceReuseWindow":true}'],
+  });
+  assert.deepEqual((await run({ answer: 'Turn Off', folders: ['/r/one'], scope: 'workspaceValue' })).log, ['ask: Turn Off | Keep Syncing', 'workspace syncWorkspaceFolders=false', 'section']);
+  assert.deepEqual((await run({ answer: reopen, busy: true })).log.slice(1), ['global syncWorkspaceFolders=false', 'info', 'section'], 'a running chat keeps its window');
+  assert.deepEqual((await run({ answer: reopen, stuck: true })).log.slice(2), ['warning'], 'no reopening while sync could add the folders again');
+  const kept = await run({ answer: 'Keep Syncing' });
+  assert.deepEqual([kept.result, kept.done, kept.on, kept.log.length], ['kept', true, true, 1]);
+  assert.deepEqual((await run({ answer: reopen, asked: true })).log, [], 'asked once only');
 });
 
 test('planWorkspaceUpdate returns null when Explorer and Clanker already match', (t) => {

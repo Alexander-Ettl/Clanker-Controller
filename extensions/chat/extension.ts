@@ -904,6 +904,8 @@ const realPath = lazyFn(getProjectsMod, 'realPath');
 const getWorkspaceSyncMod = lazyMod(() => require('./lib/workspace-sync.ts'));
 const createWorkspaceProjectSync = lazyFn(getWorkspaceSyncMod, 'createWorkspaceProjectSync');
 const isWorktreeWindow = lazyFn(getWorkspaceSyncMod, 'isWorktreeWindow');
+const offerProjectsSection = lazyFn(getWorkspaceSyncMod, 'offerProjectsSection');
+const createProjectFilesView = lazyFn(lazyMod(() => require('./lib/project-files-view.ts')), 'createProjectFilesView');
 const getFileLinksMod = lazyMod(() => require('./lib/file-links.ts'));
 const resolveFileRef = lazyFn(getFileLinksMod, 'resolveFileRef');
 const getActiveEditorFileMod = lazyMod(() => require('./lib/active-editor-file.ts'));
@@ -8709,18 +8711,12 @@ class ChatWindowHost {
     const project = this.deps.projects?.get(id);
     if (!project?.root) return vscode.window.showInformationMessage('Attach a folder using Manage projects first.');
     this.deps.projects.context(id);
-    const uri = vscode.Uri.file(project.root);
-    if (this.deps.workspaceSync?.isEnabled?.()) {
-      const result = this.deps.workspaceSync.syncToWorkspace();
+    const sync = this.deps.workspaceSync;
+    const isOpen = () => vscode.workspace.workspaceFolders?.some(folder => path.resolve(folder.uri.fsPath).toLowerCase() === project.root.toLowerCase());
+    if (sync?.isEnabled?.() && !sync.isWorktreeWindow?.()) {
+      const result = sync.syncToWorkspace({ reopen: [project.root] });
       if (result.ok === false) throw new Error('VS Code could not add this folder. Use File > Add Folder to Workspace.');
-    } else if (!vscode.workspace.workspaceFolders?.some(folder => path.resolve(folder.uri.fsPath).toLowerCase() === project.root.toLowerCase())) {
-      const manager = this.deps.chatWindowManager;
-      // Persist while the host still exists; a restart need not call dispose().
-      for (const run of manager?.runs.values() || []) run.save();
-      if (this.deps.watchdog?.chat) this.deps.chatStore.save(this.deps.watchdog.chat);
-      const added = vscode.workspace.updateWorkspaceFolders(vscode.workspace.workspaceFolders?.length || 0, 0, { uri, name: project.name });
-      if (!added) throw new Error('VS Code could not add this folder. Use File > Add Folder to Workspace.');
-    }
+    } else if (!isOpen()) return await this.deps.projectFilesView?.reveal(project.id); // shown in Explorer without becoming a workspace folder
     await vscode.commands.executeCommand('workbench.view.explorer');
     } catch (error) { vscode.window.showErrorMessage(`Clanker Controller: ${error.message}`); }
   }
@@ -8752,6 +8748,7 @@ class ChatWindowHost {
     const projects = this.deps.projects.list().map(describeProject);
     const folders = this.deps.chatWindowManager?.listProjectFolders?.() || [];
     this.panel.webview.postMessage({ type: 'project', project, projects, projectFolders: folders, pinnedProjectIds: this.projectPins(), chatId: this.chat.id, required: !project });
+    this.deps.projectFilesView?.projectsChanged();
     this.postPostTurnConfig();
     this.pushWorktreeState();
   }
@@ -14737,6 +14734,7 @@ class ChatWindowManager {
   setActive(host) {
     if (this.activeHost === host) return;
     this.activeHost = host;
+    this.deps.projectFilesView?.projectsChanged();
     if (this.mic?.state === 'starting' || this.mic?.state === 'recording') {
       this.deps.voiceCapture.owner = host;
       this.broadcastMic(host, this.mic);
@@ -14760,6 +14758,29 @@ class ChatWindowManager {
   broadcastMicVolume(volume) {
     const owner = this.deps.voiceCapture.owner;
     if (owner && this.hosts.has(owner)) void owner.panel.webview.postMessage({ type: 'micVolume', ...volume });
+  }
+
+  /** Writes every chat now. Changing the workspace folders can restart the extension host, and that need not call dispose(). */
+  saveAll() {
+    for (const run of this.runs.values()) run.save();
+    const scheduled = this.deps.scheduledChat?.();
+    if (scheduled) this.deps.chatStore.save(scheduled);
+  }
+
+  /** "Add to This Window" on a project: the one action that makes it a workspace folder. A worktree window stays as it is. */
+  addProjectFolder(project) {
+    const uri = vscode.Uri.file(project.root);
+    const folders = vscode.workspace.workspaceFolders || [];
+    if (isWorktreeWindow(folders)) {
+      void vscode.window.showInformationMessage(`Clanker Controller: This window holds one worktree and is kept that way. Open ${project.name} in its own window instead.`, 'Open in New Window')
+        .then(choice => { if (choice) void vscode.commands.executeCommand('vscode.openFolder', uri, { forceNewWindow: true }); });
+      return false;
+    }
+    if (folders.some(folder => path.resolve(folder.uri.fsPath).toLowerCase() === project.root.toLowerCase())) return true;
+    this.saveAll();
+    const added = vscode.workspace.updateWorkspaceFolders(folders.length, 0, { uri, name: project.name });
+    if (!added) void vscode.window.showErrorMessage('Clanker Controller: VS Code could not add this folder. Use File > Add Folder to Workspace.');
+    return added;
   }
 
   /** Used by cross-extension IPC (injectPrompt, batch dispatch): the currently focused
@@ -17991,16 +18012,8 @@ function activate(context: import('vscode').ExtensionContext) {
     projects,
     isEnabled: () => vscode.workspace.getConfiguration('aiChatPanel').get<boolean>('syncWorkspaceFolders', false) === true,
     isTestMode: () => context.extensionMode === vscode.ExtensionMode?.Test,
-    beforeUpdate: () => {
-      for (const run of chatWindowManager?.runs.values() || []) run.save();
-      if (watchdog?.chat) chatStore.save(watchdog.chat);
-    },
-    canRemoveProject: (project) => {
-      const runs = [...(chatWindowManager?.runs.values() || [])].filter(run => run.chat.projectId === project.id);
-      return !runs.some(run => run.turn || run.starting || run.remote || run.streamEngine.hasBackgroundAgents);
-    },
-    onProjectsChanged: async ({ added = [], renamed = [], removed = [] } = {}) => {
-      if (removed.length) await chatWindowManager?.pruneProjectFolders?.();
+    beforeUpdate: () => chatWindowManager?.saveAll(),
+    onProjectsChanged: async ({ added = [], renamed = [] } = {}) => {
       for (const project of renamed) {
         for (const entry of chatStore.list().filter(chat => chat.projectId === project.id && chat.models.includes('codex'))) {
           const chat = chatWindowManager?.runs.get(entry.id)?.chat || chatStore.load(entry.id);
@@ -18008,11 +18021,19 @@ function activate(context: import('vscode').ExtensionContext) {
         }
       }
       for (const host of chatWindowManager?.hosts || []) host.postProject();
-      if (added.length || renamed.length || removed.length) notifyHistory();
+      if (added.length || renamed.length) notifyHistory();
     },
-    notifyWarning: (message) => void vscode.window.showWarningMessage(`Clanker Controller: ${message}`),
+    // Per window: a folder closed in this one is not added to it again.
+    closedFolders: { get: () => context.workspaceState.get<string[]>('closedSyncFolders', []), set: keys => context.workspaceState.update('closedSyncFolders', keys) },
   });
   context.subscriptions.push({ dispose: () => workspaceSync.dispose() });
+  const projectFilesView = createProjectFilesView({
+    vscode,
+    projects,
+    activeId: () => chatWindowManager?.activeHost?.chat?.projectId || chatWindowManager?.selectedProjectId || defaultProjectId,
+    pinnedIds: () => { const ids = context.globalState.get('pinnedProjectIds'); return Array.isArray(ids) ? ids : []; },
+  });
+  context.subscriptions.push(projectFilesView);
   const postTurnStore = postTurnChecks.createPostTurnStore(path.join(SESSION_DIR, 'post-turn-checks.json'));
   const activeEditorTracker = createActiveEditorTracker(vscode.window);
   const { RemoteNodes } = require('./lib/remote-nodes.ts');
@@ -18040,7 +18061,7 @@ function activate(context: import('vscode').ExtensionContext) {
   });
   chatWindowManager = new ChatWindowManager(context.extensionUri, {
     secrets: context.secrets,
-    remoteNodes, remotePanel, hubCleanup, sessionManager, chatStore, projects, postTurnStore, workspaceSync, defaultProjectId, cliAccounts, geminiApiKeys, knowledge, voiceCapture, voiceDir, workspaceDir, sessionDir: SESSION_DIR, attachmentsDir, vendorAssetCache, cadSceneCache, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, getCostMeter: () => costMeter, codexCommands, codexThreadTitles, codexChatSync, slashCommands, schedulerQueue, notifySchedulerQueue, onQueueResumed: (chatId) => void watchdog?.tick(chatId), renameChat, getEditorTheme: () => editorTheme, getActiveEditorFile: (dir) => activeEditorTracker.forWorkspace(dir), notify, notifyHistory, onActivityChanged: () => syncActivityIndicators(), onDaemonDrainChanged: () => onDaemonSynced?.(), onTelegramEvent, keepAwake, livePreview, livePreviewWatch, stageManager,
+    remoteNodes, remotePanel, hubCleanup, sessionManager, chatStore, projects, postTurnStore, workspaceSync, projectFilesView, scheduledChat: () => watchdog?.chat, defaultProjectId, cliAccounts, geminiApiKeys, knowledge, voiceCapture, voiceDir, workspaceDir, sessionDir: SESSION_DIR, attachmentsDir, vendorAssetCache, cadSceneCache, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, getCostMeter: () => costMeter, codexCommands, codexThreadTitles, codexChatSync, slashCommands, schedulerQueue, notifySchedulerQueue, onQueueResumed: (chatId) => void watchdog?.tick(chatId), renameChat, getEditorTheme: () => editorTheme, getActiveEditorFile: (dir) => activeEditorTracker.forWorkspace(dir), notify, notifyHistory, onActivityChanged: () => { syncActivityIndicators(); projectFilesView.touch(); }, onDaemonDrainChanged: () => onDaemonSynced?.(), onTelegramEvent, keepAwake, livePreview, livePreviewWatch, stageManager,
     authGate, checkOnline,
     // Which scheduling mode (usage reset, timer, calendar) the clock starts with: the one used last, kept for good.
     publicClouds: {
@@ -18100,7 +18121,6 @@ function activate(context: import('vscode').ExtensionContext) {
   context.subscriptions.push({ dispose: () => { dictateSocket.stop(); hotkeyDispatcher.dispose(); } }, vscode.window.onDidChangeWindowState((state) => {
     if (state.focused) {
       dictateSocket.touch();
-      workspaceSync.syncToWorkspace();
     }
   }));
   // Warm the ESM transcription/cleanup modules once startup settles so the first short dictation pays zero cold import lag.
@@ -19504,7 +19524,7 @@ function activate(context: import('vscode').ExtensionContext) {
     const watcher = fs.watch(SESSION_DIR, (_event, name) => {
       if (name !== 'projects.json' && name !== 'voice-dictionary.json') return;
       clearTimeout(refreshTimer);
-      refreshTimer = setTimeout(() => (name === 'projects.json' ? launcher.refreshProjects() : launcher.refreshVoiceDictionary()), 250);
+      refreshTimer = setTimeout(() => { if (name === 'projects.json') { launcher.refreshProjects(); projectFilesView.projectsChanged(); } else launcher.refreshVoiceDictionary(); }, 250);
     });
     context.subscriptions.push({ dispose: () => { clearTimeout(refreshTimer); watcher.close(); } });
   } catch { /* no watcher: a reload shows an icon that was set outside Settings */ }
@@ -19683,10 +19703,23 @@ function activate(context: import('vscode').ExtensionContext) {
       workspaceSync.importWorkspaceFolders();
       const result = workspaceSync.syncToWorkspace({ force: true });
       for (const host of chatWindowManager.hosts) host.postProject();
-      if (result.ok === false) vscode.window.showWarningMessage('Clanker Controller: VS Code could not update workspace folders.');
+      if (result.worktree) vscode.window.showInformationMessage('Clanker Controller: This window holds one worktree and is kept that way. Your projects are in Explorer under Clanker Projects.');
+      else if (result.ok === false) vscode.window.showWarningMessage('Clanker Controller: VS Code could not update workspace folders.');
       else vscode.window.showInformationMessage(result.changed ? 'Clanker Controller: Synced projects with VS Code Explorer.' : 'Clanker Controller: Projects are already in sync with VS Code Explorer.');
     }),
     vscode.commands.registerCommand('aiChatPanel.listProjects', () => projects.list()),
+    // The Clanker Projects section in Explorer. A command that is run from the Command Palette asks for the project.
+    vscode.commands.registerCommand('aiChatPanel.refreshProjectFiles', () => projectFilesView.refresh()),
+    vscode.commands.registerCommand('aiChatPanel.findProjectFile', (node) => projectFilesView.findFile(node)),
+    vscode.commands.registerCommand('aiChatPanel.openProjectWindow', async (node) => {
+      const project = await projectFilesView.pick(node, 'Open which project in a new window?');
+      if (project?.root) await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(project.root), { forceNewWindow: true });
+    }),
+    vscode.commands.registerCommand('aiChatPanel.addProjectToWindow', async (node) => {
+      const project = await projectFilesView.pick(node, 'Add which project to this window?');
+      if (project?.root) chatWindowManager.addProjectFolder(project);
+    }),
+    vscode.commands.registerCommand('aiChatPanel.revealProjectFile', (node) => (node?.resourceUri ? vscode.commands.executeCommand('revealFileInOS', node.resourceUri) : undefined)),
     vscode.commands.registerCommand('aiChatPanel.newChatWindow', () => {
       chatWindowManager.open(undefined, { detached: true });
     }),
@@ -19903,7 +19936,15 @@ function activate(context: import('vscode').ExtensionContext) {
   stopChatStorage = () => { disposeChatManager(); return recovery.flush(); };
   context.subscriptions.push({ dispose: () => sessionManager.dispose() }, { dispose: disposeChatManager }, { dispose: () => watchdog.stop() }, { dispose: () => { void telegram?.stop(); } }, tunnel, tunnelStatus);
   // Bring VS Code's Explorer into sync with all folder-backed Clanker projects once activation finishes.
-  workspaceSync.syncToWorkspace();
+  // Someone who still has sync on is first asked, once, whether the Clanker Projects section replaces it.
+  void (context.extensionMode === vscode.ExtensionMode?.Test ? Promise.resolve() : offerProjectsSection({
+    vscode,
+    asked: { get: () => context.globalState.get('projectsSectionOffered', false), set: value => context.globalState.update('projectsSectionOffered', value) },
+    projectRoot: () => projects.get(chatWindowManager.activeHost?.chat?.projectId || chatWindowManager.selectedProjectId || defaultProjectId)?.root || null,
+    isBusy: () => [...chatWindowManager.runs.values()].some(run => run.turn || run.starting || run.streamEngine.hasBackgroundAgents),
+    beforeReopen: () => chatWindowManager.saveAll(),
+    showSection: () => vscode.commands.executeCommand('aiChatPanel.projectFiles.focus'),
+  })).catch(error => log.warn('projects', 'The Clanker Projects section could not be offered:', error?.message || error)).then(() => { workspaceSync.syncToWorkspace(); });
   if (isDaemonModeEnabled()) {
     const bootProbe = (async () => {
       const capMs = 1500;

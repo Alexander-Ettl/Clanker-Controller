@@ -133,6 +133,7 @@
     "extensions/chat/lib/pdf-review.ts",
     "extensions/chat/lib/preview-image-size.ts",
     "extensions/chat/lib/process-scan.ts",
+    "extensions/chat/lib/project-files-view.ts",
     "extensions/chat/lib/project-memory.ts",
     "extensions/chat/lib/projects.ts",
     "extensions/chat/lib/provider-access.ts",

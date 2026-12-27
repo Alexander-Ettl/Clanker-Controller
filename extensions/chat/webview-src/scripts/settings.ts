@@ -170,7 +170,7 @@
     return actions;
   }
 
-  const WORKSPACE_SYNC = ['syncWorkspaceFolders', 'setWorkspaceSync', 'Sync projects with Explorer', 'Mirror project folders with Explorer. Removing a folder there can unregister it in Clanker.'];
+  const WORKSPACE_SYNC = ['syncWorkspaceFolders', 'setWorkspaceSync', 'Sync projects with Explorer', 'Open every project as a workspace folder in this window. Not needed for the Clanker Projects section in Explorer, and slow with many projects.'];
   const EDITOR_SHORTCUTS = ['enableEditorShortcuts', 'setEditorShortcuts', 'Enable built-in editor shortcuts', 'Use F9 for dictation outside text editors and Ctrl+Alt+Shift+L to add a selection to chat.'];
   const EDITOR_OPTIONS = [
     WORKSPACE_SYNC,
@@ -178,14 +178,14 @@
     ['openChatOnStartup', 'setOpenChatOnStartup', 'Open chat on startup', 'Show Clanker in the secondary sidebar when the editor starts.'],
     ['oomGuard', 'setOomGuard', 'Protect against low memory', 'Limit runaway processes. On Linux this writes systemd memory limits and can change which apps the OS closes first.'],
   ];
+  // Explorer sync stays a setting, but is neither recommended nor offered during setup.
   const SETUP_OPTIONS = [
-    ...EDITOR_OPTIONS,
+    ...EDITOR_OPTIONS.filter((option) => option !== WORKSPACE_SYNC),
     ['autoUpdateClis', 'setAutoUpdateClis', 'Automatically update idle CLIs', 'Update connected CLIs while they are idle.'],
     ['sessionWarmup', 'setSessionWarmup', 'Start usage windows early', 'Send a tiny background prompt to start eligible subscription windows.'],
   ];
   // What each onboarding option changes outside Clanker, for the setup-style step and the opt-out list.
   const SETUP_IMPACT = {
-    syncWorkspaceFolders: ['VS Code', 'Adds your project folders to the Explorer workspace.'],
     enableEditorShortcuts: ['VS Code', 'Adds the F9 and Ctrl+Alt+Shift+L keybindings.'],
     openChatOnStartup: ['VS Code', 'Opens the secondary sidebar when the editor starts.'],
     oomGuard: ['System', 'Caps runaway processes. On Linux, writes systemd memory limits.'],
@@ -196,7 +196,7 @@
     recommended: {
       title: 'Recommended settings are on', lead: 'Turn off anything you don’t want. Every option stays in Settings.',
       next: 'Continue with Recommended',
-      note: '<strong>This changes VS Code and your system.</strong> Recommended edits your Explorer workspace, keybindings and startup layout, updates CLIs on its own, and on Linux writes systemd memory limits. Turning an option off later stops it, but folders it added and limits it wrote stay until you remove them.',
+      note: '<strong>This changes VS Code and your system.</strong> Recommended edits your keybindings and startup layout, updates CLIs on its own, and on Linux writes systemd memory limits. Turning an option off later stops it, but limits it wrote stay until you remove them.',
     },
     custom: {
       title: 'Choose what runs automatically', lead: 'Everything starts off. Turn on only what you want.',
@@ -1311,7 +1311,7 @@
             <button class="cs-btn is-small" data-role="openExternalSessions" type="button">Scan &amp; import…</button>
           </div>
           <div class="cs-row cs-row-wrap">
-            <div class="cs-info"><span class="cs-title">Recommended settings</span><span class="cs-desc">Apply recommendations to settings you haven’t set. This can sync Explorer folders, enable editor shortcuts, open Clanker on startup, apply Linux memory limits, update idle CLIs, warm usage windows, and use Groq for missing chat titles when connected.</span></div>
+            <div class="cs-info"><span class="cs-title">Recommended settings</span><span class="cs-desc">Apply recommendations to settings you haven’t set. This can enable editor shortcuts, open Clanker on startup, apply Linux memory limits, update idle CLIs, warm usage windows, and use Groq for missing chat titles when connected.</span></div>
             <button class="cs-btn is-small" data-role="applyRecommendedSettings" type="button">Apply recommendations</button>
           </div>
           <p class="cs-status cs-status-flush" data-role="recommendedSettingsStatus" role="status" aria-live="polite"></p>
