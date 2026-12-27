@@ -161,6 +161,8 @@ const LANGUAGE_SERVER = /pylance|server\.bundle\.js|tsserver|typescript-language
 const EDITOR_PROCESS = /(?:^|[\\/])(?:code|code-insiders|codium|cursor|windsurf|antigravity|electron)(?:\.exe)?$/i;
 // Direct agent CLI binaries shielded at the floor; tools they spawn (node, python, chrome-headless, etc.) are not.
 const AGENT_CLI = /(?:^|[\\/])(?:claude|codex|agy|copilot|grok|gemini)(?:\.exe)?$/i;
+// Clanker's own daemon: it carries every running turn, so it is shielded like the editor and never stopped to save memory.
+const CLANKER_DAEMON = /(?:^|[\\/])(?:clankerd|clanker-core)(?:\.exe)?$/i;
 // Apps that are never made expendable: terminals (their shells may run your work) and other editors.
 const KEEP_APP = /konsole|terminal|kitty|alacritty|wezterm|foot|tilix|yakuake|ghostty|xterm|code|codium|cursor|windsurf|antigravity|kate|zed/i;
 
@@ -572,7 +574,7 @@ class OomGuard {
     const own = cgroupOf(this.selfPid, this.fs);
     const sliceSegment = `/${AGENT_SLICE}/`;
 
-    const isCoreEditor = (proc: ProcessInfo): boolean => proc.pid === this.selfPid || (EDITOR_PROCESS.test(proc.exe) && !LANGUAGE_SERVER.test(proc.program));
+    const isCoreEditor = (proc: ProcessInfo): boolean => proc.pid === this.selfPid || CLANKER_DAEMON.test(proc.exe) || (EDITOR_PROCESS.test(proc.exe) && !LANGUAGE_SERVER.test(proc.program));
     const isAgentToolChild = (proc: ProcessInfo): boolean => agentDescendants.has(proc.pid) && !isCoreEditor(proc);
     const isAgentSliceChild = (proc: ProcessInfo): boolean => proc.cgroup.includes(sliceSegment) && !isCoreEditor(proc);
     const isOwnRunawayHelper = (proc: ProcessInfo): boolean => Boolean(own && proc.cgroup === own && !isCoreEditor(proc) && !AGENT_CLI.test(proc.exe) && (LANGUAGE_SERVER.test(proc.program) || proc.rssMb >= EMERGENCY_MIN_RSS_MB));
@@ -628,7 +630,7 @@ class OomGuard {
         if (proc.adj < HELPER_ADJ) this.write(proc.pid, HELPER_ADJ);
         continue;
       }
-      const isCore = proc.pid === this.selfPid || (inOwn && EDITOR_PROCESS.test(proc.exe)) || AGENT_CLI.test(proc.exe);
+      const isCore = proc.pid === this.selfPid || (inOwn && EDITOR_PROCESS.test(proc.exe)) || AGENT_CLI.test(proc.exe) || CLANKER_DAEMON.test(proc.exe);
       if (isCore) {
         if (Number.isFinite(floor) && proc.adj > floor) this.write(proc.pid, floor);
       } else if (proc.rssMb > runawayMb && proc.adj < RUNAWAY_CHILD_ADJ) {

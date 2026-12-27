@@ -194,6 +194,24 @@ test('active memory watchdog trims caches at 85% and stops the largest runaway c
   assert.equal(stops[0].maxRamPercent, 95);
 });
 
+test('emergency stop never picks the daemon that carries the running turns', () => {
+  const system = fakeSystem({
+    memTotalKb: 16000000,
+    memAvailableKb: 400000,
+    extraProcs: [
+      [18, 1, EDITOR, '/repo/extensions/chat/bin/linux-x64/clankerd --shared --state-file /run/user/1000/clankerd/session.json', 200, 900],
+      [19, 14, EDITOR, '/usr/bin/node build.mjs', 200, 200],
+    ],
+  });
+  system.files.delete('/proc/13/cmdline'); // no language server to stop either
+  const signals = [];
+  const { g } = guard(system, { maxRamPercent: () => 95, listAgentPids: () => [18, 14], signal: (pid) => signals.push(pid), now: () => 50000 });
+  g.checkMemory();
+  assert.deepEqual(signals, [19]);
+  g.tick();
+  assert.equal(system.adj(18), 100, 'the daemon is shielded like the editor');
+});
+
 test('emergency stop strips space-joined Chromium renderer flags from info.name', () => {
   const chromiumCmd = '/opt/pw/chrome-headless-shell --type=renderer --headless=old --no-sandbox --disable-dev-shm-usage --disable-gpu';
   const system = fakeSystem({
