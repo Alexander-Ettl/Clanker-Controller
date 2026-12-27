@@ -8302,11 +8302,9 @@ body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .turn > .i
 body:is([data-detail-level='1'], [data-detail-level='2']) #transcript :is(.ia-single, .ia-head, .ia-grid, .ia-group.is-swarm .ia-swarm-body) {
   padding-left: 0;
 }
+/* No frame of its own: the heading and the agents' cards line up with the text around them. */
 body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .ia-group {
-  padding: 7px 8px 8px;
-  border: 1px solid rgb(var(--ink) / 0.12);
-  border-radius: 9px;
-  corner-shape: squircle;
+  padding-inline: var(--turn-gutter, 6px);
 }
 body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .ia-group:not(.is-swarm) .ia-grid {
   grid-template-columns: repeat(auto-fit, minmax(min(122px, 100%), 1fr));
