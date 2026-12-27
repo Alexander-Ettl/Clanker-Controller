@@ -3913,9 +3913,10 @@ test('an engine that dies under a turn does not stop the queue: it continues the
 
 test('connection outages auto-retry 5 times immediately then every 5 minutes and resume overnight queues', async t => {
   const f = fixture(t), run = f.chat(), host = f.host(run);
-  // Injectable schedule mirroring 5 immediate retries + sustained polling. The first immediate delay and the poll delay
-  // stay well above one slow-CI-runner tick so the state assertions below never race the retry timers.
-  run.deps.connectionRetrySchedule = { immediateMs: [400, 10, 10, 10, 10], pollMs: 400 };
+  // Injectable schedule mirroring 5 immediate retries + sustained polling. The states looked at below last until
+  // retryConnectionNow() ends them, so a slow CI runner cannot miss one; the other retries start on their own timers.
+  run.deps.connectionRetrySchedule = { immediateMs: [60_000, 10, 10, 10, 10], pollMs: 60_000 };
+  const waiting = (phase, count) => until(() => run.connectionRetry, (r) => r?.phase === phase && r.pollCount === count);
 
   await run.startTurn({ text: 'Overnight task', modelId: 'gpt-6.1-sol-high' });
   run.enqueue({ id: 'overnight-2', text: 'Second overnight task', modelId: 'claude-opus-5-5-medium', attachments: [], queued: true });
@@ -3933,25 +3934,30 @@ test('connection outages auto-retry 5 times immediately then every 5 minutes and
   assert.equal(host.messages.findLast(m => m.type === 'upstream_error')?.autoRetry?.active, true);
 
   // Fail all 5 immediate retries + 1 poll retry, then succeed on poll #2
+  await run.retryConnectionNow();
   for (let i = 1; i <= 5; i++) {
     await until(() => run.streamEngine.runs.length, (n) => n === i + 1);
     run.streamEngine.emit('event', { type: 'delta', agent: 'codex', text: 'Codex error: stream disconnected before completion' });
     run.streamEngine.complete();
     await settle();
   }
+  await waiting('poll', 1);
   assert.equal(run.connectionRetry?.phase, 'poll', 'after 5 immediate failures, transitions to sustained 5-min polling');
   assert.equal(run.connectionRetry?.pollCount, 1);
   assert.equal(host.messages.filter(m => m.type === 'upstream_error').length, 1, 'does not spam duplicate error cards during retries');
 
+  await run.retryConnectionNow();
   await until(() => run.streamEngine.runs.length, (n) => n === 7);
   assert.equal(run.streamEngine.runs.at(-1).singleAttempt, true, 'poll probe uses singleAttempt to avoid 5-burst spam');
   run.streamEngine.emit('event', { type: 'upstream_error', agent: 'codex', retries: 0, detail: 'ECONNRESET' });
   run.streamEngine.complete();
   await settle();
+  await waiting('poll', 2);
   assert.equal(run.connectionRetry?.phase, 'poll');
   assert.equal(run.connectionRetry?.pollCount, 2);
   assert.equal(host.messages.filter(m => m.type === 'upstream_error').length, 1, 'poll failure updates countdown instead of adding another error card');
 
+  await run.retryConnectionNow();
   await until(() => run.streamEngine.runs.length, (n) => n === 8);
   run.streamEngine.emit('event', { type: 'delta', agent: 'codex', text: 'Overnight task completed!' });
   run.streamEngine.complete();

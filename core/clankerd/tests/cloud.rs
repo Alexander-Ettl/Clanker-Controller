@@ -128,7 +128,11 @@ impl World {
             .args(["--socket", &endpoint, "--idle-timeout-ms", "0"])
             .env_clear()
             .env("HOME", &dir)
-            .env("PATH", "/usr/bin:/bin")
+            // First, so that a real `gh` in /usr/bin is never asked.
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", dir.join(".local/bin").display()),
+            )
             .env("CLANKERD_TOKEN", TOKEN)
             .env("CLANKER_CLOUD_LOOK_MS", "60")
             .env("CLANKER_GITHUB", &github)

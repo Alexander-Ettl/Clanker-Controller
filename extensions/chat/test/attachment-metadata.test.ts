@@ -54,7 +54,7 @@ test('inline preview sends dimensions ahead of image content', async t => {
 });
 
 test('G-code previews as the print it describes, a CSV as a table', async t => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-preview-gcode-'));
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-preview-gcode-'))); // Windows: not the short RUNNER~1 name
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.writeFileSync(path.join(root, 'part.gcode'), '; HEADER_BLOCK_START\n; a, b, c\nG1 X10 Y10 E1\nG1 X20 Y10 E2\n');
   fs.writeFileSync(path.join(root, 'list.csv'), 'a,b\n1,2\n');

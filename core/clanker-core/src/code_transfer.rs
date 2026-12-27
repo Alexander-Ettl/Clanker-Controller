@@ -1471,7 +1471,7 @@ pub fn prepare_worktree(
             .map_err(|e| CodeError(format!("cannot create {}: {e}", parent.display())))?;
     }
     let _ = git(repo, &["worktree", "prune"]);
-    let path = dir.to_string_lossy();
+    let path = git_path(dir);
     git(
         repo,
         &["worktree", "add", "-q", "-B", branch, &path, snapshot],
@@ -1484,12 +1484,18 @@ pub fn prepare_worktree(
     Ok(true)
 }
 
+/// Git for Windows does not create a worktree at a verbatim path (`\\?\C:\…`), which is what `canonicalize` returns.
+fn git_path(dir: &Path) -> String {
+    let path = dir.to_string_lossy();
+    match path.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!(r"\\{share}"),
+        None => path.strip_prefix(r"\\?\").unwrap_or(&path).to_owned(),
+    }
+}
+
 pub fn remove_worktree(repo: &Path, dir: &Path) -> Result<()> {
     if dir.exists() {
-        git(
-            repo,
-            &["worktree", "remove", "--force", &dir.to_string_lossy()],
-        )?;
+        git(repo, &["worktree", "remove", "--force", &git_path(dir)])?;
     }
     git(repo, &["worktree", "prune"]).map(|_| ())
 }
@@ -2042,6 +2048,18 @@ mod tests {
             "git@github.com:-x/repo",
         ] {
             assert_eq!(github_repo(url), None, "{url}");
+        }
+    }
+
+    #[test]
+    fn git_gets_plain_windows_paths() {
+        for (path, plain) in [
+            (r"\\?\C:\Users\a\work", r"C:\Users\a\work"),
+            (r"\\?\UNC\nas\share\work", r"\\nas\share\work"),
+            (r"C:\work", r"C:\work"),
+            ("/home/a/work", "/home/a/work"),
+        ] {
+            assert_eq!(git_path(Path::new(path)), plain);
         }
     }
 
