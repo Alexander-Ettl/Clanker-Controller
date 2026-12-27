@@ -10784,7 +10784,6 @@
     const startX = event.clientX;
     const startY = event.clientY;
     const startScroll = queueStrip.scrollTop;
-    const grip = row;
     let engaged = false;
     const chatId = currentChatId;
     const before = rows.map(keyOf);
@@ -10794,7 +10793,7 @@
     let lastClientY = startY;
     let autoScrollRaf = 0;
     let lastFrameAt = 0;
-    try { grip.setPointerCapture(event.pointerId); } catch {}
+    try { row.setPointerCapture(event.pointerId); } catch {}
 
     const syncNumbers = (target) => {
       const live = [...rest.slice(0, target), ...group, ...rest.slice(target)];
@@ -10882,6 +10881,9 @@
     };
 
     const move = (e) => {
+      if (e.pointerId !== event.pointerId) return;
+      // The release was missed (another window took it), or the prompt was sent and its row is gone: the press is over.
+      if (!(e.buttons & 1) || !row.isConnected) { up(e); return; }
       lastClientY = e.clientY;
       if (!engaged) { if (Math.abs(e.clientY - startY) < 4) return; engage(); }
       update();
@@ -10889,11 +10891,13 @@
     };
 
     const onScroll = () => {
+      if (!row.isConnected) { up(); return; }
       if (!engaged) engage();
       update();
     };
 
     const onWheel = (e) => {
+      if (!row.isConnected) { up(); return; }
       const maxScroll = queueStrip.scrollHeight - queueStrip.clientHeight;
       if (maxScroll <= 0) return;
       let delta = e.deltaY;
@@ -10907,15 +10911,15 @@
       if (queueStrip.scrollTop !== prev) update();
     };
 
-    const up = (e) => {
+    const up = (e?) => {
+      if (e && e.pointerId !== event.pointerId) return;
       stopAutoScroll();
-      grip.removeEventListener('pointermove', move);
-      grip.removeEventListener('pointerup', up);
-      grip.removeEventListener('pointercancel', up);
+      for (const type of ['pointerup', 'pointercancel']) window.removeEventListener(type, up, true);
+      window.removeEventListener('pointermove', move, true);
       queueStrip.removeEventListener('scroll', onScroll);
       window.removeEventListener('wheel', onWheel, { capture: true });
       if (!engaged) {
-        if (e?.type === 'pointerup' && Math.hypot(e.clientX - startX, e.clientY - startY) <= 10) {
+        if (e?.type === 'pointerup' && row.isConnected && Math.hypot(e.clientX - startX, e.clientY - startY) <= 10) {
           // A plain click only highlights the row (like a file in a list); Ctrl/Shift+click extend it.
           const key = row.dataset.queueKey;
           if (key && !row.queueEntry?.editing && !(selectedQueueKeys.size === 1 && selectedQueueKeys.has(key))) {
@@ -10937,7 +10941,11 @@
       // Rows are already sitting in their final slots (their transforms say so); clear those without a transition so
       // re-inserting them in the new order does not replay the shift.
       for (const r of rows) { r.style.transition = 'none'; r.style.transform = ''; r.classList.remove('is-drag-follower'); }
-      if (chatId !== currentChatId) { for (const r of rows) r.style.transition = ''; return; }
+      if (chatId !== currentChatId || !row.isConnected) {
+        for (const r of rows) r.style.transition = '';
+        queueStrip.classList.remove('is-sorting');
+        return;
+      }
       const scrollAfter = queueStrip.scrollTop;
       const order = [...rest.slice(0, to), ...group, ...rest.slice(to)].map(keyOf);
       applyQueueOrder(order, before);
@@ -10952,9 +10960,10 @@
       for (const settled of queueStrip.querySelectorAll<HTMLElement>('.turn-queue-item')) { settled.style.transition = ''; settled.style.transform = ''; }
       setTimeout(() => queueStrip.classList.remove('is-sorting'), 420);
     };
-    grip.addEventListener('pointermove', move);
-    grip.addEventListener('pointerup', up);
-    grip.addEventListener('pointercancel', up);
+    // On the window, not the row: a row that leaves the queue while it is held never hears the release, and the wheel would
+    // keep scrolling the queue from everywhere.
+    window.addEventListener('pointermove', move, true);
+    for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, up, true);
     queueStrip.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('wheel', onWheel, { passive: false, capture: true });
   }

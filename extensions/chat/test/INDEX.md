@@ -54,6 +54,7 @@ Standalone unit tests (e.g. `typing-assist.test.ts`, `turn-queue.test.ts`, `auth
 | `reply-reactions.test.ts`, `reply-reactions-ui.mts`, `side-reply.test.ts` | Reply reactions and side replies. |
 | `chat-branch.test.ts`, `chat-branch-ui.mts` | Parallel branches: a mid-turn send to another model forks a linked read-only chat. |
 | `apps-hub.test.ts`, `apps-hub-ui.mts` | Apps Hub behavior and UI. |
+| `queue-wheel-ui.mts` | The mouse wheel scrolls what is under the pointer; a held queue row gives it back even if the row is gone or the release was missed. |
 | `whisper-filter.test.ts` | Voice: Whisper transcript filtering in `packages/voice-router`. |
 | `remote-chat.test.ts`, `remote-panel.test.ts`, `remote-channels.test.ts`, `cloud-place.test.ts` | Chats on another computer or in a provider's cloud: a whole turn against a real `clankerd hub` with stand-in tools (`remote-world.ts`; needs `CLANKERD_BIN` or a built `clankerd`), the settings behind it, Slack and Teams set-up, cloud notices. |
 | `remote-place-ui.mts`, `hub-web-ui.mts` | "Run this chat on" menu (`place-menu.ts`: places, states, arrow keys), the strip and computers in Settings; the hub's page over real HTTP: a phone, a guest, a read-only device, and the overview on a wide screen (requests, running steps, failures, the server's state). |
