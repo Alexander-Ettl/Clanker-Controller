@@ -1466,6 +1466,24 @@ test('a long chat cut off by a crash is recovered without a write on the host th
   clearTimeout(restarted.openTimer);
 });
 
+test('deleting a chat ends its running turn, and its window goes on with a fresh chat', async t => {
+  const f = fixture(t), run = f.chat(), id = run.chat.id, host = f.host(run);
+  f.manager.hosts.add(host);
+  await run.startTurn({ text: 'Long task', modelId: 'claude-opus-5-5-medium' });
+  run.enqueue({ id: 'next', text: 'Next task', modelId: 'claude-opus-5-5-medium', attachments: [], queued: true });
+  assert.equal(run.streamEngine.running, true);
+  await f.manager.deleteChat(id);
+  await settle();
+  assert.equal(run.streamEngine.running, false);
+  assert.equal(run.streamEngine.runs.length, 1, 'the queue does not start behind it');
+  assert.notEqual(host.chat.id, id);
+  assert.equal(host.chat.messages.length, 0);
+  const restored = f.deps.chatStore.restoreDeleted(id);
+  assert.equal(restored.messages.length >= 1 && restored.messages[0].text, 'Long task');
+  assert.equal(restored.turnQueue.paused, true);
+  assert.equal(restored.turnQueue.turns[0].text, 'Next task');
+});
+
 test('chats of a frozen editor process are taken over as soon as it is gone', async t => {
   const f = fixture(t), first = f.chat(), id = first.chat.id;
   const frozen = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });

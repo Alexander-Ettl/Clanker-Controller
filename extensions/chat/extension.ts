@@ -14275,6 +14275,10 @@ class ChatWindowManager {
     this.evictIdleChat(id);
     const run = this.runs.get(id);
     if (run) {
+      // Stopped first: disposing alone only lets go of a turn in clankerd, which would work on, and cost tokens, for a chat
+      // nobody sees. The queue stays in Recently Deleted, paused.
+      if (run.turn || run.starting) run.stop();
+      else if (run.queue.length) run.pauseQueue(true);
       run.clearDaemonQueue?.();
     } else {
       const svc = getActiveServiceClient('queue', 1);
@@ -14377,6 +14381,7 @@ class ChatWindowManager {
 
     this.deleteSingleChatRecord(id);
     void this.pruneFolders();
+    for (const host of [...this.hosts]) if (host.chat?.id === id) host.attach(this.runFor(null, host.chat.projectId || null));
     this.deps.notifyHistory();
     return true;
   }
