@@ -52,3 +52,22 @@ test('inline preview sends dimensions ahead of image content', async t => {
   assert.equal(messages[1].type, 'filePreview');
   assert.match(messages[1].uri, /^data:image\/png;base64,/);
 });
+
+test('G-code previews as the print it describes, a CSV as a table', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-preview-gcode-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, 'part.gcode'), '; HEADER_BLOCK_START\n; a, b, c\nG1 X10 Y10 E1\nG1 X20 Y10 E2\n');
+  fs.writeFileSync(path.join(root, 'list.csv'), 'a,b\n1,2\n');
+  const messages = [];
+  const host = Object.assign(Object.create(ChatWindowHost.prototype), {
+    deps: { workspaceDir: root, sessionDir: root },
+    panel: { webview: { options: {}, asWebviewUri: uri => ({ toString: () => `preview:${uri.fsPath}` }), postMessage: message => messages.push(message) } },
+    _baseResourceRoots: [],
+  });
+  await host.previewFile('part.gcode', 'print');
+  await host.previewFile('list.csv', 'table');
+  const [print, table] = messages.filter(message => message.type === 'filePreview');
+  assert.deepEqual([print.error, print.kind, print.text], [undefined, 'cad', undefined]);
+  assert.match(print.uri, /part\.gcode/);
+  assert.deepEqual([table.error, table.kind, table.text], [undefined, 'table', 'a,b\n1,2\n']);
+});

@@ -10831,7 +10831,7 @@ class ChatWindowHost {
         const hash = crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 16);
         return reply({ uri: `data:${mime};base64,${bytes.toString('base64')}`, mime, kind: 'image', name, size: stat.size, path: resolved, hash, ...dimensions });
       }
-      if (mime.startsWith('text/')) {
+      if (mime.startsWith('text/') && !CAD_PREVIEW_EXTS.has(ext)) { // G-code is text, but shown as the print it describes
         const fh = await fs.promises.open(resolved, 'r');
         let bytes;
         try {
