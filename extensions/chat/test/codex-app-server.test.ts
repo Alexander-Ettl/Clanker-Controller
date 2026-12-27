@@ -209,7 +209,7 @@ test('Codex turns, native commands, approvals, and questions use one persistent 
     dispose() {}
   }
   const server = new FakeServer();
-  const engine = new StreamEngine({ cwd: TEST_CWD, interactive: true, codexServerFactory: () => server });
+  const engine = new StreamEngine({ cwd: TEST_CWD, interactive: true, permissionMode: 'fullAccess', codexServerFactory: () => server });
   const events = [];
   engine.on('event', (event) => events.push(event));
   engine.start({ agent: 'codex', prompt: 'hello', model: 'gpt-test', effort: 'high' });

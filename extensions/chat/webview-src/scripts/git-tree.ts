@@ -24,7 +24,7 @@
     if (Number.isNaN(d.getTime())) return '';
     const now = new Date();
     const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
-    const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const time = window.chatTime.clockTime(d);
     if (sameDay) return `${time} Today`;
     const date = d.toLocaleDateString([], { month: 'short', day: 'numeric' });
     return `${time} ${date}`;

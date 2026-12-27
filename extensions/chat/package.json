@@ -2,7 +2,7 @@
     "name": "ai-chat-panel",
     "displayName": "Clanker Controller",
     "description": "One chat for Claude Code, Codex, Gemini, GitHub Copilot, Grok and any ACP agent in VS Code and Antigravity IDE. Usage-aware scheduling, parallel worktrees, Routines, undo, CAD and GitHub Stage, and voice.",
-    "version": "0.6.6",
+    "version": "0.7.0",
     "publisher": "local",
     "license": "MPL-2.0",
     "repository": {
@@ -49,6 +49,15 @@
             ]
         },
         "views": {
+            "explorer": [
+                {
+                    "id": "aiChatPanel.projectFiles",
+                    "name": "Clanker Projects",
+                    "contextualTitle": "Clanker Projects",
+                    "icon": "media/clanker.svg",
+                    "visibility": "collapsed"
+                }
+            ],
             "aiChatPanel": [
                 {
                     "type": "webview",
@@ -64,9 +73,21 @@
                 }
             ]
         },
+        "viewsWelcome": [
+            {
+                "view": "aiChatPanel.projectFiles",
+                "contents": "Your Clanker projects appear here without becoming workspace folders.\n[Add a Project](command:aiChatPanel.manageProjects)"
+            }
+        ],
         "commands": [
+            { "command": "aiChatPanel.findProjectFile", "title": "Find File in Project…", "category": "Clanker Controller", "icon": "$(search)" },
+            { "command": "aiChatPanel.openProjectWindow", "title": "Open Project in New Window", "category": "Clanker Controller", "icon": "$(empty-window)" },
+            { "command": "aiChatPanel.addProjectToWindow", "title": "Add Project to This Window", "category": "Clanker Controller" },
+            { "command": "aiChatPanel.revealProjectFile", "title": "Reveal in File Manager", "category": "Clanker Controller" },
+            { "command": "aiChatPanel.refreshProjectFiles", "title": "Refresh Clanker Projects", "category": "Clanker Controller", "icon": "$(refresh)" },
             { "command": "aiChatPanel.shareChat", "title": "Clanker: Share Chat" },
             { "command": "aiChatPanel.importChatShare", "title": "Clanker: Open Shared Chat" },
+            { "command": "aiChatPanel.openChatFromComputer", "title": "Clanker: Open Chat from Another Computer…" },
             { "command": "aiChatPanel.runRoutine", "title": "Clanker: Run Routine…" },
             { "command": "aiChatPanel.focusActiveActivity", "title": "Clanker: Focus Running or Pending Chat" },
             { "command": "aiChatPanel.compactContext", "title": "Clanker: Compact Context Now" },
@@ -233,6 +254,19 @@
             }
         ],
         "menus": {
+            "view/title": [
+                { "command": "aiChatPanel.refreshProjectFiles", "when": "view == aiChatPanel.projectFiles", "group": "navigation@1" }
+            ],
+            "view/item/context": [
+                { "command": "aiChatPanel.findProjectFile", "when": "view == aiChatPanel.projectFiles && viewItem == project", "group": "inline@1" },
+                { "command": "aiChatPanel.openProjectWindow", "when": "view == aiChatPanel.projectFiles && viewItem == project", "group": "inline@2" },
+                { "command": "aiChatPanel.addToChat", "when": "view == aiChatPanel.projectFiles && viewItem =~ /^(folder|file)$/", "group": "inline@1" },
+                { "command": "aiChatPanel.addToChat", "when": "view == aiChatPanel.projectFiles && viewItem =~ /^(project|folder|file)$/", "group": "1_chat@1" },
+                { "command": "aiChatPanel.findProjectFile", "when": "view == aiChatPanel.projectFiles && viewItem == project && !listMultiSelection", "group": "2_open@1" },
+                { "command": "aiChatPanel.openProjectWindow", "when": "view == aiChatPanel.projectFiles && viewItem == project && !listMultiSelection", "group": "2_open@2" },
+                { "command": "aiChatPanel.addProjectToWindow", "when": "view == aiChatPanel.projectFiles && viewItem == project && !listMultiSelection", "group": "2_open@3" },
+                { "command": "aiChatPanel.revealProjectFile", "when": "view == aiChatPanel.projectFiles && viewItem =~ /^(project|folder|file)$/ && !listMultiSelection", "group": "3_os@1" }
+            ],
             "explorer/context": [
                 {
                     "command": "aiChatPanel.addToChat",
@@ -282,6 +316,10 @@
                 }
             ],
             "commandPalette": [
+                {
+                    "command": "aiChatPanel.revealProjectFile",
+                    "when": "false"
+                },
                 {
                     "command": "aiChatPanel.addToChat",
                     "when": "false"
@@ -430,7 +468,7 @@
                 "aiChatPanel.syncWorkspaceFolders": {
                     "type": "boolean",
                     "default": false,
-                    "markdownDescription": "Keep Clanker Controller's project list and VS Code's Explorer workspace folders in two-way sync (additions, renames, relocations, and removals). Isolated `/worktree open` windows are excluded automatically."
+                    "markdownDescription": "Open every Clanker project as a workspace folder in VS Code's Explorer, and register folders you add there. Closing a folder in Explorer never unregisters its project. Not needed for the **Clanker Projects** section in Explorer, which lists all projects without opening them. `/worktree open` windows are never changed."
                 },
                 "aiChatPanel.completionSound": {
                     "type": "boolean",
@@ -540,7 +578,7 @@
                     "type": "string",
                     "enum": ["ask", "auto", "fullAccess"],
                     "default": "fullAccess",
-                    "markdownDescription": "Permission mode for every agent (Claude, Codex, Gemini, Copilot, Grok, ACP agents and Dots): `ask` requests approval where the agent supports prompts, `auto` uses automated risk review where supported, and `fullAccess` allows automatic execution, including auto-applying clean Dots patches. Headless Gemini skips actions requiring approval in `ask` and `auto`."
+                    "markdownDescription": "Permission mode for every agent (Claude, Codex, Gemini, Copilot, Grok, ACP agents and Dots): `ask` requests approval where the agent supports prompts, `auto` uses automated risk review in Claude and Codex (**Copilot and Grok have none: `auto` approves every tool there, the same as `fullAccess`**), and `fullAccess` allows automatic execution, including auto-applying clean Dots patches. Headless Gemini skips actions requiring approval in `ask` and `auto`."
                 },
                 "aiChatPanel.verifyCommand": {
                     "type": "string",

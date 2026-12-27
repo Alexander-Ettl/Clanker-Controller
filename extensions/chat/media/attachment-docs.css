@@ -812,7 +812,7 @@ body .markup-editor .markup-stage.is-live-extending { box-shadow: none; }
     min-height: 360px;
   }
   .cad-stage > :is(.cad-canvas, .cad-overlay, .cad-blender-layer, .cad-surface-canvas, .cad-compare-layer) { grid-area: 1 / 1; }
-  .cad-stage > .cad-profile { grid-area: 1 / 1; align-self: end; justify-self: end; position: relative; right: 8px; bottom: 8px; }
+  .cad-stage > .cad-profile { grid-area: 1 / 1 / 2 / 2; } /* still absolute: placed in the picture row while a drawer is open, else in the stage */
   .cad-viewport .cad-tool-drawer:is([data-panel="section"], [data-panel="explode"], [data-panel="settings"], [data-panel="blender"], [data-panel="inspect"], [data-panel="look"], [data-panel="layers"], [data-panel="points"], [data-panel="snapshots"], [data-panel="design"], [data-panel="motion"], [data-panel="program"], [data-panel="compare"]) {
     grid-area: 2 / 1;
     position: static;
@@ -1160,7 +1160,8 @@ body .markup-editor .markup-stage.is-live-extending { box-shadow: none; }
 .cad-tl-speed { height: 22px; padding: 0 2px; border: 0; border-radius: 8px; corner-shape: squircle; background: transparent; color: var(--text-secondary); font: 600 10.5px/1 var(--font-mono); cursor: pointer; }
 .cad-tl-speed option { background: var(--charcoal, #1e222b); color: var(--text-primary, #eef2f6); }
 .cad-timeline.is-recording .cad-tl-range { background: color-mix(in srgb, var(--fg-red) 62%, transparent); }
-@container (max-width: 430px) { .cad-tl-btn.is-extra { display: none; } .cad-tl-row { gap: 4px; } }
+@container (max-width: 510px) { .cad-tl-btn { width: 22px; } .cad-tl-row { gap: 3px; } .cad-tl-speed { width: 50px; } }
+@container (max-width: 440px) { .cad-tl-btn { width: 24px; } .cad-tl-btn.is-extra { display: none; } .cad-tl-row { gap: 4px; } }
 @container (max-width: 270px) { .cad-tl-speed { display: none; } }
 .cad-stage.is-flying .cad-canvas { cursor: move; }
 .cad-stage.has-timeline .cad-profile { bottom: calc(36px + var(--cad-tl, 0px)); }

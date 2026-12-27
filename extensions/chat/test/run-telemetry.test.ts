@@ -406,6 +406,7 @@ test('QUOTA-02: ChatRun persists runTelemetry on chat.messages, emits on turn_co
   const saved1 = chatStore.load(run1.chat.id);
   const assistant1 = saved1.messages.findLast((m) => m.role === 'assistant');
   assert.deepEqual(assistant1.runTelemetry, tc1.runTelemetry);
+  assert.equal(saved1.messages[tc1.replyIndex], assistant1, 'the window learns where the reply is stored, for reactions to it');
 
   run2.streamEngine.emitStep({ type: 'delta', text: "You've hit your session limit. Resets in 2h 0m.", agent: 'claude' });
   run2.streamEngine.complete({ agent: 'claude' });

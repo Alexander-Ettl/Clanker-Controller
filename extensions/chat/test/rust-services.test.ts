@@ -251,21 +251,6 @@ test('CORE-01: live clankerd Rust services match JS usage-history, api-cost, and
   const stopped = await client.gatewayStop();
   assert.equal(stopped.running, false);
 
-  const viaStoreList = await store.listSummariesViaDaemon({ excludeProjectIds: ['p-private'], daemonClient: client });
-  assert.equal(viaStoreList.source, 'clankerd');
-  assert.equal(viaStoreList.chats.some((c) => c.id === 'chat-secret'), false);
-  const viaStoreLoad = await store.loadViaDaemon('chat-secret', { daemonClient: client });
-  assert.equal(viaStoreLoad.source, 'clankerd');
-  assert.equal(viaStoreLoad.chat.title, 'Private Project');
-
-  const { SchedulerQueue } = require('../lib/scheduler-queue.ts');
-  const sq = new SchedulerQueue({ sessionDir: tmp });
-  const viaSchedEval = await sq.evaluateDueViaDaemon({ now, daemonClient: client });
-  assert.equal(viaSchedEval.source, 'clankerd');
-  assert.equal(viaSchedEval.due.length, 1);
-  assert.equal(viaSchedEval.due[0].id, 'sched-tier2');
-  sq.dispose();
-
   const { getDaemonGatewayBridge } = require('../lib/clankerd-client.ts');
   const gwBridge = getDaemonGatewayBridge(client);
   assert.ok(gwBridge);
@@ -317,15 +302,14 @@ test('CORE-01: live clankerd Rust services match JS usage-history, api-cost, and
   assert.deepEqual(rsStep2.effects, jsStep2.effects);
   assert.equal(rsStep2.state.lanes['step-1'].status, 'verifying');
 
-  // 10. CORE-01 Wrap-Up: ProjectRegistry daemon-first listViaDaemon / saveViaDaemon + corrupt quarantine & JS fallback
+  // 10. The daemon's projects service: normalized saves, and a damaged file moved aside with the backup restored
   const projDir = path.join(tmp, 'projects-daemon');
   fs.mkdirSync(projDir, { recursive: true });
   const reg = new ProjectRegistry(projDir);
-  const savedProj = await reg.saveViaDaemon([
+  const savedProj = await client.saveProjects({ file: reg.file, projects: [
     { id: 'proj-b', name: 'Beta', root: '/tmp/beta///', folders: ['/tmp/beta/sub/', '/tmp/beta/sub'], isPrivate: true, sortOrder: 20 },
     { id: 'proj-a', name: 'Alpha', root: '/tmp/alpha/x/../', sortOrder: 5 },
-  ], { daemonClient: client });
-  assert.equal(savedProj.source, 'clankerd');
+  ] });
   assert.equal(savedProj.saved, true);
   assert.equal(savedProj.count, 2);
   assert.equal(savedProj.projects[0].id, 'proj-a');
@@ -334,26 +318,12 @@ test('CORE-01: live clankerd Rust services match JS usage-history, api-cost, and
   assert.equal(savedProj.projects[1].private, true);
   assert.deepEqual(savedProj.projects[1].folders, ['/tmp/beta/sub']);
 
-  await reg.saveViaDaemon([{ id: 'proj-a', name: 'Alpha v2', root: '/tmp/alpha' }], { daemonClient: client });
+  await client.saveProjects({ file: reg.file, projects: [{ id: 'proj-a', name: 'Alpha v2', root: '/tmp/alpha' }] });
   fs.writeFileSync(reg.file, '{corrupt-projects', 'utf8');
-  const recoveredProj = await reg.listViaDaemon({ daemonClient: client });
-  assert.equal(recoveredProj.source, 'clankerd');
+  const recoveredProj = await client.listProjects({ file: reg.file });
   assert.equal(recoveredProj.quarantined, 1);
   assert.equal(recoveredProj.recoveredFromBackup, true);
   assert.equal(recoveredProj.projects.length, 2);
-
-  // Transparent JS fallback when daemon errors or is unavailable
-  const failingDaemon = {
-    listProjects: async () => { throw new Error('daemon disconnected'); },
-    saveProjects: async () => { throw new Error('daemon disconnected'); },
-  };
-  const fallbackList = await reg.listViaDaemon({ daemonClient: failingDaemon });
-  assert.equal(fallbackList.source, 'js');
-  assert.equal(fallbackList.projects.length, 2);
-  const fallbackSave = await reg.saveViaDaemon([{ id: 'proj-js', name: 'JS Fallback', root: null }], { daemonClient: failingDaemon });
-  assert.equal(fallbackSave.source, 'js');
-  assert.equal(fallbackSave.count, 1);
-  assert.equal(reg.get('proj-js')?.name, 'JS Fallback');
 
   // 11. CORE-01 Wrap-Up: RoutineRunner live clankerd routine.reduce wiring + automatic JS fallback on error/disconnect
   const runnerSessionDir = path.join(tmp, 'routine-daemon-sessions');
@@ -487,19 +457,11 @@ test('Rust clankerd RPCs stay active when ChatRecovery has normal mirrored backu
   assert.equal(store.hasAnyChats(), true);
   assert.equal(store.hasRecoveryOnlySnapshots(), false);
 
-  const calls = { search: 0, list: 0, load: 0, usage: 0 };
+  const calls = { search: 0, usage: 0 };
   const fakeDaemon = {
     async searchMessages() {
       calls.search++;
       return { matches: { 'chat-mirrored': { role: 'user', agent: null, snippet: 'Rust search', matchCount: 1 } } };
-    },
-    async chatsList() {
-      calls.list++;
-      return { chats: [{ id: 'chat-mirrored', title: 'Mirrored Chat' }], quarantined: 0 };
-    },
-    async chatsLoad({ chatId }) {
-      calls.load++;
-      return { chat: { id: chatId, title: 'From Daemon' } };
     },
     async usageSummarize() {
       calls.usage++;
@@ -510,15 +472,6 @@ test('Rust clankerd RPCs stay active when ChatRecovery has normal mirrored backu
   const searchRes = await store.searchMessages('Rust search', { daemonClient: fakeDaemon });
   assert.equal(calls.search, 1, 'searchMessages must call clankerd when recovery only mirrors live chats');
   assert.equal(searchRes.has('chat-mirrored'), true);
-
-  const listRes = await store.listSummariesViaDaemon({ daemonClient: fakeDaemon });
-  assert.equal(calls.list, 1, 'listSummariesViaDaemon must call clankerd when recovery only mirrors live chats');
-  assert.equal(listRes.source, 'clankerd');
-
-  const loadRes = await store.loadViaDaemon('chat-mirrored', { daemonClient: fakeDaemon });
-  assert.equal(calls.load, 1, 'loadViaDaemon must call clankerd when recovery only mirrors live chats');
-  assert.equal(loadRes.source, 'clankerd');
-  assert.equal(loadRes.chat.title, 'From Daemon');
 
   const agg = new UsageHistoryAggregator();
   const usageRes = await agg.computeFromStoreAsync({ chatStore: store, projects: [], livePrices: {}, range: '7d', now: Date.parse('2026-12-10T12:00:00.000Z'), daemonClient: fakeDaemon });
@@ -534,13 +487,12 @@ test('Rust clankerd RPCs stay active when ChatRecovery has normal mirrored backu
   assert.equal(store.hasRecoveryOnlySnapshots(), true);
   assert.equal(store.hasAnyChats(), true);
 
-  const fallbackList = await store.listSummariesViaDaemon({ daemonClient: fakeDaemon });
-  assert.equal(calls.list, 1, 'listSummariesViaDaemon must skip clankerd when recovery-only snapshots exist');
-  assert.equal(fallbackList.source, 'js');
-  assert.equal(fallbackList.chats.some((c) => c.id === 'chat-mirrored'), true);
+  const fallbackSearch = await store.searchMessages('Rust search', { daemonClient: fakeDaemon });
+  assert.equal(calls.search, 1, 'searchMessages must skip clankerd when recovery-only snapshots exist');
+  assert.ok(fallbackSearch instanceof Map);
 
-  if (fs.existsSync(liveFile)) fs.unlinkSync(liveFile);
-  if (fs.existsSync(bak)) fs.unlinkSync(bak);
+  // Reading a recovery-only chat puts it back; take it away again.
+  for (const file of [liveFile, bak]) if (fs.existsSync(file)) fs.unlinkSync(file);
   assert.equal(store.hasRecoveryOnlySnapshots(), true);
 
   const fallbackUsage = await agg.computeFromStoreAsync({ chatStore: store, projects: [], livePrices: {}, range: '7d', now: Date.parse('2026-12-10T12:00:00.000Z'), daemonClient: fakeDaemon });
@@ -551,15 +503,10 @@ test('Rust clankerd RPCs stay active when ChatRecovery has normal mirrored backu
   if (fs.existsSync(bak)) fs.unlinkSync(bak);
   assert.equal(store.hasRecoveryOnlySnapshots(), true);
 
-  const fallbackLoad = await store.loadViaDaemon('chat-mirrored', { daemonClient: fakeDaemon });
-  assert.equal(calls.load, 1, 'loadViaDaemon must skip clankerd when recovery-only snapshots exist');
-  assert.equal(fallbackLoad.source, 'js');
-  assert.equal(fallbackLoad.chat?.id, 'chat-mirrored', 'JS fallback must return the loaded chat object, not null');
-
+  assert.equal(store.load('chat-mirrored')?.id, 'chat-mirrored', 'loading restores the snapshot');
   assert.equal(store.hasRecoveryOnlySnapshots(), false);
-  const restoredList = await store.listSummariesViaDaemon({ daemonClient: fakeDaemon });
-  assert.equal(calls.list, 2);
-  assert.equal(restoredList.source, 'clankerd');
+  await store.searchMessages('Rust search', { daemonClient: fakeDaemon });
+  assert.equal(calls.search, 2, 'the daemon is asked again once the chat is back');
 });
 
 test('ProjectRegistry caches list() in memory and invalidates on write or external disk updates', (t) => {

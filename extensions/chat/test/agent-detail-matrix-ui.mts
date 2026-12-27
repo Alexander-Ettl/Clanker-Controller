@@ -65,6 +65,11 @@ try {
         assert.ok(await solo.locator('.ia-single-model').isVisible(), 'full solo identity');
         assert.ok(await council.locator('.ia-swarm-body').isVisible(), 'reviewers retained');
         assert.ok(await council.locator('.ia-col-model').first().isVisible(), 'model visible');
+        if (level < 3) {
+          const [text, card] = await Promise.all([chat.locator('.msg-assistant .msg-text, .msg-assistant p').first().boundingBox(), council.locator('.ia-col-btn').first().boundingBox()]);
+          assert.ok(Math.abs(text!.x - card!.x) < 1.5, `the cards line up with the text (${text!.x} and ${card!.x})`);
+          assert.equal(await council.evaluate((el) => getComputedStyle(el).borderTopWidth), '0px', 'no frame around the cards');
+        }
         assert.ok(await routine.locator('.rtn-parallel-stage').isVisible());
         assert.ok(await routine.locator('.rtn-lane-model').first().isVisible());
         assert.ok(await routine.locator('.rtn-lane-state').first().isVisible());

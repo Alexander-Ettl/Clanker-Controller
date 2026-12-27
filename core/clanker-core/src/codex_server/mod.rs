@@ -292,7 +292,7 @@ impl CodexAppServerDriver {
     fn effective_permission_mode(&self, override_mode: Option<PermissionMode>) -> PermissionMode {
         override_mode
             .or(self.options.permission_mode)
-            .unwrap_or(PermissionMode::FullAccess)
+            .unwrap_or(PermissionMode::Ask)
     }
 
     fn effective_interactive(&self, override_interactive: Option<bool>) -> bool {

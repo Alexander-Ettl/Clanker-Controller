@@ -197,7 +197,7 @@ async function executeAllowedCommand({
   timeoutMs,
   settleMs,
   allowlist = DEFAULT_ALLOWED_VSCODE_COMMANDS,
-  permissionMode = 'fullAccess',
+  permissionMode = 'ask',
   sessionPatterns = null,
   confirmFn = null,
   executeCommand,

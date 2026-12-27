@@ -17,6 +17,7 @@ const STANDALONES = [
   'clanker-ctl.ts',
   'clanker-preview.ts',
   'clanker-secret.ts',
+  'command-guard.ts',
   'loop-workspace.ts',
   'reaction-mcp.ts',
   'run-due-cli.ts',
@@ -30,7 +31,6 @@ const VERBATIM_FILES = new Set([
 
 const EXTERNAL_ASSET_PREFIXES = [
   path.join(chatDir, 'media') + path.sep,
-  path.join(chatDir, 'cloud-warmup') + path.sep,
 ];
 
 const standaloneSrcSet = new Set(STANDALONES.map((name) => path.join(libDir, name)));

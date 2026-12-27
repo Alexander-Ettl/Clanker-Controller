@@ -87,7 +87,7 @@
     return {
       loadScriptOnce,
       loadStylesheetOnce,
-      ensureSettings: () => window.clankerLazy?.ensureSettings ? window.clankerLazy.ensureSettings() : group(['apiValue', 'modelPrompts', 'voiceHotkey', 'settings'], ['settingsCss']),
+      ensureSettings: () => window.clankerLazy?.ensureSettings ? window.clankerLazy.ensureSettings() : group(['apiValue', 'modelPrompts', 'voiceHotkey', 'settings'], ['settingsCss', 'placeMenuCss']),
       ensureKatex: () => window.clankerLazy?.ensureKatex ? window.clankerLazy.ensureKatex() : group(['katex'], ['katexCss']),
       ensureFeedback: () => window.clankerLazy?.ensureFeedback ? window.clankerLazy.ensureFeedback() : group(['feedback'], ['settingsCss', 'feedbackCss']),
       ensureGitTree: () => window.clankerLazy?.ensureGitTree ? window.clankerLazy.ensureGitTree() : group(['gitTree'], ['gitTreeCss']),
@@ -280,6 +280,13 @@
   });
   projectBar.append(worktreeChip);
 
+  // Where this chat runs: a pinned tool in the composer. Hidden while there is nothing to choose: no project and no second computer.
+  const places = (window as any).ClankerPlaces; // place-menu.ts
+  const placeBtn = document.getElementById('placeBtn');
+  let chatPlace = null;
+  let placeBusy = '';
+  let placeDismissed = '';
+
   // In-webview Liquid Glass Worktree Popover (native Popover API + CSS Anchor Positioning).
   const worktreePopover = document.createElement('div');
   worktreePopover.id = 'worktreePopover';
@@ -358,6 +365,10 @@
       postMessage: (msg) => vscode.postMessage(msg),
       openTree: () => document.getElementById('treeBtn')?.click(),
     });
+    showAnchoredPopover();
+  }
+
+  function showAnchoredPopover() {
     positionWorktreePopover();
     if (HAS_NATIVE_POPOVER) {
       if (!worktreePopover.matches(':popover-open')) {
@@ -3699,7 +3710,7 @@
     const scheduled = isChatSwitching ? [] : scheduledHere();
     const queued = isChatSwitching ? [] : turnQueue;
     const due = scheduled.filter(dueNow).length, waiting = scheduled.length - due;
-    const queuedLabel = queuePaused ? ' queued' : (busy || !waiting) ? ' queued · sends after this turn' : ' queued · waits in order';
+    const queuedLabel = queuePaused ? ' queued' : queueUsageWait && !busy ? ' queued · waits for usage' : (busy || !waiting) ? ' queued · sends after this turn' : ' queued · waits in order';
     const parts = [queued.length + due && `${queued.length + due}${queuedLabel}`, waiting && `${waiting} scheduled`].filter(Boolean);
     if (queuePaused && parts.length) parts.push('paused');
     if (loading) parts.push(parts.length ? 'loading scheduled…' : (isChatSwitching ? 'Loading prompts…' : 'Loading scheduled prompts…'));
@@ -4606,7 +4617,7 @@
     const latestOnly = new Set([
       'syncSidebarControls', 'chatCost', 'fleet', 'cliStatus', 'cliConnections',
       'typingPrefs', 'voice', 'resets', 'apiValue', 'usageHistory', 'micDevices',
-      'projectIcons', 'postTurnSettings', 'remoteGateway', 'acpAgents', 'skills',
+      'projectIcons', 'postTurnSettings', 'remoteGateway', 'remoteNodes', 'acpAgents', 'skills',
       'videoPresets', 'voiceDictionary', 'hotkeyConflicts', 'localDecision', 'secureRecipientsList', 'secretDropState', 'modules',
     ]);
     const eagerMount = new Set([
@@ -5138,7 +5149,7 @@
         menu: scheduleMenu,
         placeMenu: (centerX) => placeIslandMenu(scheduleMenu, centerX, 248, { align: 'right' }),
         setMenuOpen: (open) => {
-          if (open) { closeMentionMenu(); closeSlashMenu(); closeModelMenu(); closePermMenu(); closePlusMenu(); }
+          if (open) { closeMentionMenu(); closeSlashMenu(); closeModelMenu(); closePermMenu(); closePlaceMenu(); closePlusMenu(); }
           setIslandMenuOpen(scheduleMenu, open);
         },
         preferred,
@@ -5338,7 +5349,7 @@
     if (source !== 'manual' && !api.allowAutomation) return false;
     if (api.priority !== 'api-first' && api.autoSwitch === false) return false;
     const floor = Math.min(0.25, Number(api.capUsd) || 8);
-    return api.keys.some((k) => k && k.state !== 'capped' && Number(k.remainingUsd) >= floor);
+    return api.keys.some((k) => k && k.state !== 'capped' && k.state !== 'unreadable' && Number(k.remainingUsd) >= floor);
   }
   function isOutOfUsage(agent, option = activeModelOption()) {
     if (agent === 'gemini' && hasGeminiApiBudget(option, { source: 'manual' })) return false;
@@ -7271,7 +7282,9 @@
       if (left - minLeft < snap) left = minLeft;
       else if (maxLeft - left < snap) left = maxLeft;
     }
-    stage.dataset.edge = Math.abs(left - composer.left) < 1.5 ? 'left' : Math.abs(left + menuWidth - composer.right) < 1.5 ? 'right' : 'center';
+    const atLeft = Math.abs(left - composer.left) < 1.5;
+    const atRight = Math.abs(left + menuWidth - composer.right) < 1.5;
+    stage.dataset.edge = atLeft && atRight ? 'both' : atLeft ? 'left' : atRight ? 'right' : 'center';
     stage.style.left = `${left - fillet}px`;
     stage.style.right = 'auto';
     stage.style.setProperty('--bud-x', `${centerX - left}px`);
@@ -8178,7 +8191,7 @@
   };
   const menuOpen = () => islandMenuOpen(modelMenu);
   function openModelMenu() {
-    closeMentionMenu(); closeSlashMenu(); closePermMenu(); closePlusMenu(); setIslandMenuOpen(scheduleMenu, false);
+    closeMentionMenu(); closeSlashMenu(); closePermMenu(); closePlaceMenu(); closePlusMenu(); setIslandMenuOpen(scheduleMenu, false);
     renderModelMenu();
     placeModelMenu();
     setIslandMenuOpen(modelMenu, true);
@@ -8586,7 +8599,7 @@
     }
   });
   function openPlusMenu() {
-    closeMentionMenu(); closeSlashMenu(); closeModelMenu(); closePermMenu(); setIslandMenuOpen(scheduleMenu, false);
+    closeMentionMenu(); closeSlashMenu(); closeModelMenu(); closePermMenu(); closePlaceMenu(); setIslandMenuOpen(scheduleMenu, false);
     renderPlusMenu();
     placePlusMenu();
     setIslandMenuOpen(plusMenu, true);
@@ -8615,9 +8628,10 @@
     const t = event.target as Node | null;
     if (menuOpen() && !modelMenu.contains(t) && !modelPickerBtn.contains(t)) closeModelMenu();
     if (islandMenuOpen(permMenu) && !permMenu.contains(t) && !permBtn.contains(t)) closePermMenu();
+    if (islandMenuOpen(placeMenu) && !placeMenu.contains(t) && !placeBtn.contains(t)) closePlaceMenu();
     if (plusMenuOpen() && !plusMenu.contains(t) && !attachBtn.contains(t)) closePlusMenu();
   });
-  window.addEventListener('resize', () => { closeModelMenu(); closePermMenu(); closePlusMenu(); });
+  window.addEventListener('resize', () => { closeModelMenu(); closePermMenu(); closePlaceMenu(); closePlusMenu(); });
 
   // ---------- Permission chip: what the model may do on this PC, switchable from the bar ----------
   // The mode a turn runs with is the model's own override (Settings > Models) when it has one, else the general setting.
@@ -8674,6 +8688,14 @@
     { id: 'auto', label: 'Auto', hint: 'An automated safety check approves routine actions.' },
     { id: 'fullAccess', label: 'Full Access', hint: 'Runs commands and edits files on this PC without asking.' },
   ];
+  /** Copilot and Grok have no automatic review: Auto approves every tool there. */
+  const permissionHint = (entry) => {
+    if (entry.id !== 'auto') return entry.hint;
+    const agent = activeModelOption()?.agent;
+    const provider = (window.PROVIDERS || []).find((item) => item.id === agent);
+    if (provider) return provider.autoApprovesAll ? `${provider.name} has no safety check. Auto approves everything there, the same as Full Access.` : entry.hint;
+    return `${entry.hint} Copilot and Grok have none: there it is the same as Full Access.`;
+  };
   let generalPermission = 'fullAccess';
   let modelPermissions = {}; // { [modelId]: { permissionMode } }, the per-model overrides
   const validPermission = (mode) => PERMISSIONS.some((entry) => entry.id === mode);
@@ -8687,7 +8709,7 @@
     permBtn.dataset.mode = mode;
     permBtn.innerHTML = `${PERM_SVG[mode]}<span class="perm-chip-label">${entry.label}</span>`;
     const scope = modelOverride() ? 'this model only' : 'all models';
-    permBtn.title = `Permissions: ${entry.label} (${scope}). ${entry.hint} Click to change.`;
+    permBtn.title = `Permissions: ${entry.label} (${scope}). ${permissionHint(entry)} Click to change.`;
     permBtn.setAttribute('aria-label', `Permissions: ${entry.label}. Change`);
     for (const row of permMenu.querySelectorAll<HTMLElement>('.model-option')) row.setAttribute('aria-selected', String(row.dataset.mode === mode));
   }
@@ -8708,7 +8730,7 @@
       item.setAttribute('role', 'option');
       item.innerHTML = `<span class="model-option-icon">${PERM_SVG[entry.id]}</span><span class="model-option-text"><span class="model-option-label"></span><span class="model-option-hint"></span></span><svg class="model-option-check" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
       item.querySelector('.model-option-label').textContent = entry.label;
-      item.querySelector('.model-option-hint').textContent = entry.hint;
+      item.querySelector('.model-option-hint').textContent = permissionHint(entry);
       item.addEventListener('click', () => { choosePermission(entry.id); closePermMenu({ refocus: true }); });
       return item;
     });
@@ -8722,7 +8744,7 @@
     renderPermission();
   }
   function openPermMenu() {
-    closeMentionMenu(); closeSlashMenu(); closeModelMenu(); closePlusMenu(); setIslandMenuOpen(scheduleMenu, false);
+    closeMentionMenu(); closeSlashMenu(); closeModelMenu(); closePlaceMenu(); closePlusMenu(); setIslandMenuOpen(scheduleMenu, false);
     renderPermMenu();
     const rect = barAnchor(permBtn).getBoundingClientRect();
     placeIslandMenu(permMenu, rect.left + rect.width / 2, Math.min(300, window.innerWidth - 20));
@@ -8738,6 +8760,66 @@
   }
   permBtn.addEventListener('click', () => (islandMenuOpen(permMenu) ? closePermMenu() : openPermMenu()));
   menuKeys(permMenu, closePermMenu);
+
+  // ---------- Place: this computer, another computer of yours, or the cloud ----------
+  // The button is drawn from what the host last said about this chat; its menu (place-menu.ts) is drawn from a fresh answer.
+  const placeMenu = createIslandMenu('place-menu', 'Run this chat on');
+  placeMenu.id = 'placeMenu';
+  placeMenu.setAttribute('role', 'dialog');
+  let placeOpening = null; // the newest answer while the menu's stylesheet still loads
+  function renderChatPlace() {
+    const { place, others, cloud } = chatPlace || {};
+    const state = place ? (place.state === 'online' ? 'online' : place.state === 'connecting' ? 'connecting' : 'offline') : 'here';
+    const title = !place ? 'This chat runs on this computer. Click to run it in the cloud or on another computer.'
+      : `This chat runs ${place.cloud ? 'in the cloud' : `on ${place.label}`}${state === 'online' ? '' : state === 'connecting' ? ' (connecting…)' : ' (not connected)'}`;
+    const icon = places.iconName(place);
+    if (icon !== placeBtn.dataset.icon) placeBtn.innerHTML = `${places.icon(icon)}<span class="perm-chip-label"></span>`;
+    placeBtn.dataset.icon = icon;
+    placeBtn.hidden = !place && !others && !cloud;
+    placeBtn.dataset.state = state;
+    placeBtn.title = title;
+    placeBtn.setAttribute('aria-label', title);
+    placeBtn.querySelector('.perm-chip-label').textContent = place?.label || 'This computer';
+    window.ClankerUi?.place?.strip(placeStrip, { place: place || null, busy: placeBusy, dismissed: placeDismissed }, { postMessage: (msg) => vscode.postMessage({ ...msg, chatId: currentChatId }) }, (commit) => { placeDismissed = commit; renderChatPlace(); });
+  }
+  function openPlaceMenu() {
+    void lazyFallback.loadStylesheetOnce('placeMenuCss').catch(() => {});
+    vscode.postMessage({ type: 'placeMenu' });
+  }
+  const drawPlaceMenu = (payload) => {
+    placeMenu.dataset.chatId = payload.chatId;
+    places.menu(placeMenu, payload, { close: () => closePlaceMenu(), postMessage: (msg) => vscode.postMessage({ ...msg, chatId: payload.chatId }) });
+  };
+  /** The host's answer. `refresh`: newer states for a menu that is already open. */
+  async function receivePlaceMenu(payload) {
+    if (islandMenuOpen(placeMenu)) { drawPlaceMenu(payload); return; }
+    if (payload.refresh) { if (placeOpening) placeOpening = payload; return; }
+    placeOpening = payload;
+    await lazyFallback.loadStylesheetOnce('placeMenuCss').catch(() => {});
+    const newest = placeOpening;
+    placeOpening = null;
+    if (newest?.chatId !== currentChatId || islandMenuOpen(placeMenu)) return;
+    closeMentionMenu(); closeSlashMenu(); closeModelMenu(); closePermMenu(); closePlusMenu(); setIslandMenuOpen(scheduleMenu, false);
+    drawPlaceMenu(newest);
+    const rect = barAnchor(placeBtn).getBoundingClientRect();
+    const composerRect = (composerEl || document.querySelector('.composer')).getBoundingClientRect();
+    // Never wider than the composer it grows out of: a sidebar's is narrower than the menu would like.
+    placeIslandMenu(placeMenu, rect.left + rect.width / 2, Math.min(332, composerRect.width), { composerRect });
+    setIslandMenuOpen(placeMenu, true);
+    placeBtn.setAttribute('aria-expanded', 'true');
+    (placeMenu.querySelector<HTMLElement>('[aria-current]') || placeMenu.querySelector<HTMLElement>('button:not(:disabled)'))?.focus({ preventScroll: true });
+  }
+  function closePlaceMenu({ refocus = false } = {}) {
+    placeOpening = null;
+    if (!islandMenuOpen(placeMenu)) return;
+    setIslandMenuOpen(placeMenu, false);
+    placeBtn.setAttribute('aria-expanded', 'false');
+    if (refocus) barAnchor(placeBtn).focus();
+  }
+  placeBtn.addEventListener('click', () => (islandMenuOpen(placeMenu) ? closePlaceMenu() : openPlaceMenu()));
+  placeMenu.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.preventDefault(); closePlaceMenu({ refocus: true }); } });
+  placeMenu.addEventListener('focusout', (event) => { if (event.relatedTarget && !placeMenu.contains(event.relatedTarget as Node)) closePlaceMenu(); });
+
   /** The host's state: the general mode and/or the per-model overrides; a missing part keeps what it was. */
   function receivePermission({ mode, models }: { mode?: string; models?: Record<string, any> } = {}) {
     if (validPermission(mode)) generalPermission = mode;
@@ -8889,14 +8971,14 @@
   const composerTools = composerEl.querySelector('.composer-tools:not(.composer-tools-end)');
   const composerToolsEnd = composerEl.querySelector('.composer-tools-end');
   const STRIPS = [composerTools, composerToolsEnd];
-  const LEGACY_LAYOUT = { pins: ['model', 'perm'], pinsRight: ['schedule', 'polish', 'mic'] };
+  const LEGACY_LAYOUT = { pins: ['model', 'perm', 'place'], pinsRight: ['schedule', 'polish', 'mic'] };
   const normalizeLayout = (raw) => {
     const list = (value) => (Array.isArray(value) ? [...new Set(value.filter((id) => typeof id === 'string' && id && id !== 'agents'))] : null);
     const pinsRight = list(raw?.pinsRight) ?? (raw ? [] : LEGACY_LAYOUT.pinsRight.slice());
     return { pins: (list(raw?.pins) ?? LEGACY_LAYOUT.pins.slice()).filter((id) => !pinsRight.includes(id)), pinsRight, showSkillNames: raw?.showSkillNames !== false };
   };
   let composerLayout = normalizeLayout(window.COMPOSER_LAYOUT);
-  const BAR_CONTROLS = { model: modelPickerBtn, perm: permBtn, plan: planBtn, schedule: scheduleBtn, polish: polishBtn, mic: micBtn };
+  const BAR_CONTROLS = { model: modelPickerBtn, perm: permBtn, place: placeBtn, plan: planBtn, schedule: scheduleBtn, polish: polishBtn, mic: micBtn };
   const isPinned = (id) => composerLayout.pins.includes(id) || composerLayout.pinsRight.includes(id);
   const svgOf = (el) => el?.querySelector('svg')?.outerHTML || '';
   // A menu that belongs to a control opens over it; with the control unpinned or scrolled away, over the + button.
@@ -8910,6 +8992,7 @@
     return [
       { id: 'model', label: 'Model', sub: () => optionFor(activeModelId)?.label || '', icon: () => modelPickerBtn.querySelector('.model-picker-icon').innerHTML, run: openModelMenu },
       { id: 'perm', label: 'Permissions', sub: () => permEntry?.label || '', icon: () => PERM_SVG[effectivePermission()], run: openPermMenu },
+      { id: 'place', label: 'Run this chat on…', sub: () => chatPlace?.place?.label || 'This computer', icon: () => places.icon(places.iconName(chatPlace?.place)), run: openPlaceMenu },
       { id: 'plan', label: 'Plan mode', sub: () => (planMode ? 'On · Alt+Shift+P' : 'Alt+Shift+P'), icon: () => svgOf(planBtn), run: () => { setPlanMode(!planMode); promptInput.focus(); } },
       { id: 'schedule', label: 'Schedule send', sub: () => (scheduleArmed ? scheduleTimer.describe() || 'On' : ''), icon: () => svgOf(scheduleBtn), run: () => scheduleBtn.click(), title: () => scheduleTitle },
       { id: 'polish', label: 'Format with LLM', sub: () => (polishing ? 'Formatting…' : ''), icon: () => svgOf(polishBtn), run: () => { if (polishing) return; if (!promptInput.value.trim()) { promptInput.focus(); showToast('Type a prompt first.'); return; } polishBtn.click(); }, title: () => polishBtn.title },
@@ -9177,6 +9260,7 @@
   let isCompacting = false;
   let activeCompactDivider = null;
   let queuePaused = false;
+  let queueUsageWait = false; // the host holds the queue until a model has usage again
   let awaitingInterruptAck = false; // the host's turn_complete for a turn this window already closed out
   let turnQueue = []; // { id, text, modelId, attachments }
   let pendingRevertSendFirst = false; // one-shot: after reverting with a paused carried queue, Enter sends the edited prompt first
@@ -10028,8 +10112,7 @@
       emptyMascot = null;
     }
     appendUserMessage(turn.text, undefined, turn.files, { clientTurnId: turn.id });
-    dropUndo(); // the last turn's undo is only for the last turn
-    clearReplyRedoChips();
+    dropLastTurnOffers();
     if (connectionRetryTick) { clearInterval(connectionRetryTick); connectionRetryTick = 0; }
     activeConnectionRetry = null;
     if (navigator.onLine === false) {
@@ -10047,6 +10130,7 @@
     appendNotice(reason === 'recovered_incomplete' ? 'Recovered output · No completed reply was recorded'
       : reason === 'host_shutdown' ? 'Interrupted by IDE restart · Saved output restored'
       : reason === 'api_cap' ? 'Stopped at API key cap'
+      : reason === 'engine_stopped' ? 'Interrupted by a Clanker engine failure · Output so far is saved'
       : 'Interrupted by user', null, { kind: 'interrupted' });
   }
 
@@ -10089,20 +10173,15 @@
     card.className = 'side-exchange';
     card.dataset.exchangeId = id;
     card.dataset.mode = mode;
-    card.setAttribute('aria-label', 'Non-interrupting mid-turn exchange');
+    card.setAttribute('aria-label', 'Your message, sent while the task keeps running');
 
-    const head = document.createElement('div');
-    head.className = 'side-exchange-head';
-    const icon = document.createElement('span');
-    icon.className = 'side-exchange-icon';
-    icon.appendChild(cloneHtmlFragment(QUEUE_ICONS.steer));
-    const q = document.createElement('span');
-    q.className = 'side-exchange-prompt';
-    q.textContent = prompt;
-    const pill = document.createElement('span');
-    pill.className = 'side-exchange-pill';
-    pill.textContent = mode === 'steer' ? 'Sending mid-turn…' : 'Live · turn keeps running';
-    head.append(icon, q, pill);
+    // The same bubble as any other message of yours. It stays inside the running turn, so no new model name follows it.
+    const { group } = buildUserMessageGroup(prompt, { at: new Date().toISOString() });
+    const note = document.createElement('span');
+    note.className = 'side-exchange-note';
+    note.setAttribute('role', 'status');
+    note.textContent = 'Sending…';
+    group.append(note);
 
     const body = document.createElement('div');
     body.className = 'side-exchange-body';
@@ -10110,7 +10189,7 @@
     card.dataset.raw = '';
     card.dataset.modelLabel = modelLabel;
 
-    card.append(head, body);
+    card.append(group, body);
     const host = turnHost();
     appendBeforePending(host, card);
     sideExchanges.set(id, card);
@@ -10120,20 +10199,22 @@
   function updateSideExchangeCard(id: string, msg: Record<string, any>) {
     const card = sideExchanges.get(id);
     if (!card) return;
-    const pill = card.querySelector<HTMLElement>('.side-exchange-pill');
+    const note = card.querySelector<HTMLElement>('.side-exchange-note');
+    const say = (text: string) => { if (note && note.textContent !== text) note.textContent = text; };
     const body = card.querySelector<HTMLElement>('.side-exchange-body');
     const status = String(msg.status || '');
     card.dataset.status = status;
     if (msg.modelLabel) card.dataset.modelLabel = String(msg.modelLabel);
     if (status === 'injected') {
       card.classList.add('is-injected');
-      if (pill) pill.textContent = msg.note ? String(msg.note) : 'Delivered · turn keeps running';
+      say('Delivered without interrupting');
+      if (note && msg.note) note.title = String(msg.note);
       return;
     }
     if (status === 'streaming') {
       const nextRaw = `${card.dataset.raw || ''}${String(msg.delta || '')}`;
       card.dataset.raw = nextRaw;
-      if (pill) pill.textContent = 'Answering · turn keeps running';
+      say('Answering without interrupting…');
       if (body && nextRaw.trim()) {
         body.hidden = false;
         body.replaceChildren(buildMessageBody(nextRaw, { final: false }));
@@ -10144,7 +10225,8 @@
       card.classList.add('is-done');
       const finalAnswer = String(msg.answer || card.dataset.raw || '').trim();
       card.dataset.raw = finalAnswer;
-      if (pill) pill.textContent = card.dataset.modelLabel ? `Side reply · ${card.dataset.modelLabel}` : 'Side reply';
+      say('Answered without interrupting');
+      if (note && card.dataset.modelLabel) note.title = `Answered by ${card.dataset.modelLabel}`;
       if (body && finalAnswer) {
         body.hidden = false;
         body.replaceChildren(buildMessageBody(finalAnswer, { final: true }));
@@ -10153,7 +10235,7 @@
     }
     if (status === 'error') {
       card.classList.add('is-error');
-      if (pill) pill.textContent = 'Side reply failed';
+      say('Not answered');
       if (body) {
         body.hidden = false;
         body.textContent = String(msg.error || 'Could not answer while the main turn kept running.');
@@ -10291,12 +10373,16 @@
     });
   }
 
+  const placeStrip = document.createElement('div');
+  placeStrip.className = 'place-strip island-bud';
+  placeStrip.hidden = true;
+  placeStrip.setAttribute('aria-label', 'The computer this chat runs on');
   const queueStrip = document.createElement('div');
   queueStrip.className = 'turn-queue-strip island-bud';
   queueStrip.hidden = true;
   queueStrip.setAttribute('aria-label', 'Queued turns');
   // Inside the dock, so it fuses with the pill (docs/dynamic-island-composer-spec.md).
-  document.querySelector('.compose-row').prepend(queueStrip);
+  document.querySelector('.compose-row').prepend(placeStrip, queueStrip);
   if (typeof ResizeObserver === 'function') new ResizeObserver(() => !queueStrip.hidden && updateQueueMaxHeight()).observe(queueStrip);
 
   // ---------- "Getting ready": what a start is waiting on ----------
@@ -10698,7 +10784,6 @@
     const startX = event.clientX;
     const startY = event.clientY;
     const startScroll = queueStrip.scrollTop;
-    const grip = row;
     let engaged = false;
     const chatId = currentChatId;
     const before = rows.map(keyOf);
@@ -10708,7 +10793,7 @@
     let lastClientY = startY;
     let autoScrollRaf = 0;
     let lastFrameAt = 0;
-    try { grip.setPointerCapture(event.pointerId); } catch {}
+    try { row.setPointerCapture(event.pointerId); } catch {}
 
     const syncNumbers = (target) => {
       const live = [...rest.slice(0, target), ...group, ...rest.slice(target)];
@@ -10796,6 +10881,9 @@
     };
 
     const move = (e) => {
+      if (e.pointerId !== event.pointerId) return;
+      // The release was missed (another window took it), or the prompt was sent and its row is gone: the press is over.
+      if (!(e.buttons & 1) || !row.isConnected) { up(e); return; }
       lastClientY = e.clientY;
       if (!engaged) { if (Math.abs(e.clientY - startY) < 4) return; engage(); }
       update();
@@ -10803,11 +10891,13 @@
     };
 
     const onScroll = () => {
+      if (!row.isConnected) { up(); return; }
       if (!engaged) engage();
       update();
     };
 
     const onWheel = (e) => {
+      if (!row.isConnected) { up(); return; }
       const maxScroll = queueStrip.scrollHeight - queueStrip.clientHeight;
       if (maxScroll <= 0) return;
       let delta = e.deltaY;
@@ -10821,15 +10911,15 @@
       if (queueStrip.scrollTop !== prev) update();
     };
 
-    const up = (e) => {
+    const up = (e?) => {
+      if (e && e.pointerId !== event.pointerId) return;
       stopAutoScroll();
-      grip.removeEventListener('pointermove', move);
-      grip.removeEventListener('pointerup', up);
-      grip.removeEventListener('pointercancel', up);
+      for (const type of ['pointerup', 'pointercancel']) window.removeEventListener(type, up, true);
+      window.removeEventListener('pointermove', move, true);
       queueStrip.removeEventListener('scroll', onScroll);
       window.removeEventListener('wheel', onWheel, { capture: true });
       if (!engaged) {
-        if (e?.type === 'pointerup' && Math.hypot(e.clientX - startX, e.clientY - startY) <= 10) {
+        if (e?.type === 'pointerup' && row.isConnected && Math.hypot(e.clientX - startX, e.clientY - startY) <= 10) {
           // A plain click only highlights the row (like a file in a list); Ctrl/Shift+click extend it.
           const key = row.dataset.queueKey;
           if (key && !row.queueEntry?.editing && !(selectedQueueKeys.size === 1 && selectedQueueKeys.has(key))) {
@@ -10851,7 +10941,11 @@
       // Rows are already sitting in their final slots (their transforms say so); clear those without a transition so
       // re-inserting them in the new order does not replay the shift.
       for (const r of rows) { r.style.transition = 'none'; r.style.transform = ''; r.classList.remove('is-drag-follower'); }
-      if (chatId !== currentChatId) { for (const r of rows) r.style.transition = ''; return; }
+      if (chatId !== currentChatId || !row.isConnected) {
+        for (const r of rows) r.style.transition = '';
+        queueStrip.classList.remove('is-sorting');
+        return;
+      }
       const scrollAfter = queueStrip.scrollTop;
       const order = [...rest.slice(0, to), ...group, ...rest.slice(to)].map(keyOf);
       applyQueueOrder(order, before);
@@ -10866,9 +10960,10 @@
       for (const settled of queueStrip.querySelectorAll<HTMLElement>('.turn-queue-item')) { settled.style.transition = ''; settled.style.transform = ''; }
       setTimeout(() => queueStrip.classList.remove('is-sorting'), 420);
     };
-    grip.addEventListener('pointermove', move);
-    grip.addEventListener('pointerup', up);
-    grip.addEventListener('pointercancel', up);
+    // On the window, not the row: a row that leaves the queue while it is held never hears the release, and the wheel would
+    // keep scrolling the queue from everywhere.
+    window.addEventListener('pointermove', move, true);
+    for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, up, true);
     queueStrip.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('wheel', onWheel, { passive: false, capture: true });
   }
@@ -15323,7 +15418,7 @@
       if (!parsed || typeof parsed !== 'object' || parsed.type !== 'react') return null;
       const emoji = typeof parsed.emoji === 'string' ? parsed.emoji.trim() : '';
       if (!emoji || emoji.length > 16 || !CUI_REACT_EMOJI_RE.test(emoji)) return null;
-      const userGroups = transcriptEl.querySelectorAll('.msg-group-user');
+      const userGroups = transcriptEl.querySelectorAll('.msg-group-user:not(.side-exchange > *)'); // a reaction belongs to the prompt that started the turn
       const latestGroup = userGroups[userGroups.length - 1];
       if (latestGroup) {
         const existingEmoji = latestGroup.querySelector(':scope > .msg-user > .msg-reaction')?.textContent || '';
@@ -15771,6 +15866,7 @@
       if (ev.type === 'tool_start' && ev.toolId && agent.events.some((e) => e.type === 'tool_start' && e.toolId === ev.toolId)) { if (!replayingSubagents) refreshAgents(); return; }
       if (ev.type === 'tool_end' && ev.toolId && agent.events.some((e) => e.type === 'tool_end' && e.toolId === ev.toolId)) { if (!replayingSubagents) refreshAgents(); return; }
       if (at && at > (agent.lastAt || 0)) agent.lastAt = at;
+      if (['tool_end', 'delta', 'thought'].includes(ev.type)) agent.heardAt = replayingSubagents ? at || 0 : Date.now(); // read by agentNow()
       if (ev.type === 'notice' || ev.type === 'provider_notice') {
         const retry = parseReconnectNotice(ev.text, ev.kind);
         if (retry) agent.reconnecting = retry.shortDetail;
@@ -16228,26 +16324,72 @@
   function inlineAgentClock(ms) {
     if (!ms || !Number.isFinite(ms)) return '';
     try {
-      return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      return window.chatTime.clockTime(ms);
     } catch {
       return '';
     }
   }
-  function inlineActivityVerb(tool) {
-    if (!tool) return 'Thinking';
+  /** Commands that say themselves what they are for; the sign beside the words shows the same. */
+  const COMMAND_VERBS = { test: 'Running tests', build: 'Building', install: 'Installing', git: 'Using Git', diff: 'Viewing diff', upload: 'Pushing', deploy: 'Deploying', delete: 'Deleting files' };
+  function inlineActivityVerb(tool, { activity = '', detail = '' } = {}) {
     const raw = String(tool.name || '').trim();
-    const kind = toolKind(raw);
+    const kind = toolKind(raw, tool.kind || '', tool.title || '');
     const clean = raw.toLowerCase().replace(/[-_]/g, '');
     if (kind === 'web') {
       if (/^(readurlcontent|webfetch|openbrowserurl|readbrowserpage|browserpage|browsersubagent)$/.test(clean) || /fetch|url|browser|open/i.test(raw)) return 'Reading web';
       return 'Web search';
     }
-    if (kind === 'shell') return 'Running command';
-    if (kind === 'read') return 'Reading files';
+    if (kind === 'shell') return COMMAND_VERBS[activity] || 'Running command';
+    if (kind === 'read') return detail ? 'Reading' : 'Reading files';
     if (kind === 'search') return 'Searching';
     if (kind === 'edit') return 'Editing';
     if (kind === 'agent') return 'Subagent';
-    return toolDisplayName(raw, kind) || 'Working';
+    // The server's name in front would fill a narrow card.
+    const own = /^mcp__.+?__(.+)$/.exec(raw)?.[1];
+    if (own) return own.replace(/[_-]+/g, ' ').trim().replace(/^\w/, (ch) => ch.toUpperCase());
+    return toolDisplayName(raw, kind, tool.kind || '', tool.title || '') || 'Working';
+  }
+  /** What a step works on, in a few words: the file's name, the page, the search, or what the model says the step is for. */
+  function inlineToolDetail(tool) {
+    const kind = toolKind(tool.name, tool.kind || '', tool.title || '');
+    const said = String(tool.summary || '').trim();
+    const target = String(tool.file || tool.command || '').trim();
+    if (said && (kind === 'shell' || kind === 'other')) return { detail: said, command: false };
+    if (['read', 'edit', 'delete'].includes(kind) && target && !target.includes('\n') && (tool.file || !/\s/.test(target) || /^(?:[a-zA-Z]:)?[\\/]/.test(target))) {
+      return { detail: target.replace(/[\\/]+$/, '').split(/[\\/]/).pop(), command: false };
+    }
+    if (kind === 'web') {
+      const page = /^https?:\/\/(?:www\.)?([^/?#\s]+)/i.exec(target);
+      if (page) return { detail: page[1], command: false };
+    }
+    // A message to another agent starts with that agent's id.
+    const words = kind === 'message' ? target.replace(/^[0-9a-f]{8}-[0-9a-f-]{27}:\s*/i, '') : target;
+    return { detail: words.replace(/\s+/g, ' ').slice(0, 160), command: kind === 'shell' };
+  }
+  const AGENT_WRITING_MS = 3500, AGENT_RESULTS_MS = 3500, AGENT_PLANNING_MS = 12_000; // as in renderPendingClock
+  /** What a working agent does right now, in the words and signs of the composer's status line. */
+  function agentNow(agent) {
+    if (agent.reconnecting) return { activity: 'bridge', label: 'Reconnecting', detail: agent.reconnecting, command: false };
+    const running = activeInlineTool(agent);
+    if (running) {
+      const activity = toolActivity({ name: running.name, command: running.command || '', kind: toolKind(running.name, running.kind || '', running.title || '') });
+      const what = inlineToolDetail(running);
+      return { activity, label: inlineActivityVerb(running, { activity, detail: what.detail }), ...what };
+    }
+    const last = agent.events.findLast((e) => ['tool_end', 'delta', 'thought'].includes(e.type));
+    const since = Date.now() - (agent.heardAt || 0);
+    if (last?.type === 'delta' && since < AGENT_WRITING_MS) {
+      return { activity: 'writing', label: 'Writing', detail: thoughtPreview(String(last.text || '').trim().split(/\n\s*\n/).pop()), command: false };
+    }
+    if (last?.type === 'tool_end' && since < AGENT_PLANNING_MS) {
+      if (since >= AGENT_RESULTS_MS) return { activity: 'plan', label: 'Planning next step', detail: '', command: false };
+      const start = last.toolId && agent.events.findLast((e) => e.type === 'tool_start' && e.toolId === last.toolId);
+      // Some tools name what they looked for only at the end.
+      const what = start ? inlineToolDetail({ ...start, command: start.command || last.command }) : { detail: '', command: false };
+      return { activity: 'read', label: 'Reading results', ...what };
+    }
+    const thought = last?.type === 'thought' ? splitThoughtHeading(last.text) : null;
+    return { activity: 'working', label: 'Thinking', detail: thought ? thought.title || thoughtPreview(thought.body) : '', command: false };
   }
   function inlineAgentActivity(agent) {
     const state = agentState(agent);
@@ -16261,24 +16403,26 @@
         ? formatDuration(Math.max(1000, Date.now() - launchedMs))
         : (state.ago && state.ago !== 'now' ? state.ago : '');
       const statsText = [stepsText, elapsedText].filter(Boolean).join(' · ');
-      if (state.cls === 'is-quiet') {
+      // A long command says nothing for minutes; that is work, not silence.
+      if (state.cls === 'is-quiet' && !activeInlineTool(agent)) {
         const label = 'Quiet';
         const meta = [statsText, timeText].filter(Boolean).join(' · ');
         return { running: false, label, stepsText, elapsedText, timeText, statsText, meta: meta ? `· ${meta}` : '', fullText: [label, statsText, timeText].filter(Boolean).join(' · ') };
       }
-      const tool = activeInlineTool(agent);
-      const label = agent.reconnecting ? 'Reconnecting' : inlineActivityVerb(tool);
+      const { activity, label, detail, command } = agentNow(agent);
       const meta = [stepsText, elapsedText].filter(Boolean).join(' · ');
       return {
         running: true,
-        activity: agent.reconnecting ? 'bridge' : toolActivity(tool),
+        activity,
         label,
+        detail,
+        command,
         stepsText,
         elapsedText,
         timeText,
         statsText,
         meta: meta ? `· ${meta}` : '',
-        fullText: [label, statsText, timeText].filter(Boolean).join(' · '),
+        fullText: [label, detail, statsText, timeText].filter(Boolean).join(' · '),
       };
     }
     const elapsedText = agent.durationMs > 0
@@ -16299,6 +16443,13 @@
       fullText: [label, statsText, timeText].filter(Boolean).join(' · '),
     };
   }
+  function paintInlineDetail(el, { running, detail = '', command = false }: { running: boolean; detail?: string; command?: boolean }) {
+    setAgentText(el, running ? detail : '');
+    el.hidden = !running || !detail;
+    el.classList.toggle('is-command', command);
+  }
+  /** For the tooltip and screen readers: the whole of what the row shortens. */
+  const inlineActivityWords = (activity, plain) => activity.running ? [activity.label, activity.detail].filter(Boolean).join(': ') : plain;
   function inlineAgentPlainStatus(agent) {
     if (agent.reconnecting) return 'Reconnecting';
     if (agent.status === 'background') return 'Working in background';
@@ -16829,7 +16980,7 @@
       if (group.mode !== 'single') {
         group.mode = 'single';
         group.colsById.clear();
-        group.el.innerHTML = `<div class="ia-single"><span class="ia-node-diamond" aria-hidden="true"></span><button type="button" class="ia-single-btn"><span class="ia-agent-identity"></span><span class="ia-single-name"></span><span class="ia-single-model"><span class="ia-mark" aria-hidden="true"></span><span class="ia-single-sub"></span></span><span class="ia-status-pill"><dot-matrix class="ia-spinner" hidden></dot-matrix><span class="ia-dot" aria-hidden="true"></span><span class="ia-col-status-label pending-label" hidden></span><span class="ia-status-text"></span><span class="ia-plain-status"></span></span>${IA_OPEN_SVG}</button></div>`;
+        group.el.innerHTML = `<div class="ia-single"><span class="ia-node-diamond" aria-hidden="true"></span><button type="button" class="ia-single-btn"><span class="ia-agent-identity"></span><span class="ia-single-name"></span><span class="ia-single-model"><span class="ia-mark" aria-hidden="true"></span><span class="ia-single-sub"></span></span><span class="ia-status-pill"><dot-matrix class="ia-spinner" hidden></dot-matrix><span class="ia-dot" aria-hidden="true"></span><span class="ia-col-status-label pending-label" hidden></span><span class="ia-col-detail" hidden></span><span class="ia-status-text"></span><span class="ia-plain-status"></span></span>${IA_OPEN_SVG}</button></div>`;
         const btn = group.el.querySelector('.ia-single-btn');
         btn.addEventListener('click', () => openAgentById(btn.dataset.agentId));
         group.refs = {
@@ -16845,6 +16996,7 @@
           spinner: btn.querySelector('.ia-spinner'),
           dot: btn.querySelector('.ia-dot'),
           statusLabel: btn.querySelector('.ia-col-status-label'),
+          detail: btn.querySelector('.ia-col-detail'),
           statusText: btn.querySelector('.ia-status-text'),
         };
       }
@@ -16857,8 +17009,9 @@
       refs.btn.dataset.agent = agent.provider || 'claude';
       const plain = inlineAgentPlainStatus(agent);
       const identity = providerDisplayName(agent.provider) || 'Agent';
-      refs.btn.setAttribute('aria-label', `Inspect ${identity}: ${name} · ${plain}`);
-      refs.btn.title = 'Inspect agent';
+      const doing = inlineActivityWords(activity, plain);
+      refs.btn.setAttribute('aria-label', `Inspect ${identity}: ${name} · ${doing}`);
+      refs.btn.title = activity.running ? `${doing}\nClick to inspect` : 'Inspect agent';
       setAgentText(refs.identity, identity);
       setAgentText(refs.plainStatus, plain);
       refs.diamond.className = `ia-node-diamond${tone ? ` ${tone}` : ''}`;
@@ -16873,6 +17026,7 @@
       refs.dot.className = `ia-dot${tone ? ` ${tone}` : ''}`;
       refs.statusLabel.hidden = !activity.running;
       setAgentText(refs.statusLabel, activity.label);
+      paintInlineDetail(refs.detail, activity);
       const singleMeta = activity.running ? activity.meta : [activity.label, activity.statsText].filter(Boolean).join(' · ');
       setAgentText(refs.statusText, singleMeta);
       refs.statusText.hidden = !singleMeta;
@@ -17000,7 +17154,7 @@
         const colEl = document.createElement('div');
         colEl.className = 'ia-col';
         colEl.dataset.agentId = agent.id;
-        colEl.innerHTML = `<span class="ia-col-spine" aria-hidden="true"></span><button type="button" class="ia-col-btn"><span class="ia-roster-row"><span class="ia-roster-name"></span><span class="ia-roster-status"></span></span><span class="ia-col-top"><span class="ia-col-swarm-mark" aria-hidden="true"></span><span class="ia-col-name"></span><span class="ia-col-dur"></span><dot-matrix class="ia-spinner ia-top-spinner" hidden></dot-matrix><span class="ia-dot ia-top-dot" aria-hidden="true"></span>${IA_OPEN_SVG}</span><span class="ia-col-model"><span class="ia-mark" aria-hidden="true"></span><span class="ia-col-model-text"></span><span class="ia-col-model-open" aria-hidden="true">${IA_OPEN_SVG}</span></span><span class="ia-col-swarm-sub"></span><span class="ia-col-meta"><dot-matrix class="ia-spinner" hidden></dot-matrix><span class="ia-dot" aria-hidden="true"></span><span class="ia-col-status-label pending-label" hidden></span><span class="ia-col-meta-text"></span></span><span class="ia-col-telemetry"><span class="ia-col-stats"></span><span class="ia-col-time"></span></span></button>`;
+        colEl.innerHTML = `<span class="ia-col-spine" aria-hidden="true"></span><button type="button" class="ia-col-btn"><span class="ia-roster-row"><span class="ia-roster-name"></span><span class="ia-roster-status"></span></span><span class="ia-col-top"><span class="ia-col-swarm-mark" aria-hidden="true"></span><span class="ia-col-name"></span><span class="ia-col-dur"></span><dot-matrix class="ia-spinner ia-top-spinner" hidden></dot-matrix><span class="ia-dot ia-top-dot" aria-hidden="true"></span>${IA_OPEN_SVG}</span><span class="ia-col-model"><span class="ia-mark" aria-hidden="true"></span><span class="ia-col-model-text"></span><span class="ia-col-model-open" aria-hidden="true">${IA_OPEN_SVG}</span></span><span class="ia-col-swarm-sub"></span><span class="ia-col-meta"><dot-matrix class="ia-spinner" hidden></dot-matrix><span class="ia-dot" aria-hidden="true"></span><span class="ia-col-status-label pending-label" hidden></span><span class="ia-col-detail" hidden></span><span class="ia-col-meta-text"></span></span><span class="ia-col-telemetry"><span class="ia-col-stats"></span><span class="ia-col-time"></span></span></button>`;
         const btn = colEl.querySelector('.ia-col-btn');
         btn.addEventListener('click', () => openAgentById(colEl.dataset.agentId || agent.id));
         col = {
@@ -17024,6 +17178,7 @@
           spinner: colEl.querySelector('.ia-col-meta .ia-spinner'),
           dot: colEl.querySelector('.ia-col-meta .ia-dot'),
           statusLabel: colEl.querySelector('.ia-col-status-label'),
+          detail: colEl.querySelector('.ia-col-detail'),
           metaText: colEl.querySelector('.ia-col-meta-text'),
           telemetry: colEl.querySelector('.ia-col-telemetry'),
           stats: colEl.querySelector('.ia-col-stats'),
@@ -17049,8 +17204,9 @@
       const identity = providerDisplayName(agent.provider) || 'Agent';
       setAgentText(col.rosterName, sharedTopic ? identity : `${identity} · ${seatName}`);
       setAgentText(col.rosterStatus, plain);
-      col.btn.setAttribute('aria-label', `Inspect ${identity}: ${seatName} · ${plain}`);
-      col.btn.title = `${seatName}${modelLabel ? ` · ${modelLabel}` : ''} — click to inspect`;
+      const doing = inlineActivityWords(activity, plain);
+      col.btn.setAttribute('aria-label', `Inspect ${identity}: ${seatName} · ${doing}`);
+      col.btn.title = `${seatName}${modelLabel ? ` · ${modelLabel}` : ''}${activity.running ? `\n${doing}` : ''}\nClick to inspect`;
       paintInlineMark(col.mark, agent);
       if (isSwarm) paintInlineMark(col.swarmMark, agent);
       col.top.hidden = compactModelLead;
@@ -17068,7 +17224,7 @@
       col.modelOpen.hidden = !compactModelLead;
       const shortModel = modelLabel.replace(/(?:\s+(?:High|Medium|Low))+$/i, '');
       const swarmState = activity.running
-        ? activity.label
+        ? [activity.label, activity.command ? '' : activity.detail].filter(Boolean).join(' ')
         : agent.status === 'failed'
           ? 'Failed'
           : activity.stepsText;
@@ -17079,6 +17235,7 @@
       col.dot.className = `ia-dot${tone ? ` ${tone}` : ''}`;
       col.statusLabel.hidden = !activity.running;
       setAgentText(col.statusLabel, activity.label);
+      paintInlineDetail(col.detail, activity);
       const settledLabel = activity.running ? '' : activity.label;
       setAgentText(col.metaText, settledLabel);
       col.metaText.hidden = !settledLabel;
@@ -17381,7 +17538,7 @@
         railState.className = `agents-rail-state ${state.cls}`;
         railState.innerHTML = state.cls === 'is-running' || state.cls === 'is-reconnecting' ? '<dot-matrix></dot-matrix>' : '';
       }
-      railState?.firstElementChild?.setAttribute('activity', state.cls === 'is-reconnecting' ? 'bridge' : toolActivity(activeInlineTool(agent)));
+      railState?.firstElementChild?.setAttribute('activity', agentNow(agent).activity);
       setAgentText(tab.querySelector('.agents-tab-name'), name);
       const st = tab.querySelector('.agents-st');
       if (st.className !== `agents-st ${state.cls}`) st.className = `agents-st ${state.cls}`;
@@ -17444,9 +17601,9 @@
     const tool = !reconnecting && activeTool ? toolInfo.get(activeTool) : null;
     const kind = tool?.kind || '';
     pending.classList.toggle('is-tool', Boolean(tool || reconnecting));
-    pending.querySelector('.pending-glyph').setAttribute('activity', reconnecting ? 'bridge' : toolActivity(tool));
+    pending.querySelector('.pending-glyph').setAttribute('activity', tool ? toolActivity(tool) : agentNow(agent).activity);
     const label = reconnecting ? 'Reconnecting'
-      : kind === 'shell' ? 'Running command' : tool ? `Running tool · ${toolDisplayName(tool.name, kind)}` : 'Thinking';
+      : kind === 'shell' ? 'Running command' : tool ? `Running tool · ${toolDisplayName(tool.name, kind)}` : agentNow(agent).label;
     const detail = reconnecting ? agent.reconnecting
       : tool ? pendingToolDetail(activeTool, tool.command) : '';
     const started = tool ? Number(activeTool.dataset.startedAt) : (agent.launchedAt || agent.lastAt || now);
@@ -17922,6 +18079,16 @@
       transcriptEl.classList.toggle('has-fade', active);
     }
   }
+  // While the tail glides, only the reader's own hand lets go of it. The scroll position also drops by itself: a finished
+  // turn folds up, the browser clamps scrollTop to the shorter page, and the next message has already made it longer again.
+  let scrollInputAt = -Infinity;
+  let pointerHeld = false;
+  const noteScrollInput = () => { scrollInputAt = performance.now(); };
+  const readerIsScrolling = () => pointerHeld || performance.now() - scrollInputAt < 500;
+  for (const type of ['wheel', 'touchmove']) transcriptEl.addEventListener(type, noteScrollInput, { passive: true });
+  window.addEventListener('keydown', (event) => { if (/^(?:Page(?:Up|Down)|Home|End|Arrow(?:Up|Down)| )$/.test(event.key)) noteScrollInput(); }, true);
+  window.addEventListener('pointerdown', () => { pointerHeld = true; }, true);
+  for (const type of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(type, () => { if (pointerHeld) noteScrollInput(); pointerHeld = false; }, true);
   transcriptEl.addEventListener('wheel', (event) => {
     if (event.deltaY < 0) {
       stickToEnd = false;
@@ -17934,11 +18101,12 @@
     scrollFrame = 0;
     const top = transcriptEl.scrollTop;
     updateTranscriptFade(top);
-    const maxScroll = maxTranscriptScroll(false);
+    // Letting go of the tail is decided on the real height: after a turn folds, the remembered one is still the taller page.
+    const maxScroll = maxTranscriptScroll(stickToEnd && top < lastScrollTop);
     const clampedAtBottom = maxScroll < lastMaxScroll && maxScroll - top <= 2;
     const scrollingUp = top < lastScrollTop && !clampedAtBottom;
     if (scrollingUp) {
-      if (maxScroll - top > 2) {
+      if (maxScroll - top > 2 && (!tailGlide || readerIsScrolling())) {
         stickToEnd = false;
         if (tailGlide) { cancelAnimationFrame(tailGlide); tailGlide = 0; }
       }
@@ -17982,7 +18150,7 @@
       const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000)); last = now;
       const position = transcriptEl.scrollTop + remainder;
       const gap = transcriptEl.scrollHeight - transcriptEl.clientHeight - position;
-      if (!stickToEnd || (transcriptEl.scrollTop < lastScrollTop - 1 && !isTranscriptNearBottom(2))) { stickToEnd = false; tailGlide = 0; return; }
+      if (!stickToEnd || (transcriptEl.scrollTop < lastScrollTop - 1 && !isTranscriptNearBottom(2) && readerIsScrolling())) { stickToEnd = false; tailGlide = 0; return; }
       if (gap < 0.6 || chatId !== currentChatId) { finish(); return; }
       const decay = Math.exp(-GLIDE_OMEGA * dt), carry = velocity + GLIDE_OMEGA * gap;
       const nextGap = (gap + carry * dt) * decay;
@@ -18420,6 +18588,12 @@
     transcriptEl.querySelectorAll('.undo-action').forEach((el) => el.remove());
     markDiffReviewsStale();
   }
+  /** Undo, redo and "Approve & build" are for the last turn only, so they go when another one starts, whoever starts it. */
+  function dropLastTurnOffers() {
+    dropUndo();
+    transcriptEl.querySelectorAll('.plan-review-bar').forEach((el) => el.remove());
+    clearReplyRedoChips();
+  }
   function offerUndo(count: number, diff?: any) {
     dropUndo();
     const turn = count ? transcriptEl.lastElementChild : null; // the latest turn only, even when it ended in tools with no reply text
@@ -18754,7 +18928,7 @@
     if (!turn) return;
     const bar = document.createElement('div');
     bar.className = 'plan-review-bar';
-    const badge = Object.assign(document.createElement('span'), { className: 'plan-review-label', textContent: 'Plan ready — no files edited yet' });
+    const badge = Object.assign(document.createElement('span'), { className: 'plan-review-label', textContent: turn.querySelector('.undo-action') ? 'Plan ready — this turn also changed files' : 'Plan ready — no files edited yet' });
     const actions = document.createElement('div');
     actions.className = 'plan-review-actions';
     const approveBtn = Object.assign(document.createElement('button'), { type: 'button', className: 'plan-review-btn is-primary', textContent: 'Approve & build' });
@@ -19497,7 +19671,7 @@
     return marker;
   }
 
-  function appendUserMessage(text: string, at: string | null = new Date().toISOString(), files: any[] = [], { scheduled = false, clientTurnId = null, background = false, contextHandoff = null, billingSwitch = null, reaction = null, autoSkill = null, importedShare = false }: { scheduled?: boolean; clientTurnId?: any; background?: boolean; contextHandoff?: any; billingSwitch?: any; reaction?: any; autoSkill?: any; importedShare?: boolean } = {}) {
+  function appendUserMessage(text: string, at: string | null = new Date().toISOString(), files: any[] = [], { scheduled = false, clientTurnId = null, background = false, contextHandoff = null, billingSwitch = null, reaction = null, autoSkill = null, importedShare = false, from = '' }: { scheduled?: boolean; clientTurnId?: any; background?: boolean; contextHandoff?: any; billingSwitch?: any; reaction?: any; autoSkill?: any; importedShare?: boolean; from?: string } = {}) {
     if (restoringHistory) {
       if (currentTurnEl?.classList.contains('is-waiting-question')) {
         currentTurnEl.classList.remove('is-waiting-question');
@@ -19564,6 +19738,7 @@
     const index = nextUserIndex++; // absolute position, including history not fetched yet
     const revert = iconAction(REVERT_ICON, 'Revert to here (forks the chat, message goes back to the composer)', () => { void requestRevertToMessage(index); });
     const { group } = buildUserMessageGroup(text, { at, files, extraActions: [revert], clientTurnId, reaction, autoSkill, importedShare, userIndex: index });
+    if (from) group.dataset.from = from; // written on another device, or by a guest and sent by the owner
     if (clientTurnId && restoreClientTurns) restoreClientTurns.set(clientTurnId, group);
     const turn = document.createElement('div');
     turn.className = restoringHistory ? 'turn is-restored' : 'turn';
@@ -21400,6 +21575,10 @@
     }
   }
 
+  /** Where the host stored the reply that just ended, so a reaction to it reaches that message and no other. */
+  function markStoredReply(index) {
+    if (Number.isSafeInteger(index) && index >= 0 && lastEndedAssistantBubble) lastEndedAssistantBubble.dataset.messageIndex = String(index);
+  }
   function endAssistantTurn(at = new Date().toISOString()) {
     if (pendingAssistantBodies.size) {
       if (assistantRenderFrame) { cancelAnimationFrame(assistantRenderFrame); assistantRenderFrame = 0; }
@@ -21429,9 +21608,6 @@
     if (endTurn && endMs) endTurn.dataset.endedAt = String(endMs);
     if (last && !last.querySelector('.msg-actions')) {
       last.dataset.replyReactable = '1';
-      if (last.dataset.assistantIndex === undefined && !restoringHistory) {
-        last.dataset.assistantIndex = String(nextAssistantIndex++);
-      }
       const answerBtn = iconAction(REPLY_ICON, 'Answer this message', () => {
         const source = last.closest('.turn')?.querySelector('.msg-agent-label, .turn-agent, .msg-role')?.textContent?.trim()?.split(/\s*[·•]\s*/)[0] || 'AI';
         addReplyQuote(bubbleRaw(last).trim(), source, { bubble: last });
@@ -21937,8 +22113,13 @@
   }
   function foldSteps(host = turnHost()) {
     dropStepStrips(host);
+    // Your message sent mid-task ends a stretch of steps too: without a row of their own they would vanish at detail level 3.
+    for (const sent of host.querySelectorAll(':scope > .side-exchange')) foldStepsBefore(host, sent.previousElementSibling, true);
+    foldStepsBefore(host, host.lastElementChild);
+  }
+  function foldStepsBefore(host: HTMLElement, last: Element | null, earlier = false) {
     const steps = [];
-    for (let el = host.lastElementChild; el; el = el.previousElementSibling) {
+    for (let el = last; el; el = el.previousElementSibling) {
       if (el.matches(STEP_TRANSPARENT)) continue;
       if (!el.matches(STEP) || el.matches('.is-running, .is-live')) break;
       steps.unshift(el);
@@ -21983,7 +22164,7 @@
       host.insertBefore(workSummary(`${total} step${total === 1 ? '' : 's'}`, slice, { count: total }), beforeNode);
     };
 
-    const lastTodoIndex = steps.findLastIndex((el) => el.matches('.tool-todo'));
+    const lastTodoIndex = earlier ? -1 : steps.findLastIndex((el) => el.matches('.tool-todo')); // only the newest list stays open
     const keepIndices: number[] = [];
     for (let i = 0; i < steps.length; i++) {
       if (i === lastTodoIndex || steps[i].matches('.tool-viewed-images')) keepIndices.push(i);
@@ -24398,8 +24579,9 @@
   }
 
   const retryNote = (retries) => {
-    const count = Number(retries) || 5;
-    return count === 2 ? 'two' : String(count);
+    // Not every engine says how often it tried: then nothing is claimed.
+    const count = Number(retries) || 0;
+    return count ? ` after ${count === 1 ? 'one automatic retry' : `${count === 2 ? 'two' : count} automatic retries`}` : '';
   };
   let activeConnectionRetry = null;
   let connectionRetryTick = 0;
@@ -24517,7 +24699,7 @@
     return ` and resets in ${mins >= 1440 ? `${Math.floor(mins / 1440)}d ` : ''}${mins >= 60 ? `${Math.floor((mins % 1440) / 60)}h ` : ''}${mins % 60}m`;
   }
 
-  function appendUpstreamErrorCard({ agent, detail, kind, account, url, retries = 5, replaceReply, retryTurn = null, autoRetry = null, target = null }: Record<string, any>) {
+  function appendUpstreamErrorCard({ agent, detail, kind, account, url, retries = 0, replaceReply, retryTurn = null, autoRetry = null, target = null }: Record<string, any>) {
     const verify = kind === 'verify';
     const offline = kind === 'offline' || (!verify && navigator.onLine === false);
     const network = !verify && !offline && /\b(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|ERR_NETWORK|ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED)\b|fetch failed|socket hang up|network|no internet|no such host|dial tcp|connection (?:refused|reset|timed out|error)|disconnected|no response from/i.test(detail || '');
@@ -24545,12 +24727,12 @@
       : offline
       ? `${providerName} could not be reached because this device appears to be offline. Clanker will retry automatically until you're back online.`
       : network
-      ? `Network connection failed after ${retryNote(retries)} automatic retries. Clanker will keep retrying automatically until the connection returns.`
+      ? `Network connection failed${retryNote(retries)}. Clanker will keep retrying automatically until the connection returns.`
       : outOfUsage
       ? `${/Claude and GPT/i.test(detail) ? 'The Claude and GPT usage' : 'The usage'} is used up${resetNote(detail)}. Clanker sends your prompt again when it comes back, or choose another model.`
       : isCapacity
-      ? `The selected model is still at capacity after ${retryNote(retries)} automatic retries. Clanker will keep retrying automatically, or choose another model.`
-      : `The upstream service is unavailable after ${retryNote(retries)} automatic retries. Clanker will keep retrying automatically until it recovers.`;
+      ? `The selected model is still at capacity${retryNote(retries)}. Clanker will keep retrying automatically, or choose another model.`
+      : `The upstream service is unavailable${retryNote(retries)}. Clanker will keep retrying automatically until it recovers.`;
     const copyNodes: Node[] = [note];
     if (detail) {
       const pre = document.createElement('pre');
@@ -25883,7 +26065,7 @@
           }
           if (!message.compact && isStandaloneContinuePrompt(message.text || '', message.files, { background: isBackgroundPrompt(message), importedShare: message.importedShare }) && findContinuableTurn()) {
             hiddenCompactTurn = false;
-            appendUserMessage(message.text || '', message.at || null, message.files, { scheduled: message.scheduled, clientTurnId: message.clientTurnId, background: false, contextHandoff: message.contextHandoff, billingSwitch: message.billingSwitch, reaction: message.reaction, autoSkill: message.autoSkill, importedShare: false });
+            appendUserMessage(message.text || '', message.at || null, message.files, { scheduled: message.scheduled, clientTurnId: message.clientTurnId, background: false, contextHandoff: message.contextHandoff, billingSwitch: message.billingSwitch, reaction: message.reaction, autoSkill: message.autoSkill, importedShare: false, from: message.from });
             anchor ||= currentTurnEl?.firstElementChild || null;
             endedAt = null;
             return;
@@ -25899,7 +26081,7 @@
             if (active) { currentTurnEl = null; currentAssistantBubble = null; }
             return;
           }
-          appendUserMessage(message.text || '', message.at || null, message.files, { scheduled: message.scheduled, clientTurnId: message.clientTurnId, background: isBackgroundPrompt(message), contextHandoff: message.contextHandoff, billingSwitch: message.billingSwitch, reaction: message.reaction, autoSkill: message.autoSkill, importedShare: message.importedShare });
+          appendUserMessage(message.text || '', message.at || null, message.files, { scheduled: message.scheduled, clientTurnId: message.clientTurnId, background: isBackgroundPrompt(message), contextHandoff: message.contextHandoff, billingSwitch: message.billingSwitch, reaction: message.reaction, autoSkill: message.autoSkill, importedShare: message.importedShare, from: message.from });
           anchor = currentTurnEl.firstElementChild; startedAt = message.at; endedAt = null;
         }
         else if (hiddenCompactTurn) return;
@@ -25928,6 +26110,11 @@
             return;
           }
           if (message.interrupted) appendInterruptedPill(message.interruptionReason);
+          else if (!text.trim() && ['error', 'quota_limit', 'timeout'].includes(message.runTelemetry?.stopReason)) {
+            // The card with the error lived only in the running window; without this the turn would just look empty.
+            const { stopLabel, stopReason, stopDetail } = message.runTelemetry;
+            appendNotice([stopLabel || RUN_STOP_LABELS[stopReason] || 'Failed', stopDetail].filter(Boolean).join(': '), null, { kind: 'interrupted' });
+          }
           endAssistantTurn(message.at || null);
           if (lastEndedAssistantBubble) {
             lastEndedAssistantBubble.dataset.messageIndex = String(firstIndex + index);
@@ -26246,6 +26433,51 @@
     syncTranscriptScroll();
     updateTranscriptFade();
     settleFindLoad(true);
+  }
+
+  // A chat that stays open for days would keep every turn in the page (83,000 nodes and freezes of ten seconds after a day
+  // of work). Once it is heavy and the reader is at the end, the turns far above go back to being unloaded history, exactly
+  // as if the chat had just been opened: scrolling up, Find and the message list load them again.
+  const UNLOAD_NODES = 12000;
+  const UNLOAD_KEEP_TURNS = 12;
+  const STILL_LIVE = '.is-running, .is-streaming, .ia-col-btn.is-run, [data-deferred="true"], :focus';
+  let unloadRequest = 0;
+  const canUnloadTurns = () => Boolean(currentChatId) && stickToEnd && !loadingHistory && !restoringHistory && !pendingRestorePrefix
+    && !chatFind.isOpen && !chatFind.isJumping && !transcriptEl.contains(getSelection()?.isCollapsed === false ? getSelection().anchorNode : null);
+  function requestTurnUnload() {
+    if (!canUnloadTurns() || transcriptEl.getElementsByTagName('*').length < UNLOAD_NODES) return;
+    const turns = [...transcriptEl.querySelectorAll<HTMLElement>(':scope > .turn')];
+    const pending = new Set([...pendingCards.values()].map((card) => card.closest('.turn')));
+    let keep = turns.length - UNLOAD_KEEP_TURNS;
+    const live = turns.findIndex((turn) => pending.has(turn) || turn.querySelector(STILL_LIVE));
+    if (live >= 0) keep = Math.min(keep, live);
+    if (keep < 3) return;
+    const userIndex = Number(turns[keep].querySelector<HTMLElement>('[data-user-index]')?.dataset.userIndex ?? NaN);
+    if (!Number.isSafeInteger(userIndex)) return;
+    vscode.postMessage({ type: 'locateUserTurn', chatId: currentChatId, userIndex, requestId: ++unloadRequest });
+  }
+  function unloadTurnsBefore(message) {
+    if (message.chatId !== currentChatId || message.requestId !== unloadRequest || !(message.index > historyStart) || !canUnloadTurns()) return;
+    const marker = transcriptEl.querySelector<HTMLElement>(`[data-user-index="${Number(message.userIndex)}"]`);
+    const first = marker?.closest<HTMLElement>('.turn');
+    if (!first || first.parentElement !== transcriptEl) return;
+    if (marker.dataset.clientTurnId && message.clientTurnId && marker.dataset.clientTurnId !== message.clientTurnId) return;
+    while (first.previousSibling) first.previousSibling.remove();
+    for (const [id, card] of toolCards) if (!card.isConnected) toolCards.delete(id);
+    for (const code of pendingHighlightQueue) if (!code.isConnected) pendingHighlightQueue.delete(code);
+    for (let i = inlineAgentGroups.length - 1; i >= 0; i--) {
+      const group = inlineAgentGroups[i];
+      if (group.el.isConnected) continue;
+      inlineAgentResizeObserver?.unobserve(group.el);
+      inlineAgentGroups.splice(i, 1);
+      for (const agent of group.agents) if (inlineAgentById.get(agent.id) === group) inlineAgentById.delete(agent.id);
+    }
+    historyStart = message.index;
+    historyUserStart = message.userIndex;
+    hasHistoryGaps = Boolean(transcriptEl.querySelector('.history-gap'));
+    syncTranscriptScroll();
+    scrollTranscriptToEnd(true);
+    updateTranscriptFade();
   }
 
   // Inline rename: the name turns into a field. Enter or clicking away saves,
@@ -28101,6 +28333,23 @@
         syncProjectAnchorWorktree(info);
         break;
       }
+      case 'placePopover': {
+        if (message.chatId !== currentChatId) break;
+        closeProjectAnchorMenu();
+        void receivePlaceMenu(message);
+        break;
+      }
+      case 'chatPlace':
+        if (message.chatId !== currentChatId) break;
+        if (placeMenu.dataset.chatId !== currentChatId) closePlaceMenu(); // it was opened for the chat that was here before
+        chatPlace = message;
+        renderChatPlace();
+        break;
+      case 'placeBusy':
+        if (message.chatId !== currentChatId) break;
+        placeBusy = message.text || '';
+        renderChatPlace();
+        break;
       case 'worktreePopover': {
         closeProjectAnchorMenu();
         renderWorktreePopover(message);
@@ -28266,6 +28515,7 @@
         turnQueue = receiveQueueTurns(message.chat?.turnQueue?.turns, currentChatId);
         receiveQueueOrder(message.chat?.turnQueue?.order);
         queuePaused = message.chat?.turnQueue?.paused === true;
+        queueUsageWait = false; // the turnQueue message that follows says so if it still holds
         const pendingScheduled = message.chat?.scheduledPending;
         chatLoadingQueueCount = !schedulerQueueLoaded && (pendingScheduled === null || (typeof pendingScheduled === 'number' && pendingScheduled > 0)) ? pendingScheduled : 0;
         const isSameChatSync = message.type === 'chatSynced' && message.chat?.id === currentChatId;
@@ -28345,6 +28595,7 @@
         for (const warning of transcriptEl.querySelectorAll<HTMLElement>('.queue-usage-warning')) if (!turnQueue.some(turn => turn.id === warning.dataset.queueId)) warning.remove();
         for (const button of transcriptEl.querySelectorAll<HTMLElement>('.continue-at-reset')) if (hasQueuedContinue(button.dataset.resetAgent)) button.remove();
         queuePaused = message.paused === true;
+        queueUsageWait = message.usageWait === true;
         renderTurnQueue();
         renderComposerState();
         if (transportFocused) queueStrip.querySelector<HTMLElement>('.queue-transport')?.focus({ preventScroll: true });
@@ -29155,6 +29406,7 @@
         settleAgents(Boolean(message.interrupted));
         if (awaitingInterruptAck) {
           if (message.runTelemetry && !isCompacting) appendRunTelemetryBar(lastEndedAssistantBubble || currentTurnEl, message.runTelemetry);
+          markStoredReply(message.replyIndex);
           awaitingInterruptAck = false;
           isCompacting = false;
           break;
@@ -29172,6 +29424,7 @@
           foldThought({ immediate: true });
           if (message.interrupted) appendInterruptedPill(message.interruptionReason); // interrupted host-side (voice turn / API cap)
           endAssistantTurn(undefined);
+          markStoredReply(message.replyIndex);
           if (message.runTelemetry) appendRunTelemetryBar(lastEndedAssistantBubble || currentTurnEl, message.runTelemetry);
           settleLiveImageGens(Boolean(message.interrupted));
           settleLiveCadCards(Boolean(message.interrupted));
@@ -29180,8 +29433,10 @@
         turnAnchor = null;
         activeTurnEmote = '';
         setBusy(false);
+        requestTurnUnload();
         break;
       }
+      case 'userTurnLocated': unloadTurnsBefore(message); break;
       case 'routing': {
         awaitingInterruptAck = false; // the new turn has started; nothing older can still arrive
         activeTurnEmote = '';
@@ -29377,6 +29632,7 @@
       case 'projectIcons': chatSettings.projectIcons(message.projects); break;
       case 'postTurnSettings': chatSettings.postTurnSettings?.(message); break;
       case 'remoteGateway': chatSettings.remoteGateway?.(message); break;
+      case 'remoteNodes': chatSettings.remoteNodes?.(message); break;
       case 'acpAgents':
         if (Array.isArray(message.providers) && window.syncProviders) window.syncProviders(message.providers, message.accentCss);
         chatSettings.acpAgents?.(message);
@@ -29626,6 +29882,7 @@
           continueSentAfterLimit = true;
           transcriptEl.querySelectorAll('.continue-at-reset').forEach(button => button.remove());
         }
+        if (!message.compact) dropLastTurnOffers(); // a queued or scheduled prompt, or one sent from another window
         appendUserMessage(message.text || '', message.at || undefined, message.files || [], { scheduled: message.scheduled, clientTurnId: message.clientTurnId, background: isBackgroundPrompt(message), contextHandoff: message.contextHandoff, billingSwitch: message.billingSwitch, autoSkill: message.autoSkill });
         break;
       }

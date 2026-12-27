@@ -25,10 +25,16 @@ pub use normalize::{
     APP_SERVER_APPROVAL_METHODS, APP_SERVER_QUESTION_METHOD, CODEX_AGENT,
 };
 
+/// What a turn in the cloud ends with when only the connection to it is gone.
+pub const CODEX_CLOUD_LOST: &str =
+    "The connection to Codex’s cloud was interrupted. Codex goes on there, and its answer follows here.";
+
 #[derive(Debug, Default)]
 struct CodexDriverState {
     normalizer: CodexNormalizer,
     active: bool,
+    /// The provider has the message; from here on a lost connection does not mean lost work.
+    turn_started: bool,
     turn_completed: bool,
     last_diagnostic: String,
     sign_in_diagnostic: String,
@@ -38,6 +44,7 @@ struct CodexDriverState {
 #[derive(Debug, Default)]
 pub struct CodexDriver {
     state: Option<Box<CodexDriverState>>,
+    cloud: bool,
 }
 
 /// Value-namespace unit constructor retained for Phase 1 stub compatibility (`Box::new(CodexDriver)`).
@@ -46,12 +53,54 @@ pub const CodexDriver: CodexDriver = CodexDriver::const_default();
 
 impl CodexDriver {
     pub const fn const_default() -> Self {
-        Self { state: None }
+        Self {
+            state: None,
+            cloud: false,
+        }
     }
 
     pub fn new() -> Self {
         Self {
             state: Some(Box::new(CodexDriverState::default())),
+            cloud: false,
+        }
+    }
+
+    /// Codex Cloud, through the same command: the thread runs at OpenAI with the sign-in of this computer.
+    pub fn cloud() -> Self {
+        Self {
+            cloud: true,
+            ..Self::new()
+        }
+    }
+
+    /// `codex exec --cloud`. The project follows from the GitHub `origin` of the folder; sandbox and approval
+    /// settings are for local runs only.
+    fn cloud_spawn_spec(req: &DriverTurnRequest) -> SpawnSpec {
+        let cmd = &req.cmd;
+        let given = |value: &Option<String>| value.clone().filter(|s| !s.is_empty());
+        let mut args = vec!["exec".to_owned()];
+        if let Some(id) = given(&cmd.resume) {
+            args.extend(["resume".to_owned(), id]);
+        }
+        for file in &cmd.attachments {
+            args.extend(["-i".to_owned(), file.clone()]);
+        }
+        args.extend(["--cloud".to_owned(), "--json".to_owned()]);
+        if let Some(model) = given(&cmd.model) {
+            args.extend(["-m".to_owned(), model]);
+        }
+        if let Some(effort) = given(&cmd.effort) {
+            args.extend(["--effort".to_owned(), effort]);
+        }
+        args.push("-".to_owned());
+        SpawnSpec {
+            command: given(&cmd.binary_path).unwrap_or_else(|| "codex".to_owned()),
+            args,
+            input: format!("{}\n", cmd.prompt),
+            keep_stdin_open: false,
+            cwd: cmd.cwd.clone(),
+            env: cmd.env.clone(),
         }
     }
 
@@ -96,7 +145,7 @@ impl CodexDriver {
                 };
                 (a, inp)
             } else {
-                let perm_mode = cmd.permission_mode.unwrap_or(PermissionMode::FullAccess);
+                let perm_mode = cmd.permission_mode.unwrap_or(PermissionMode::Ask);
                 let sandbox = match perm_mode {
                     PermissionMode::FullAccess => "danger-full-access",
                     PermissionMode::Auto | PermissionMode::Ask => "workspace-write",
@@ -171,10 +220,15 @@ impl ProviderDriver for CodexDriver {
         let state = self.state_mut();
         state.normalizer.reset_for_turn(&req.cmd.cwd, recovering);
         state.active = true;
+        state.turn_started = false;
         state.turn_completed = false;
         state.last_diagnostic.clear();
         state.sign_in_diagnostic.clear();
-        Ok(vec![DriverAction::Spawn(Self::spawn_spec(req))])
+        Ok(vec![DriverAction::Spawn(if self.cloud {
+            Self::cloud_spawn_spec(req)
+        } else {
+            Self::spawn_spec(req)
+        })])
     }
 
     fn feed_stdout(&mut self, line: &str) -> Vec<DriverAction> {
@@ -196,6 +250,7 @@ impl ProviderDriver for CodexDriver {
 
         if field_str(Some(&raw), "type") == "turn.started" {
             state.normalizer.snapshot_repos();
+            state.turn_started = true;
         }
 
         if let Some(child_evs) = state.normalizer.consume_child_thread_event(&raw) {
@@ -272,6 +327,7 @@ impl ProviderDriver for CodexDriver {
             return Vec::new();
         }
         state.active = false;
+        state.turn_started = false;
         let mut actions = vec![DriverAction::KillChild];
         if interrupt {
             actions.push(DriverAction::Emit(turn_complete_interrupted(
@@ -283,10 +339,24 @@ impl ProviderDriver for CodexDriver {
     }
 
     fn finish(&mut self, status: DriverFinish) -> Vec<DriverAction> {
+        let cloud = self.cloud;
         let state = self.state_mut();
         state.active = false;
         if state.turn_completed {
             return Vec::new();
+        }
+        if cloud && state.turn_started && state.sign_in_diagnostic.is_empty() {
+            state.turn_completed = true;
+            return vec![
+                DriverAction::Emit(StreamEvent::Error {
+                    code: Some("CLOUD_LOST".to_owned()),
+                    message: CODEX_CLOUD_LOST.to_owned(),
+                    fatal: None,
+                    agent: Some(CODEX_AGENT.to_owned()),
+                    extra: std::collections::BTreeMap::new(),
+                }),
+                DriverAction::Emit(turn_complete(CODEX_AGENT)),
+            ];
         }
         let mut actions = Vec::new();
         let non_zero = status.exit_code.unwrap_or(0) != 0 || status.signal.is_some();
@@ -808,6 +878,13 @@ mod tests {
             .args
             .contains(&"approvals_reviewer=\"auto_review\"".to_owned()));
         assert_eq!(spec.input, "hi\n");
+
+        let cloud = CodexDriver::cloud_spawn_spec(&req);
+        assert_eq!(
+            cloud.args.join(" "),
+            "exec --cloud --json -m gpt-6.1-sol --effort high -"
+        );
+        assert_eq!(cloud.input, "hi\n");
     }
 
     #[test]

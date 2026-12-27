@@ -76,6 +76,8 @@ const { normalize } = require('./chat-find.ts') as {
 interface CommitOptions {
   trusted?: string | null;
   recovery?: ChatRecovery;
+  backupEveryMs?: number;
+  stagedBackup?: string | null;
 }
 
 interface PendingCheckpoint {
@@ -143,13 +145,17 @@ function writeTranscript(file: string, text: string): void {
   } finally { if (!renamed && fs.existsSync(temporary)) fs.unlinkSync(temporary); }
 }
 
-function ownedByAnotherHost(chat: { messages?: ChatMessage[] }): boolean {
-  return (chat.messages || []).some(message => {
-    const pid = message.hostPid;
-    if (!message.inProgress || typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0 || pid === process.pid) return false;
-    try { process.kill(pid, 0); return true; } catch (error) { return codeOf(error) === 'EPERM'; }
-  });
+function processAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch (error) { return codeOf(error) === 'EPERM'; }
 }
+/** The process id of the other, still living host that runs a turn in this chat; 0 when there is none. */
+function otherHostPid(chat: { messages?: ChatMessage[] }): number {
+  for (const { inProgress, hostPid: pid } of chat.messages || []) {
+    if (inProgress && typeof pid === 'number' && Number.isInteger(pid) && pid > 0 && pid !== process.pid && processAlive(pid)) return pid;
+  }
+  return 0;
+}
+function ownedByAnotherHost(chat: { messages?: ChatMessage[] }): boolean { return otherHostPid(chat) > 0; }
 
 function unfinishedReply(message: ChatMessage): boolean {
   return message.role === 'assistant' && (message.inProgress || (!message.at && !message.interrupted));
@@ -207,6 +213,10 @@ function validateChat(file: string): (bytes: Buffer) => Chat {
 // on the files after its own last commit: while it still matches nobody else has written, so the parse is skipped, and the
 // backup (only a few hundred milliseconds older than the file itself) is refreshed at most every BACKUP_EVERY_MS.
 const BACKUP_EVERY_MS = 15000;
+const LARGE_CHECKPOINT_BYTES = 4 * 1024 * 1024;
+const LARGE_BACKUP_EVERY_MS = 60000;
+const MAX_SMALL_WRITE_COST_MS = 2000;
+const MAX_LARGE_WRITE_COST_MS = 15000;
 const CHECKPOINT_MS = 250;
 const HEAD_MAX_AGE_MS = 60000;
 const HEAD_MAX_ENTRIES = 2; // bound in-memory serialised head buffers so multi-chat usage never hoards RAM
@@ -224,7 +234,48 @@ const SEARCH_SNIPPET_MAX = 140;
 const INDEX_WRITE_DELAY_MS = 2000;
 const MESSAGES_TOKEN = `__clanker_messages_${crypto.randomUUID()}__`;
 
-function commitChat(file: string, temporary: string, { trusted = null, recovery }: CommitOptions = {}): void {
+function payloadByteLength(payload: unknown): number {
+  if (Array.isArray(payload)) return payload.reduce((sum, part) => sum + (Buffer.isBuffer(part) ? part.length : Buffer.byteLength(String(part))), 0);
+  if (Buffer.isBuffer(payload)) return payload.length;
+  return typeof payload === 'string' ? Buffer.byteLength(payload) : 0;
+}
+
+function checkpointWriteCost(elapsedMs: number, payloadBytes: number): number {
+  if (payloadBytes >= LARGE_CHECKPOINT_BYTES) {
+    return Math.min(MAX_LARGE_WRITE_COST_MS, Math.max(Math.round(elapsedMs * 2), Math.round((payloadBytes / (1024 * 1024)) * 180)));
+  }
+  return Math.min(MAX_SMALL_WRITE_COST_MS, Math.round(elapsedMs * 1.5));
+}
+
+function primaryFileStamp(file: string): string | null {
+  try {
+    const stat = fs.statSync(file);
+    return `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+  } catch { return null; }
+}
+
+function isBackupFresh(file: string, intervalMs: number): boolean {
+  try { return Date.now() - fs.statSync(file + '.bak').mtimeMs < intervalMs; } catch { return false; }
+}
+
+// The snapshot about to be replaced becomes the backup by name alone: chat files are only ever swapped, never written in
+// place, so nothing is copied (seconds for a long chat). A disk without hard links gets the copy.
+let hardLinks = true;
+function keepAsBackup(file: string): void {
+  if (hardLinks) {
+    const staged = `${file}.bak.${crypto.randomUUID()}.tmp`;
+    try {
+      fs.linkSync(file, staged);
+      fs.renameSync(staged, file + '.bak');
+      return;
+    } catch (error) {
+      if (!isRenameContention(error) || !fs.existsSync(staged)) hardLinks = false;
+    } finally { if (fs.existsSync(staged)) fs.unlinkSync(staged); }
+  }
+  fs.copyFileSync(file, file + '.bak');
+}
+
+function commitChat(file: string, temporary: string, { trusted = null, recovery, backupEveryMs = BACKUP_EVERY_MS, stagedBackup = null }: CommitOptions = {}): void {
   if (recovery?.deleted(file)) throw new Error('This chat was deleted in another IDE window.');
   let previous: Chat | undefined;
   let exists = false;
@@ -238,9 +289,13 @@ function commitChat(file: string, temporary: string, { trusted = null, recovery 
   }
   // Never overwrite a good backup with a damaged primary snapshot.
   if (exists) {
-    let fresh = false;
-    if (trusted) try { fresh = Date.now() - fs.statSync(file + '.bak').mtimeMs < BACKUP_EVERY_MS; } catch {   }
-    if (!fresh) fs.copyFileSync(file, file + '.bak');
+    const fresh = Boolean(trusted) && isBackupFresh(file, backupEveryMs);
+    if (!fresh) {
+      if (stagedBackup && fs.existsSync(stagedBackup)) {
+        try { fs.renameSync(stagedBackup, file + '.bak'); }
+        catch { fs.copyFileSync(file, file + '.bak'); }
+      } else keepAsBackup(file);
+    }
   }
   try {
     fs.renameSync(temporary, file);
@@ -295,6 +350,7 @@ async function writeChatAsync(
     ? await options.recovery.signCheckpoint(payload)
     : (Array.isArray(payload) ? payload : [payload]);
   const temporary = `${file}.${crypto.randomUUID()}.tmp`;
+  let backupTmp: string | null = null;
   let committed = false;
   try {
     const fd = await fs.promises.open(temporary, 'wx');
@@ -302,13 +358,29 @@ async function writeChatAsync(
       for (const part of parts) await fd.writeFile(part, 'utf8');
       await fd.sync();
     } finally { await fd.close(); }
+    // Without hard links, stage `.bak` asynchronously off the extension-host thread so multi-MB chats never stall on `copyFileSync`.
+    const backupEveryMs = options?.backupEveryMs ?? BACKUP_EVERY_MS;
+    const primaryBefore = primaryFileStamp(file);
+    if (!hardLinks && primaryBefore && (!options?.trusted || !isBackupFresh(file, backupEveryMs))) {
+      const candidate = `${file}.bak.${crypto.randomUUID()}.tmp`;
+      try {
+        await fs.promises.copyFile(file, candidate);
+        backupTmp = candidate;
+      } catch {
+        await fs.promises.unlink(candidate).catch(() => {});
+      }
+    }
     // The commit is synchronous and guarded: an intervening final save, delete or
     // shutdown flush invalidates this checkpoint before it can replace newer data.
     if (!isCurrent()) return false;
-    commitChat(file, temporary, options);
+    const backupStillValid = Boolean(backupTmp && primaryBefore && primaryFileStamp(file) === primaryBefore);
+    commitChat(file, temporary, { ...options, stagedBackup: backupStillValid ? backupTmp : null });
     committed = true;
     return true;
-  } finally { if (!committed) await fs.promises.unlink(temporary).catch(error => { if (codeOf(error) !== 'ENOENT') throw error; }); }
+  } finally {
+    if (!committed) await fs.promises.unlink(temporary).catch(error => { if (codeOf(error) !== 'ENOENT') throw error; });
+    if (backupTmp) await fs.promises.unlink(backupTmp).catch(() => {});
+  }
 }
 
 function deriveFallbackTitle(messages: ChatMessage[] | undefined): string {
@@ -357,6 +429,12 @@ function findLastMessage(messages: ChatMessage[] | undefined): ChatSummary['last
     }
   }
   return null;
+}
+
+/** Which content a chat file holds. Without the ctime: linking the file as its backup changes that, not the chat. */
+function contentStamp(file: string): string {
+  const stat = fs.statSync(file, { throwIfNoEntry: false });
+  return stat ? `${stat.ino}:${stat.size}:${stat.mtimeMs}` : '-';
 }
 
 function snapshotStamp(file: string, dirEntries: Set<string> | null = null): string {
@@ -474,6 +552,8 @@ class ChatStore {
   checkpoints: Map<string, PendingCheckpoint>;
   writes: Map<string, ChatWrite>;
   stamps: Map<string, string>;
+  seen: Map<string, string>;
+  shown: Map<string, string>;
   paths: Map<string, string>;
   heads: Map<string, SettledHead>;
   writeCost: Map<string, number>;
@@ -499,6 +579,8 @@ class ChatStore {
     this.checkpoints = new Map();
     this.writes = new Map();
     this.stamps = new Map();
+    this.seen = new Map(); // chat id -> the file as this process last read or wrote it
+    this.shown = new Map(); // the same for the copy an open chat works on, only for open chats: see changedOutside()
     this.paths = new Map();
     this.heads = new Map();
     this.writeCost = new Map();
@@ -714,6 +796,7 @@ class ChatStore {
     const nextStamp = snapshotStamp(file);
     if (ownedByAnotherHost(clean)) this.stamps.delete(file);
     else this.stamps.set(file, nextStamp);
+    this.noteWritten(clean.id, file);
     this.recovery?.enqueue(file, validateChat(file), { chat: clean });
     this.cancelCheckpoint(chat.id, { keepHead: settled > 0 });
     this.outputs.release(clean);
@@ -759,19 +842,34 @@ class ChatStore {
       const file = this.cachedFile(id);
       const trusted = this.stamps.get(file) || null;
       const text = this.serialise(clean, settled);
-      if (await writeChatAsync(file, text, () => this.writes.get(id) === write, { trusted, recovery: this.recovery })) {
+      const payloadBytes = payloadByteLength(text);
+      const backupEveryMs = payloadBytes >= LARGE_CHECKPOINT_BYTES ? LARGE_BACKUP_EVERY_MS : BACKUP_EVERY_MS;
+      if (await writeChatAsync(file, text, () => this.writes.get(id) === write && !this.outdated(latest), { trusted, recovery: this.recovery, backupEveryMs })) {
         const nextStamp = snapshotStamp(file);
         if (ownedByAnotherHost(clean)) this.stamps.delete(file);
         else this.stamps.set(file, nextStamp);
+        this.noteWritten(id, file);
         if (!skipRecovery) this.recovery?.enqueue(file, validateChat(file), { checkpoint: true, chat: clean });
         this.outputs.release(clean);
-        this.cacheSummary(file, clean, nextStamp);
-        this.writeCost.set(id, Math.min(2000, Math.round((Date.now() - started) * 1.5)));
+        // Streaming checkpoints skip full search-index re-tokenization; final save() at turn completion updates it.
+        this.cacheSummary(file, clean, nextStamp, { indexSearch: false });
+        this.writeCost.set(id, checkpointWriteCost(Date.now() - started, payloadBytes));
       }
     })().catch(error => {
       require('./log.ts').error('chat store', 'Could not checkpoint chat:', error);
       write.error = error;
     }).finally(() => { if (!write.error && this.writes.get(id) === write) this.writes.delete(id); });
+  }
+
+  /** Resolves when no background write of this chat is pending (a failed one stays pending for flush() to retry). */
+  async written(id: string): Promise<void> {
+    for (;;) {
+      const pending = this.checkpoints.get(id);
+      if (pending) { if (pending.timer) clearTimeout(pending.timer); this.runCheckpoint(pending); }
+      const write = this.writes.get(id);
+      if (!write || write.error) return;
+      await write.promise;
+    }
   }
 
   serialise(chat: Chat, settled: number): string | Buffer[] {
@@ -891,7 +989,11 @@ class ChatStore {
 
   flush(id: string | null = null): void {
     const dirty = new Map<string, { chat: Chat; settled: number }>([...this.writes.values(), ...this.checkpoints.values()].map(({ chat, settled = 0 }) => [chat.id, { chat, settled }]));
-    for (const { chat, settled } of dirty.values()) if (id === null || chat.id === id) this.save(chat, { settled });
+    for (const { chat, settled } of dirty.values()) {
+      if (id !== null && chat.id !== id) continue;
+      if (this.outdated(chat)) this.cancelCheckpoint(chat.id);
+      else this.save(chat, { settled });
+    }
   }
 
   cacheSummary(file: string, chat: Chat, stampVal: string = snapshotStamp(file), { indexSearch = true }: { indexSearch?: boolean } = {}): CachedSummary {
@@ -1124,7 +1226,8 @@ class ChatStore {
           }
           return results;
         }
-      } catch { /* fall back to local JS search index */ }
+        throw new Error('no usable answer');
+      } catch (error) { require('./log.ts').fallback('search', 'The Rust search failed; the JavaScript one ran instead', error); }
     }
     const checkedIds = new Set<string>();
     if (liveChats) {
@@ -1253,9 +1356,35 @@ class ChatStore {
     return results;
   }
 
+  noteWritten(id: string, file: string): void {
+    const now = contentStamp(file);
+    this.seen.set(id, now);
+    if (this.shown.has(id)) this.shown.set(id, now);
+  }
+
+  /** A chat is open here and works on the state last read or written here. */
+  noteShown(id: string): void { this.shown.set(id, this.seen.get(id) || '-'); }
+  noteClosed(id: string): void { this.shown.delete(id); }
+
+  /** Another window, or the runner that works with the editor closed, has saved this chat since the open copy was read or saved here. */
+  changedOutside(id: string): boolean {
+    const shown = this.shown.get(id);
+    if (!shown || shown === '-') return false; // not open here, or never saved yet
+    const now = contentStamp(this.cachedFile(id));
+    return now !== '-' && now !== shown;
+  }
+  /**
+   * A background save of an idle chat (a draft, a name) whose file has moved on: it would put the old messages back. It is
+   * dropped; the open chat takes the new state and saves the draft on top of that (ChatWindowManager.applyOutside).
+   */
+  outdated(chat: Chat): boolean {
+    return !chat.place && !chat.messages.some((message) => message.inProgress) && this.changedOutside(chat.id);
+  }
+
   load(id: string): Chat | null {
     const file = this.cachedFile(id);
     const before = snapshotStamp(file);
+    this.seen.set(id, contentStamp(file));
     try {
       let chat: Chat | null;
       let recovered = false;
@@ -1277,6 +1406,7 @@ class ChatStore {
   async loadAsync(id: string): Promise<Chat | null> {
     const file = this.cachedFile(id);
     const before = snapshotStamp(file);
+    const seen = contentStamp(file);
     try {
       const result = await this.readSnapshotAsync(file);
       if (!result?.chat) return null;
@@ -1285,6 +1415,7 @@ class ChatStore {
         this.scheduleStates.set(id, { stamp: before, ...extractScheduleState(result.chat) });
       }
       if (result.recovered) this.recovery?.restoreAssets(result.chat);
+      this.seen.set(id, seen);
       return this.outputs.decode(result.chat);
     } catch { return null; }
   }
@@ -1303,6 +1434,7 @@ class ChatStore {
     }
     const file = this.cachedFile(chat.id);
     writeChat(file, this.outputs.encode(chat), this.recovery);
+    this.noteWritten(chat.id, file);
     this.recovery?.enqueue(file, validateChat(file), { chat });
     this.cancelCheckpoint(chat.id);
     this.outputs.release(chat);
@@ -1319,7 +1451,9 @@ class ChatStore {
     this.cancelCheckpoint(id);
     const source = fs.existsSync(file) ? file : fs.existsSync(file + '.bak') ? file + '.bak' : null;
     const exists = Boolean(source);
-    if (source && snapshot) {
+    // A blank page that was opened and left again is nothing to recover: it would only fill Recently Deleted.
+    const blank = snapshot && !snapshot.messages?.length && !snapshot.draft?.trim() && !snapshot.draftAttachments?.length && !snapshot.turnQueue?.turns?.length && !snapshot.customTitle;
+    if (source && snapshot && !blank) {
       try {
         fs.mkdirSync(this.trashDir, { recursive: true });
         const fileName = path.basename(file);
@@ -1351,6 +1485,8 @@ class ChatStore {
     if (this.searchTexts.delete(file)) this.searchTextsDirty = true;
     this.searchIndex.remove(file);
     this.scheduleStates.delete(id);
+    this.seen.delete(id);
+    this.shown.delete(id);
     this.transcripts.delete(id);
     this.paths.delete(id);
     this.stamps.delete(file);
@@ -1461,67 +1597,6 @@ class ChatStore {
     }
     return removed;
   }
-
-  /** CORE-01 Tier 3: Rust `clankerd` fast path for listing chat summaries with transparent JS fallback. */
-  async listSummariesViaDaemon({ projectId = null, excludeProjectIds = [], limit = null, daemonClient = null }: {
-    projectId?: string | null;
-    excludeProjectIds?: string[];
-    limit?: number | null;
-    daemonClient?: any;
-  } = {}): Promise<{ source: string; chats: any[]; quarantined: number }> {
-    const svc = daemonClient || (() => {
-      try { return require('./clankerd-client.ts').getActiveServiceClient('chats', 1); } catch { return null; }
-    })();
-    if (svc && typeof svc.chatsList === 'function' && !this.hasRecoveryOnlySnapshots()) {
-      try {
-        const res = await svc.chatsList({
-          sessionDir: path.resolve(this.dir),
-          ...(projectId ? { projectId } : {}),
-          ...(excludeProjectIds.length ? { excludeProjectIds } : {}),
-          ...(limit != null ? { limit } : {}),
-        });
-        if (res && Array.isArray(res.chats)) return { source: 'clankerd', chats: res.chats, quarantined: Number(res.quarantined) || 0 };
-      } catch { /* fall back to local JS store */ }
-    }
-    const excluded = new Set(excludeProjectIds);
-    let chats = this.list().filter((c) => {
-      if (projectId && c.projectId !== projectId) return false;
-      if (c.projectId && excluded.has(c.projectId)) return false;
-      return true;
-    });
-    if (limit != null && limit >= 0) chats = chats.slice(0, limit);
-    return { source: 'js', chats, quarantined: 0 };
-  }
-
-  /** CORE-01 Tier 3: Rust `clankerd` durable atomic save with transparent JS fallback. */
-  async saveViaDaemon(chat: Chat, { daemonClient = null }: { daemonClient?: any } = {}): Promise<{ source: string; summary: any }> {
-    const svc = daemonClient || (() => {
-      try { return require('./clankerd-client.ts').getActiveServiceClient('chats', 1); } catch { return null; }
-    })();
-    if (svc && typeof svc.chatsSave === 'function' && !this.hasRecoveryOnlySnapshots()) {
-      try {
-        const res = await svc.chatsSave({ sessionDir: path.resolve(this.dir), chat });
-        if (res?.saved) return { source: 'clankerd', summary: res.summary };
-      } catch { /* fall back to local JS store */ }
-    }
-    this.save(chat);
-    return { source: 'js', summary: null };
-  }
-
-  /** CORE-01 Tier 3: Rust `clankerd` load with transparent JS fallback. */
-  async loadViaDaemon(id: string, { daemonClient = null }: { daemonClient?: any } = {}): Promise<{ source: string; chat: any }> {
-    const svc = daemonClient || (() => {
-      try { return require('./clankerd-client.ts').getActiveServiceClient('chats', 1); } catch { return null; }
-    })();
-    if (svc && typeof svc.chatsLoad === 'function' && !this.hasRecoveryOnlySnapshots()) {
-      try {
-        const res = await svc.chatsLoad({ sessionDir: path.resolve(this.dir), chatId: id });
-        if (res && Object.prototype.hasOwnProperty.call(res, 'chat')) return { source: 'clankerd', chat: res.chat || null };
-      } catch { /* fall back to local JS store */ }
-    }
-    const found: any = this.load(id);
-    return { source: 'js', chat: found?.chat || found || null };
-  }
 }
 
 const ACTIVE_WINDOW_MS = 5 * 60 * 1000;
@@ -1559,4 +1634,4 @@ function extractScheduleState(chat: Chat | null): Omit<ScheduleStateRecord, 'sta
   };
 }
 
-module.exports = { scheduledChatHeld, ChatStore, markActive, ACTIVE_WINDOW_MS, DELETED_RETENTION_MS, deriveFallbackTitle, findLastMessage, recoverInterruptedChat, ownedByAnotherHost };
+module.exports = { scheduledChatHeld, ChatStore, markActive, ACTIVE_WINDOW_MS, DELETED_RETENTION_MS, deriveFallbackTitle, findLastMessage, recoverInterruptedChat, ownedByAnotherHost, otherHostPid, processAlive };

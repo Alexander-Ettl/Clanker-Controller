@@ -92,6 +92,9 @@ pub struct ServiceCapabilities {
     pub scaffolding: u32,
     #[serde(default)]
     pub external_sessions: u32,
+    /// Other machines: `clanker/nodes.*`, and `clanker/hub.*` and `clanker/code.*` on a hub.
+    #[serde(default)]
+    pub nodes: u32,
 }
 
 impl ServiceCapabilities {
@@ -113,6 +116,7 @@ impl ServiceCapabilities {
             workspace: 1,
             scaffolding: 1,
             external_sessions: 1,
+            nodes: 1,
         }
     }
 }

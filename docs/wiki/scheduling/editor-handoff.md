@@ -8,7 +8,7 @@ The background runner checks for an editor before taking another task. While the
 
 ## What the offline test proves
 
-Two scheduled prompts share a chat, project, worktree and provider session. The editor reopens while the first reply is pending. Both prompts run once, their replies appear in order, and another scheduler tick makes no third dispatch. Removing the queue reload caused the editor to send the first prompt twice. [Read the regression test](../../../extensions/chat/test/turn-queue.test.ts#L139-L192)
+Two scheduled prompts share a chat, project, worktree and provider session. The editor reopens while the first reply is pending. Both prompts run once, their replies appear in order, and another scheduler tick makes no third dispatch. Removing the queue reload caused the editor to send the first prompt twice. [Read the regression test](../../../extensions/chat/test/turn-queue.test.ts#L145-L198)
 
 ## Queue read failure and late editor startup
 

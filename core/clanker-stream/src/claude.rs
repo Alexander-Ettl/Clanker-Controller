@@ -28,7 +28,7 @@ use crate::common::driver::{
     DriverAction, DriverError, DriverFinish, DriverTurnRequest, ProviderDriver, SpawnSpec,
 };
 use crate::common::events;
-use crate::common::mcp::mcp_config_path;
+use crate::common::mcp::{claude_settings_path, mcp_config_path};
 use crate::common::text::{
     is_limit_notice, is_resume_failed, is_signed_out_stderr, is_transient_upstream, DeltaGroup,
     ProviderTextState,
@@ -160,6 +160,11 @@ impl ClaudeDriver {
         if !cmd.knowledge_dirs.is_empty() {
             model_args.push("--add-dir".to_owned());
             model_args.extend(cmd.knowledge_dirs.iter().cloned());
+        }
+        // In every permission mode: the hook in it is what stops a command in Full Access.
+        if let Some(settings) = claude_settings_path(&cmd.env) {
+            model_args.push("--settings".to_owned());
+            model_args.push(settings.to_owned());
         }
         if let Some(model) = cmd
             .model
@@ -1434,10 +1439,21 @@ fn normalize_claude_events(raw: &Value) -> Vec<ParsedClaudeEvent> {
                 .get("total_cost_usd")
                 .and_then(Value::as_f64)
                 .filter(|&c| c.is_finite() && c > 0.0);
+            // For a hub, which has nobody watching: the run failed, and what the tool said about it.
+            let mut extra = BTreeMap::new();
+            if raw.get("is_error").and_then(Value::as_bool) == Some(true) {
+                extra.insert("failed".to_owned(), Value::Bool(true));
+                let why = field_str(Some(raw), "result").trim();
+                if !why.is_empty() {
+                    let why: String = why.chars().take(500).collect();
+                    extra.insert("failure".to_owned(), Value::String(why));
+                }
+            }
             vec![wrap_simple(StreamEvent::TurnComplete(Box::new(
                 TurnCompletePayload {
                     agent: Some(AGENT_ID.to_owned()),
                     cost_usd,
+                    extra,
                     ..Default::default()
                 },
             )))]
@@ -2173,7 +2189,12 @@ fn sanitize_session_name(raw: &str) -> String {
     let ws = MULTI_WS.get_or_init(|| Regex::new(r"\s+").unwrap());
     let step1 = bad.replace_all(raw, " ");
     let step2 = ws.replace_all(&step1, " ");
-    step2.trim().chars().take(120).collect()
+    // Behind `--name` it must not look like an option of its own.
+    step2
+        .trim_matches(|c: char| c.is_whitespace() || c == '-')
+        .chars()
+        .take(120)
+        .collect()
 }
 
 fn value_to_id(val: Option<&Value>) -> String {
@@ -2686,6 +2707,30 @@ mod tests {
             .args
             .contains(&"--dangerously-skip-permissions".to_owned()));
         assert!(!full_spec.args.contains(&"--permission-mode".to_owned()));
+        assert!(!full_spec.args.contains(&"--settings".to_owned()));
+
+        // The project's command rules go along in every mode, Full Access included.
+        for mode in [
+            PermissionMode::Ask,
+            PermissionMode::Auto,
+            PermissionMode::FullAccess,
+        ] {
+            let mut guarded = full.clone();
+            guarded.permission_mode = Some(mode);
+            guarded.env.insert(
+                "CLANKER_CLAUDE_SETTINGS".to_owned(),
+                "/tmp/guard.json".to_owned(),
+            );
+            let spec = ClaudeDriver::build_spawn_spec(&DriverTurnRequest {
+                chat_id: "chat-g".to_owned(),
+                turn_id: None,
+                cmd: guarded,
+            });
+            assert!(spec
+                .args
+                .windows(2)
+                .any(|w| w == ["--settings", "/tmp/guard.json"]));
+        }
 
         // non-interactive fullAccess closes stdin immediately
         let mut full_non_interactive = full.clone();

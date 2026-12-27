@@ -90,15 +90,19 @@ function recordToolEnd(chat, event) {
   step.event = { ...step.event, ...(event.name ? { name: event.name } : {}), ...(command ? { command } : {}), ...(Number.isFinite(durationMs) ? { durationMs } : {}), ...(event.livePreview ? { livePreview: event.livePreview } : {}), output: String(event.output || '').slice(0, RECORDED_OUTPUT_CHARS), diff: event.diff || step.event.diff, ...(Number.isInteger(event.exitCode) ? { exitCode: event.exitCode } : {}) };
 }
 
-/** True when the model behind a task (or an agent name) has usage left. A missing live Antigravity number never blocks it. */
+/**
+ * True when the model behind a task (or an agent name) has usage left. A missing number (an API key, an agent without a usage
+ * display, a reading that failed) never blocks Antigravity, nor a prompt whose own time has come: it is sent as if you had
+ * pressed Send. Only a prompt that waits for a reset nobody can date stays.
+ */
 function quotaAvailable(quotas, modelOrTask, enabledAgents = null) {
   const agent = typeof modelOrTask === 'string' ? modelOrTask : modelOrTask?.model;
   if (agent === 'auto') {
     const { MODEL_CATALOG } = require('./model-catalog.ts');
     const candidates = MODEL_CATALOG.filter((entry) => !enabledAgents || enabledAgents.includes(entry.agent));
-    if (candidates.length) return candidates.some((entry) => quotaAvailable(quotas, { model: entry.agent, modelId: entry.id }));
+    if (candidates.length) return candidates.some((entry) => quotaAvailable(quotas, { ...modelOrTask, model: entry.agent, modelId: entry.id }));
     const agents = Array.isArray(enabledAgents) && enabledAgents.length ? enabledAgents : Object.keys(quotas || {});
-    return agents.some((name) => name !== 'auto' && quotaAvailable(quotas, name));
+    return agents.some((name) => name !== 'auto' && quotaAvailable(quotas, { ...modelOrTask, model: name, modelId: '' }));
   }
   const quota = typeof modelOrTask === 'string' ? quotas?.[agent] : quotaFor(quotas, modelOrTask?.modelId, agent);
   if (agent === 'gemini') {
@@ -107,9 +111,8 @@ function quotaAvailable(quotas, modelOrTask, enabledAgents = null) {
     if (geminiApiKeys()?.hasAvailableBudget(modelId, { source: 'scheduled' })) return true;
   }
   if (quota?.secondary?.remaining === 0) return false;
-  return agent === 'gemini' && typeof quota?.remaining !== 'number'
-    ? true // no live Antigravity number: never block it
-    : typeof quota?.remaining === 'number' && quota.remaining > 0;
+  if (typeof quota?.remaining === 'number') return quota.remaining > 0;
+  return agent === 'gemini' || modelOrTask?.dispatchTrigger === 'fixed-time' || Date.parse(modelOrTask?.notBefore) <= Date.now();
 }
 
 /**

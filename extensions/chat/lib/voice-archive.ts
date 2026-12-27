@@ -347,16 +347,28 @@ function finishRecording(dir, { cleaned, raw, partial = false, cleanupFailed = f
 const NEEDS_ATTENTION = new Set(['recording', 'transcribing', 'partial', 'failed', 'transcribed']);
 
 /** Recordings, newest first. `needsAttention`: never finished (crash, offline) or some segment is missing. */
-function listRecordings(root) {
-  let names = [];
-  try { names = fs.readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name); } catch { return []; }
-  return names.sort().reverse().map((name) => {
-    const dir = path.join(root, name);
-    const meta = readMeta(dir);
-    const files = segmentFiles(dir);
-    const bytes = files.reduce((sum, file) => { try { return sum + fs.statSync(file).size; } catch { return sum; } }, 0);
-    return { dir, name, meta, segments: files.length, seconds: Math.round(bytes / 32000), status: meta.status || 'unknown', needsAttention: files.length > 0 && (meta.cleanupFailed === true || NEEDS_ATTENTION.has(meta.status || 'recording')) };
-  });
+function listRecordings(root) { return recordingNames(root).map((name) => describeRecording(root, name)); }
+
+/** The same list, read one recording per turn of the event loop: right after a start the disk is cold and a week of dictations takes over a second. */
+async function listRecordingsInBackground(root) {
+  const list = [];
+  for (const name of recordingNames(root)) {
+    list.push(describeRecording(root, name));
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  return list;
+}
+
+function recordingNames(root) {
+  try { return fs.readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort().reverse(); } catch { return []; }
+}
+
+function describeRecording(root, name) {
+  const dir = path.join(root, name);
+  const meta = readMeta(dir);
+  const files = segmentFiles(dir);
+  const bytes = files.reduce((sum, file) => { try { return sum + fs.statSync(file).size; } catch { return sum; } }, 0);
+  return { dir, name, meta, segments: files.length, seconds: Math.round(bytes / 32000), status: meta.status || 'unknown', needsAttention: files.length > 0 && (meta.cleanupFailed === true || NEEDS_ATTENTION.has(meta.status || 'recording')) };
 }
 
 /** Newest file change inside a folder: a recording being written (or transcribed) right now is never "old". */
@@ -386,4 +398,4 @@ function sweepVoiceArchive(root, { now = Date.now(), retentionMs = RETENTION_MS 
 }
 
 module.exports = {
-  clearSilentSegments, RETENTION_MS, DictationPipeline, trimSilence, withSilenceTrim, newRecordingDir, readMeta, updateMeta, segmentFiles, transcribeRecording, finishRecording, listRecordings, sweepVoiceArchive };
+  clearSilentSegments, RETENTION_MS, DictationPipeline, trimSilence, withSilenceTrim, newRecordingDir, readMeta, updateMeta, segmentFiles, transcribeRecording, finishRecording, listRecordings, listRecordingsInBackground, sweepVoiceArchive };

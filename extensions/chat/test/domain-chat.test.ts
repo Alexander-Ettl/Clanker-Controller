@@ -617,6 +617,71 @@ test('ChatStore.trimMemory keeps scheduleStates and preserves settled heads on s
   assert.equal(meta.held, true);
 });
 
+test('ChatStore keeps the previous snapshot as .bak without copying it, and copies where hard links do not exist', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-chat-link-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  // Its own copy of the module: the store remembers that a disk has no hard links.
+  const key = require.resolve('../lib/chat-store.ts'), shared = require.cache[key];
+  delete require.cache[key];
+  const { ChatStore: Fresh } = require('../lib/chat-store.ts');
+  require.cache[key] = shared;
+  const store = new Fresh(root);
+  let chat = store.save({ ...store.create(), messages: [{ role: 'user', text: 'one' }] });
+  const file = store.fileFor(chat.id), text = (name) => JSON.parse(fs.readFileSync(name, 'utf8')).messages[0].text;
+  const age = () => fs.utimesSync(file + '.bak', new Date(0), new Date(0));
+  let copies = 0;
+  const copy = fs.copyFileSync;
+  t.mock.method(fs, 'copyFileSync', (...args) => { copies++; return copy(...args); });
+  chat = store.save({ ...chat, messages: [{ role: 'user', text: 'two' }] });
+  assert.deepEqual([text(file), text(file + '.bak'), copies], ['two', 'one', 0]);
+  assert.notEqual(fs.statSync(file).ino, fs.statSync(file + '.bak').ino);
+
+  age();
+  t.mock.method(fs, 'linkSync', () => { throw Object.assign(new Error('no links here'), { code: 'EPERM' }); });
+  chat = store.save({ ...chat, messages: [{ role: 'user', text: 'three' }] });
+  assert.deepEqual([text(file), text(file + '.bak'), copies], ['three', 'two', 1]);
+  age();
+  store.checkpoint({ ...chat, messages: [{ role: 'user', text: 'four' }] }, { delay: 0 });
+  await store.written(chat.id);
+  assert.deepEqual([text(file), text(file + '.bak'), copies], ['four', 'three', 1], 'a checkpoint copies off the host thread');
+  assert.deepEqual(fs.readdirSync(path.dirname(file)).filter((name) => name.endsWith('.tmp')), []);
+});
+
+test('ChatStore streaming checkpoint skips sync copyFileSync and scales writeCost for large chats', async (t) => {
+  const { ChatStore } = require('../lib/chat-store.ts');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-chat-large-ckpt-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  const store = new ChatStore(root);
+  const chat = store.create();
+  // Create a >4 MiB payload to trigger the large-chat checkpoint throttle path.
+  const bigChunk = 'x'.repeat(256 * 1024);
+  chat.messages = Array.from({ length: 18 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', text: `${i}:${bigChunk}` }));
+  store.save(chat);
+
+  // Age the .bak file beyond the 60s large-chat backup window so the next async checkpoint refreshes it.
+  const file = store.fileFor(chat.id);
+  fs.writeFileSync(`${file}.bak`, fs.readFileSync(file));
+  const stale = new Date(Date.now() - 120_000);
+  fs.utimesSync(`${file}.bak`, stale, stale);
+
+  let syncCopies = 0;
+  const origCopySync = fs.copyFileSync;
+  t.mock.method(fs, 'copyFileSync', (...args) => {
+    if (args[0] === file) syncCopies += 1;
+    return origCopySync(...args);
+  });
+
+  chat.messages.push({ role: 'assistant', text: 'streamed delta', inProgress: true });
+  store.checkpoint(chat, { settled: chat.messages.length - 1, delay: 0 });
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  await store.writes.get(chat.id)?.promise;
+
+  assert.equal(syncCopies, 0, 'async checkpoint stages .bak off-thread instead of calling copyFileSync');
+  assert.ok((store.writeCost.get(chat.id) || 0) >= 800, 'large chat writeCost scales with payload size');
+  assert.equal(fs.readdirSync(root).filter((n) => n.endsWith('.tmp')).length, 0, 'no temporary backup or write files remain');
+});
+
 })();
 
 (() => {
@@ -695,6 +760,21 @@ test('chatDayGroup: the headings the list is divided by', () => {
   assert.equal(group(at(2026, 7, 5, 12, 0)), 'August');
   assert.equal(group(at(2025, 11, 5, 12, 0)), 'December 2025');
   assert.equal(group('nope'), '');
+});
+
+test('clockTime follows the clock setting, whatever the language would choose', t => {
+  const { clockTime } = require('../webview-src/scripts/chat-time.ts');
+  const page = globalThis as { TIME_PREFS?: { locale?: string; timeFormat?: string } };
+  t.after(() => { delete page.TIME_PREFS; });
+  const evening = at(2026, 9, 1, 18, 5);
+  page.TIME_PREFS = { locale: 'en-US' };
+  assert.equal(clockTime(evening), '18:05', '24h is the default');
+  page.TIME_PREFS.timeFormat = '12h';
+  assert.match(clockTime(evening), /^06:05\sPM$/);
+  page.TIME_PREFS = { locale: 'de-DE', timeFormat: 'auto' };
+  assert.equal(clockTime(evening), '18:05');
+  page.TIME_PREFS = { locale: 'en-US', timeFormat: '24h' };
+  assert.match(clockTime(evening, { month: 'short', day: 'numeric' }), /^Oct 1, 18:05$/);
 });
 
 test('messageTime: the clock today, then Yesterday, then the date', () => {

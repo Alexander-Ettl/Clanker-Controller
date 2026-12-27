@@ -3,7 +3,7 @@
 //! Keeps full streaming assistant state (`text`, `thoughts`, `tools`, `usage`,
 //! `model`, `agent`, `error`, `completed`) independent of the bounded replay ring
 //! buffer, and atomically persists checkpoints + final `TurnComplete` snapshots
-//! to `<session_dir>/<chat_id>.json` whenever no UI client is attached.
+//! to the chat's file in `session_dir` whenever no UI client is attached.
 
 use std::collections::VecDeque;
 use std::fs;
@@ -13,7 +13,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use clanker_core::chat_store::{is_valid_chat_id, write_json_atomic};
+use clanker_core::chat_store::{chat_file, is_valid_chat_id, write_chat_document};
 use clanker_protocol::events::{
     StreamEvent, ToolEndPayload, ToolProgressPayload, ToolStartPayload, ToolStatus,
 };
@@ -60,6 +60,9 @@ pub struct TurnSnapshot {
     pub text: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub thoughts: Vec<String>,
+    /// Where each thought sits in `text`, in UTF-16 units like the offsets of `tools`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub thought_offsets: Vec<usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<ToolCallSnapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -85,6 +88,8 @@ pub struct TurnSnapshot {
 #[derive(Debug, Clone, Default)]
 pub struct TurnAccumulator {
     snapshot: TurnSnapshot,
+    /// Length of `snapshot.text` in UTF-16 units, which is how the clients count.
+    text_units: usize,
     in_thought: bool,
     has_data: bool,
     dirty: bool,
@@ -97,6 +102,7 @@ impl TurnAccumulator {
             model: model.map(str::to_owned),
             ..TurnSnapshot::default()
         };
+        self.text_units = 0;
         self.in_thought = false;
         self.has_data = true;
         self.dirty = false;
@@ -112,6 +118,11 @@ impl TurnAccumulator {
 
     pub fn mark_flushed(&mut self) {
         self.dirty = false;
+    }
+
+    /// Saving failed, so there is still something to save.
+    pub fn mark_dirty(&mut self) {
+        self.dirty = true;
     }
 
     pub fn snapshot(&self) -> TurnSnapshot {
@@ -131,6 +142,7 @@ impl TurnAccumulator {
                 self.in_thought = false;
                 if !text.is_empty() {
                     self.snapshot.text.push_str(text);
+                    self.text_units += text.encode_utf16().count();
                     self.dirty = true;
                 }
                 if let Some(m) = model {
@@ -148,11 +160,10 @@ impl TurnAccumulator {
                     if self.in_thought {
                         if let Some(last) = self.snapshot.thoughts.last_mut() {
                             last.push_str(text);
-                        } else {
-                            self.snapshot.thoughts.push(text.clone());
                         }
                     } else {
                         self.snapshot.thoughts.push(text.clone());
+                        self.snapshot.thought_offsets.push(self.text_units);
                         self.in_thought = true;
                     }
                     self.dirty = true;
@@ -357,7 +368,7 @@ impl TurnAccumulator {
             error: None,
             exit_code: None,
             status: p.status,
-            offset: Some(self.snapshot.text.len()),
+            offset: Some(self.text_units),
         });
     }
 
@@ -450,7 +461,7 @@ impl TurnAccumulator {
                 error: p.error,
                 exit_code: p.exit_code,
                 status: p.status,
-                offset: Some(self.snapshot.text.len()),
+                offset: Some(self.text_units),
             });
         }
     }
@@ -512,7 +523,7 @@ pub fn write_through_chat_json(
             "session_dir must be absolute",
         ));
     }
-    let path = dir.join(format!("{chat_id}.json"));
+    let path = chat_file(dir, chat_id);
     let raw = match fs::read_to_string(&path) {
         Ok(r) => r,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
@@ -525,6 +536,10 @@ pub fn write_through_chat_json(
         return Ok(false);
     };
     let now = now_iso_utc();
+    let message_count = root
+        .get("messages")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
     let msg_agent: Option<String> = {
         let Some(messages) = root.get_mut("messages").and_then(Value::as_array_mut) else {
             return Ok(false);
@@ -542,6 +557,7 @@ pub fn write_through_chat_json(
         msg.insert("text".to_owned(), Value::String(snapshot.text.clone()));
         if !snapshot.thoughts.is_empty() {
             msg.insert("thoughts".to_owned(), json!(snapshot.thoughts));
+            msg.insert("thoughtOffsets".to_owned(), json!(snapshot.thought_offsets));
         }
         if !snapshot.tools.is_empty() {
             if let Ok(tools_val) = serde_json::to_value(&snapshot.tools) {
@@ -604,17 +620,25 @@ pub fn write_through_chat_json(
                     .map(str::to_owned)
             });
         if let Some(agent_key) = agent_key {
-            if !root.get("cliSessions").is_some_and(Value::is_object) {
-                root.insert("cliSessions".to_owned(), json!({}));
+            if !root.get("sessions").is_some_and(Value::is_object) {
+                root.insert("sessions".to_owned(), json!({}));
             }
-            if let Some(cli_sessions) = root.get_mut("cliSessions").and_then(Value::as_object_mut) {
-                cli_sessions.insert(agent_key, Value::String(sid.to_owned()));
+            if let Some(sessions) = root.get_mut("sessions").and_then(Value::as_object_mut) {
+                let entry = sessions.entry(agent_key).or_insert_with(|| json!({}));
+                if !entry.is_object() {
+                    *entry = json!({});
+                }
+                entry["id"] = json!(sid);
+                // The agent has read everything up to its own reply: the next briefing starts after it.
+                if snapshot.completed {
+                    entry["seen"] = json!(message_count);
+                }
             }
         }
     }
 
     root.insert("updatedAt".to_owned(), Value::String(now));
-    write_json_atomic(&path, &doc)?;
+    write_chat_document(&path, &doc)?;
     Ok(true)
 }
 
@@ -647,7 +671,7 @@ pub fn start_detached_turn_chat_json(
             "session_dir must be absolute",
         ));
     }
-    let path = dir.join(format!("{chat_id}.json"));
+    let path = chat_file(dir, chat_id);
     let raw = match fs::read_to_string(&path) {
         Ok(r) => r,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
@@ -704,7 +728,7 @@ pub fn start_detached_turn_chat_json(
     }
 
     root.insert("updatedAt".to_owned(), Value::String(now));
-    write_json_atomic(&path, &doc)?;
+    write_chat_document(&path, &doc)?;
     Ok(true)
 }
 
@@ -723,7 +747,7 @@ pub fn pause_detached_queue_chat_json(session_dir: &str, chat_id: &str) -> io::R
             "session_dir must be absolute",
         ));
     }
-    let path = dir.join(format!("{chat_id}.json"));
+    let path = chat_file(dir, chat_id);
     let raw = match fs::read_to_string(&path) {
         Ok(r) => r,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
@@ -742,7 +766,7 @@ pub fn pause_detached_queue_chat_json(session_dir: &str, chat_id: &str) -> io::R
         tq.insert("paused".to_owned(), Value::Bool(true));
     }
     root.insert("updatedAt".to_owned(), Value::String(now_iso_utc()));
-    write_json_atomic(&path, &doc)?;
+    write_chat_document(&path, &doc)?;
     Ok(true)
 }
 
@@ -976,6 +1000,7 @@ impl Drop for TurnJournalWriter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clanker_core::chat_store::write_json_atomic;
     use clanker_protocol::events::{TurnCompletePayload, UsageDetail};
     use std::collections::BTreeMap;
 
@@ -1066,6 +1091,7 @@ mod tests {
         let snap = acc.snapshot();
         assert_eq!(snap.text, "Hello world!");
         assert_eq!(snap.thoughts, vec!["First thought".to_owned()]);
+        assert_eq!(snap.thought_offsets.len(), 1);
         assert_eq!(snap.tools.len(), 1);
         assert_eq!(snap.tools[0].name, "Bash");
         assert!(snap.tools[0].done);
@@ -1077,6 +1103,21 @@ mod tests {
         assert_eq!(snap.cost_usd, Some(0.012));
         assert!(snap.completed);
         assert_eq!(snap.usage.as_ref().unwrap()["output"], 50);
+    }
+
+    #[test]
+    fn offsets_count_the_way_the_clients_do() {
+        let mut acc = TurnAccumulator::default();
+        let event = |v: Value| serde_json::from_value::<StreamEvent>(v).unwrap();
+        acc.reset(Some("claude"), None);
+        acc.apply(&event(json!({ "type": "delta", "text": "Grüße 🚀" })));
+        acc.apply(&event(json!({ "type": "thought", "text": "hm" })));
+        acc.apply(&event(
+            json!({ "type": "tool_start", "toolId": "t1", "name": "Bash" }),
+        ));
+        let snap = acc.snapshot();
+        assert_eq!(snap.thought_offsets, vec![8]);
+        assert_eq!(snap.tools[0].offset, Some(8));
     }
 
     #[test]

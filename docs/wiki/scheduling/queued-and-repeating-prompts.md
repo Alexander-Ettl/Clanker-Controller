@@ -64,6 +64,8 @@ If the editor writes the handoff to the chat queue and then fails to acknowledge
 | The chat is manually paused or has an unanswered deferred question | The prompt stays pending. Unrelated eligible chats can run. |
 | A quota-reset prompt has a future deadline | The runner checks for a replacement quota window under the same rule as the editor. Clock times and failure backoff still apply. |
 | The chat was deleted | Its prompt stays pending for review in Scheduled. Only an originally unbound prompt can start a new chat. |
+| The prompt's model is not available | The prompt is not run on another model. It is tried again like any failure, then stops with a message naming the model. |
+| A project rule blocks the prompt, or the hooks file is broken | The prompt stops at once with the reason. See [lifecycle hooks](../safety/permissions-and-turn-undo.md#lifecycle-hooks-and-repo-trust). |
 | A provider returns to a chat after another provider answered | The native session gets the turns since its saved cursor. A missing session can receive the full retained briefing. |
 
 The editor checks saved holds even when the chat has no open panel. The runner checks them again before dispatch. Replies written while the editor is closed use the editor's signed recovery store when configured. [Pause, deferred question, early reset and deletion assertions](../../../extensions/chat/test/headless-runner.test.ts#L247-L291) · [Mixed-provider handoff and signed archive recovery](../../../extensions/chat/test/headless-runner.test.ts#L504-L532)

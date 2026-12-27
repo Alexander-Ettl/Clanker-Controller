@@ -77,6 +77,7 @@ module.exports = {
   },
   claudeUpdateChannel,
   login: ['auth', 'login'],
+  watchSignIn: 'signedOut',
   logout: { args: ['auth', 'logout'] },
   authStatus: { args: ['auth', 'status'], interpret: (result) => (result.ok ? 'connected' : 'signin') },
   entitlement,

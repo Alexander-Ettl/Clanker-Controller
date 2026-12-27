@@ -85,13 +85,19 @@ function locate(agent) {
 function refresh() { cache.clear(); }
 
 /**
- * P17-O: an npm .cmd shim only runs `node <pkg>/cli.js %*`. Spawning that
+ * P17-O: an npm .cmd shim only runs `node <pkg>/cli.js %*` or `<pkg>/bin/cli.exe %*`. Spawning that
  * directly skips the cmd.exe (and its console) a shell: true spawn needs.
  * Null when the shim isn't that shape or node isn't on PATH.
  */
 function resolveShim(cmdFile) {
   let text;
   try { text = fs.readFileSync(cmdFile, 'utf8'); } catch { return null; }
+  // Claude Code's npm package ships a native program: its shim runs that .exe itself, without node.
+  const native = /"%dp0%\\([^"%]+\.exe)"[ \t]+%\*/i.exec(text)?.[1];
+  if (native) {
+    const program = path.join(path.dirname(cmdFile), native);
+    return isFile(program) ? { command: program, args: [] } : null;
+  }
   // xAI's Windows npm bin is extensionless, unlike most npm node launchers.
   const grok = /"%dp0%\\(node_modules\\@xai-official\\grok\\bin\\grok)"/i.exec(text)?.[1];
   const script = grok || /"%dp0%\\([^"%]+\.[cm]?js)"/i.exec(text)?.[1];

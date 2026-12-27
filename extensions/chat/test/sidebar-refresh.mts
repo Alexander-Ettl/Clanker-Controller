@@ -126,6 +126,7 @@ try {
     await send({ type: 'history', sessions: [{ id: 'rail-chat', branchCount: 3 }] });
     assert.equal(await page.locator('#treeBadge').textContent(), '3');
     await page.locator('#treeBtn').click();
+    await page.waitForFunction(() => window.sent.some(m => m.type === 'requestGitTree')); // the tree's script loads on first use
     const requests = await page.evaluate(() => window.sent.filter(m => m.type === 'requestGitTree').length);
     await send({ type: 'history', sessions: [{ id: 'rail-chat', branchCount: 4 }] });
     assert.equal(await page.locator('#treeBadge').textContent(), '4');

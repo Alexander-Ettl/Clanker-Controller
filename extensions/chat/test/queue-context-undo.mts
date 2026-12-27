@@ -93,13 +93,13 @@ try {
   const menu = page.locator('.image-context-menu.is-queue-menu');
   assert.equal(await menu.isVisible(), true);
   const menuTexts = await menu.locator('.image-context-item span').allTextContents();
-  assert.deepEqual(menuTexts, ['Move up', 'Move down', 'Send now', 'Pause before', 'Schedule prompt…', 'Change model', 'Copy', 'Select prompt', 'Delete']);
-  // Every menu item must have its own crisp icon (no blank icon slots) and the menu must stay compact (< 270px tall).
+  assert.deepEqual(menuTexts, ['Answer', 'Move up', 'Move down', 'Send now', 'Pause before', 'Schedule prompt…', 'Change model', 'Copy', 'Select prompt', 'Select all prompts', 'Delete']);
+  // Every menu item must have its own crisp icon (no blank icon slots) and the menu must stay compact (< 310px tall).
   const iconCount = await menu.locator('.image-context-item svg').count();
   assert.equal(iconCount, menuTexts.length, 'every queue context menu item has an icon');
 
   const menuBox = await menu.boundingBox();
-  assert.ok(menuBox.height < 270, `compact queue menu height expected < 270px, got ${menuBox.height}`);
+  assert.ok(menuBox.height < 310, `compact queue menu height expected < 310px, got ${menuBox.height}`);
   const stripBox = await page.locator('.turn-queue-strip').boundingBox();
   const clipX = Math.max(0, Math.floor(Math.min(stripBox.x, menuBox.x) - 8));
   const clipY = Math.max(0, Math.floor(Math.min(stripBox.y, menuBox.y) - 8));
@@ -227,6 +227,24 @@ try {
     path: path.join(outDir, 'queue-pause-row-dark.png'),
     clip: { x: Math.max(0, Math.floor(pausedRowBox.x - 6)), y: Math.max(0, Math.floor(pausedRowBox.y - 6)), width: Math.ceil(pausedRowBox.width + 12), height: Math.ceil(pausedRowBox.height + 12) },
   });
+
+  // A queue held back by a usage limit says so instead of promising to send after a turn that is not running.
+  const queueLabel = () => page.locator('.turn-queue-strip').evaluate(el => el.textContent);
+  await send({ type: 'turnQueue', chatId: 'q-chat', turns: structuredClone(turns), paused: false, usageWait: true });
+  assert.match(await queueLabel(), /4 queued · waits for usage/);
+  await send({ type: 'turnQueue', chatId: 'q-chat', turns: structuredClone(turns), paused: false, usageWait: false });
+  assert.doesNotMatch(await queueLabel(), /waits for usage/);
+
+  // Undo and the plan's approval belong to the last turn, also when the next one comes from the queue and not from this composer.
+  await send({ type: 'chatLoaded', chat: { id: 'u-chat', messages: [{ role: 'user', text: 'Plan it' }, { role: 'assistant', agent: 'claude', text: 'The plan.' }] } });
+  await send({ type: 'planReviewOffer' });
+  assert.match(await page.locator('.plan-review-bar').innerText(), /no files edited yet/);
+  await send({ type: 'undoOffer', count: 2 });
+  await send({ type: 'planReviewOffer' });
+  assert.match(await page.locator('.plan-review-bar').innerText(), /also changed files/, 'the bar does not deny the changes listed above it');
+  assert.equal(await page.locator('.undo-action').count(), 1);
+  await send({ type: 'userMessage', text: 'Queued next', clientTurnId: 'next-1', at: new Date().toISOString() });
+  assert.equal(await page.locator('.undo-action, .plan-review-bar').count(), 0, 'the older turn keeps no button that would do nothing');
 
   assert.deepEqual(errors, [], 'zero page errors');
   console.log('queue-context-undo ok');

@@ -103,5 +103,6 @@
   "Cobalt": ["Chat & conversation / Decision","Allow","Allow session","Answered","Chevron","Command","Deny","File","Permission","Permission allowed"],
   "Condor": ["Chat & conversation / Decision","Permission denied","Question","Send","Skip","Skipped","Write"],
   "Garnet": ["Inline component controls","Arrow","Glyph","Glyph","Glyph","Glyph","Glyph","Glyph"],
-  "Magnet": ["Modules ui","Chevron","Install","Module","No"]
+  "Magnet": ["Modules ui","Chevron","Install","Module","No"],
+  "Quartz": ["Place menu","Darwin","Linux","Win32"]
 }

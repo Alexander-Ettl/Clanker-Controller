@@ -17,13 +17,25 @@ function defaultWorktreeRoot() {
   try { return managedRoot(); } catch { return ''; }
 }
 
-/** True when VS Code opened an isolated /worktree open window under `~/.clanker/worktrees`. */
-function isWorktreeWindow(workspaceFolders, worktreeRoot = defaultWorktreeRoot()) {
-  if (!Array.isArray(workspaceFolders) || workspaceFolders.length !== 1 || !worktreeRoot) return false;
-  const folderKey = pathKey(workspaceFolders[0]?.uri?.fsPath);
+/** True for a folder that Clanker made with `git worktree` under `~/.clanker/worktrees`. It belongs to its project and never is one. */
+function isWorktreeFolder(folder, worktreeRoot = defaultWorktreeRoot()) {
+  const folderKey = pathKey(folder?.uri?.fsPath);
   const rootKey = pathKey(worktreeRoot);
   if (!folderKey || !rootKey) return false;
   return folderKey === rootKey || folderKey.startsWith(rootKey + path.sep);
+}
+
+/**
+ * True for a `/worktree open` window: the folder it was opened with, always the first one, is a worktree.
+ * Folders that were added to such a window later do not end its isolation.
+ */
+function isWorktreeWindow(workspaceFolders, worktreeRoot = defaultWorktreeRoot()) {
+  return Array.isArray(workspaceFolders) && isWorktreeFolder(workspaceFolders[0], worktreeRoot);
+}
+
+function memoryStore() {
+  let keys: string[] = [];
+  return { get: () => keys, set: (next: string[]) => { keys = next; } };
 }
 
 /** Folder-backed Clanker projects whose directories currently exist on disk, deduplicated by canonical path. */
@@ -137,7 +149,9 @@ function planWorkspaceUpdate(currentFolders, desired, { removeRoots = [], replac
 }
 
 /**
- * Keeps Clanker Controller's project registry and VS Code's Explorer workspace folders in two-way sync.
+ * Mirrors Clanker Controller's projects into VS Code's Explorer workspace folders, and folders added or renamed there back.
+ * Closing a folder in Explorer only closes it in this window (`closedFolders` remembers that); its project stays registered.
+ * A `/worktree open` window is never changed, not even by the manual command.
  * Batches changes into a single `updateWorkspaceFolders` call, suppresses echo events from its own updates,
  * and serializes overlapping calls until VS Code emits `onDidChangeWorkspaceFolders`.
  */
@@ -147,9 +161,8 @@ function createWorkspaceProjectSync({
   isEnabled = () => true,
   isTestMode = () => false,
   beforeUpdate = () => {},
-  canRemoveProject = () => true,
   onProjectsChanged = () => {},
-  notifyWarning = () => {},
+  closedFolders = memoryStore(),
   existsSync = fs.existsSync,
   worktreeRoot = defaultWorktreeRoot(),
   now = () => Date.now(),
@@ -159,9 +172,8 @@ function createWorkspaceProjectSync({
   isEnabled?: () => boolean;
   isTestMode?: () => boolean;
   beforeUpdate?: () => void;
-  canRemoveProject?: (project?: any) => boolean;
   onProjectsChanged?: (changes?: any) => any;
-  notifyWarning?: (message?: string) => void;
+  closedFolders?: { get: () => string[]; set: (keys: string[]) => any };
   existsSync?: any;
   worktreeRoot?: any;
   now?: () => number;
@@ -173,6 +185,13 @@ function createWorkspaceProjectSync({
   const clearPending = () => {
     pendingSync = null;
     if (pendingTimer) { clearTimeout(pendingTimer); pendingTimer = null; }
+  };
+
+  const setClosed = (change: (keys: Set<string>) => void) => {
+    const before = closedFolders.get().join('\n');
+    const keys = new Set<string>(closedFolders.get());
+    change(keys);
+    if ([...keys].join('\n') !== before) void closedFolders.set([...keys]);
   };
 
   const mergeQueued = (opts) => {
@@ -204,17 +223,21 @@ function createWorkspaceProjectSync({
     const imported = [];
     for (const folder of vscode.workspace?.workspaceFolders || []) {
       const fsPath = folder?.uri?.fsPath;
-      if (!fsPath || !existsSync(fsPath)) continue;
+      if (!fsPath || !existsSync(fsPath) || isWorktreeFolder(folder, worktreeRoot)) continue;
       imported.push(projects.add(folder.name, fsPath));
     }
     return imported;
   }
 
-  /** Pushes Clanker's folder-backed projects to VS Code Explorer in one minimal `updateWorkspaceFolders` call. */
+  /**
+   * Pushes Clanker's folder-backed projects to VS Code Explorer in one minimal `updateWorkspaceFolders` call.
+   * Folders the user closed here stay closed, except the ones in `reopen`, or all of them with `force` (the manual command).
+   */
   function syncToWorkspace(options: Record<string, any> = {}) {
-    const { force = false, removeRoots = [], replaced = [] } = options;
+    const { force = false, removeRoots = [], replaced = [], reopen = [] } = options;
+    if (isWorktree()) return { changed: false, skipped: true, worktree: true };
     if (!force && (!isEnabled() || isTestMode())) return { changed: false, skipped: true };
-    if (!force && isWorktree()) return { changed: false, skipped: true };
+    setClosed(keys => { if (force) keys.clear(); else for (const root of reopen) keys.delete(pathKey(root)); });
     if (typeof vscode.workspace?.updateWorkspaceFolders !== 'function') return { changed: false, skipped: true };
 
     if (pendingSync && now() - pendingSync.at < PENDING_TTL_MS) {
@@ -224,7 +247,9 @@ function createWorkspaceProjectSync({
     if (pendingSync) clearPending();
 
     const current = vscode.workspace.workspaceFolders || [];
-    const desired = desiredProjectFolders(projects, existsSync);
+    const open = new Set(current.map(folder => pathKey(folder?.uri?.fsPath)));
+    const closed = new Set(closedFolders.get());
+    const desired = desiredProjectFolders(projects, existsSync).filter(item => open.has(item.key) || !closed.has(item.key));
     const plan = planWorkspaceUpdate(current, desired, { removeRoots, replaced });
     if (!plan) return { changed: false, ok: true };
 
@@ -263,11 +288,11 @@ function createWorkspaceProjectSync({
     return allAccounted && (added.length > 0 || removed.length > 0);
   }
 
-  /** Applies user-initiated VS Code Explorer folder additions, renames, and removals to Clanker's registry. */
+  /** Applies user-initiated VS Code Explorer folder additions and renames to Clanker's registry. A closed folder stays a project. */
   async function handleWorkspaceChange(event) {
     if (isOwnSyncEvent(event)) {
       clearPending();
-      await onProjectsChanged({ added: [], renamed: [], removed: [] });
+      await onProjectsChanged({ added: [], renamed: [] });
       flushQueued();
       return { own: true };
     }
@@ -289,12 +314,16 @@ function createWorkspaceProjectSync({
 
     const added = [];
     const renamed = [];
-    const removed = [];
-    let needsRestore = false;
+
+    setClosed(keys => {
+      if (isEnabled()) for (const k of removedByKey.keys()) if (!addedByKey.has(k)) keys.add(k);
+      for (const k of addedByKey.keys()) keys.delete(k);
+    });
 
     const findByKey = (k) => projects.list().find(item => item.root && pathKey(item.root) === k) || null;
 
     for (const [k, folder] of addedByKey) {
+      if (isWorktreeFolder(folder, worktreeRoot)) continue;
       const existing = findByKey(k);
       if (removedByKey.has(k)) {
         // Same path in both removed and added => folder was renamed or reordered in VS Code.
@@ -311,24 +340,9 @@ function createWorkspaceProjectSync({
       }
     }
 
-    if (isEnabled()) {
-      for (const [k] of removedByKey) {
-        if (addedByKey.has(k)) continue;
-        const existing = findByKey(k);
-        if (!existing) continue;
-        if (!canRemoveProject(existing)) {
-          needsRestore = true;
-          notifyWarning(`"${existing.name}" has running work in Clanker Controller and was kept in sync. Stop its running chat before removing it.`);
-          continue;
-        }
-        removed.push(projects.remove(existing.id));
-      }
-    }
-
-    await onProjectsChanged({ added, renamed, removed });
-    if (needsRestore) syncToWorkspace();
+    await onProjectsChanged({ added, renamed });
     flushQueued();
-    return { own: false, added, renamed, removed };
+    return { own: false, added, renamed };
   }
 
   return {
@@ -341,10 +355,55 @@ function createWorkspaceProjectSync({
   };
 }
 
+/**
+ * Asks once, while Explorer sync is still on, to replace it with the Clanker Projects section: sync goes off first and only
+ * then does the window reopen with one folder, so nothing can add the others again. Every project stays registered.
+ * Resolves when startup may go on; a window with a running turn is not reopened.
+ */
+async function offerProjectsSection({ vscode, asked, projectRoot = () => null, isBusy = () => false, beforeReopen = () => {}, showSection = () => {} }: {
+  vscode: any;
+  asked: { get: () => boolean; set: (value: boolean) => any };
+  projectRoot?: () => string | null;
+  isBusy?: () => boolean;
+  beforeReopen?: () => void;
+  showSection?: () => any;
+}) {
+  const key = 'syncWorkspaceFolders';
+  const config = () => vscode.workspace.getConfiguration('aiChatPanel');
+  const folders = vscode.workspace.workspaceFolders || [];
+  if (asked.get() || config().get(key, false) !== true || isWorktreeWindow(folders)) return 'not-asked';
+  const wanted = pathKey(projectRoot());
+  const folder = folders.find(item => pathKey(item.uri.fsPath) === wanted) || folders[0];
+  const reopen = folders.length > 1 ? `Turn Off and Reopen Only ${folder.name}` : null;
+  const off = 'Turn Off';
+  const choice = await vscode.window.showInformationMessage(
+    'Clanker Controller: Your projects now have their own section in Explorer, so they no longer have to be workspace folders. Turn off “Sync projects with Explorer”? No project is removed.',
+    ...(reopen ? [reopen] : []), off, 'Keep Syncing');
+  await asked.set(true);
+  if (choice !== off && (!reopen || choice !== reopen)) return 'kept';
+  const inspected = config().inspect(key) || {};
+  if (inspected.globalValue === true) await config().update(key, false, vscode.ConfigurationTarget.Global);
+  if (inspected.workspaceValue === true) await config().update(key, false, vscode.ConfigurationTarget.Workspace);
+  if (config().get(key, false) === true) {
+    void vscode.window.showWarningMessage('Clanker Controller: “Sync projects with Explorer” is still set for one of these folders. Turn it off there, then open the project on its own.');
+    return 'still-on';
+  }
+  if (choice === reopen && !isBusy()) {
+    beforeReopen();
+    await vscode.commands.executeCommand('vscode.openFolder', folder.uri, { forceReuseWindow: true });
+    return 'reopened';
+  }
+  if (choice === reopen) void vscode.window.showInformationMessage(`Clanker Controller: Explorer sync is off. A chat is still working, so this window was not reopened. Open ${folder.name} on its own when it is done.`);
+  await showSection();
+  return 'off';
+}
+
 module.exports = {
   pathKey,
+  isWorktreeFolder,
   isWorktreeWindow,
   desiredProjectFolders,
   planWorkspaceUpdate,
   createWorkspaceProjectSync,
+  offerProjectsSection,
 };

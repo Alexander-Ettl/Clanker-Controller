@@ -258,6 +258,16 @@ const suites: Record<string, () => Promise<void>> = {
     exporter.dispose(); await page.close();
   },
 
+  // A card two abreast in the chat (366 px): the profile button once hung below the picture's edge.
+  async narrowCard() {
+    const { page, load } = await open(366, 268);
+    await load('case.stl', null, true);
+    const [stage, profile, tools] = await Promise.all(['.cad-stage', '.cad-profile', '.cad-hud > .cad-hud-group:last-child'].map((s) => page.locator(s).boundingBox()));
+    assert.ok(profile!.y + profile!.height <= tools!.y + 1 || profile!.x >= tools!.x + tools!.width, 'the profile button is clear of the toolbar');
+    assert.ok(profile!.y + profile!.height <= stage!.y + stage!.height, `the profile button stays in the picture: ${JSON.stringify({ stage, profile })}`);
+    await page.close();
+  },
+
   async compact() {
     for (const [width, height, compact] of [[420, 268, true], [360, 380, false], [560, 360, false]] as [number, number, boolean][]) {
       const { page, load, motion } = await open(width, height);

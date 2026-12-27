@@ -13,6 +13,12 @@ const { SchedulerQueue, isDue, resetObserved, freedBySwitch } = require('../lib/
 require('./model-fixture.ts').seedModels();
 process.env.GROQ_API_KEY = '';
 
+// A store's delayed index write puts its folder back after the test removed it; /tmp is often memory, so clear them at the end.
+const roots: string[] = [];
+const mkdtempSync = fs.mkdtempSync;
+fs.mkdtempSync = (...args) => { const dir = mkdtempSync(...args); roots.push(dir); return dir; };
+process.once('exit', () => { for (const dir of roots) fs.rmSync(dir, { recursive: true, force: true }); });
+
 class Engine extends EventEmitter {
   constructor(options = {}) { super(); this.cwd = options.cwd; }
   runs = [];
@@ -1432,6 +1438,102 @@ function fixture(t) {
   return { deps, manager, chat, host };
 }
 
+test('a long chat cut off by a crash is recovered without a write on the host thread, and survives a second crash', async t => {
+  const f = fixture(t), first = f.chat(), id = first.chat.id;
+  first.chat.messages = Array.from({ length: 600 }, (_, i) => (i % 2 ? { role: 'assistant', agent: 'claude', text: `Reply ${i}`, at: '2026-12-20T00:00:00.000Z' } : { role: 'user', text: `Prompt ${i}` }));
+  Object.assign(first.chat.messages[599], { inProgress: true, hostPid: 999999999 });
+  delete first.chat.messages[599].at;
+  first.save();
+  first.streamEngine.dispose(); f.manager.runs.delete(id);
+
+  continueAfterCrash = false;
+  t.after(() => { continueAfterCrash = undefined; });
+  const store = new ChatStore(f.deps.sessionDir);
+  const save = store.save; let saves = 0;
+  store.save = function (...args) { saves++; return save.apply(this, args); };
+  const restarted = new ChatWindowManager('/panel', { ...f.deps, chatStore: store });
+  restarted.recoverCrashedChats();
+  assert.equal(saves, 0, 'no synchronous write of the whole chat');
+  assert.equal(new ChatStore(f.deps.sessionDir).load(id).messages[599].inProgress, true, 'a host that dies now recovers it on the next start');
+  await store.written(id);
+  await settle();
+  assert.equal(restarted.runs.has(id), false, 'the idle chat is let go once it is on disk');
+  assert.equal(saves, 0);
+  const saved = new ChatStore(f.deps.sessionDir).load(id);
+  assert.equal(saved.messages.length, 600);
+  assert.equal(saved.messages[599].inProgress, undefined);
+  assert.equal(saved.messages[599].interruptionReason, 'host_shutdown');
+  clearTimeout(restarted.openTimer);
+});
+
+test('deleting a chat ends its running turn, and its window goes on with a fresh chat', async t => {
+  const f = fixture(t), run = f.chat(), id = run.chat.id, host = f.host(run);
+  f.manager.hosts.add(host);
+  await run.startTurn({ text: 'Long task', modelId: 'claude-opus-5-5-medium' });
+  run.enqueue({ id: 'next', text: 'Next task', modelId: 'claude-opus-5-5-medium', attachments: [], queued: true });
+  assert.equal(run.streamEngine.running, true);
+  await f.manager.deleteChat(id);
+  await settle();
+  assert.equal(run.streamEngine.running, false);
+  assert.equal(run.streamEngine.runs.length, 1, 'the queue does not start behind it');
+  assert.notEqual(host.chat.id, id);
+  assert.equal(host.chat.messages.length, 0);
+  const restored = f.deps.chatStore.restoreDeleted(id);
+  assert.equal(restored.messages.length >= 1 && restored.messages[0].text, 'Long task');
+  assert.equal(restored.turnQueue.paused, true);
+  assert.equal(restored.turnQueue.turns[0].text, 'Next task');
+});
+
+test('chats of a frozen editor process are taken over as soon as it is gone', async t => {
+  const f = fixture(t), first = f.chat(), id = first.chat.id;
+  const frozen = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  t.after(() => frozen.kill('SIGKILL'));
+  first.chat.turnQueue = { turns: [{ id: 'next', text: 'Next task', modelId: 'claude-opus-5-5-medium', attachments: [], queued: true }], order: ['turn:next'], paused: false };
+  first.chat.messages = [{ role: 'user', text: 'Long task' }, { role: 'assistant', agent: 'claude', modelId: 'claude-opus-5-5-medium', text: 'Half of it', inProgress: true, hostPid: frozen.pid }];
+  f.deps.chatStore.save(first.chat);
+  first.streamEngine.dispose(); f.manager.runs.delete(id);
+
+  const restarted = new ChatWindowManager('/panel', { ...f.deps, chatStore: new ChatStore(f.deps.sessionDir) });
+  t.after(() => { clearTimeout(restarted.openTimer); clearTimeout(restarted.takeOverTimer); for (const run of restarted.runs.values()) run.streamEngine.dispose(); });
+  const held = restarted.recoverCrashedChats();
+  assert.deepEqual([...held], [[id, frozen.pid]]);
+  restarted.takeOverWhenOwnerEnds(held, async () => new Map(), { everyMs: 20 });
+  await new Promise(r => setTimeout(r, 80));
+  assert.equal(restarted.runs.has(id), false, 'while the other process lives, its chat is left alone');
+
+  frozen.kill('SIGKILL');
+  await until(() => restarted.runs.get(id)?.streamEngine.runs.length, n => n === 1);
+  const run = restarted.runs.get(id);
+  assert.equal(run.chat.messages[1].interruptionReason, 'host_shutdown');
+  assert.equal(run.chat.messages.findLast(m => m.role === 'user').text, 'continue');
+  assert.deepEqual(run.queue.map(q => q.text), ['Next task']);
+});
+
+test('closing the editor writes only chats with something unsaved; a long chat keeps its background agents', async t => {
+  const f = fixture(t);
+  const long = f.chat(), idle = f.chat(), busy = f.chat();
+  long.chat.messages = Array.from({ length: 600 }, (_, i) => (i % 2 ? { role: 'assistant', agent: 'claude', text: `Reply ${i}`, at: '2026-12-20T00:00:00.000Z' } : { role: 'user', text: `Prompt ${i}` }));
+  idle.chat.messages = [{ role: 'user', text: 'Hello' }, { role: 'assistant', text: 'Hi', at: '2026-12-20T00:00:00.000Z' }];
+  long.save(); idle.save();
+  await busy.startTurn({ text: 'Working', modelId: 'gpt-6.1-sol-high' });
+  const before = long.chat.subagents;
+  for (let i = 0; i < 20; i++) {
+    long.handleStreamEvent({ type: 'subagent_start', id: `bridge:${i}`, agent: 'codex', external: true, historical: true, description: `Job ${i}` });
+    long.handleStreamEvent({ type: 'subagent_end', id: `bridge:${i}`, agent: 'codex', output: `Report ${i}` });
+  }
+  assert.equal(long.chat.subagents, before, 'one snapshot per burst, not one per event');
+  const { chatStore } = f.deps, save = chatStore.save, written = [];
+  chatStore.save = function (chat, ...rest) { written.push(chat.id); return save.call(this, chat, ...rest); };
+  const ids = { long: long.chat.id, idle: idle.chat.id, busy: busy.chat.id };
+  f.manager.dispose();
+  assert.deepEqual(new Set(written), new Set([ids.long, ids.busy]));
+  const disk = new ChatStore(f.deps.sessionDir);
+  assert.equal(disk.load(ids.long).subagents.length, 20);
+  assert.equal(disk.load(ids.long).subagents.at(-1).output, 'Report 19');
+  assert.equal(disk.load(ids.idle).messages.length, 2);
+  assert.equal(disk.load(ids.busy).messages.at(-1).interruptionReason, 'host_shutdown');
+});
+
 test('revert restores the selected message with independent attachments and preserves fork history', async t => {
   const f = fixture(t), run = f.chat();
   const image = path.join(f.deps.attachmentsDir, '1720000000000_screenshot.png');
@@ -1468,6 +1570,81 @@ test('revert restores the selected message with independent attachments and pres
   assert.equal(fs.readFileSync(image, 'utf8'), 'original image bytes');
   assert.equal(fs.readFileSync(document, 'utf8'), 'original document bytes');
   assert.deepEqual(f.deps.chatStore.load(originalId).messages, run.chat.messages);
+});
+
+test('one chat open in two editor windows: neither writes its old copy over what the other did', async t => {
+  const f = fixture(t), here = f.chat(), id = here.chat.id;
+  here.chat.messages = [{ role: 'user', text: 'First' }, { role: 'assistant', text: 'Reply', agent: 'claude', at: '2026-10-22T00:00:00.000Z' }];
+  here.save();
+  const manager = new ChatWindowManager('/panel', { ...f.deps, chatStore: new ChatStore(f.deps.sessionDir) });
+  t.after(() => { for (const run of manager.runs.values()) run.streamEngine.dispose(); manager.deps.chatStore.flush(); });
+  const there = manager.runFor(id), page = f.host(here);
+  const other = Object.assign(Object.create(ChatWindowHost.prototype), page, { run: null, panel: { webview: { postMessage() {}, asWebviewUri: uri => uri }, title: '' }, deps: { ...page.deps, chatStore: manager.deps.chatStore, chatWindowManager: manager } });
+  other.attach(there);
+  const disk = () => new ChatStore(f.deps.sessionDir).load(id);
+  const prompts = () => disk().messages.filter(entry => entry.role === 'user').map(entry => entry.text);
+  const say = async (run, text) => { await run.startTurn({ text, modelId: 'claude-sonnet-5-5-high', attachments: [] }); run.streamEngine.complete(); await settle(); };
+
+  await say(there, 'From there');
+  await page.handleMessage({ type: 'saveDraft', chatId: id, text: 'half typed here' });
+  assert.deepEqual(here.chat.messages.filter(entry => entry.role === 'user').map(entry => entry.text), ['First', 'From there'], 'caught up before the draft is saved');
+  assert.equal(page.messages.findLast(m => m.type === 'chatSynced').chat.id, id, 'and the page shows it');
+  await say(here, 'From here');
+  await say(there, 'There again');
+  assert.deepEqual(prompts(), ['First', 'From there', 'From here', 'There again']);
+
+  // A draft still waiting to be saved holds the old messages.
+  await page.handleMessage({ type: 'saveDraft', chatId: id, text: 'typed just before' });
+  await say(there, 'In between');
+  await f.deps.chatStore.written(id);
+  assert.equal(prompts().at(-1), 'In between');
+  f.manager.takeOutsideChanges(here);
+  assert.equal(here.chat.draft, 'typed just before', 'what is typed here stays');
+  await f.deps.chatStore.written(id);
+  assert.deepEqual([prompts().at(-1), disk().draft], ['In between', 'typed just before']);
+
+  // Both know the queue; what one of them has sent, the other must not send again.
+  there.queuePaused = true;
+  there.enqueue({ id: 'q1', text: 'Only once', modelId: 'claude-sonnet-5-5-high', attachments: [], queued: true });
+  f.manager.takeOutsideChanges(here);
+  assert.deepEqual(here.queue.map(turn => turn.text), ['Only once']);
+  there.pauseQueue(false);
+  assert.ok(await until(() => there.streamEngine.runs.at(-1).prompt.includes('Only once'), Boolean));
+  there.streamEngine.complete(); await settle();
+  const before = here.streamEngine.runs.length;
+  here.queuePaused = false;
+  await here.drain(); await settle();
+  assert.equal(here.streamEngine.runs.length, before);
+  assert.deepEqual(here.queue, []);
+
+  // While a turn runs over there, nothing starts here.
+  const running = disk();
+  running.messages.push({ role: 'user', text: 'Long one' }, { role: 'assistant', text: '', agent: 'claude', inProgress: true, hostPid: process.ppid });
+  fs.writeFileSync(f.deps.chatStore.fileFor(id), JSON.stringify(running));
+  await assert.rejects(here.startTurn({ text: 'Too early', modelId: 'claude-sonnet-5-5-high', attachments: [] }), /running in another IDE window/);
+  assert.equal(prompts().at(-1), 'Long one');
+});
+
+test('a fork keeps the picked model and agent profile, and still knows what somebody else wrote', async t => {
+  const f = fixture(t), run = f.chat();
+  run.chat.modelId = 'auto';
+  run.chat.customAgent = 'Reviewer';
+  run.chat.messages = [
+    { role: 'user', text: 'Mine' },
+    { role: 'assistant', text: 'Reply', agent: 'claude', modelLabel: 'Claude Sonnet 5.5 High', at: '2026-10-22T00:00:00.000Z' },
+    { role: 'user', text: 'Theirs', fromOthers: true },
+    { role: 'assistant', text: 'Reply', agent: 'claude', modelLabel: 'Claude Sonnet 5.5 High', at: '2026-10-22T00:01:00.000Z' },
+  ];
+  run.save();
+  const host = f.host(run);
+  host.activeModelId = 'auto';
+  await host.handleMessage({ type: 'revertToMessage', index: 1 });
+  assert.equal(host.chat.modelId, 'auto');
+  assert.equal(host.activeModelId, 'auto', 'Auto stays picked instead of the model it last chose');
+  assert.equal(host.chat.customAgent, 'Reviewer');
+  assert.equal(run.chat.othersWrote, undefined, 'the original is left alone');
+  await host.run.startTurn({ text: 'Theirs', modelId: 'claude-sonnet-5-5-high', attachments: [] });
+  assert.equal(host.chat.messages.findLast(entry => entry.role === 'user').fromOthers, true, 'sent again from the composer it is still not yours');
 });
 
 test('revert without attachments restores an empty attachment list', async t => {
@@ -1537,6 +1714,10 @@ test('webview history pages preserve the full backend chat and reject requests f
   assert.equal(older.requestId, 7);
   assert.equal(older.messages[0].text, 'Prompt 76');
   assert.equal(older.messages[1].compactPreviousContext, undefined);
+  // The window unloads turns it no longer shows and asks where the first one it keeps is stored.
+  await host.handleMessage({ type: 'locateUserTurn', chatId: run.chat.id, userIndex: 95, requestId: 8 });
+  const { requestId, userIndex, index } = host.messages.findLast(message => message.type === 'userTurnLocated');
+  assert.deepEqual({ requestId, userIndex, index }, { requestId: 8, userIndex: 95, index: 190 });
   const count = host.messages.length;
   for (const [chatId, before] of [['other-chat', 100], [run.chat.id, -1], [run.chat.id, 1e20], [run.chat.id, 1.5]]) {
     await host.handleMessage({ type: 'requestChatHistory', chatId, before });
@@ -1642,6 +1823,23 @@ test('switching deletes an empty chat and its backup and cancels its pending che
   assert.equal(fs.readdirSync(f.deps.chatStore.dir).some(name => name.includes(empty.chat.id)), false);
   await settle();
   assert.deepEqual(f.manager.listChats().map(chat => chat.id), [conversation.chat.id]);
+  assert.deepEqual(f.deps.chatStore.listDeleted(), [], 'a blank page is nothing to recover');
+  const drafted = f.chat(); drafted.chat.draft = 'Half a thought'; drafted.save();
+  f.deps.chatStore.delete(drafted.chat.id);
+  assert.deepEqual(f.deps.chatStore.listDeleted().map(chat => chat.id), [drafted.chat.id], 'an unsent draft is');
+});
+
+test('a prompt that cannot start stays as the draft of its chat', async t => {
+  const f = fixture(t), run = f.chat(), host = f.host(run);
+  run.save();
+  run.startTurn = async () => { throw new Error('Auto has no model to choose from yet.'); };
+  await host.handleMessage({ type: 'send', text: 'A long careful prompt', modelId: 'auto', attachments: [] });
+  assert.match(host.messages.findLast(m => m.type === 'notice').text, /no model/);
+  await until(() => f.deps.chatStore.load(run.chat.id)?.draft, Boolean);
+  assert.equal(f.deps.chatStore.load(run.chat.id).draft, 'A long careful prompt');
+  run.chat.draft = 'Already typing the next one';
+  await host.handleMessage({ type: 'send', text: 'Another', modelId: 'auto', attachments: [] });
+  assert.equal(run.chat.draft, 'Already typing the next one', 'never over something newer');
 });
 
 test('repeated new chats remove the empty predecessor and retain the active sidebar chat', t => {
@@ -2365,7 +2563,7 @@ test('graceful host disposal flushes the final text and invalidates planned queu
   assert.equal(f.deps.chatStore.checkpoints.size, 0);
 });
 
-test('Explorer adds a project without warning while other chats keep running', async t => {
+test('Open in Explorer shows a project without adding it; Add to This Window adds it while other chats keep running', async t => {
   const f = fixture(t), run = f.chat(), other = f.chat(), host = f.host(run);
   const projects = new ProjectRegistry(f.deps.sessionDir);
   const project = projects.add('Workspace', f.deps.workspaceDir);
@@ -2380,9 +2578,13 @@ test('Explorer adds a project without warning while other chats keep running', a
   vscodeStub.window = { showWarningMessage: () => assert.fail('Adding a project must not warn'), showErrorMessage: message => assert.fail(message) };
   vscodeStub.commands = { executeCommand: async (...args) => commands.push(args) };
   run.handleStreamEvent({ type: 'delta', text: 'Flush before switching' });
+  const revealed = [];
+  host.deps.projectFilesView = { reveal: async id => revealed.push(id), projectsChanged() {} };
   await host.openProjectExplorer();
+  assert.deepEqual([revealed, additions, commands], [[project.id], 0, []]);
+  const manager = Object.assign(Object.create(ChatWindowManager.prototype), { runs: new Map([[run.chat.id, run], [other.chat.id, other]]), deps: f.deps });
+  assert.equal(manager.addProjectFolder(project), true);
   assert.equal(additions, 1);
-  assert.deepEqual(commands, [['workbench.view.explorer']]);
   assert.ok(run.state);
   assert.ok(other.state);
   assert.equal(run.streamEngine.disposed, undefined);
@@ -2390,6 +2592,8 @@ test('Explorer adds a project without warning while other chats keep running', a
   assert.equal(f.deps.chatStore.load(run.chat.id).messages.at(-1).text, 'Flush before switching');
   vscodeStub.workspace.workspaceFolders = [{ uri: { fsPath: project.root } }];
   await host.openProjectExplorer();
+  assert.deepEqual([revealed.length, commands], [1, [['workbench.view.explorer']]], 'an open folder is shown where it already is');
+  manager.addProjectFolder(project);
   assert.equal(additions, 1, 'a folder already in Explorer is not added twice');
   delete vscodeStub.workspace.workspaceFolders;
 });
@@ -3417,11 +3621,14 @@ test('with every model out of usage the Auto queue waits instead of pausing, and
   let current = state(0);
   quotaHook = () => current;
   t.after(() => { clearTimeout(run.usageTimer); });
+  const page = f.host(run);
   run.enqueue({ id: 'waits', text: 'Write the migration', modelId: 'auto', attachments: [], queued: true });
   await until(() => run.usageWait, Boolean);
   assert.equal(run.streamEngine.runs.length, 0);
   assert.equal(run.queuePaused, false, 'not paused: nothing for you to resume');
   assert.ok(run.usageWait.until > Date.now() + 3500000, 'waits for the first reset');
+  assert.equal(page.messages.findLast(m => m.type === 'turnQueue').usageWait, true, 'the queue header is told that it waits for usage');
+  assert.match(page.messages.findLast(m => m.type === 'notice').text, /resets \(\d\d:\d\d\)\./, 'the time is shown in 24h, like everywhere else');
   assert.deepEqual(run.queue.map(turn => turn.text), ['Write the migration']);
   run.usageChanged(current);
   assert.ok(run.usageWait);
@@ -3429,6 +3636,7 @@ test('with every model out of usage the Auto queue waits instead of pausing, and
   run.usageChanged(current);
   await until(() => run.streamEngine.runs.length, n => n === 1);
   assert.ok(run.streamEngine.runs[0].prompt.trimEnd().endsWith('Write the migration'));
+  assert.equal(page.messages.findLast(m => m.type === 'turnQueue').usageWait, false);
   run.streamEngine.complete();
 });
 
@@ -3679,11 +3887,36 @@ test('unscheduleToQueue preserves attachments, pauseBefore, slot order, and chat
   assert.equal(otherRun.queue.some(q => q.text === 'Other chat task'), true, 'resolved via task.chatId onto owning run');
 });
 
+test('an engine that dies under a turn does not stop the queue: it continues the turn first, and only once', async t => {
+  const f = fixture(t), run = f.chat();
+  await run.startTurn({ text: 'Long task', modelId: 'claude-opus-5-5-medium' });
+  run.enqueue({ id: 'next', text: 'Next task', modelId: 'claude-opus-5-5-medium', attachments: [], queued: true });
+  const crash = () => run.streamEngine.emit('event', { type: 'turn_complete', agent: 'claude', interrupted: true, interruptionReason: 'engine_stopped' });
+
+  run.streamEngine.emit('event', { type: 'delta', agent: 'claude', text: 'Half of it' });
+  crash();
+  assert.equal(run.chat.messages.findLast(m => m.role === 'assistant').interruptionReason, 'engine_stopped');
+  await until(() => run.streamEngine.runs.length, n => n === 2);
+  assert.equal(run.chat.messages.findLast(m => m.role === 'user').text, 'continue');
+  assert.deepEqual(run.queue.map(q => q.text), ['Next task']);
+
+  crash(); // down again at once: no second "continue", the queue goes on
+  await until(() => run.streamEngine.runs.length, n => n === 3);
+  assert.equal(run.chat.messages.findLast(m => m.role === 'user').text, 'Next task');
+  assert.equal(run.queue.length, 0);
+
+  run.enqueue({ id: 'later', text: 'Later task', modelId: 'claude-opus-5-5-medium', attachments: [], queued: true });
+  run.streamEngine.emit('event', { type: 'turn_complete', agent: 'claude', interrupted: true });
+  await settle();
+  assert.deepEqual(run.queue.map(q => q.text), ['Later task'], 'after a real Stop the queue still waits');
+});
+
 test('connection outages auto-retry 5 times immediately then every 5 minutes and resume overnight queues', async t => {
   const f = fixture(t), run = f.chat(), host = f.host(run);
-  // Injectable schedule mirroring 5 immediate retries + sustained polling. The first immediate delay and the poll delay
-  // stay well above one slow-CI-runner tick so the state assertions below never race the retry timers.
-  run.deps.connectionRetrySchedule = { immediateMs: [400, 10, 10, 10, 10], pollMs: 400 };
+  // Injectable schedule mirroring 5 immediate retries + sustained polling. The states looked at below last until
+  // retryConnectionNow() ends them, so a slow CI runner cannot miss one; the other retries start on their own timers.
+  run.deps.connectionRetrySchedule = { immediateMs: [60_000, 10, 10, 10, 10], pollMs: 60_000 };
+  const waiting = (phase, count) => until(() => run.connectionRetry, (r) => r?.phase === phase && r.pollCount === count);
 
   await run.startTurn({ text: 'Overnight task', modelId: 'gpt-6.1-sol-high' });
   run.enqueue({ id: 'overnight-2', text: 'Second overnight task', modelId: 'claude-opus-5-5-medium', attachments: [], queued: true });
@@ -3696,27 +3929,35 @@ test('connection outages auto-retry 5 times immediately then every 5 minutes and
   assert.equal(run.connectionRetry?.phase, 'immediate');
   assert.equal(run.connectionRetry?.attempt, 1);
   assert.equal(run.connectionRetry?.immediateMax, 5);
+  // Said on its own first, the countdown would draw a second card (or land on the card of an earlier turn).
+  assert.equal(host.messages.filter(m => m.type === 'connectionRetryState' && m.active).length, 0, 'the first countdown arrives inside the error card');
+  assert.equal(host.messages.findLast(m => m.type === 'upstream_error')?.autoRetry?.active, true);
 
   // Fail all 5 immediate retries + 1 poll retry, then succeed on poll #2
+  await run.retryConnectionNow();
   for (let i = 1; i <= 5; i++) {
     await until(() => run.streamEngine.runs.length, (n) => n === i + 1);
     run.streamEngine.emit('event', { type: 'delta', agent: 'codex', text: 'Codex error: stream disconnected before completion' });
     run.streamEngine.complete();
     await settle();
   }
+  await waiting('poll', 1);
   assert.equal(run.connectionRetry?.phase, 'poll', 'after 5 immediate failures, transitions to sustained 5-min polling');
   assert.equal(run.connectionRetry?.pollCount, 1);
   assert.equal(host.messages.filter(m => m.type === 'upstream_error').length, 1, 'does not spam duplicate error cards during retries');
 
+  await run.retryConnectionNow();
   await until(() => run.streamEngine.runs.length, (n) => n === 7);
   assert.equal(run.streamEngine.runs.at(-1).singleAttempt, true, 'poll probe uses singleAttempt to avoid 5-burst spam');
   run.streamEngine.emit('event', { type: 'upstream_error', agent: 'codex', retries: 0, detail: 'ECONNRESET' });
   run.streamEngine.complete();
   await settle();
+  await waiting('poll', 2);
   assert.equal(run.connectionRetry?.phase, 'poll');
   assert.equal(run.connectionRetry?.pollCount, 2);
   assert.equal(host.messages.filter(m => m.type === 'upstream_error').length, 1, 'poll failure updates countdown instead of adding another error card');
 
+  await run.retryConnectionNow();
   await until(() => run.streamEngine.runs.length, (n) => n === 8);
   run.streamEngine.emit('event', { type: 'delta', agent: 'codex', text: 'Overnight task completed!' });
   run.streamEngine.complete();
@@ -3826,4 +4067,77 @@ test('user-typed "continue" schedules after past limits, while dispatched, for f
   assert.equal(await host.scheduleTask({ task: { model: 'gemini', prompt: 'continue', dispatchTrigger: 'quota-reset', resumeHere: true } }), true);
   const revived = (await reloaded.getQueue()).find((task) => task.id === second.id);
   assert.equal(revived.status, 'pending', 'interrupted continue is revived to pending');
+});
+
+const writeHooks = (dir, hooks) => { fs.mkdirSync(path.join(dir, '.clanker'), { recursive: true }); fs.writeFileSync(path.join(dir, '.clanker', 'hooks.json'), typeof hooks === 'string' ? hooks : JSON.stringify({ version: 1, hooks })); };
+const noDeploys = { id: 'g', name: 'No deploys', event: 'PreToolUse', matcher: 'npm run deploy', action: 'block', message: 'Deploys are off.' };
+const recorded = run => run.chat.messages.filter(m => m.event?.type === 'provider_notice').map(m => m.event.text);
+
+test('a broken hooks file holds the prompt back and says why', async t => {
+  const f = fixture(t), run = f.chat(), host = f.host(run);
+  writeHooks(f.deps.workspaceDir, '{ "hooks": [');
+  assert.equal(await run.startTurn({ text: 'hello', modelId: 'claude-sonnet-5-5-high', attachments: [] }), false);
+  assert.equal(run.streamEngine.runs.length, 0);
+  assert.match(host.messages.findLast(m => m.type === 'notice').text, /hooks\.json cannot be used: it is not valid JSON.*Nothing was run/);
+});
+
+test('a PreToolUse rule refuses the permission card, and ends the turn when the command starts without one', async t => {
+  const f = fixture(t), run = f.chat(), host = f.host(run);
+  writeHooks(f.deps.workspaceDir, [noDeploys]);
+  await run.startTurn({ text: 'ship it', modelId: 'gpt-6.1-sol-high', attachments: [] });
+  assert.match(host.messages.find(m => m.type === 'notice')?.text || '', /cannot be checked before every command/);
+  const answers = [];
+  run.streamEngine.respondToApproval = (id, approved) => { answers.push([id, approved]); return true; };
+  run.handleStreamEvent({ type: 'approval_required', actionId: 'ok', tool: 'bash', command: 'npm test', agent: 'codex' });
+  run.handleStreamEvent({ type: 'approval_required', actionId: 'no', tool: 'bash', command: 'npm run deploy', agent: 'codex' });
+  assert.deepEqual(answers, [['no', false]]);
+  assert.deepEqual([...run.pending.keys()], ['ok'], 'the refused card is never shown');
+  assert.match(recorded(run).at(-1), /Deploys are off\. Refused: npm run deploy/);
+  assert.ok(run.turn, 'the agent goes on after a refusal');
+  run.handleStreamEvent({ type: 'tool_start', toolId: 't', name: 'bash', command: 'npm run deploy', agent: 'codex' });
+  assert.equal(run.turn, null, 'the turn is over');
+  assert.match(recorded(run).at(-1), /It started before it could be stopped/);
+});
+
+test('the background service only gets prompts no rule wants to see first', t => {
+  const f = fixture(t), run = f.chat(), turn = { id: 'q', text: 'hi', queued: true };
+  const dispatch = modelId => run.resolveDaemonQueueTurnDispatch({ ...turn, modelId }, []);
+  const claude = 'claude-sonnet-5-5-high', codex = 'gpt-6.1-sol-high';
+  assert.ok(dispatch(claude)); assert.ok(dispatch(codex));
+  assert.equal(dispatch(claude).env.CLANKER_CLAUDE_SETTINGS, undefined);
+  writeHooks(f.deps.workspaceDir, [noDeploys]);
+  assert.ok(fs.existsSync(dispatch(claude).env.CLANKER_CLAUDE_SETTINGS), 'Claude takes its guard along');
+  assert.equal(dispatch(codex), null, 'the others wait for the editor');
+  writeHooks(f.deps.workspaceDir, [{ ...noDeploys, event: 'PrePrompt' }]);
+  assert.equal(dispatch(claude), null);
+  writeHooks(f.deps.workspaceDir, '{');
+  assert.equal(dispatch(claude), null);
+});
+
+test('a scheduled prompt never runs on another model, nor past a rule that blocks it', async t => {
+  const f = fixture(t);
+  const queue = new SchedulerQueue({ workspaceDir: f.deps.workspaceDir, sessionDir: f.deps.sessionDir });
+  const watchdog = new SchedulerWatchdog({ queue, workspaceDir: f.deps.workspaceDir, getModels: () => ({}), chatStore: f.deps.chatStore });
+  t.after(() => { watchdog.stop(); queue.dispose(); });
+  const add = extra => queue.enqueue({ model: 'claude', prompt: 'nightly', dispatchTrigger: 'fixed-time', dispatchTime: '2020-01-01T00:00:00Z', ...extra });
+  const read = async id => (await queue.getQueue()).find(item => item.id === id);
+
+  const gone = await add({ modelId: 'claude-retired-9' });
+  await watchdog.dispatch(await read(gone.id));
+  assert.equal(watchdog.engine.runs.length, 0);
+  assert.match((await read(gone.id)).error, /Selected model claude-retired-9 is unavailable, so this prompt was not run/);
+  assert.equal((await read(gone.id)).status, 'pending', 'the model list may still be loading: it is tried again first');
+
+  writeHooks(f.deps.workspaceDir, [{ ...noDeploys, event: 'PrePrompt', matcher: 'nightly' }]);
+  const blocked = await add({});
+  await watchdog.dispatch(await read(blocked.id));
+  assert.equal(watchdog.engine.runs.length, 0);
+  assert.equal((await read(blocked.id)).status, 'failed');
+  assert.equal((await read(blocked.id)).error, 'Deploys are off.');
+
+  writeHooks(f.deps.workspaceDir, []);
+  const fine = await add({});
+  await watchdog.dispatch(await read(fine.id));
+  assert.equal(watchdog.engine.runs.length, 1, 'without a chosen model the default is what was asked for');
+  assert.equal(watchdog.engine.runs[0].permissionMode, 'ask', 'no permission setting reached the scheduler');
 });

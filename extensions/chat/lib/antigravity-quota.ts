@@ -6,7 +6,7 @@ const { EventEmitter } = require('node:events');
 const crypto = require('node:crypto');
 const net = require('node:net');
 const http = require('node:http');
-const { discoverLinux } = require('./process-scan.ts');
+const { discoverLinux, readProcs } = require('./process-scan.ts');
 const { DEFAULT: DEFAULT_ACCOUNT, accountEnv, accountId } = require('./gemini-accounts.ts');
 
 const QUOTA_RPC = '/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary';
@@ -203,14 +203,50 @@ function hubCommand(agyPath, port, csrfToken, platform = process.platform) {
   return { file: 'script', args: ['-qfc', `${shellQuote(agyPath)} --hub --hub-port ${port} --csrf_token ${csrfToken}`, '/dev/null'] };
 }
 
+const processAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error?.code === 'EPERM'; } };
+
 /** A child-process stand-in for a hub Start-Process detached: it emits `exit` once the PID is gone. */
-function watchPid(pid, { intervalMs = 5000, alive = (id) => { try { process.kill(id, 0); return true; } catch { return false; } } } = {}) {
+function watchPid(pid, { intervalMs = 5000, alive = processAlive } = {}) {
   const child = new EventEmitter();
   child.pid = pid;
   const timer = setInterval(() => { if (!alive(pid)) { clearInterval(timer); child.emit('exit', null); } }, intervalMs);
   timer.unref?.();
   child.stopWatching = () => clearInterval(timer);
   return child;
+}
+
+/**
+ * The token names the editor process that owns the hub. VS Code ends a crashed or hung extension host with a signal, so
+ * neither deactivate() nor the 'exit' handler runs and the detached hub (about 100 MB) would stay until the next login.
+ */
+const OWNED_TOKEN = /--csrf_token[=\s]+c1a9ce50-([0-9a-f]{8})-/i;
+const ownedToken = (ownerPid = process.pid) => `c1a9ce50-${ownerPid.toString(16).padStart(8, '0')}-${crypto.randomUUID()}`;
+
+/** PIDs of the hubs whose owning editor process is gone; hubs of other programs carry no such token and are never listed. */
+function orphanHubs(procs, alive = processAlive) {
+  return (procs || []).filter((proc) => {
+    const owner = parseInt(OWNED_TOKEN.exec(proc?.CommandLine || '')?.[1] || '', 16);
+    return owner > 0 && !alive(owner);
+  }).map((proc) => Number(proc.ProcessId));
+}
+
+async function listAgyProcesses() {
+  if (process.platform === 'linux') return readProcs();
+  if (process.platform !== 'win32') return [];
+  const script = 'ConvertTo-Json @(Get-CimInstance Win32_Process -Filter "name = \'agy.exe\'" | Select-Object ProcessId, CommandLine)';
+  const out = await new Promise<string>((resolve) => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', windowsHide: true, timeout: 12000 }, (err, text) => resolve(err ? '' : String(text || ''))));
+  try { return [].concat(JSON.parse(out) || []); } catch { return []; }
+}
+
+let swept = false;
+/** Once per editor process: stops the hubs that crashed windows left behind. */
+async function sweepOrphanHubs() {
+  if (swept) return;
+  swept = true;
+  for (const pid of orphanHubs(await listAgyProcesses())) {
+    if (process.platform === 'win32') execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 5000 }, () => {});
+    else try { process.kill(pid, 'SIGTERM'); } catch { /* already gone */ }
+  }
 }
 
 function locateAgy() {
@@ -238,8 +274,9 @@ function resetConnection(account = accountId('gemini'), { force = false } = {}) 
 
 /** A hub for one profile (`env` is its HOME etc.), on a port and token of our own; null when it cannot start. */
 async function spawnHub({ agyPath, spawnFn = spawn, execFileFn = execFile, env: profileEnv = {}, platform = process.platform }) {
+  void sweepOrphanHubs().catch(() => {});
   const port = await freePort();
-  const csrfToken = crypto.randomUUID();
+  const csrfToken = ownedToken();
   const { file, args } = hubCommand(agyPath, port, csrfToken, platform);
   const env: Record<string, any> = { ...process.env, ...profileEnv, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
   delete env.ANTIGRAVITY_LS_ADDRESS;
@@ -364,4 +401,4 @@ async function readQuotaOnce({ account, env = {}, agyPath = locateAgy(), spawnFn
   }
 }
 
-module.exports = { spawnHub, watchPid, readQuotaOnce, fetchQuotaSummary, callLanguageServer, pickLanguageServer, rankLanguageServers, stopOwnHub, resetConnection, hubCommand, userStatusGroups, isBlocked, VERIFY };
+module.exports = { spawnHub, watchPid, ownedToken, orphanHubs, readQuotaOnce, fetchQuotaSummary, callLanguageServer, pickLanguageServer, rankLanguageServers, stopOwnHub, resetConnection, hubCommand, userStatusGroups, isBlocked, VERIFY };

@@ -144,6 +144,7 @@ const createSettingsFile = lazyFn(getSettingsFileMod, 'createSettingsFile');
 const settingsSchemaFrom = lazyFn(getSettingsFileMod, 'schemaFrom');
 const applyRecommendedSettings = lazyFn(getSettingsFileMod, 'applyRecommendedSettings');
 const log = lazyProxy(() => require('./lib/log.ts')); // the Logs popup and the "Clanker Controller" output channel
+const { coalesce } = require('./lib/coalesce.ts');
 const getResetCreditsMod = lazyMod(() => require('./lib/reset-credits.ts'));
 const ResetCredits = lazyCtor(getResetCreditsMod, 'ResetCredits');
 const { readQuotas, cachedQuotas, onDidChangeQuotas, recordClaudeUsage, claudeUsageAge, recordAntigravityLimit, recordUsageLimit, refreshQuotas, republishQuotas } = require('./lib/quota-bridge.ts');
@@ -230,6 +231,7 @@ const scanProjects = (...args) => require('./lib/voice-scan-projects.ts').scanPr
 const chatFamilies = lazyProxy(() => require('./lib/chat-families.ts'));
 const getSessionDirMod = lazyMod(() => require('./lib/session-dir.ts'));
 const resolveSessionDir = lazyFn(getSessionDirMod, 'resolveSessionDir');
+const resolveAccountsRoot = lazyFn(getSessionDirMod, 'resolveAccountsRoot');
 const openSecureTransfer = (...args) => require('./lib/secure-transfer-panel.ts').openSecureTransfer(...args);
 const secureRecipientsStore = lazyProxy(() => require('./lib/secure-recipients.ts'));
 const secureTransferHost = lazyProxy(() => require('./lib/secure-transfer-host.ts'));
@@ -612,6 +614,8 @@ const ACTIVE_WINDOW_MS = 5 * 60 * 1000;
 const deriveFallbackTitle = lazyFn(getChatStoreMod, 'deriveFallbackTitle');
 const recoverInterruptedChat = lazyFn(getChatStoreMod, 'recoverInterruptedChat');
 const ownedByAnotherHost = lazyFn(getChatStoreMod, 'ownedByAnotherHost');
+const otherHostPid = lazyFn(getChatStoreMod, 'otherHostPid');
+const processAlive = lazyFn(getChatStoreMod, 'processAlive');
 const chatFolders = lazyProxy(() => require('./lib/chat-folders.ts'));
 const projectFolders = lazyProxy(() => require('./lib/project-folders.ts'));
 const getCodexThreadTitlesMod = lazyMod(() => require('./lib/codex-thread-titles.ts'));
@@ -693,6 +697,7 @@ const getModelCatalog = () => getModelCatalogMod().MODEL_CATALOG;
 const getAvailableModels = () => getModelCatalogMod().AVAILABLE_MODELS;
 const defaultModel = lazyFn(getModelCatalogMod, 'defaultModel');
 const modelOption = lazyFn(getModelCatalogMod, 'modelOption');
+const taskModel = lazyFn(getModelCatalogMod, 'taskModel');
 const resolveModel = lazyFn(getModelCatalogMod, 'resolveModel');
 const quotaFor = lazyFn(getModelCatalogMod, 'quotaFor');
 const quotaPoolKey = lazyFn(getModelCatalogMod, 'quotaPoolKey');
@@ -899,6 +904,8 @@ const realPath = lazyFn(getProjectsMod, 'realPath');
 const getWorkspaceSyncMod = lazyMod(() => require('./lib/workspace-sync.ts'));
 const createWorkspaceProjectSync = lazyFn(getWorkspaceSyncMod, 'createWorkspaceProjectSync');
 const isWorktreeWindow = lazyFn(getWorkspaceSyncMod, 'isWorktreeWindow');
+const offerProjectsSection = lazyFn(getWorkspaceSyncMod, 'offerProjectsSection');
+const createProjectFilesView = lazyFn(lazyMod(() => require('./lib/project-files-view.ts')), 'createProjectFilesView');
 const getFileLinksMod = lazyMod(() => require('./lib/file-links.ts'));
 const resolveFileRef = lazyFn(getFileLinksMod, 'resolveFileRef');
 const getActiveEditorFileMod = lazyMod(() => require('./lib/active-editor-file.ts'));
@@ -952,7 +959,7 @@ const getNotifyMod = lazyMod(() => require('./lib/notify.ts'));
 const notifyReply = lazyFn(getNotifyMod, 'notifyReply');
 const textAfterLastTool = lazyFn(getNotifyMod, 'textAfterLastTool');
 const getStorageGcMod = lazyMod(() => require('./lib/storage-gc.ts'));
-const sweepStorage = lazyFn(getStorageGcMod, 'sweepStorage');
+const sweepStorageAsync = lazyFn(getStorageGcMod, 'sweepStorageAsync');
 const voiceArchive = lazyProxy(() => require('./lib/voice-archive.ts'));
 const getTurnUndoMod = lazyMod(() => require('./lib/turn-undo.ts'));
 const planUndo = lazyFn(getTurnUndoMod, 'planUndo');
@@ -970,6 +977,7 @@ const buildInstruction = lazyFn(getTurnExtrasMod, 'buildInstruction');
 const getLocalReviewMod = lazyMod(() => require('./lib/local-review.ts'));
 const buildReviewPrompt = lazyFn(getLocalReviewMod, 'buildReviewPrompt');
 const lifecycleHooks = lazyProxy(() => require('./lib/lifecycle-hooks.ts'));
+const commandGuard = lazyProxy(() => require('./lib/command-guard.ts'));
 const postTurnChecks = lazyProxy(() => require('./lib/post-turn-checks.ts'));
 const customAgents = lazyProxy(() => require('./lib/custom-agents.ts'));
 const projectMemory = lazyProxy(() => require('./lib/project-memory.ts'));
@@ -983,6 +991,7 @@ const CtlSocketServer = lazyCtor(getCtlSocketMod, 'CtlSocketServer');
 const clankerCtl = lazyProxy(() => require('./lib/clanker-ctl.ts'));
 const clankerSecret = lazyProxy(() => require('./lib/clanker-secret.ts'));
 const getRemoteGatewayMod = lazyMod(() => require('./lib/remote-gateway.ts'));
+const getRemotePlaceActionsMod = lazyMod(() => require('./lib/remote-place-actions.ts'));
 const createRemoteGateway = lazyFn(getRemoteGatewayMod, 'createRemoteGateway');
 const detectBindTargets = lazyFn(getRemoteGatewayMod, 'detectBindTargets');
 const compactionPolicy = lazyProxy(() => require('./lib/compaction-policy.ts'));
@@ -1188,6 +1197,12 @@ const fileManagerLabel = (platform = process.platform, env = process.env) => {
   return 'Reveal in File Manager';
 };
 const timePrefs = () => JSON.stringify({ locale: vscode.env.language || 'en', timeFormat: vscode.workspace.getConfiguration('aiChatPanel').get('timeFormat', '24h') });
+/** A clock time the way the chat shows it: 24h unless the user picked '12h' or 'auto' (the language's own convention). */
+const clockTime = (ms: number): string => {
+  const format: string = vscode.workspace.getConfiguration('aiChatPanel').get('timeFormat', '24h');
+  const hourCycle = format === '12h' ? 'h12' : format === 'auto' ? undefined : 'h23';
+  return new Date(ms).toLocaleTimeString(vscode.env?.language || 'en', { hour: '2-digit', minute: '2-digit', ...(hourCycle ? { hourCycle } : {}) });
+};
 
 const QUOTA_POLL_MS = 5000;
 const WATCHDOG_POLL_MS = 15000; // a timer that reaches 0 should not wait up to a minute for the next look
@@ -1229,6 +1244,8 @@ class SchedulerWatchdog {
   activeThought: ExtensionChatMessage | null;
   engine: any;
   sawRunner?: boolean;
+  ensureModels?: () => Promise<unknown>;
+  turnGuard?: any;
   includeQueueWait?: ((chatId?: string) => void) | null;
   stopScope?: any;
   waitForCliUpdate?: any;
@@ -1252,7 +1269,7 @@ class SchedulerWatchdog {
     this.onQueueWait = onQueueWait;
     this.chatStore = chatStore || null; this.onHistoryChange = onHistoryChange || (() => {});
     this.timer = null; this.running = false; this.activeTaskId = null; this.activeAgent = null; this.output = ''; this.failed = ''; this.chat = null; this.reply = null; this.activeThought = null;
-    this.engine = makeStreamEngine({ cwd: workspaceDir, attachmentsDir: queue?.stagingDir || null, models: getModels(), permissionMode: getPermissionMode ? getPermissionMode() : 'fullAccess' });
+    this.engine = makeStreamEngine({ cwd: workspaceDir, attachmentsDir: queue?.stagingDir || null, models: getModels(), permissionMode: getPermissionMode ? getPermissionMode() : 'ask' });
     this.engine.on('event', (event) => void this.handleEvent(event));
   }
   enabledAgents() { return providers.ids().filter((agent) => this.isAgentEnabled(agent)); }
@@ -1381,6 +1398,18 @@ class SchedulerWatchdog {
       return await this.dispatch(task) !== false;
     } finally { this.running = false; }
   }
+  /** Does not run a task as it is, and says why on its card. The next due one goes on. A model list that failed to load gets the usual retries first. */
+  async refuseTask(task: AnyRecord, reason: string, { final = false } = {}) {
+    log.warn('scheduler', `Not running ${task.id}: ${reason}`);
+    const last = final || Number(task.retryCount || 0) >= 2;
+    await this.queue.markFailed(task.id, reason, { final });
+    if (last) {
+      void vscode.window?.showWarningMessage?.(`Scheduled prompt not run: ${reason}`);
+      void this.telegram?.sendMarkdown(`Scheduler did not run \`${task.id}\`: ${reason}`);
+    }
+    this.onQueueChange();
+    return false;
+  }
   async dispatch(task: AnyRecord, autoAgents?: string[] | null) {
     if (!this.taskEnabled(task)) throw new Error('This CLI was removed from Clanker. Add it in Settings before running this task.');
     const chatMeta = task.chatId ? this.getChatMeta(task.chatId) : null;
@@ -1416,6 +1445,12 @@ class SchedulerWatchdog {
       this.onQueueChange();
       return;
     }
+    // The same rules a prompt sent by hand passes. Commands from a repo nobody trusted are not started.
+    const hooksDir = context?.workspaceDir || this.workspaceDir;
+    const trustStore = repoTrustFile(null);
+    const hooksTrusted = Boolean(trustStore) && !repoTrust.checkRepoTrust(trustStore, hooksDir).needsTrust;
+    const rules = lifecycleHooks.checkHooks(hooksDir, { event: 'PrePrompt', subject: task.prompt, allowCommands: hooksTrusted });
+    if (rules.blocked) return this.refuseTask(task, rules.reason, { final: true });
     let agent = task.model;
     let option;
     let quotas = null;
@@ -1427,8 +1462,8 @@ class SchedulerWatchdog {
       agent = picked.agent;
       option = modelOption(picked.modelId) || defaultModel(agent) || {};
     } else {
-      const chosen = modelOption(task.modelId);
-      option = (chosen?.agent === agent ? chosen : defaultModel(agent)) || {};
+      await this.ensureModels?.()?.catch(() => {}); // a model found at startup is not in the list yet
+      try { option = taskModel(task); } catch (error) { return this.refuseTask(task, error.message); }
       if (agent === 'gemini') quotas = await readQuotas().catch(() => null);
     }
     const update = this.waitForCliUpdate?.(agent);
@@ -1436,11 +1471,13 @@ class SchedulerWatchdog {
     this.activeTaskId = task.id; this.activeAgent = agent; this.output = ''; this.failed = ''; this.engine.models = this.getModels();
     if (context) {
       this.engine.dispose(); // Native server sessions must not carry over between project directories.
-      this.engine = makeStreamEngine({ cwd: context.workspaceDir, attachmentsDir: context.attachmentsDir || this.queue?.stagingDir || null, models: this.getModels(), permissionMode: this.getPermissionMode?.() || 'fullAccess', wrapSpawn: this.wrapSpawn || null, stopScope: this.stopScope || null });
+      this.engine = makeStreamEngine({ cwd: context.workspaceDir, attachmentsDir: context.attachmentsDir || this.queue?.stagingDir || null, models: this.getModels(), permissionMode: this.getPermissionMode?.() || 'ask', wrapSpawn: this.wrapSpawn || null, stopScope: this.stopScope || null });
       this.engine.on('event', event => void this.handleEvent(event));
     }
-    this.engine.permissionMode = this.getPermissionMode ? this.getPermissionMode() : 'fullAccess';
+    this.engine.permissionMode = this.getPermissionMode ? this.getPermissionMode() : 'ask';
     this.engine.knowledgeDirs = this.knowledge?.dirsFor(projectId) || [];
+    this.engine.hooksTrusted = hooksTrusted;
+    this.turnGuard = new commandGuard.TurnGuard(hooksDir);
     // P17-H: a headless run is a real chat, so it lands in the Recent tab.
     if (this.chatStore) {
       this.reply = { role: 'assistant', text: '', agent, ...(option.id ? { modelId: option.id, modelLabel: option.label } : {}), inProgress: true, hostPid: process.pid };
@@ -1452,7 +1489,7 @@ class SchedulerWatchdog {
     const skillNote = this.knowledge && resolveAttachedSkillNotes(task.prompt, agent, {
       workspaceDir: context.workspaceDir, teamSkillRoots: this.knowledge.skillRootsFor(projectId),
     });
-    this.engine.start({ agent, prompt: [skillNote, knowledgeNote].filter(Boolean).map(note => note + '\n\n').join('') + appendInstructions(task.prompt, { systemPrompt: this.getSystemPrompt?.() || '', modelPrompt: promptFor(this.getModelPrompts?.(), option) }), model, effort, permissionMode: permissionFor(this.getModelSettings?.(), option, this.getPermissionMode?.() || 'fullAccess'), attachments: task.attachments.map((attachment) => path.resolve(task.workspaceDir || this.queue.workspaceDir || this.workspaceDir, attachment.absolutePath || attachment.relativePath)), billing: { source: 'scheduled', quotas } });
+    this.engine.start({ agent, prompt: [skillNote, knowledgeNote].filter(Boolean).map(note => note + '\n\n').join('') + appendInstructions(task.prompt, { systemPrompt: this.getSystemPrompt?.() || '', modelPrompt: promptFor(this.getModelPrompts?.(), option) }), model, effort, permissionMode: permissionFor(this.getModelSettings?.(), option, this.getPermissionMode?.() || 'ask'), attachments: task.attachments.map((attachment) => path.resolve(task.workspaceDir || this.queue.workspaceDir || this.workspaceDir, attachment.absolutePath || attachment.relativePath)), billing: { source: 'scheduled', quotas } });
   }
   projectAvailable(task) {
     if (!this.projects) return true;
@@ -1465,6 +1502,12 @@ class SchedulerWatchdog {
   async handleEvent(event) {
     if (event.type === 'rate_limits' && event.agent === 'claude') recordClaudeUsage(event.windows);
     if (!this.activeTaskId) return;
+    const broken = this.failed ? null : this.turnGuard?.check(event.type === 'subagent_event' && event.event ? { agent: event.agent, ...event.event } : event);
+    if (broken) {
+      this.failed = `${broken.reason} ${broken.subject.slice(0, 200)}`;
+      if (broken.action === 'refuse') this.engine.respondToApproval?.(event.actionId, false);
+      this.engine.interrupt();
+    }
     if (event.type === 'thought' && this.chat) {
       this.activeThought = recordThought(this.chat, this.activeThought, event, { reply: this.reply });
       this.chatStore.checkpoint(this.chat);
@@ -1488,7 +1531,7 @@ class SchedulerWatchdog {
       this.failed = `Upstream unavailable (${event.agent}): ${event.detail}`;
       this.failedConnection = event.kind !== 'verify';
     }
-    if (event.type === 'approval_required' || event.type === 'question_required') {
+    if ((event.type === 'approval_required' || event.type === 'question_required') && !broken) {
       await forwardRequest(this.telegram, event, { engine: this.engine, title: `Scheduled task ${this.activeTaskId}`, respond: (_id, callback) => callback(this.engine) });
       return;
     }
@@ -1885,6 +1928,27 @@ async function chooseAutoModel(task, models, quotas, deps, context = []) {
   })), quotas, context);
 }
 
+/** Somebody else wrote this, or it repeats or goes on with what they wrote: it asks before it does anything. */
+function isFromOthers(chat: AnyRecord, message: AnyRecord): boolean {
+  const text = String(message.text || '').trim();
+  // Also one that never started, so that no entry of the chat says who wrote it.
+  if (message.fromOthers || chat.othersWrote?.includes(text)) return true;
+  const last = chat.messages.findLast((entry) => entry.role === 'user');
+  if (!last?.fromOthers) return false;
+  // A check after the turn asks the agent to repair what it did.
+  return String(last.text || '').trim() === text || /^continue\s*[.!]?$/i.test(text) || Boolean(message.postTurnMeta);
+}
+function lastIsFromOthers(chat: AnyRecord): boolean { return chat.messages.findLast((entry) => entry.role === 'user')?.fromOthers === true; }
+function rememberOthers(chat: AnyRecord, text: string): void { chat.othersWrote = [...new Set([...(chat.othersWrote || []), text])].slice(-50); }
+/** What a fork takes along besides the messages: the picked model and agent profile, and which texts somebody else wrote (they still ask first). */
+function forkSettings(source: AnyRecord): AnyRecord {
+  return {
+    ...(source.modelId ? { modelId: source.modelId } : {}),
+    ...(source.customAgent ? { customAgent: source.customAgent } : {}),
+    ...(source.othersWrote?.length ? { othersWrote: [...source.othersWrote] } : {}),
+  };
+}
+
 async function planTurn(run, message, deps) {
   run.requireProject(); // Validate the pinned project; never fall back to the active editor.
   const text = message.text;
@@ -1952,6 +2016,8 @@ async function planTurn(run, message, deps) {
     const routedText = continuedPrompt(run.chat.messages, text);
     routingDecision = await deps.routing.router.route({ prompt: routedText, project: run.chat.projectId || deps.workspaceDir, project_name: deps.projects?.get(run.chat.projectId)?.name, project_aliases: [deps.workspaceDir, deps.projects?.get(run.chat.projectId)?.name], stack: projectStack(deps.workspaceDir), language: vscode.env.language, recent_work: run.chat.messages.filter(m=>m.role==='user'||m.role==='assistant').slice(-deps.routing.getConfig().policy.recent_messages), previous, manual_pick: option?.id, screenshot: routedImages(attachments).length > 0, attachments, context_tokens: run.chat.context?.tokens || 0, context_windows: Object.fromEntries(candidates.map(m => [m.id, modelWindow(deps, m, run.chat.context)])), context_pct: previous ? (run.chat.context?.tokens || 0) / modelWindow(deps, previous, run.chat.context) * 100 : 0, turns_since_switch: run.chat.routingTurns || 0, retry: message.retry === true, new_chat: message.newChat === true, ...(skillQuestion ? { skill_question: skillQuestion } : {}) }, candidates, quotas);
     if (routingDecision.exhausted) {
+      // A new setup: nothing is used up, there is just no model yet.
+      if (auto && !favorites.length) throw new Error('Auto has no model to choose from yet. Sign in to a CLI and star a model in Settings > Models.');
       const error = new Error('No enabled model can accept this prompt with the remaining quota and image/context requirements.');
       // Usage alone stands in the way: the queue waits for it to come back instead of pausing.
       if (!option && routingDecision.waiting_on) Object.assign(error, { code: 'AUTO_USAGE_WAIT', retryAt: routingDecision.retry_at, waitingOn: routingDecision.waiting_on });
@@ -2155,21 +2221,72 @@ async function planTurn(run, message, deps) {
       contextReset: droppedContext,
       agent: dispatch.agent,
       ...(pendingReplyReactions.messageIndices.length ? { deliveredReactionIndices: pendingReplyReactions.messageIndices } : {}),
-      user: { role: 'user', text, at: new Date().toISOString(), agent: dispatch.agent, modelId: message.modelId, attachments: Array.isArray(message.attachments) ? message.attachments : [], ...(autoSkill ? { autoSkill } : {}), ...(message.clientTurnId ? { clientTurnId: message.clientTurnId } : {}), ...(message.queuedSourceKey ? { queuedSourceKey: message.queuedSourceKey } : {}), ...(message.scheduled ? { scheduled: true } : {}), ...(message.queued ? { queued: true } : {}), ...(message.pipelineBuild ? { pipelineBuild: true } : {}), ...(message.questionAnswer ? { questionAnswer: message.questionAnswer } : {}) },
+      user: { role: 'user', text, at: new Date().toISOString(), agent: dispatch.agent, ...(isFromOthers(run.chat, message) ? { fromOthers: true, ...(message.from ? { from: message.from } : {}) } : {}), modelId: message.modelId, attachments: Array.isArray(message.attachments) ? message.attachments : [], ...(autoSkill ? { autoSkill } : {}), ...(message.clientTurnId ? { clientTurnId: message.clientTurnId } : {}), ...(message.queuedSourceKey ? { queuedSourceKey: message.queuedSourceKey } : {}), ...(message.scheduled ? { scheduled: true } : {}), ...(message.queued ? { queued: true } : {}), ...(message.pipelineBuild ? { pipelineBuild: true } : {}), ...(message.questionAnswer ? { questionAnswer: message.questionAnswer } : {}) },
       reply: { role: 'assistant', text: '', agent: dispatch.agent, modelId: used?.id, modelLabel: used?.label, ...(used?.harness ? { harness: used.harness } : {}), roleName: session?.id ? undefined : dispatch.roleName, routing: routingDecision || (dispatch.split ? 'contract-lock' : undefined), clankerOverhead: turnClankerOverhead },
       routing: { agentId: dispatch.agent, modelLabel: used?.label, ...(used?.harness ? { harness: used.harness } : {}), roleName: session?.id ? null : dispatch.roleName, auto, split: dispatch.split },
-      run: { agent: dispatch.agent, prompt, freshPrompt, resume: session?.id || null, groqRouter: deps.routing?.router, contextWindow: used ? windowOf({ ...used, ...deps.routing?.getConfig().models[used.id] }, 0) || undefined : undefined, codexCommand: codexCommand?.name || null, codexCommandArgs: codexCommand?.args || [], attachments: safeAttachmentPaths(deps, message.attachments), model: used?.model, effort: used?.effort, permissionMode: permissionFor(deps.getModelSettings?.(), used, deps.getPermissionMode?.() || 'fullAccess'), planMode: Boolean(message.planMode), ...(message.singleAttempt ? { singleAttempt: true } : {}) },
+      run: { agent: dispatch.agent, prompt, freshPrompt, resume: session?.id || null, groqRouter: deps.routing?.router, contextWindow: used ? windowOf({ ...used, ...deps.routing?.getConfig().models[used.id] }, 0) || undefined : undefined, codexCommand: codexCommand?.name || null, codexCommandArgs: codexCommand?.args || [], attachments: safeAttachmentPaths(deps, message.attachments), model: used?.model, effort: used?.effort, permissionMode: isFromOthers(run.chat, message) ? 'ask' : permissionFor(deps.getModelSettings?.(), used, deps.getPermissionMode?.() || 'ask'), planMode: Boolean(message.planMode), ...(message.singleAttempt ? { singleAttempt: true } : {}) },
     },
   };
 }
 
+/**
+ * Saves a chat nothing is running in. A long one goes through the background checkpoint: writing it on the extension
+ * host's thread (with its fsync and .bak copy) froze the editor for ten seconds after a crash. Until that write lands the
+ * file still says the reply is unfinished, so a host that dies first recovers it again on the next start.
+ */
+function saveIdleChat(chatStore: AnyRecord, chat: ExtensionChat): ExtensionChat {
+  if (chat.messages.length < BACKGROUND_SAVE_MESSAGES || typeof chatStore.checkpoint !== 'function') return chatStore.save(chat);
+  chatStore.noteScheduleState?.(chat);
+  chatStore.checkpoint(chat, { settled: chat.messages.length, delay: 0 });
+  return chat;
+}
+const BACKGROUND_SAVE_MESSAGES = 500;
+const SUBAGENT_SNAPSHOT_MS = 500;
 const continueAfterCrash = () => vscode.workspace.getConfiguration('aiChatPanel').get('continueAfterCrash', true);
+function recoveryTurn(chat: ExtensionChat, reply: AnyRecord) {
+  const modelId = reply.modelId || (reply.agent && chatModelFor(chat, reply.agent)?.id);
+  if (!modelId || modelId === 'auto') return null;
+  const user = chat.messages.findLast(message => message.role === 'user');
+  return { id: crypto.randomUUID(), text: 'continue', modelId, attachments: [], restartRecovery: true,
+    ...(user?.planMode ? { planMode: true } : {}), ...(user?.verify ? { verify: true } : {}) };
+}
+function enqueueRestartRecoveryContinue(chat: ExtensionChat, reply: AnyRecord) {
+  const turn = recoveryTurn(chat, reply);
+  if (turn) {
+    const queue = chat.turnQueue ||= {};
+    queue.turns = [turn, ...(queue.turns || [])];
+    queue.order = [`turn:${turn.id}`, ...(queue.order || [])];
+  } else if (chat.turnQueue?.turns?.length) {
+    chat.turnQueue.paused = true;
+  }
+}
 const CONNECTION_RETRY_IMMEDIATE_MS = [1500, 2500, 4000, 6000, 10000]; // 5 quick retries for brief drops
 const CONNECTION_RETRY_POLL_MS = 5 * 60 * 1000; // then retry every 5 minutes overnight until back online
 function formatRetryDelay(ms) {
   if (ms >= 60000) return `${Math.max(1, Math.round(ms / 60000))}m`;
   if (ms >= 1000) return `${Number((ms / 1000).toFixed(1))}s`;
   return `${Math.max(1, Math.round(ms))}ms`;
+}
+
+/** The guards every prompt passes: the project's PrePrompt hooks, then the policy script from Settings > Safety & Privacy. */
+type PromptVerdict = { blocked: boolean; reason: string; context: string };
+/** Answers at once unless the user has set up a policy command: the queue relies on a turn that starts without giving way. */
+function promptAllowed(run: AnyRecord, text: string, message: AnyRecord, { allowCommands = false, modelId = null }: { allowCommands?: boolean; modelId?: string | null } = {}): PromptVerdict | Promise<PromptVerdict> {
+  const { workspaceDir, knowledge } = run.deps;
+  if (workspaceDir) {
+    const verdict = lifecycleHooks.checkHooks(workspaceDir, { event: 'PrePrompt', subject: text, allowCommands });
+    if (verdict.blocked) return { blocked: true, reason: verdict.reason, context: '' };
+  }
+  const policyHook = policyHookConfig();
+  if (!policyHook.enabled || !policyHook.command) return { blocked: false, reason: '', context: '' };
+  return lifecycleHooks.runPolicyHook({
+    command: policyHook.command,
+    prompt: text,
+    agent: String(message.modelId || modelId || run.chat.modelId || ''),
+    project: String(run.chat.projectId || ''),
+    workspaceDir: workspaceDir || '',
+    knowledgeDirs: typeof knowledge?.dirsForProject === 'function' ? knowledge.dirsForProject(run.chat.projectId) : [],
+  }).then((verdict: AnyRecord) => ({ blocked: Boolean(verdict.blocked), reason: verdict.reason || '', context: verdict.injectedContext || '' }));
 }
 
 class ChatRun {
@@ -2207,6 +2324,7 @@ class ChatRun {
   startVersion: number;
   subagentLog: AnyRecord[];
   subagentLogBytes: number;
+  subagentTimer?: ReturnType<typeof setTimeout> | null;
   turnPostTurnMeta: AnyRecord | null;
   turnBounceDepth: number;
   turnModel?: AnyRecord | null;
@@ -2259,11 +2377,18 @@ class ChatRun {
   _reattachDiskText?: string;
   _reattachReplayOffset?: number;
   _reattachReplaying?: boolean;
+  turnGuard?: any;
+  hookLimitsNoted?: Set<string>;
   _reattachReconciling?: boolean;
+  engineStoppedAt?: number;
   _reattachedDaemon?: AnyRecord | null;
+  _deferredCrashRecovery?: boolean;
   _daemonQueueSyncTimer?: ReturnType<typeof setTimeout> | null;
   _daemonQueueReadyClient?: any;
   reattachPromise?: Promise<AnyRecord> | null;
+
+  /** Only a chat on another computer has something to leave (lib/remote-chat-run.ts). */
+  async leave(_options: AnyRecord = {}): Promise<void> {}
 
   constructor(chat: ExtensionChat, deps: AnyRecord) {
     const repaired = repairImportedPrompts(chat);
@@ -2271,27 +2396,21 @@ class ChatRun {
     const reply = chat.messages.findLast(message => message.role === 'assistant' || message.role === 'user');
     const interrupted = reply?.role === 'assistant' && reply.inProgress === true;
     const daemonSession = deps.activeDaemonSession || null;
-    const skipRecovery = Boolean(daemonSession && interrupted);
+    const deferCrashRecovery = Boolean(deps.deferCrashRecovery && interrupted && !daemonSession && !chat.place);
+    // A turn on another computer, or one that may still be live in clankerd while boot discovery is in flight,
+    // must not be marked crashed or given a synthetic "continue" before discovery finishes.
+    const skipRecovery = Boolean((daemonSession || chat.place || deferCrashRecovery) && interrupted);
     const recovered = skipRecovery ? false : recoverInterruptedChat(chat);
     if (recovered && interrupted && !reply.compact && continueAfterCrash()) {
-      const modelId = reply.modelId || (reply.agent && chatModelFor(chat, reply.agent)?.id);
-      if (modelId && modelId !== 'auto') {
-        const id = crypto.randomUUID();
-        const user = chat.messages.findLast(message => message.role === 'user');
-        const queue = chat.turnQueue ||= {};
-        queue.turns = [{ id, text: 'continue', modelId, attachments: [], restartRecovery: true,
-          ...(user?.planMode ? { planMode: true } : {}), ...(user?.verify ? { verify: true } : {}) }, ...(queue.turns || [])];
-        queue.order = [`turn:${id}`, ...(queue.order || [])];
-      } else if (chat.turnQueue?.turns?.length) {
-        chat.turnQueue.paused = true;
-      }
+      enqueueRestartRecoveryContinue(chat, reply);
     }
-    if (recovered || repaired) chat = deps.chatStore.save(chat);
+    if (recovered || repaired) chat = saveIdleChat(deps.chatStore, chat);
     // Codex's number is kept as recorded: its app-server reports each request's real context
     // size (thread/tokenUsage/updated: last.totalTokens). It used to be replaced on every load by
     // an estimate of the handoff briefing, which leaves out Codex's own turns, so a mostly-Codex
     // chat read ~1k tokens however long it ran.
     this.chat = chat;
+    this._deferredCrashRecovery = deferCrashRecovery;
     this.deps = deps; // { chatStore, workspaceDir, getModels, getPermissionMode, notify, notifyHistory, chatWindowManager }
     // Every window showing this chat (the sidebar's and any editor tabs). The run is the one source of truth;
     // a window only draws it, so they all stay in step. The last one is the window used most recently.
@@ -2341,7 +2460,7 @@ class ChatRun {
       const meter = deps.getCostMeter?.();
       return meter ? meter.turnCost(turn) : turnCost(turn);
     };
-    this.streamEngine = makeStreamEngine({ cwd: deps.workspaceDir, attachmentsDir: deps.attachmentsDir || null, sessionDir: deps.sessionDir || null, chatId: chat.id, models: deps.getModels(), permissionMode: deps.getPermissionMode?.() || 'fullAccess', interactive: true, promptReactions: () => promptReactionsActive(), clankerTools: () => clankerToolsActive(), wrapSpawn: deps.wrapSpawn || null, stopScope: deps.stopScope || null, costPricer: liveCostPricer });
+    this.streamEngine = makeStreamEngine({ cwd: deps.workspaceDir, attachmentsDir: deps.attachmentsDir || null, sessionDir: deps.sessionDir || null, chatId: chat.id, models: deps.getModels(), permissionMode: deps.getPermissionMode?.() || 'ask', interactive: true, promptReactions: () => promptReactionsActive(), clankerTools: () => clankerToolsActive(), wrapSpawn: deps.wrapSpawn || null, stopScope: deps.stopScope || null, costPricer: liveCostPricer });
     this.streamEngine.on('event', (event) => this.handleStreamEvent(event));
     this.streamEngine.on('turn_bases', ({ bases, startedAt }: AnyRecord = {}) => {
       if (bases?.size && this.activeAssistantMessage && !this.activeAssistantMessage.compact) {
@@ -2358,11 +2477,63 @@ class ChatRun {
   }
 
   /**
+   * The engine process ended under a running turn. Nobody pressed Stop, so the queue goes on, led by the same "continue" as
+   * after an IDE crash. Not twice in ten minutes: a turn that takes the engine down again would otherwise run for ever.
+   */
+  resumeAfterEngineStop() {
+    const reply = this.chat.messages.findLast((message) => message.role === 'assistant');
+    const again = Date.now() - (this.engineStoppedAt || 0) < 10 * 60_000;
+    this.engineStoppedAt = Date.now();
+    const turn = reply && !reply.compact && !again && continueAfterCrash() ? recoveryTurn(this.chat, reply) : null;
+    if (turn) {
+      this.queue.unshift({ ...turn, queued: true, editing: false, scheduling: false });
+      this.queueOrder = [`turn:${turn.id}`, ...this.queueOrder];
+      this.queueChanged();
+    }
+    setImmediate(() => this.drain());
+  }
+
+  /** Goes on from what another window saved of this chat. What is being typed here stays, the queue is the chat's. */
+  takeStored(stored: ExtensionChat) {
+    const { draft, draftAttachments } = this.chat;
+    this.chat = stored;
+    if (draft?.trim()) this.chat.draft = draft;
+    if (draftAttachments?.length) this.chat.draftAttachments = draftAttachments;
+    this.queue = (stored.turnQueue?.turns || []).map((turn) => ({ ...turn, queued: true, editing: false, scheduling: false }));
+    this.queuePaused = stored.turnQueue?.paused === true;
+    this.queueOrder = cleanQueueOrder(stored.turnQueue?.order);
+    for (const host of this.hosts) host.replay({ synced: true });
+  }
+
+  /** Runs crash recovery that was deferred while clankerd boot discovery checked whether the turn survived. */
+  completeDeferredCrashRecovery(): boolean {
+    if (!this._deferredCrashRecovery) return false;
+    this._deferredCrashRecovery = false;
+    if (this._reattachedDaemon || this.turn) return false;
+    const reply = this.chat.messages.findLast(message => message.role === 'assistant' || message.role === 'user');
+    const interrupted = reply?.role === 'assistant' && reply.inProgress === true;
+    const recovered = recoverInterruptedChat(this.chat);
+    if (recovered && interrupted && !reply.compact && continueAfterCrash()) {
+      enqueueRestartRecoveryContinue(this.chat, reply);
+      this.queue = Array.isArray(this.chat.turnQueue?.turns) ? this.chat.turnQueue.turns.map((turn) => ({ ...turn, queued: true, editing: false, scheduling: false })) : [];
+      this.queuePaused = this.chat.turnQueue?.paused === true;
+      this.queueOrder = cleanQueueOrder(this.chat.turnQueue?.order);
+    }
+    if (recovered) {
+      this.chat = saveIdleChat(this.deps.chatStore, this.chat);
+      this.notifyQueueChanged();
+      for (const host of this.hosts) host.replay();
+    }
+    return recovered;
+  }
+
+  /**
    * Reattaches this ChatRun to a live `clankerd` session (primary or draining) after an editor reload.
    * Preserves `inProgress: true`, deduplicates replayed deltas/tools against the disk checkpoint,
    * restores pending approvals, and falls back to normal crash recovery if attach fails.
    */
   reattachDaemonSession(daemonSession: AnyRecord) {
+    this._deferredCrashRecovery = false;
     if (!daemonSession?.daemon?.endpoint) return Promise.resolve({ attached: false, active: false });
     let reply = this.chat.messages.findLast((m) => m.role === 'assistant' && m.inProgress === true) || null;
     if (!reply) {
@@ -2433,7 +2604,7 @@ class ChatRun {
         const activeQueueId = (typeof res?.activeQueueId === 'string' && res.activeQueueId)
           || (typeof daemonSession.session?.activeQueueId === 'string' && daemonSession.session.activeQueueId)
           || null;
-        this.reconcileDaemonQueueState(daemonQueueState, { activeQueueId });
+        this.reconcileDaemonQueueState(daemonQueueState, { activeQueueId, dropRestartRecovery: Boolean(res?.attached) });
         this._reattachReconciling = false;
 
         if (!res || !res.attached) {
@@ -2466,7 +2637,7 @@ class ChatRun {
    * after reattaching, removing any turns already dispatched or currently running on the daemon
    * and adopting `paused: true` if the daemon paused due to an error or `pauseBefore` barrier.
    */
-  reconcileDaemonQueueState(queueState: AnyRecord | null, { activeQueueId = null }: { activeQueueId?: string | null } = {}) {
+  reconcileDaemonQueueState(queueState: AnyRecord | null, { activeQueueId = null, dropRestartRecovery = false }: { activeQueueId?: string | null; dropRestartRecovery?: boolean } = {}) {
     const removedIds = new Set<string>();
     if (Array.isArray(queueState?.dispatchedIds)) {
       for (const id of queueState.dispatchedIds) {
@@ -2478,6 +2649,12 @@ class ChatRun {
     }
     if (typeof activeQueueId === 'string' && activeQueueId) {
       removedIds.add(activeQueueId);
+    }
+    if (dropRestartRecovery) {
+      // A live daemon session survived the editor restart, so any synthetic "continue" queued before discovery is stale.
+      for (const item of this.queue) {
+        if (item?.restartRecovery === true && typeof item.id === 'string' && item.id) removedIds.add(item.id);
+      }
     }
 
     let changed = false;
@@ -2517,7 +2694,7 @@ class ChatRun {
     this.turnAgent = null;
     this.pending.clear();
     const recovered = recoverInterruptedChat(this.chat);
-    if (recovered) this.save();
+    if (recovered) { this.chat = saveIdleChat(this.deps.chatStore, this.chat); this.retitle(); }
     this.deps.onActivityChanged?.();
     this.deps.notifyHistory?.();
     if (wasDraining) this.deps.onDaemonDrainChanged?.();
@@ -2606,13 +2783,14 @@ class ChatRun {
   /** A turn one window started: the others repaint with your message and the empty reply, then follow the stream. */
   syncWindows(origin) { for (const host of this.hosts) if (host !== origin) host.replay(); }
   save(options?: AnyRecord) {
+    if (this.subagentTimer) this.takeSubagentSnapshot();
     this.chat = this.deps.chatStore.save(this.chat, options);
     this.retitle();
   }
   /** Non-blocking settled checkpoint for huge chats so queue clicks and turn starts never stall the host; small chats save synchronously. */
   saveSoon() {
     const settled = this.settledCount();
-    if (this.chat.messages.length >= 500 && typeof this.deps.chatStore.checkpoint === 'function') {
+    if (this.chat.messages.length >= BACKGROUND_SAVE_MESSAGES && typeof this.deps.chatStore.checkpoint === 'function') {
       this.deps.chatStore.noteScheduleState?.(this.chat);
       this.deps.chatStore.checkpoint(this.chat, { settled, delay: 0 });
       this.retitle();
@@ -2720,11 +2898,13 @@ class ChatRun {
     if (contextReset && !reply.compact) this.recordContextReset(contextReset);
     if (contextEstimate) this.post(usageEventOf(contextEstimate));
     this.streamEngine.models = this.deps.getModels();
-    this.streamEngine.permissionMode = this.deps.getPermissionMode?.() || 'fullAccess';
+    this.streamEngine.permissionMode = this.deps.getPermissionMode?.() || 'ask';
     this.streamEngine.turnBases = null; // set again by start(), unless the turn goes to a process that is already running
     // The name `claude --resume` lists the session under in a terminal (Codex gets the same name over thread/name/set).
     this.streamEngine.sessionName = codexThreadTitle(this.chat, this.deps.projects?.get(this.chat.projectId));
     this.streamEngine.knowledgeDirs = this.deps.knowledge?.dirsFor(this.chat.projectId) || [];
+    this.streamEngine.hooksTrusted = Boolean(this.turnRepoTrusted);
+    this.turnGuard = new commandGuard.TurnGuard(this.streamEngine.cwd);
     // Ensure a scoped ChatRun-lifetime control-plane token is present before spawning warm or fresh CLI processes.
     void this.ensureCtlEnv();
     this.streamEngine.start({ ...run, compactAtTokens: vscode.workspace.getConfiguration('aiChatPanel').get('compactAtTokens', 0) });
@@ -2990,6 +3170,8 @@ class ChatRun {
   }
 
   /** The extension owns the queue; closing or switching a webview never stops it. */
+  /** Where this chat runs; the composer shows it. */
+  placeMessage(): AnyRecord { return { type: 'chatPlace', chatId: this.chat.id, place: null, others: this.deps.remoteNodes?.known?.length || 0, cloud: Boolean(this.deps.remotePanel && this.chat.projectId) }; }
   queueState() { return { turns: this.queue.filter((next) => next.queued), paused: this.queuePaused, ...(this.queueOrder.length ? { order: this.queueOrder } : {}) }; }
   _rawDaemonClient() {
     const engine = this.streamEngine;
@@ -3007,8 +3189,13 @@ class ChatRun {
     }
     return null;
   }
+  /** True when the project's own `run` hooks may start commands. */
+  repoHooksTrusted(): boolean {
+    const store = repoTrustFile(this.deps.sessionDir);
+    return Boolean(store && this.deps.workspaceDir && !repoTrust.checkRepoTrust(store, this.deps.workspaceDir).needsTrust);
+  }
   resolveDaemonQueueTurnDispatch(turn: AnyRecord, attachmentPaths: string[]) {
-    if (!turn || turn.routineSpec || turn.pipeline) return null;
+    if (!turn || turn.routineSpec || turn.pipeline || isFromOthers(this.chat, turn)) return null; // what others wrote needs somebody here who answers
     const DAEMON_NATIVE_AGENTS = new Set(['claude', 'codex', 'copilot', 'gemini', 'grok']);
     const rawTurnModelId = typeof turn.modelId === 'string' ? turn.modelId.trim() : '';
     if (rawTurnModelId === 'auto') return null;
@@ -3104,12 +3291,20 @@ class ChatRun {
     }
 
     if (!resolved) return null;
+    // The service sends the prompt without asking the editor: only when no rule wants to see it first. Otherwise it waits.
+    const hooksDir = this.streamEngine?.cwd || this.deps.workspaceDir;
+    const { hooks, error } = lifecycleHooks.loadHooks(hooksDir);
+    if (error || hooks.some((hook) => hook.enabled && hook.event === 'PrePrompt')) return null;
+    const policyHook = policyHookConfig();
+    if (policyHook.enabled && policyHook.command) return null;
+    // Only Claude is checked before each command; the others need the editor to refuse or stop one.
+    if (resolved.agent !== 'claude' && commandGuard.guardRules(hooksDir)) return null;
     const cwd = this.streamEngine?.cwd || this.deps.workspaceDir || process.cwd();
     const rawRoots = Array.isArray(this.streamEngine?.workspaceRoots) && this.streamEngine.workspaceRoots.length > 0
       ? this.streamEngine.workspaceRoots
       : (cwd ? [cwd] : []);
     const workspaceRoots = rawRoots.filter((r): r is string => typeof r === 'string' && r.length > 0);
-    const basePermission = this.deps.getPermissionMode?.() || this.streamEngine?.permissionMode || 'fullAccess';
+    const basePermission = this.deps.getPermissionMode?.() || this.streamEngine?.permissionMode || 'ask';
     const permissionMode = permissionFor(this.deps.getModelSettings?.(), resolved.option || null, basePermission)
       || (typeof this.streamEngine?.effectivePermissionMode === 'function'
         ? this.streamEngine.effectivePermissionMode(resolved.agent)
@@ -3119,6 +3314,10 @@ class ChatRun {
       for (const [k, v] of Object.entries(this.streamEngine.chatEnv)) {
         if (typeof v === 'string') env[k] = v;
       }
+    }
+    if (resolved.agent === 'claude') {
+      const guardFile = commandGuard.claudeGuardFile(cwd, { trusted: this.repoHooksTrusted() });
+      if (guardFile) env.CLANKER_CLAUDE_SETTINGS = guardFile;
     }
     const resume = this.chat.sessions?.[resolved.agent]?.id || null;
     return {
@@ -3293,7 +3492,7 @@ class ChatRun {
       if (!silent) this.post({ type: 'connectionRetryState', chatId: this.chat.id, active: false, reason });
     }
   }
-  scheduleConnectionRetry({ retryTurn = null, queuedId = null, agent = '', kind = 'upstream', detail = '', immediateUsed = 0, pollCount = 0, resumeQueue = false, startedAt = null }: AnyRecord = {}) {
+  scheduleConnectionRetry({ retryTurn = null, queuedId = null, agent = '', kind = 'upstream', detail = '', immediateUsed = 0, pollCount = 0, resumeQueue = false, startedAt = null, announce = true }: AnyRecord = {}) {
     if (this.disposed || (!queuedId && !String(retryTurn?.text || '').trim())) return null;
     const prevStartedAt = startedAt || this.connectionRetry?.startedAt || Date.now();
     if (this.connectionRetry?.timer) clearTimeout(this.connectionRetry.timer);
@@ -3324,7 +3523,8 @@ class ChatRun {
     state.timer.unref?.();
     this.connectionRetry = state;
     this.syncAwake();
-    this.post(this.connectionRetryPayload(state));
+    // Without `announce` the caller's error card carries this: said earlier, the countdown would land on an older card or make a second one.
+    if (announce) this.post(this.connectionRetryPayload(state));
     return state;
   }
   async retryConnectionNow() {
@@ -3432,10 +3632,13 @@ class ChatRun {
     this.afterCompact = null;
     this.streamEngine.interrupt();
   }
+  /** Who wrote what was taken out of the queue. An undo must not make it the owner's. */
+  removedOthers?: Map<string, string | undefined>;
   removeQueuedTurn(id) {
     const index = this.queue.findIndex((next) => next.queued && next.id === id);
     if (index < 0) return null;
     const [turn] = this.queue.splice(index, 1);
+    if (turn.fromOthers) (this.removedOthers ||= new Map()).set(turn.id, turn.from);
     this.queueChanged();
     return turn;
   }
@@ -3455,6 +3658,8 @@ class ChatRun {
       pipeline: Boolean(turn.pipeline),
       planMode: Boolean(turn.planMode),
       ...(turn.pauseBefore ? { pauseBefore: true } : {}),
+      ...(turn.fromOthers || this.removedOthers?.has(id) ? { fromOthers: true, from: turn.from || this.removedOthers?.get(id) } : {}),
+      ...(turn.hubAttachments ? { hubAttachments: turn.hubAttachments } : {}),
       ...(cleanUiPick(turn.uiPick) ? { uiPick: cleanUiPick(turn.uiPick) } : {}),
       ...(turn.combined?.sources?.length ? { combined: turn.combined } : {}),
       queued: true,
@@ -3798,7 +4003,8 @@ class ChatRun {
     this.usageTimer.unref?.();
     if (first) this.post({ type: 'notice', text: restartRecovery
       ? 'Continue is waiting for the interrupted model to have usage again.'
-      : `Every model Auto can use is out of usage. The queue stays as it is and Auto chooses again ${at ? `when the first one resets (${new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})` : 'as soon as one has usage again'}.` });
+      : `Every model Auto can use is out of usage. The queue stays as it is and Auto chooses again ${at ? `when the first one resets (${clockTime(at)})` : 'as soon as one has usage again'}.` });
+    if (first) for (const host of this.hosts) host.postTurnQueue?.();
   }
   usageChanged(quotas) {
     if (!this.usageWait || !this.usageWait.models.some((id) => { const model = modelOption(id); return model && !routingCapped(model, quotas); })) return;
@@ -3807,11 +4013,24 @@ class ChatRun {
     void this.drain();
   }
 
+  /** The usage limit is reached. What somebody else wrote is not scheduled: it would run with the owner's rights, and maybe with nobody there. */
+  holdOthers(agent: string, unrun: AnyRecord | null) {
+    const stopped = lastIsFromOthers(this.chat);
+    const theirs = this.queue.filter((next) => next.queued && isFromOthers(this.chat, next) && !next.pauseBefore && modelOption(next.modelId || this.chat.modelId)?.agent === agent);
+    for (const turn of theirs) turn.pauseBefore = true;
+    if (stopped && unrun) this.queue.unshift({ ...unrun, id: crypto.randomUUID(), attachments: safeAttachmentPaths(this.deps, unrun.attachments), queued: true, fromOthers: true, pauseBefore: true });
+    if (theirs.length || stopped && unrun) this.queueChanged();
+    if (theirs.length || stopped) this.post({ type: 'notice', text: 'A prompt that somebody else wrote is not scheduled for after the reset, because it asks before it does anything. Start it again when there is usage left.' });
+  }
+
   async scheduleQueuedUntilReset(agent: string, noticeText: string, { continueTask = false, modelId = undefined, unrun = null, notBefore: savedReset = undefined }: { continueTask?: boolean; modelId?: string; unrun?: AnyRecord | null; notBefore?: string } = {}) {
     const scheduler = this.deps.schedulerQueue;
+    this.holdOthers(agent, continueTask ? unrun : null);
+    if (lastIsFromOthers(this.chat)) { continueTask = false; unrun = null; }
     // Only prompts pinned to this CLI wait for its reset. Auto ones stay queued and are routed again when they come up
     // (behind a scheduled "continue", which holds the rows beneath it).
-    const turns = this.queue.filter((next) => next.queued && modelOption(next.modelId)?.agent === agent);
+    // What somebody else wrote stays: a scheduled prompt runs with the owner's rights.
+    const turns = this.queue.filter((next) => next.queued && !isFromOthers(this.chat, next) && modelOption(next.modelId)?.agent === agent);
     if (!scheduler || (!turns.length && !continueTask && !unrun)) return;
     // Hold queue draining and watchdog dispatch until Continue (and any reset-bound prompts) are saved at #1.
     this.schedulingReset++;
@@ -3995,6 +4214,8 @@ class ChatRun {
   drain() {
     if (this.dotsDispatching || this.disposed || this.turn || this.starting || this._reattachReconciling || this.runningPostTurnCheck || this.schedulingReset || this.externalCodexTurn || this.waitingQuestion || this.authHold || !this.queue.length) return;
     if (this.deps.chatWindowManager?.routines?.activeRunForChat(this.chat.id)) return;
+    // Both windows hold the chat's queue: what the other one has sent, or is about to, is not sent twice.
+    if (this.deps.chatWindowManager?.takeOutsideChanges?.(this, { force: true }) === 'busy' || !this.queue.length) return;
     const priority = this.queue[0]?.priority === true;
     if (this.queuePaused && !priority) return;
     const scheduler = this.deps.schedulerQueue;
@@ -4119,33 +4340,12 @@ class ChatRun {
     }
     const branchTarget = this.branchTargetFor(message);
     if (branchTarget) return this.branchTurn(message, text, branchTarget);
-    // Enforce PrePrompt hooks and user-configured Policy Verification on mid-turn sends too
-    // so Ctrl+Enter cannot bypass company DLP or secret guards.
-    if (this.deps.workspaceDir) {
-      const { hooks } = lifecycleHooks.loadHooks(this.deps.workspaceDir);
-      const verdict = lifecycleHooks.evaluateHooks(hooks, { event: 'PrePrompt', subject: text, cwd: this.deps.workspaceDir, allowCommands: Boolean(this.turnRepoTrusted) });
-      if (verdict.blocked) {
-        this.post({ type: 'notice', text: verdict.reason });
-        return false;
-      }
-    }
-    const policyHook = policyHookConfig();
-    if (policyHook.enabled && policyHook.command) {
-      const knowledgeDirs = typeof this.deps.knowledge?.dirsForProject === 'function'
-        ? this.deps.knowledge.dirsForProject(this.chat.projectId)
-        : [];
-      const verdict = await lifecycleHooks.runPolicyHook({
-        command: policyHook.command,
-        prompt: text,
-        agent: String(message.modelId || this.turnModelId || this.chat.modelId || ''),
-        project: String(this.chat.projectId || ''),
-        workspaceDir: this.deps.workspaceDir || '',
-        knowledgeDirs,
-      });
-      if (verdict.blocked) {
-        this.post({ type: 'notice', text: verdict.reason });
-        return false;
-      }
+    // Mid-turn sends pass the same guards, so Ctrl+Enter cannot bypass company DLP or secret guards.
+    const checked = promptAllowed(this, text, message, { allowCommands: Boolean(this.turnRepoTrusted), modelId: this.turnModelId });
+    const verdict = checked instanceof Promise ? await checked : checked;
+    if (verdict.blocked) {
+      this.post({ type: 'notice', text: verdict.reason });
+      return false;
     }
     const attachments = safeAttachmentPaths(this.deps, message.attachments);
     if (this.codexWriterWait && message.mode !== 'side_question') {
@@ -4250,7 +4450,7 @@ class ChatRun {
       return copy;
     });
     const fork = store.save({
-      ...store.create(), projectId: this.chat.projectId, forkedFrom: this.chat.id,
+      ...store.create(), ...forkSettings(this.chat), projectId: this.chat.projectId, forkedFrom: this.chat.id,
       ...(this.chat.worktree ? { worktree: this.chat.worktree } : {}),
       branchOf: { chatId: this.chat.id, userIndex, agent: this.turnAgent || '', modelLabel: parentLabel, at },
       messages,
@@ -4394,6 +4594,8 @@ class ChatRun {
     if (message.promptTitle) message = { ...message, promptTitle: cleanPromptTitle(message.promptTitle) };
     const rawText = String(message.text || '').trim();
     if (!rawText) return;
+    if (this.deps.chatWindowManager?.takeOutsideChanges?.(this, { force: true }) === 'busy') throw new Error('This chat is running in another IDE window. Continue it in that window.');
+    if (message.fromOthers) rememberOthers(this.chat, rawText);
     const queuedReplyMod = getQueuedReplyMod();
     const queuedSourceKey = queuedReplyMod.buildQueuedSourceKey(queued || message);
     if (queuedSourceKey && !message.queuedSourceKey) message = { ...message, queuedSourceKey };
@@ -4480,38 +4682,14 @@ class ChatRun {
         }
       }
     }
-    // PrePrompt lifecycle hooks (secret guards and custom pre-flight checks).
-    if (this.deps.workspaceDir) {
-      const { hooks } = lifecycleHooks.loadHooks(this.deps.workspaceDir);
-      const verdict = lifecycleHooks.evaluateHooks(hooks, { event: 'PrePrompt', subject: text, cwd: this.deps.workspaceDir, allowCommands: repoTrusted });
-      if (verdict.blocked) {
-        this.post({ type: 'notice', text: verdict.reason });
-        this.post({ type: 'turn_complete' });
-        return false;
-      }
+    const checked = promptAllowed(this, text, message, { allowCommands: repoTrusted });
+    const verdict = checked instanceof Promise ? await checked : checked;
+    if (verdict.blocked) {
+      this.post({ type: 'notice', text: verdict.reason });
+      this.post({ type: 'turn_complete' });
+      return false;
     }
-    // User-configured PrePrompt policy verification script (Settings > Safety & Privacy).
-    let policyHookContext = '';
-    const policyHook = policyHookConfig();
-    if (policyHook.enabled && policyHook.command) {
-      const knowledgeDirs = typeof this.deps.knowledge?.dirsForProject === 'function'
-        ? this.deps.knowledge.dirsForProject(this.chat.projectId)
-        : [];
-      const verdict = await lifecycleHooks.runPolicyHook({
-        command: policyHook.command,
-        prompt: text,
-        agent: String(message.modelId || this.chat.modelId || ''),
-        project: String(this.chat.projectId || ''),
-        workspaceDir: this.deps.workspaceDir || '',
-        knowledgeDirs,
-      });
-      if (verdict.blocked) {
-        this.post({ type: 'notice', text: verdict.reason });
-        this.post({ type: 'turn_complete' });
-        return false;
-      }
-      policyHookContext = verdict.injectedContext || '';
-    }
+    const policyHookContext = verdict.context;
     if (!queued && !message.fromConnectionRetry) this.clearConnectionRetry({ reason: 'new_turn' });
     if (!queued && !message.branch) this.suggestWorktree(); // a branch turn is read-only, so it cannot overwrite the other chat
     if (!queued) noteVoiceUse(text, this.chat.projectId);
@@ -4572,6 +4750,7 @@ class ChatRun {
       this.turnPlanMode = Boolean(message.planMode && !message.branch && !message.pipeline && !message.pipelineBuild);
       this.turnCombinedSources = Array.isArray(message.combined?.sources) && message.combined.sources.length ? message.combined.sources : null;
       this.turnRepoTrusted = repoTrusted;
+      this.noteHookLimits(plan.agent);
       this.turnPostTurnMeta = message.postTurnMeta && typeof message.postTurnMeta === 'object' ? message.postTurnMeta : null;
       this.turnBounceDepth = Number(this.turnPostTurnMeta?.bounceIndex) || 0;
       this.turnModelId = selected;
@@ -4602,6 +4781,7 @@ class ChatRun {
             pollCount: prevRetry ? prevRetry.pollCount : 0,
             resumeQueue: Boolean(queued || this.queue.length || this.hasPendingScheduled()),
             startedAt: prevRetry?.startedAt || null,
+            announce: Boolean(queued || prevRetry),
           });
           const retryHint = scheduled
             ? (scheduled.phase === 'immediate'
@@ -4739,6 +4919,7 @@ class ChatRun {
         detail: errLine,
         immediateUsed: 0,
         resumeQueue: hadQueue,
+        announce: false,
       }) : null;
       this.post({ type: 'upstream_error', kind: 'offline', agent: reply?.agent || 'agent', detail: errLine, replaceReply: Boolean(onlyLine), retryTurn, autoRetry: scheduled ? this.connectionRetryPayload(scheduled) : null });
       if (hadQueue) {
@@ -4861,16 +5042,69 @@ class ChatRun {
     }
   }
 
+  /**
+   * Stores the background agents with the chat. In a long chat the snapshot is built once per burst: a reload replays every
+   * finished job, and building it from the whole log for each of their events held the extension host for seconds.
+   */
   persistSubagents() {
     if (!this.subagentLog.length) return;
+    if (this.chat.messages.length < BACKGROUND_SAVE_MESSAGES || typeof this.deps.chatStore.checkpoint !== 'function') {
+      if (this.takeSubagentSnapshot()) this.saveSoon();
+      return;
+    }
+    if (this.subagentTimer) return;
+    this.subagentTimer = setTimeout(() => this.settleSubagents(), SUBAGENT_SNAPSHOT_MS);
+    this.subagentTimer.unref?.();
+  }
+  takeSubagentSnapshot(): boolean {
+    if (this.subagentTimer) clearTimeout(this.subagentTimer);
+    this.subagentTimer = null;
     const snapshot = buildSubagentSnapshot(this.subagentLog);
-    if (snapshot.length) {
-      this.chat.subagents = snapshot;
-      this.saveSoon();
+    if (snapshot.length) this.chat.subagents = snapshot;
+    return snapshot.length > 0;
+  }
+  /** Puts a snapshot that is still waiting into the chat and its next checkpoint. Whatever lets go of the run calls this first. */
+  settleSubagents() {
+    if (this.subagentTimer && this.takeSubagentSnapshot()) this.deps.chatStore.checkpoint(this.chat, { settled: this.settledCount(), delay: 1500 });
+  }
+
+  /** Says once per chat which rules never run, and where a PreToolUse rule cannot be checked before the command. */
+  noteHookLimits(agent: string) {
+    const workspaceDir = this.streamEngine.cwd;
+    this.hookLimitsNoted ??= new Set();
+    const lines: string[] = lifecycleHooks.loadHooks(workspaceDir).warnings;
+    if (commandGuard.guardRules(workspaceDir)) lines.push(commandGuard.TurnGuard.notice(providers.get(agent)?.name || agent, agent === 'claude', workspaceDir));
+    for (const text of lines) {
+      if (!text || this.hookLimitsNoted.has(text)) continue;
+      this.hookLimitsNoted.add(text);
+      this.post({ type: 'notice', text });
     }
   }
 
+  /** Applies the project's PreToolUse rules to a permission card or a started command. True when the event is dealt with. */
+  enforceCommandRules(event): boolean {
+    // A turn the background service started, or one found running after a reload, never went through begin().
+    this.turnGuard ??= new commandGuard.TurnGuard(this.streamEngine.cwd);
+    const found = this.turnGuard.check(event.type === 'subagent_event' && event.event ? { agent: event.agent, ...event.event } : event);
+    if (!found) return false;
+    const say = (text) => this.handleStreamEvent({ type: 'provider_notice', agent: event.agent || this.turnAgent, text, warning: true });
+    if (found.action === 'refuse') {
+      if (this.streamEngine.respondToApproval(event.actionId, false) !== false) {
+        say(`${found.reason} Refused: ${found.subject.slice(0, 200)}`);
+        return true;
+      }
+      if (this._reattachReplaying) return false; // answered before the reload
+    }
+    if (this._reattachReplaying || !this.turn) return false;
+    log.warn('hooks', `A command that matches a PreToolUse rule ran anyway (${event.agent || this.turnAgent}).`);
+    say(`${found.reason} It started before it could be stopped, so this turn was ended. Check what it did: ${found.subject.slice(0, 200)}`);
+    this.stop();
+    return false;
+  }
+
   handleStreamEvent(event) {
+    if (this.enforceCommandRules(event)) return;
+    if (event.type === 'turn_complete') this.turnGuard = null;
     if (event.type === 'codexWriterWait' || (event.type === 'notice' && event.kind === 'codex_writer_wait' && event.agent === 'codex')) {
       this.codexWriterWait = event.wait || null;
       this.post({ type: 'codexWriterWait', chatId: this.chat.id, wait: this.codexWriterWait });
@@ -5255,7 +5489,8 @@ class ChatRun {
       if (event.error) {
         try { this.turnEmoteTracker?.observeTool?.({ toolKind: mergedTool.kind, toolName: mergedTool.name || mergedTool.title, error: true }); } catch { /* fail-open */ }
       }
-      const live = detectLivePreview(mergedTool, this.previewTracker);
+      // A web address or a file that an agent on another computer mentions is not the one on this computer.
+      const live = this.chat.place ? null : detectLivePreview(mergedTool, this.previewTracker);
       if (live) {
         void probeLoopbackLive(live.url).then((isLive) => {
           if (!isLive) return; // never flash a dead Live Preview card when a tool merely printed a loopback URL string
@@ -5271,7 +5506,7 @@ class ChatRun {
       }
       const cwd = this.streamEngine?.cwd || this.deps.projects?.get(this.chat.projectId)?.root || this.deps.workspaceDir;
       const wasLiveCad = event.toolId ? this.cadLiveTracker.activeTools.has(event.toolId) : Boolean(detectCadActivityStart(mergedTool));
-      const cadArtifact = detectCadArtifact(mergedTool, this.cadLiveTracker, cwd);
+      const cadArtifact = this.chat.place ? null : detectCadArtifact(mergedTool, this.cadLiveTracker, cwd);
       if (cadArtifact) {
         this.post({ type: 'liveCadUpdate', chatId: this.chat.id, ...cadArtifact });
         if (cadArtifact.kind === '3d') void this.deps.stageManager?.updateCadIfOpen?.(cadArtifact);
@@ -5330,6 +5565,8 @@ class ChatRun {
       const reply = this.activeAssistantMessage;
       delete reply.inProgress;
       delete reply.hostPid;
+      // The window counts only what it has loaded, so it cannot know where this reply is stored; reactions need the real place.
+      if (!reply.compact) event.replyIndex = this.chat.messages.lastIndexOf(reply);
       const summary = reply.text.trim();
       const previousContext = reply.compactPreviousContext;
       delete reply.compactPreviousContext;
@@ -5473,7 +5710,10 @@ class ChatRun {
         const immediateUsed = prevConnectionRetry
           ? prevConnectionRetry.immediateUsed
           : (engineExhausted ? immediateMs.length : 0);
+        const isNet = connectionError.kind === 'network';
+        const showCard = !upstreamFailure && !prevConnectionRetry && (isNet || !String(reply.text || '').trim());
         const scheduled = this.scheduleConnectionRetry({
+          announce: !showCard,
           retryTurn,
           agent: reply.agent,
           kind: connectionError.kind === 'network' ? 'offline' : (connectionError.kind || 'upstream'),
@@ -5483,12 +5723,9 @@ class ChatRun {
           resumeQueue: Boolean(prevConnectionRetry?.resumeQueue || hadQueue),
           startedAt: prevConnectionRetry?.startedAt || null,
         });
-        if (!upstreamFailure && !prevConnectionRetry) {
-          const isNet = connectionError.kind === 'network';
+        if (showCard) {
           if (isNet && connectionError.onlyLine) reply.text = '';
-          if (isNet || !String(reply.text || '').trim()) {
-            this.post({ type: 'upstream_error', kind: isNet ? 'offline' : 'upstream', agent: reply.agent, detail: connectionError.detail, replaceReply: Boolean(isNet && connectionError.onlyLine), retryTurn, autoRetry: scheduled ? this.connectionRetryPayload(scheduled) : null });
-          }
+          this.post({ type: 'upstream_error', kind: isNet ? 'offline' : 'upstream', agent: reply.agent, detail: connectionError.detail, replaceReply: Boolean(isNet && connectionError.onlyLine), retryTurn, autoRetry: scheduled ? this.connectionRetryPayload(scheduled) : null });
         }
         if (hadQueue) {
           this.pauseQueue(true);
@@ -5622,7 +5859,7 @@ class ChatRun {
         if (event.capStop) {
           this.activeAssistantMessage.interruptionReason = 'api_cap';
           event.interruptionReason = 'api_cap';
-        }
+        } else if (event.interruptionReason) this.activeAssistantMessage.interruptionReason = event.interruptionReason;
       }
       if (this.activeAssistantMessage && !this.activeAssistantMessage.compact) {
         const endedAt = Date.now();
@@ -5772,8 +6009,8 @@ class ChatRun {
         const trustStore = repoTrustFile(this.deps.sessionDir);
         const stillTrusted = !trustStore || repoTrust.checkRepoTrust(trustStore, this.deps.workspaceDir).trusted;
         if (stillTrusted) {
-          const { hooks } = lifecycleHooks.loadHooks(this.deps.workspaceDir);
-          const postVerdict = lifecycleHooks.evaluateHooks(hooks, { event: 'PostTurn', subject: String(undoCount), cwd: this.deps.workspaceDir, allowCommands: true });
+          const postVerdict = lifecycleHooks.checkHooks(this.deps.workspaceDir, { event: 'PostTurn', subject: String(undoCount), allowCommands: true });
+          if (postVerdict.blocked) this.post({ type: 'notice', text: postVerdict.reason });
           for (const out of postVerdict.outputs) {
             this.post({ type: 'notice', text: `Hook "${out.hook}" ${out.ok ? 'passed' : 'failed'}${out.output ? `: ${out.output.split('\n')[0]}` : '.'}` });
           }
@@ -5870,6 +6107,7 @@ class ChatRun {
     }
     // The next queued message follows a finished turn; a Stop pauses the queue until the next one arrives.
     if (event.type === 'turn_complete' && !event.interrupted && !autoCompact && !this.afterCompact && !spilledToApi && !this.pendingCapDecision) setImmediate(() => this.drain());
+    if (event.type === 'turn_complete' && event.interruptionReason === 'engine_stopped') this.resumeAfterEngineStop();
     this.syncAwake();
     if (this.routineObservers?.size) {
       for (const observer of [...this.routineObservers]) {
@@ -6175,7 +6413,7 @@ function handleSharedHistoryAndSettingsMessage(message, ctx) {
       if (!source) return { handled: true };
       const saveAndOpen = async (head = null) => {
         const fork = deps.chatStore.save({
-          ...deps.chatStore.create(), projectId: source.projectId, forkedFrom: source.id,
+          ...deps.chatStore.create(), ...forkSettings(source), projectId: source.projectId, forkedFrom: source.id,
           ...(head?.isGit && head.sha ? { forkedAtCommit: head.sha, gitCommit: head.sha } : {}),
           ...(head?.isGit && head.branch ? { gitBranch: head.branch } : {}),
           messages: (source.messages || []).map((entry) => ({ ...entry })),
@@ -6201,6 +6439,51 @@ const LAUNCHER_STRICT_BOOL_SETTINGS = Object.freeze({
   setRailProjectFolders: 'railProjectFolders', setCadAutoOrient: 'cadAutoOrient',
 });
 const LAUNCHER_COERCED_BOOL_SETTINGS = Object.freeze({ setStatusBar: 'showStatusBar', setVoiceSounds: 'voiceSounds', setVoicePauseMedia: 'voicePauseMedia' });
+
+let RemoteChatRunClass: typeof ChatRun | null = null;
+/** The run of a chat on another computer (lib/remote-chat-run.ts), given what it needs from here. */
+function remoteChatRun(): typeof ChatRun {
+  return RemoteChatRunClass ||= require('./lib/remote-chat-run.ts').makeRemoteChatRun(ChatRun, {
+    modelOption, defaultModel, promptAllowed, permissionFor: (run, option) => permissionFor(run.deps.getModelSettings?.(), option, run.deps.getPermissionMode?.() || 'fullAccess'),
+    favoriteAgents: () => favoriteAgents(null),
+    attachments: (run, list) => safeAttachmentPaths(run.deps, list),
+    agentName: (agent) => providers.get(agent)?.name || '',
+    lastText: textAfterLastTool,
+    taskState,
+    finishThought,
+    log,
+    geminiProject: async (run) => run.deps.cloudProjects?.get(run.chat.projectId) || String(await vscode.window.showInputBox({
+        title: 'Antigravity project', ignoreFocusOut: true, value: run.deps.projects?.get(run.chat.projectId)?.name || path.basename(run.deps.workspaceDir),
+        prompt: 'The name of the remote project in Antigravity that has this GitHub repository. Create it once under New Project > Remote; Clanker remembers the name.',
+      }) || '').trim(),
+    startGemini: async (run, project, prompt, model) => {
+      const binary = locate('gemini').path;
+      if (!binary) throw new Error('Antigravity’s command line tool (agy) is not installed on this computer.');
+      if (!project) throw new Error('Gemini needs the name of the Antigravity project.');
+      await require('./lib/cloud-place.ts').startGemini(vscode, { binary, project, prompt, model, cwd: run.deps.workspaceDir });
+      if (run.deps.cloudProjects?.get(run.chat.projectId) !== project) run.deps.cloudProjects?.set(run.chat.projectId, project);
+    },
+    allowPublic: async (run, repo, cloud) => {
+      if (run.deps.publicClouds?.get(repo)) return true;
+      const yes = 'Send anyway';
+      const answer = await vscode.window.showWarningMessage(`${repo} is public on GitHub. ${cloud} answers there with a commit or a pull request, so everybody can read the answer and the changes.`, { modal: true, detail: 'Codex answers only here. Clanker asks once per repository.' }, yes);
+      if (answer !== yes) return false;
+      await run.deps.publicClouds?.add(repo);
+      return true;
+    },
+    startClaudeSession: (run, title) => require('./lib/cloud-place.ts').startClaudeSession(vscode, { cwd: run.deps.workspaceDir, title }),
+    promptFor: (run, text, option, message) => {
+      if (/^\/[a-z]/i.test(text)) return text; // a command goes to its tool as typed
+      const replies = getQueuedReplyMod().resolveQueuedReplyReferences(text, run.chat.messages);
+      // These answer with a commit or a pull request; the notes about this app's display would end up there.
+      if (run.chat.place?.cloud && option.agent !== 'codex') return [message.context, replies.promptPrefix, replies.text].filter(Boolean).join('\n\n');
+      const first = !run.chat.messages.some((entry) => entry.role === 'assistant');
+      const visuals = getPromptInjectionsMod().resolveGenerativeUiBundle(promptInjectionsSnapshot(), { freshSession: first, turnIndex: run.chat.messages.filter((entry) => entry.role === 'user').length, visualCueText: '', targetedUiHint: '' });
+      return [message.context, message.planMode ? PLAN_MODE_PREFIX : '', replies.promptPrefix, visuals.capabilitiesNote,
+        appendInstructions(replies.text, { systemPrompt: run.deps.getSystemPrompt?.() || '', modelPrompt: promptFor(run.deps.getModelPrompts?.(), option) })].filter(Boolean).join('\n\n');
+    },
+  });
+}
 
 class ChatWindowHost {
   panel: PanelLike;
@@ -6631,6 +6914,7 @@ class ChatWindowHost {
   }
 
   async handleMessage(message) {
+    this.deps?.chatWindowManager?.takeOutsideChanges?.(this.run);
     const shared = handleSharedHistoryAndSettingsMessage(message, {
       owner: this,
       deps: this.deps,
@@ -7513,6 +7797,10 @@ class ChatWindowHost {
           break;
         }
         const requestedMode = message.mode === 'steer' ? 'steer' : 'interrupt';
+        if (requestedMode === 'steer' && run?.turn && queued?.fromOthers) {
+          run.post({ type: 'notice', text: `${queued.from || 'Somebody else'} wrote this. The running turn may do more than that message, so it waits for the end of the turn.` });
+          break;
+        }
         const turn = run?.removeQueuedTurn(message.id);
         if (turn) {
           if (requestedMode === 'steer' && run?.turn) {
@@ -7880,6 +8168,8 @@ class ChatWindowHost {
         const run = this.deps.chatWindowManager.runFor(message.chatId);
         const turn = run?.queue.find(item => item.queued && item.id === message.id);
         if (!turn || turn.scheduling) break;
+        if (turn.hubAttachments) { run.post({ type: 'notice', text: 'The files of this prompt are on the other computer, so it cannot be scheduled here.' }); break; }
+        if (isFromOthers(run.chat, turn)) { run.post({ type: 'notice', text: 'Somebody else wrote this prompt, so it asks before it does anything. It cannot be scheduled for a time when nobody may be there to answer.' }); break; }
         turn.scheduling = true;
         turn.editing = true; // Hold its slot until the scheduled copy is safely persisted.
         const draft = message.turn || turn;
@@ -7965,6 +8255,13 @@ class ChatWindowHost {
             : { ...historyPage(this.chat.messages, message.before, after), rangeStart: after, rangeEnd: message.before };
         if (!page) break;
         this.panel.webview.postMessage({ type: 'chatHistory', chatId: this.chat.id, requestId: message.requestId, ...page, messages: this.webviewMessages(page.messages) });
+        break;
+      }
+      case 'locateUserTurn': {
+        if (message.chatId !== this.chat.id || !Number.isSafeInteger(message.userIndex)) break;
+        let seen = -1;
+        const index = this.chat.messages.findIndex((entry) => entry.role === 'user' && ++seen === message.userIndex);
+        this.panel.webview.postMessage({ type: 'userTurnLocated', chatId: this.chat.id, requestId: message.requestId, userIndex: message.userIndex, index, clientTurnId: this.chat.messages[index]?.clientTurnId || null });
         break;
       }
       case 'findInChat': {
@@ -8089,8 +8386,41 @@ class ChatWindowHost {
         break;
       }
       // The Chat Settings popup (fleet, Telegram, tunnel, site setup, ...): the launcher's handler answers, into this window.
+      // Which computer this chat runs on, and what to do with the work done there.
+      case 'placeMenu': case 'setPlace': case 'placeAction': case 'decideSuggestion':
+        if (this.deps.remotePanel) void getRemotePlaceActionsMod().handlePlaceMessage(this, message, this.placeTools());
+        break;
       default: this.settingsPane?.handleMessage(message); break;
     }
+  }
+
+  placeTools(): AnyRecord {
+    return {
+      panel: this.deps.remotePanel,
+      openSettings: () => this.panel.webview.postMessage({ type: 'openSettingsTab', tab: 'remote' }),
+      ask: (text: string, detail: string, ...choices: string[]) => vscode.window.showWarningMessage(text, { modal: true, detail }, ...choices),
+      tell: (text: string, detail: string, ...choices: string[]) => vscode.window.showInformationMessage(text, { modal: true, detail }, ...choices),
+      choose: (items: AnyRecord[], title: string, placeHolder: string) => vscode.window.showQuickPick(items as any[], { title, placeHolder }),
+      input: (title: string, placeHolder: string) => vscode.window.showInputBox({ title, placeHolder, ignoreFocusOut: true }),
+      copy: async (text: string) => { await vscode.env.clipboard.writeText(text); },
+      openPage: async (url: string) => { await vscode.env.openExternal(vscode.Uri.parse(url)); },
+      origin: (run: AnyRecord) => new Promise<string>((resolve) => {
+        const dir = run.deps.projects?.get(run.chat.projectId) || run.chat.projectRoot ? run.deps.workspaceDir : '';
+        if (!dir) { resolve(''); return; }
+        require('node:child_process').execFile('git', ['config', '--get', 'remote.origin.url'], { cwd: dir, windowsHide: true, timeout: 5000 }, (error: unknown, out: string) => resolve(error ? '' : String(out).trim()));
+      }),
+      pick: async (changes: AnyRecord[], title: string) => {
+        const letter: AnyRecord = { added: 'A', deleted: 'D' };
+        const picked: any = await vscode.window.showQuickPick(changes.map((change) => ({ label: `${letter[change.status] || 'M'}  ${change.path}`, change })), { title, placeHolder: 'Open a file as a diff' });
+        return picked?.change;
+      },
+      showDiff: async (root: string, base: string, result: string, change: AnyRecord, label: string) => {
+        const side = (commit: string, missing: boolean) => (missing
+          ? vscode.Uri.from({ scheme: turnDiff.SCHEME, authority: 'empty', path: `/${change.path}` })
+          : vscode.Uri.from({ scheme: turnDiff.SCHEME, path: `/${change.path}`, query: turnDiff.snapshotQuery(root, commit, change.path) }));
+        await vscode.commands.executeCommand('vscode.diff', side(base, change.status === 'added'), side(result, change.status === 'deleted'), `${change.path} (sent ↔ ${label})`, { preview: true });
+      },
+    };
   }
 
   /** Answers an approval or question card; the other windows showing this chat settle theirs the way this one did (`message.settled`). */
@@ -8381,18 +8711,12 @@ class ChatWindowHost {
     const project = this.deps.projects?.get(id);
     if (!project?.root) return vscode.window.showInformationMessage('Attach a folder using Manage projects first.');
     this.deps.projects.context(id);
-    const uri = vscode.Uri.file(project.root);
-    if (this.deps.workspaceSync?.isEnabled?.()) {
-      const result = this.deps.workspaceSync.syncToWorkspace();
+    const sync = this.deps.workspaceSync;
+    const isOpen = () => vscode.workspace.workspaceFolders?.some(folder => path.resolve(folder.uri.fsPath).toLowerCase() === project.root.toLowerCase());
+    if (sync?.isEnabled?.() && !sync.isWorktreeWindow?.()) {
+      const result = sync.syncToWorkspace({ reopen: [project.root] });
       if (result.ok === false) throw new Error('VS Code could not add this folder. Use File > Add Folder to Workspace.');
-    } else if (!vscode.workspace.workspaceFolders?.some(folder => path.resolve(folder.uri.fsPath).toLowerCase() === project.root.toLowerCase())) {
-      const manager = this.deps.chatWindowManager;
-      // Persist while the host still exists; a restart need not call dispose().
-      for (const run of manager?.runs.values() || []) run.save();
-      if (this.deps.watchdog?.chat) this.deps.chatStore.save(this.deps.watchdog.chat);
-      const added = vscode.workspace.updateWorkspaceFolders(vscode.workspace.workspaceFolders?.length || 0, 0, { uri, name: project.name });
-      if (!added) throw new Error('VS Code could not add this folder. Use File > Add Folder to Workspace.');
-    }
+    } else if (!isOpen()) return await this.deps.projectFilesView?.reveal(project.id); // shown in Explorer without becoming a workspace folder
     await vscode.commands.executeCommand('workbench.view.explorer');
     } catch (error) { vscode.window.showErrorMessage(`Clanker Controller: ${error.message}`); }
   }
@@ -8424,6 +8748,7 @@ class ChatWindowHost {
     const projects = this.deps.projects.list().map(describeProject);
     const folders = this.deps.chatWindowManager?.listProjectFolders?.() || [];
     this.panel.webview.postMessage({ type: 'project', project, projects, projectFolders: folders, pinnedProjectIds: this.projectPins(), chatId: this.chat.id, required: !project });
+    this.deps.projectFilesView?.projectsChanged();
     this.postPostTurnConfig();
     this.pushWorktreeState();
   }
@@ -8520,6 +8845,7 @@ class ChatWindowHost {
     this.panel.webview.postMessage({ type: synced ? 'chatSynced' : 'chatLoaded', chat: this.webviewChat(run.chat), running: run.turn || (run.externalCodexTurn ? { agentId: 'codex' } : null), writerWait: run.turn ? run.codexWriterWait : null });
     if (run.chat.capHold) this.panel.webview.postMessage({ type: 'apiCapHold', chatId: run.chat.id, ...run.chat.capHold });
     this.postProject();
+    this.panel.webview.postMessage(run.placeMessage());
     this.postTurnQueue();
     this.postRoutineSnapshots();
     this.postActiveEditorFile({ force: true });
@@ -8684,6 +9010,7 @@ class ChatWindowHost {
 
     const forkDraft = {
       ...this.deps.chatStore.create(),
+      ...forkSettings(this.chat),
       projectId: this.chat.projectId,
       ...(this.chat.title ? { title: this.chat.title } : {}),
       ...(this.chat.customTitle ? { customTitle: true } : {}),
@@ -8696,6 +9023,7 @@ class ChatWindowHost {
       ...(movedTurns.length ? { turnQueue: { turns: movedTurns, paused: true, ...(movedOrder.length ? { order: movedOrder } : {}) } } : {}),
       messages: this.chat.messages.slice(0, at).map((entry) => ({ ...entry })),
     };
+    if (message.fromOthers) rememberOthers(forkDraft, text.trim()); // it goes back into the composer: sent again it is still theirs
 
     const fork = this.deps.chatStore.save(forkDraft);
 
@@ -8847,6 +9175,7 @@ class ChatWindowHost {
           }));
           const fork = this.deps.chatStore.save({
             ...this.deps.chatStore.create(),
+            ...forkSettings(this.chat),
             projectId: this.chat.projectId,
             forkedFrom: this.chat.id,
             forkedAtCommit: made.baseCommit,
@@ -9114,6 +9443,7 @@ class ChatWindowHost {
         case 'forkChatAtCommit': {
           const fork = this.deps.chatStore.save({
             ...this.deps.chatStore.create(),
+            ...forkSettings(this.chat),
             projectId: this.chat.projectId,
             forkedFrom: this.chat.id,
             forkedAtCommit: message.sha || head.sha || null,
@@ -9191,7 +9521,20 @@ class ChatWindowHost {
     catch (error) {
       this.panel.webview.postMessage({ type: 'notice', text: error.message });
       this.panel.webview.postMessage({ type: 'turn_complete' });
+      this.keepUnsent(message);
     }
+  }
+  /** A prompt that could not even start is in no history yet: it stays the chat's draft, so a reload or another chat does not lose it. */
+  keepUnsent(message) {
+    const run = message.chatId ? this.deps.chatWindowManager.runs.get(message.chatId) : this.run;
+    const text = String(message.text || '').trim();
+    if (!run || run.turn || !text || message.fromOthers || run.chat.draft?.trim()) return;
+    if (run.chat.messages.findLast((entry) => entry.role === 'user')?.text === text) return;
+    run.chat.draft = text;
+    run.chat.textEntered = true;
+    const files = safeAttachmentPaths(this.deps, message.attachments);
+    if (files.length) run.chat.draftAttachments = files;
+    try { run.saveSoon(); } catch { /* another window is running a turn in this chat: the draft stays in memory */ }
   }
 
   /** /undo and the reply's Undo button: the last turn's file changes go back to how the turn found them (after you confirm). */
@@ -9870,19 +10213,27 @@ class ChatWindowHost {
   async hooksCommand() {
     const workspaceDir = this.deps.workspaceDir;
     if (!workspaceDir) return this.run.post({ type: 'notice', text: 'Pick a project folder before configuring hooks.' });
-    const { hooks, claudeHooks, file } = lifecycleHooks.loadHooks(workspaceDir);
+    const { hooks, claudeHooks, file, error, warnings } = lifecycleHooks.loadHooks(workspaceDir);
+    const openFile = { label: '$(file-code) Open .clanker/hooks.json', description: file, run: () => { if (!fs.existsSync(file)) lifecycleHooks.saveHooks(workspaceDir, hooks); void vscode.window.showTextDocument(vscode.Uri.file(file)); } };
+    if (error) {
+      this.run.post({ type: 'notice', text: `${lifecycleHooks.brokenHooksMessage(error)} Prompts are held until it is fixed.` });
+      const fix = await vscode.window.showQuickPick([{ ...openFile, detail: error }], { title: 'The hooks file cannot be used' });
+      await fix?.run?.();
+      return;
+    }
+    const checkedFirst = 'Checked before every command with Claude. Other agents: refused on the permission card, or the turn is stopped.';
     const items = [
       ...lifecycleHooks.PRESETS.filter((p) => !hooks.some((h) => h.id === p.id)).map((p) => ({
         label: `$(add) Add preset: ${p.name}`,
         description: `${p.event} · ${p.action}`,
-        detail: p.command || p.message,
+        detail: p.event === 'PreToolUse' ? checkedFirst : p.command || p.message,
         run: () => { lifecycleHooks.addPresetHook(workspaceDir, p.id); this.run.post({ type: 'notice', text: `Added "${p.name}" hook to .clanker/hooks.json.` }); },
       })),
       ...(hooks.length ? [{ label: 'Project hooks (.clanker/hooks.json)', kind: vscode.QuickPickItemKind.Separator }] : []),
       ...hooks.map((h) => ({
         label: `${h.enabled ? '$(check)' : '$(circle-slash)'} ${h.name}`,
         description: `${h.event} · ${h.action}${h.enabled ? '' : ' · disabled'}`,
-        detail: h.command || h.matcher,
+        detail: warnings.find((text) => text.startsWith(`Hook "${h.name}" `)) || (h.event === 'PreToolUse' ? checkedFirst : h.command || h.matcher),
         run: () => { const next = lifecycleHooks.toggleHook(workspaceDir, h.id); if (next) this.run.post({ type: 'notice', text: `Hook "${next.name}" ${next.enabled ? 'enabled' : 'disabled'}.` }); },
       })),
       ...(claudeHooks.length ? [{ label: 'Claude Code hooks (read-only)', kind: vscode.QuickPickItemKind.Separator }] : []),
@@ -9892,10 +10243,10 @@ class ChatWindowHost {
         detail: h.command || h.file,
         run: () => void vscode.window.showTextDocument(vscode.Uri.file(h.file)),
       })),
-      { label: '$(file-code) Open .clanker/hooks.json', description: file, run: () => { if (!fs.existsSync(file)) lifecycleHooks.saveHooks(workspaceDir, hooks); void vscode.window.showTextDocument(vscode.Uri.file(file)); } },
+      openFile,
     ];
     const picked = await vscode.window.showQuickPick(items, { title: 'Lifecycle hooks (PrePrompt, PreToolUse, PostTurn)' });
-    await picked?.run?.();
+    try { await picked?.run?.(); } catch (failure) { this.run.post({ type: 'notice', text: failure.message }); }
   }
 
   /** /memory: inspect, open, and sync AGENTS.md, CLAUDE.md, GEMINI.md, and Copilot instructions. */
@@ -10092,16 +10443,7 @@ class ChatWindowHost {
     await picked?.run?.();
   }
 
-  postHistory() {
-    const enabled = chatFoldersEnabled();
-    this.panel.webview.postMessage({
-      type: 'history',
-      sessions: this.deps.chatWindowManager.listChats(),
-      deletedSessions: this.deps.chatWindowManager.listDeletedChats(),
-      folders: enabled ? this.deps.chatWindowManager.listFolders() : [],
-      chatFoldersEnabled: enabled,
-    });
-  }
+  postHistory(message = this.deps.chatWindowManager.historyMessage()) { this.panel.webview.postMessage(message); }
   async pushSchedulerQueue(attempt = 0) {
     const scheduler = this.deps.schedulerQueue;
     if (!scheduler) return;
@@ -10135,7 +10477,7 @@ class ChatWindowHost {
     const visibleTurns = state.turns.filter((turn) => !turn.questionAnswer);
     const visibleIds = new Set(visibleTurns.map((turn) => `turn:${turn.id}`));
     const visibleOrder = (state.order || []).filter((key) => !key.startsWith('turn:') || visibleIds.has(key));
-    this.panel.webview.postMessage({ type: 'turnQueue', chatId: run.chat.id, paused: state.paused, order: visibleOrder, turns: visibleTurns.map((turn) => ({ ...turn, files: this.webviewFiles(turn.attachments) })) });
+    this.panel.webview.postMessage({ type: 'turnQueue', chatId: run.chat.id, paused: state.paused, usageWait: Boolean(run.usageWait), order: visibleOrder, turns: visibleTurns.map((turn) => ({ ...turn, files: this.webviewFiles(turn.attachments) })) });
   }
   /** P17-Q: the @-mention list. The webview filters it locally, so one query per composer session. */
   async postWorkspaceFiles() {
@@ -10211,7 +10553,7 @@ class ChatWindowHost {
     }
   }
   /** Dropped or Explorer-sent files, folders and projects become @-mentions: trailing slash marks directories/projects. */
-  async postMentions(uris, run = this.run, uriDropId) {
+  async postMentions(uris, run = this.run, uriDropId?: string) {
     if (!run) return false;
     const { workspaceDir } = run.deps;
     const chatId = run.chat.id;
@@ -10564,7 +10906,7 @@ class ChatWindowHost {
         const hash = crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 16);
         return reply({ uri: `data:${mime};base64,${bytes.toString('base64')}`, mime, kind: 'image', name, size: stat.size, path: resolved, hash, ...dimensions });
       }
-      if (mime.startsWith('text/')) {
+      if (mime.startsWith('text/') && !CAD_PREVIEW_EXTS.has(ext)) { // G-code is text, but shown as the print it describes
         const fh = await fs.promises.open(resolved, 'r');
         let bytes;
         try {
@@ -11745,6 +12087,8 @@ class ChatWindowHost {
     const mascotUri = mediaScript('clanker-mascot.js');
     const dotMatrixUri = mediaScript('dot-matrix.js');
     const modulesUri = mediaScript('modules-ui.js');
+    const placeMenuUri = mediaScript('place-menu.js');
+    const placeMenuStyleUri = mediaAsset('place-menu.css');
     const statusWordsUri = mediaScript('status-words.js');
     const iconsUri = mediaScript('agent-icons.js');
     const styleUri = mediaAsset('style.css');
@@ -11819,6 +12163,7 @@ class ChatWindowHost {
       investigationsCss: loopsStyleUri.toString(),
       scheduleTimer: timerUri.toString(),
       scheduleTimerCss: timerStyleUri.toString(),
+      placeMenuCss: placeMenuStyleUri.toString(),
       logViewer: logViewerUri.toString(),
       appsHub: appsHubUri.toString(),
       appsHubCss: appsHubStyleUri.toString(),
@@ -11873,6 +12218,7 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
           <svg class="model-picker-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.5 10 8 6.5l3.5 3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
         <button class="perm-chip" id="permBtn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="permMenu" data-mode="fullAccess"></button>
+        <button class="perm-chip place-btn" id="placeBtn" type="button" hidden aria-haspopup="dialog" aria-expanded="false" aria-controls="placeMenu" data-state="here"></button>
         <button class="plan-chip" id="planBtn" type="button" aria-pressed="false" title="Plan Mode (Alt+Shift+P): read-only planning before edits">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.1a4.2 4.2 0 0 0-2.55 7.55c.45.35.75.85.8 1.45h3.5c.05-.6.35-1.1.8-1.45A4.2 4.2 0 0 0 8 2.1Z"/><path d="M6.4 13.1h3.2M7.1 14.5h1.8"/></svg>
           <span class="plan-chip-label">Plan</span>
@@ -11936,6 +12282,7 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
   <script defer nonce="${nonce}" src="${mascotUri}"></script>
   <script defer nonce="${nonce}" src="${dotMatrixUri}"></script>
   <script defer nonce="${nonce}" src="${modulesUri}"></script>
+  <script defer nonce="${nonce}" src="${placeMenuUri}"></script>
   <script defer nonce="${nonce}" src="${statusWordsUri}"></script>
   <script defer nonce="${nonce}" src="${composerFeaturesUri}"></script>
   <script defer nonce="${nonce}" src="${composerMentionsUri}"></script>
@@ -12011,7 +12358,10 @@ class ChatWindowManager {
   selectedProjectId?: string | null;
   supervisor?: any;
   activeDaemonSessions: Map<string, AnyRecord>;
+  sidebarWaitsFor?: string | null;
+  takeOverTimer?: ReturnType<typeof setTimeout>;
   daemonDiscoveryPromise: Promise<AnyRecord> | null;
+  daemonDiscoveryDone: boolean;
   daemonServiceClient: any;
   bridgeRestoredFor: any = null;
   daemonRoutinesReconciled: boolean;
@@ -12033,6 +12383,7 @@ class ChatWindowManager {
     this.vscodeCmdAudit = require('./lib/vscode-command-bridge.ts').createAuditStore();
     this.activeDaemonSessions = new Map();
     this.daemonDiscoveryPromise = null;
+    this.daemonDiscoveryDone = false;
     this.daemonServiceClient = null;
     this.daemonRoutinesReconciled = false;
   }
@@ -12059,6 +12410,7 @@ class ChatWindowManager {
     if (this.daemonServiceClient && this.daemonServiceClient !== next) {
       try { this.daemonServiceClient.setCtlForwardHandler?.(null); } catch { /* ignore */ }
     }
+    if (next?.supportsService?.('nodes', 1) && this.deps.remotePanel?.loaded === false) void this.deps.remotePanel.load();
     // Keyed on the client we restored for, not on "client changed": a first attach can come before the
     // welcome (supportsService false), and later re-attaches of that same client must still restore.
     if (next && next !== this.bridgeRestoredFor && next.supportsService?.('agentBridge', 1) && this.deps.sessionDir
@@ -12134,7 +12486,7 @@ class ChatWindowManager {
     const run = this.runs.get(chatId);
     if (!run) throw new Error('This chat is not open any more.');
     const option = modelOption(run.turn?.modelId || run.chat.modelId) || null;
-    const permission = run.turnPlanMode ? 'ask' : permissionFor(run.deps.getModelSettings?.(), option, run.deps.getPermissionMode?.() || 'fullAccess');
+    const permission = run.turnPlanMode || lastIsFromOthers(run.chat) ? 'ask' : permissionFor(run.deps.getModelSettings?.(), option, run.deps.getPermissionMode?.() || 'ask');
     return getModuleHostMod().chatOfRun(() => this.runs.get(chatId) || null, permission);
   }
 
@@ -12513,7 +12865,7 @@ class ChatWindowManager {
         }
         const inspected = vscode.workspace.getConfiguration('aiChatPanel').inspect?.('allowedVscodeCommands');
         const allowlist = inspected ? (inspected.globalValue ?? bridge.DEFAULT_ALLOWED_VSCODE_COMMANDS) : bridge.DEFAULT_ALLOWED_VSCODE_COMMANDS;
-        const permissionMode = manager.deps.getPermissionMode?.() || vscode.workspace.getConfiguration('aiChatPanel').get('permissionMode', 'fullAccess');
+        const permissionMode = manager.deps.getPermissionMode?.() || vscode.workspace.getConfiguration('aiChatPanel').get('permissionMode', 'ask');
         const chatRun = manager.runs.get(ctx.chatId);
         const callerAgent = chatRun?.turnAgent || chatRun?.currentAgent || ctx.agent || chatRun?.chat?.agent || 'agent';
         const res = await bridge.executeAllowedCommand({
@@ -12742,6 +13094,7 @@ class ChatWindowManager {
       clankerdClient: liveDaemonClient,
       hostAdapter: {
         extensionPath: typeof this.extensionUri === 'string' ? this.extensionUri : this.extensionUri?.fsPath || null,
+        getPermissionMode: () => manager.deps.getPermissionMode?.() || 'ask',
         getMediaBinEnv(run) {
           const bin = getMediaBin(manager.deps.sessionDir);
           const key = run?.projectId || run?.workspaceDir || 'default';
@@ -13181,6 +13534,57 @@ class ChatWindowManager {
     this.idleChatBytes = 0;
   }
 
+  /** Whether an open chat could be behind its file: only an idle one, a running turn is this window's own. */
+  mayBeBehind(run) {
+    return Boolean(run?.chat && !run.disposed && !run.remote && !run.chat.place && !run.turn && !run.starting && !run.activeAssistantMessage && !run.externalCodexTurn
+      && !run._deferredCrashRecovery && !run._reattachReconciling && !run.streamEngine?.hasBackgroundAgents && this.deps.chatStore.changedOutside?.(run.chat.id));
+  }
+
+  /**
+   * The same chat can be open in two editor windows, each with its own copy in memory. Called before anything here changes an
+   * idle chat: when the other window saved it in between, this one continues from there, or it would write its old copy over
+   * the other's messages. 'busy' while a turn runs over there.
+   */
+  takeOutsideChanges(run, { force = false } = {}): '' | 'taken' | 'busy' {
+    if (!this.mayBeBehind(run)) return '';
+    if (!force && Date.now() < (run.busyElsewhereUntil || 0)) return 'busy'; // a long chat is not read again for every message of the page
+    return this.applyOutside(run, this.deps.chatStore.load(run.chat.id));
+  }
+  applyOutside(run, stored): '' | 'taken' | 'busy' {
+    if (!stored) return '';
+    // No living owner but still in progress: that window is reloading, or it died and its next start repairs the turn.
+    if (stored.messages.some((message) => message.inProgress)) {
+      const abandoned = !ownedByAnotherHost(stored) && Date.now() - Date.parse(String(stored.updatedAt || '')) > 60_000;
+      if (!abandoned) { run.busyElsewhereUntil = Date.now() + 2000; return 'busy'; }
+      recoverInterruptedChat(stored);
+    }
+    run.busyElsewhereUntil = 0;
+    this.deps.chatStore.cancelCheckpoint(run.chat.id);
+    this.deps.chatStore.noteShown(run.chat.id);
+    run.takeStored(stored);
+    if (run.chat.draft) this.deps.chatStore.checkpoint(run.chat, { settled: run.settledCount() });
+    return 'taken';
+  }
+  /** Keeps chats that are on screen here current while another window works in them. */
+  watchOutsideChanges(dir: string) {
+    const timers = new Map<string, ReturnType<typeof setTimeout>>();
+    const look = async (id: string) => {
+      timers.delete(id);
+      const run = this.runs.get(id);
+      if (!run?.hosts.size || !this.mayBeBehind(run)) return;
+      const stored = await this.deps.chatStore.loadAsync(id);
+      if (this.runs.get(id) === run && this.mayBeBehind(run) && this.applyOutside(run, stored) === 'busy') timers.set(id, setTimeout(() => void look(id), 3000));
+    };
+    const watcher = fs.watch(dir, (_event, name) => {
+      const id = /^\d+_([\w-]+)\.json$/.exec(String(name || ''))?.[1];
+      if (!id || !this.runs.has(id)) return;
+      clearTimeout(timers.get(id));
+      timers.set(id, setTimeout(() => void look(id), 400));
+    });
+    watcher.on('error', () => {}); // the folder went away: changes are still looked up before anything here changes the chat
+    return { dispose: () => { watcher.close(); for (const timer of timers.values()) clearTimeout(timer); } };
+  }
+
   /** The window already showing `chatId`, if any (an editor tab before the sidebar). */
   hostFor(chatId) {
     return [...this.hosts].reverse().find((host) => host.chat.id === chatId) || null;
@@ -13203,8 +13607,11 @@ class ChatWindowManager {
         this.deps.chatStore.save(chat);
       }
     }
-    const run = new ChatRun(chat, { ...this.deps, ...scoped, chatWindowManager: this, activeDaemonSession: daemonSession });
+    const Run: typeof ChatRun = chat.place && this.deps.remoteNodes ? remoteChatRun() : ChatRun;
+    const deferCrashRecovery = Boolean(!daemonSession && this.daemonDiscoveryPromise && !this.daemonDiscoveryDone);
+    const run = new Run(chat, { ...this.deps, ...scoped, chatWindowManager: this, activeDaemonSession: daemonSession, deferCrashRecovery });
     this.runs.set(chat.id, run);
+    this.deps.chatStore.noteShown?.(chat.id);
     if (daemonSession) {
       this.activeDaemonSessions?.delete(chat.id);
       void run.reattachDaemonSession(daemonSession);
@@ -13253,7 +13660,10 @@ class ChatWindowManager {
     }
   }
 
-  recoverCrashedChats(activeDaemonSessions: Map<string, AnyRecord> | null = null) {
+  /** Returns the chats it had to leave because another live process runs them: chat id -> process id. `only`: just these chats. */
+  recoverCrashedChats(activeDaemonSessions: Map<string, AnyRecord> | null = null, only: Map<string, number> | null = null): Map<string, number> {
+    const held = new Map<string, number>();
+    this.daemonDiscoveryDone = true;
     const activeMap = activeDaemonSessions instanceof Map
       ? activeDaemonSessions
       : (this.activeDaemonSessions instanceof Map ? this.activeDaemonSessions : new Map());
@@ -13262,30 +13672,57 @@ class ChatWindowManager {
     }
     for (const { id, recoveryPending } of this.deps.chatStore.list()) {
       const daemonSession = activeMap.get(id) || null;
-      if (!recoveryPending && !daemonSession) continue;
+      if ((!recoveryPending && !daemonSession) || (only && !only.has(id))) continue;
       try {
         let run = this.runs.get(id);
         if (!run) {
           const chat = this.deps.chatStore.load(id);
-          if (!chat || ownedByAnotherHost(chat)) continue;
+          const owner = chat ? otherHostPid(chat) : 0;
+          if (owner) held.set(id, owner);
+          if (!chat || owner) continue;
           run = this.buildRun(chat, id, undefined, { activeDaemonSession: daemonSession });
         } else if (daemonSession && !run._reattachedDaemon && !run.turn) {
           this.activeDaemonSessions?.delete(id);
           void run.reattachDaemonSession(daemonSession);
+        } else if (!daemonSession && run._deferredCrashRecovery) {
+          run.completeDeferredCrashRecovery();
         }
         if (daemonSession) continue;
         if (run && run.queue.length) void run.drain();
-        else if (run) this.release(run);
+        else if (run) void this.releaseSaved(run);
       }
       catch (error) { log.error('queue', 'Could not restore a crashed chat:', error); }
     }
+    return held;
+  }
+  /**
+   * A frozen extension host lives on for some seconds after "Restart Extension Host" has started this one, and its chats look
+   * like those of another window. Once it is gone they are recovered as after any crash, and the sidebar shows its chat again.
+   * With a real other window this only looks at its process id, and stops after two minutes.
+   */
+  takeOverWhenOwnerEnds(held: Map<string, number>, activeSessions: () => Promise<Map<string, AnyRecord>>, { everyMs = 1500, forMs = 120_000 } = {}) {
+    if (!held.size) return;
+    const until = Date.now() + forMs;
+    const look = async () => {
+      const free = new Map([...held].filter(([, pid]) => !processAlive(pid)));
+      if (free.size) {
+        for (const id of free.keys()) held.delete(id);
+        this.recoverCrashedChats(await activeSessions().catch(() => new Map()), free);
+        const wanted = this.sidebarWaitsFor;
+        const shown = this.sidebar?.run;
+        if (wanted && free.has(wanted) && shown && this.isUntouched(shown) && !shown.chat.draft) this.sidebar.restoreChat(wanted);
+      }
+      if (held.size && Date.now() < until) wait();
+    };
+    const wait = () => { this.takeOverTimer = setTimeout(look, everyMs); this.takeOverTimer.unref?.(); };
+    wait();
   }
   projectDeps(id, worktree = null) {
     const context = this.deps.projects.context(id, { allowMissing: true, worktree });
     const config = () => vscode.workspace.getConfiguration('aiChatPanel', vscode.Uri.file(context.workspaceDir));
     return { ...context,
       getModels: () => { const models = config().get('models', {}); return Object.fromEntries(providers.ids().map(agent => [agent, models[agent] || defaultModel(agent)?.model])); },
-      getPermissionMode: () => config().get('permissionMode', 'fullAccess'),
+      getPermissionMode: () => config().get('permissionMode', 'ask'),
       slashCommands: new SlashCommandCatalog({ codexCommands: this.deps.codexCommands, workspaceDir: context.workspaceDir, cacheFile: path.join(context.sessionDir, 'slash-commands.json') }),
     };
   }
@@ -13312,6 +13749,91 @@ class ChatWindowManager {
     run.chat.turnQueue = run.queueState();
     run.save(); run.revokeCtlEnv?.(); run.streamEngine.dispose(); this.runs.delete(run.chat.id);
     return this.runFor(run.chat.id);
+  }
+
+  /**
+   * Moves a chat to another computer, or back here (`nodeId` null). The conversation comes along. The code follows with the
+   * next message, or is brought here when the chat comes back.
+   */
+  async setChatPlace(chatId: string, nodeId: string | null, { withoutChanges = false, marks = false }: { withoutChanges?: boolean; marks?: boolean } = {}) {
+    const run = this.runFor(chatId);
+    if (!run) throw new Error('This chat is no longer available.');
+    const { CLOUD, cloudOf, placeKey } = require('./lib/cloud-place.ts');
+    if (placeKey(run.chat.place) === (nodeId || null)) return run;
+    if (run.turn || run.starting) throw new Error('A chat can move when nothing is running in it. Stop the turn or wait for it.');
+    if (run.remote) throw new Error('End Remote Control first.');
+    // A provider's cloud is reached through the hub of this computer, with the sign-ins that are here.
+    const cloud = nodeId === CLOUD;
+    const node = nodeId ? this.deps.remoteNodes?.get(cloud ? 'local' : nodeId) : null;
+    if (nodeId && !node) throw new Error('This computer is no longer in the list.');
+    const to = cloud ? 'Cloud' : node?.label || os.hostname();
+    const from = run.chat.place?.label || 'the other computer';
+    const left = run.chat.place ? await run.leave({ withoutChanges, marks, to }) : run.queue;
+    // Here a message runs with the rights of this computer. One that somebody else wrote waits until it was read.
+    // One with files from a phone waits as well: they stay over there.
+    const waiting = left.map(({ hubKey: _told, hubAttachments, ...turn }) => (turn.fromOthers && !node || hubAttachments ? { ...turn, pauseBefore: true } : turn));
+    const without = left.filter((turn) => turn.hubAttachments);
+    if (node) this.deps.hubCleanup?.cameBack(node.id, chatId);
+    const hosts = [...run.hosts];
+    // Nothing was sent yet: what somebody wrote in Slack or Teams is not the owner's title.
+    if (run.chat.place?.borrowedTitle && !run.chat.messages.length) delete run.chat.title;
+    if (node) run.chat.place = { nodeId: node.id, label: cloud ? 'Cloud' : node.label, ...(cloud ? { cloud: true } : {}), opened: false, since: Date.now() };
+    else delete run.chat.place;
+    delete run.chat.suggestions;
+    run.queue = waiting;
+    run.chat.turnQueue = run.queueState();
+    run.clearDaemonQueue?.();
+    run.save();
+    run.tookAlong?.(to);
+    run.revokeCtlEnv?.();
+    run.streamEngine.dispose();
+    this.runs.delete(chatId);
+    const next = this.runFor(chatId);
+    for (const host of hosts) host.attach(next);
+    if (without.length) next.post({ type: 'notice', text: `Files sent from a phone stayed on ${from}. ${without.length === 1 ? 'The waiting message that needs them is' : 'The waiting messages that need them are'} paused: add the files here, or send ${without.length === 1 ? 'it' : 'them'} without.` });
+    if (cloud && next.chat.modelId && next.chat.modelId !== 'auto' && !cloudOf(modelOption(next.chat.modelId)?.agent)) {
+      next.chat.modelId = 'auto';
+      next.save();
+      for (const host of hosts) host.selectModel?.(next.chat.modelId);
+      next.post({ type: 'setActive', modelId: next.chat.modelId });
+    }
+    this.deps.notifyHistory?.();
+    return next;
+  }
+
+  /** Messages that reached the other computer after the chat had left it. Nobody has seen them here, so they wait to be started. */
+  takeWaiting(chatId: string, items: AnyRecord[], label: string): boolean | 'later' {
+    const chat = this.deps.chatStore.load(chatId);
+    // The window that has it open would write over what is added here.
+    if (!chat) return false;
+    if (!this.runs.has(chatId) && ownedByAnotherHost(chat)) return 'later';
+    const run = this.runFor(chatId);
+    if (!run) return false;
+    const known = new Set(run.queue.map((turn) => turn.id));
+    for (const item of items) if (!known.has(item.id)) run.queue.push({ id: item.id, text: item.text, modelId: item.modelId, attachments: [], planMode: Boolean(item.planMode), queued: true, pauseBefore: true, ...(item.from ? { from: item.from } : {}), ...(item.fromOthers ? { fromOthers: true } : {}) });
+    run.chat.turnQueue = run.queueState();
+    run.save();
+    run.queueChanged();
+    const files = items.some((item) => item.attachments?.length) ? ' Files that belong to them stayed there.' : '';
+    run.post({ type: 'notice', text: `${items.length === 1 ? 'One message' : `${items.length} messages`} reached ${label} after this chat had left. ${items.length === 1 ? 'It waits' : 'They wait'} here until you start ${items.length === 1 ? 'it' : 'them'}.${files}` });
+    return true;
+  }
+
+  /** In the list, or deleted here and only not yet on the other computer. */
+  knowsChat(chatId: string): boolean {
+    return this.runs.has(chatId) || this.deps.hubCleanup?.isWaiting(chatId) || this.deps.chatStore.list().some((chat: AnyRecord) => chat.id === chatId);
+  }
+
+  /** Takes a chat that so far only another computer has into this list. It stays over there. Returns the name of a project that is missing here. */
+  async adoptChat(nodeId: string, chatId: string): Promise<string> {
+    if (this.knowsChat(chatId)) return '';
+    const node = this.deps.remoteNodes?.get(nodeId);
+    if (!node) throw new Error('This computer is no longer in the list.');
+    const { chatFrom } = require('./lib/remote-chats-elsewhere.ts');
+    const { chat, missing } = await chatFrom({ nodes: this.deps.remoteNodes, node, chatId, projects: this.deps.projects?.list() || null, blank: this.deps.chatStore.create() });
+    if (!this.knowsChat(chatId)) this.deps.chatStore.save(chat);
+    this.deps.notifyHistory?.();
+    return missing;
   }
 
   /**
@@ -13502,12 +14024,20 @@ class ChatWindowManager {
       run.revokeCtlEnv?.();
       run.disposeSideEngines?.();
       run.streamEngine.dispose();
+      run.settleSubagents?.();
       this.deps.chatStore.flush(run.chat.id); // persist pending edits; an unchanged chat needs no full snapshot write
+      this.deps.chatStore.noteClosed?.(run.chat.id);
       this.runs.delete(run.chat.id);
       if (cache) this.cacheIdleChat(run.chat);
       if (deferCleanup) this.scheduleCleanupEmptyChats();
       else this.cleanupEmptyChats();
     }
+  }
+
+  /** Releases a run once its background save is on disk; release() itself would finish that save on this thread. */
+  async releaseSaved(run) {
+    await this.deps.chatStore.written?.(run.chat.id);
+    this.release(run);
   }
 
   /** Releases a previously attached run on the next turn so switching to another chat paints first. */
@@ -13601,6 +14131,19 @@ class ChatWindowManager {
     }));
   }
 
+  /** What every window's history list shows. It is the same for all of them, so one listing serves them all. */
+  historyMessage() {
+    const enabled = chatFoldersEnabled();
+    const listed = this.deps.chatStore.list(this.deps.projects?.resolver());
+    return {
+      type: 'history',
+      sessions: this.listChats(listed),
+      deletedSessions: this.listDeletedChats(),
+      folders: enabled ? this.listFolders(listed) : [],
+      chatFoldersEnabled: enabled,
+    };
+  }
+
   /** History in rail order: strictly one representative per fork family, sorted by pin, selection, activity, and recency. */
   listChats(rawSessions = null) {
     return chatFamilies.collapseForkFamilies(this.listRawChats(rawSessions), Date.now());
@@ -13653,9 +14196,9 @@ class ChatWindowManager {
   }
 
   /** Normalized chat folders, keeping only chats that still exist and remapping fork families to their active representative. */
-  listFolders() {
-    const raw = this.listRawChats();
-    const existing = new Set(this.deps.chatStore.list().map(session => session.id));
+  listFolders(listed = this.deps.chatStore.list(this.deps.projects?.resolver())) {
+    const raw = this.listRawChats(listed);
+    const existing = new Set(listed.map(session => session.id));
     const normalized = chatFolders.normalizeFolders(this.deps.chatFolderStore?.get(), existing);
     const collapsed = chatFamilies.collapseForkFamilies(raw, Date.now());
     return chatFamilies.remapFoldersToFamilies(normalized, raw, collapsed);
@@ -13831,6 +14374,10 @@ class ChatWindowManager {
     this.evictIdleChat(id);
     const run = this.runs.get(id);
     if (run) {
+      // Stopped first: disposing alone only lets go of a turn in clankerd, which would work on, and cost tokens, for a chat
+      // nobody sees. The queue stays in Recently Deleted, paused.
+      if (run.turn || run.starting) run.stop();
+      else if (run.queue.length) run.pauseQueue(true);
       run.clearDaemonQueue?.();
     } else {
       const svc = getActiveServiceClient('queue', 1);
@@ -13839,8 +14386,10 @@ class ChatWindowManager {
       }
     }
     if (run && !run.host) { run.revokeCtlEnv?.(); run.disposeSideEngines?.(); run.streamEngine.dispose(); this.runs.delete(id); }
-    this.releaseWorktree(run?.chat || this.deps.chatStore.load(id));
+    const chat = run?.chat || this.deps.chatStore.load(id);
+    this.releaseWorktree(chat);
     this.deps.chatStore.delete(id);
+    void this.deps.hubCleanup?.deleted(chat);
     this.recentSelections.delete(id);
   }
 
@@ -13931,22 +14480,26 @@ class ChatWindowManager {
 
     this.deleteSingleChatRecord(id);
     void this.pruneFolders();
+    for (const host of [...this.hosts]) if (host.chat?.id === id) host.attach(this.runFor(null, host.chat.projectId || null));
     this.deps.notifyHistory();
     return true;
   }
 
   listDeletedChats() {
-    const projectOf = this.deps.projects?.resolver();
-    return (this.deps.chatStore.listDeleted?.(projectOf) || []).map((session) => ({
+    const deleted = this.deps.chatStore.listDeleted?.(this.deps.projects?.resolver()) || [];
+    if (!deleted.length) return [];
+    const projectNames = new Map((this.deps.projects?.list() || []).map((project) => [project.id, project.name]));
+    return deleted.map((session) => ({
       ...session,
-      projectName: this.deps.projects?.get(session.projectId)?.name || (this.deps.projects ? 'Choose project' : null),
-      projectNames: [...new Set([...(session.touchedProjectIds || []), session.projectId])].map((id) => this.deps.projects?.get(id)?.name).filter(Boolean),
+      projectName: projectNames.get(session.projectId) || (this.deps.projects ? 'Choose project' : null),
+      projectNames: [...new Set([...(session.touchedProjectIds || []), session.projectId])].map((id) => projectNames.get(id)).filter(Boolean),
     }));
   }
 
   restoreDeletedChat(id) {
     if (typeof id !== 'string' || !id) return null;
     const restored = this.deps.chatStore.restoreDeleted?.(id) || null;
+    if (restored) this.deps.hubCleanup?.restored(id);
     this.deps.notifyHistory();
     return restored;
   }
@@ -13971,7 +14524,9 @@ class ChatWindowManager {
    */
   attachSidebar(view) {
     const panel = viewAsPanel(view);
-    const run = this.runFor(this.deps.sidebarState.get(SIDEBAR_CHAT_KEY)) || this.runFor(null);
+    const wanted = this.deps.sidebarState.get(SIDEBAR_CHAT_KEY);
+    const run = this.runFor(wanted) || this.runFor(null);
+    this.sidebarWaitsFor = run.chat.id === wanted ? null : wanted; // see takeOverWhenOwnerEnds
     this.sidebar = this.wire(panel, run);
     view.onDidDispose(() => { if (this.sidebar?.panel === panel) this.sidebar = null; });
   }
@@ -14181,6 +14736,7 @@ class ChatWindowManager {
   setActive(host) {
     if (this.activeHost === host) return;
     this.activeHost = host;
+    this.deps.projectFilesView?.projectsChanged();
     if (this.mic?.state === 'starting' || this.mic?.state === 'recording') {
       this.deps.voiceCapture.owner = host;
       this.broadcastMic(host, this.mic);
@@ -14206,6 +14762,29 @@ class ChatWindowManager {
     if (owner && this.hosts.has(owner)) void owner.panel.webview.postMessage({ type: 'micVolume', ...volume });
   }
 
+  /** Writes every chat now. Changing the workspace folders can restart the extension host, and that need not call dispose(). */
+  saveAll() {
+    for (const run of this.runs.values()) run.save();
+    const scheduled = this.deps.scheduledChat?.();
+    if (scheduled) this.deps.chatStore.save(scheduled);
+  }
+
+  /** "Add to This Window" on a project: the one action that makes it a workspace folder. A worktree window stays as it is. */
+  addProjectFolder(project) {
+    const uri = vscode.Uri.file(project.root);
+    const folders = vscode.workspace.workspaceFolders || [];
+    if (isWorktreeWindow(folders)) {
+      void vscode.window.showInformationMessage(`Clanker Controller: This window holds one worktree and is kept that way. Open ${project.name} in its own window instead.`, 'Open in New Window')
+        .then(choice => { if (choice) void vscode.commands.executeCommand('vscode.openFolder', uri, { forceNewWindow: true }); });
+      return false;
+    }
+    if (folders.some(folder => path.resolve(folder.uri.fsPath).toLowerCase() === project.root.toLowerCase())) return true;
+    this.saveAll();
+    const added = vscode.workspace.updateWorkspaceFolders(folders.length, 0, { uri, name: project.name });
+    if (!added) void vscode.window.showErrorMessage('Clanker Controller: VS Code could not add this folder. Use File > Add Folder to Workspace.');
+    return added;
+  }
+
   /** Used by cross-extension IPC (injectPrompt, batch dispatch): the currently focused
    * window if there is one, else the most recently opened one, else a brand-new window. */
   getOrCreateActive() {
@@ -14214,6 +14793,7 @@ class ChatWindowManager {
   }
 
   dispose() {
+    clearTimeout(this.takeOverTimer);
     // Invalidate pending routing and stop queues before closing the webviews.
     const daemonSurviving = new Set();
     for (const run of this.runs.values()) {
@@ -14223,11 +14803,17 @@ class ChatWindowManager {
         run.syncQueueToDaemon?.({ immediate: true, allowWhenDisposed: true });
       }
       run.clearDaemonQueueSyncTimer?.();
+      const behind = this.mayBeBehind(run);
       run.disposed = true;
       run.clearConnectionRetry?.({ silent: true });
       run.syncAwake();
       run.startVersion++;
+      if (behind) { run.settleSubagents(); continue; } // another window has the newer copy
       if (!daemonQueueSurviving && run.queue.length) run.queuePaused = true;
+      // An idle chat is on disk already, or in a checkpoint the flush below finishes. Writing every open chat again here took
+      // longer than the editor waits for a reload, which left half-written copies behind.
+      const idle = !run.chat.place && !run.turn && !run.activeAssistantMessage && !surviving && !run.queue.length && !run.chat.turnQueue?.turns?.length;
+      if (idle && Boolean(run.chat.turnQueue?.paused) === run.queuePaused) { run.settleSubagents(); continue; }
       run.chat.turnQueue = run.queueState();
       if (surviving) {
         daemonSurviving.add(run);
@@ -14439,6 +15025,11 @@ class LauncherViewProvider {
       ...extra,
     });
   }
+  /** The other computers: in Settings > Remote, and for the chip that says where a chat runs. */
+  postRemoteNodes() {
+    const panel = this.chatHost?.deps?.remotePanel || this.deps.chatWindowManager.deps.remotePanel;
+    if (panel) this.view?.webview.postMessage({ type: 'remoteNodes', ...panel.view() });
+  }
   broadcastRemoteGateway(extra = {}) {
     this.postRemoteGateway(extra);
     for (const host of this.deps.chatWindowManager?.hosts || []) {
@@ -14568,7 +15159,7 @@ class LauncherViewProvider {
       }
       case 'requestCliStatus': this.view?.webview.postMessage(this.deps.cliHub.snapshot()); break;
       // The composer's permission chip: the general mode plus the per-model overrides, so it shows what the next turn will use.
-      case 'requestPermission': this.view?.webview.postMessage({ type: 'permission', mode: vscode.workspace.getConfiguration('aiChatPanel').get('permissionMode', 'fullAccess'), models: this.deps.cliHub.modelSettings || {} }); break;
+      case 'requestPermission': this.view?.webview.postMessage({ type: 'permission', mode: vscode.workspace.getConfiguration('aiChatPanel').get('permissionMode', 'ask'), models: this.deps.cliHub.modelSettings || {} }); break;
       case 'requestCliAvailability': this.view?.webview.postMessage(this.deps.cliAccounts.snapshot()); break;
       case 'requestCliConnections':
         this.view?.webview.postMessage(this.deps.cliAccounts.snapshot());
@@ -14769,6 +15360,12 @@ class LauncherViewProvider {
       case 'resetCliCache': refreshBinaries(); void this.pushFleet(); break;
       case 'configureTelegram': void this.deps.configureTelegram?.().then(() => this.pushFleet()); break;
       case 'requestRemoteGateway': this.postRemoteGateway(); break;
+      case 'remoteNodeAction': {
+        const panel = this.deps.chatWindowManager.deps.remotePanel;
+        if (message.action === 'list') this.postRemoteNodes();
+        void panel?.act(message);
+        break;
+      }
       case 'startRemoteGateway': {
         const gw = this.deps.remoteGateway;
         if (!gw) break;
@@ -15491,7 +16088,7 @@ class LauncherViewProvider {
       rail: railLimits(),
       sessionWarmup: this.deps.getSessionWarmup?.(),
       cloudWarmup: this.deps.cloudWarmup?.snapshot(),
-      permissionMode: vscode.workspace.getConfiguration('aiChatPanel').get('permissionMode', 'fullAccess'),
+      permissionMode: vscode.workspace.getConfiguration('aiChatPanel').get('permissionMode', 'ask'),
       compliance: { scout: vscode.workspace.getConfiguration('aiChatPanel').get('complianceScout', true), redact: vscode.workspace.getConfiguration('aiChatPanel').get('complianceRedact', true) },
       policyHook: policyHookConfig(),
       voice: this.deps.getVoice?.(),
@@ -16802,16 +17399,7 @@ class LauncherViewProvider {
     this.view?.webview.postMessage({ type: 'skillEntry', requestId: message.requestId, name, rel, ...result });
   }
 
-  postHistory() {
-    const enabled = chatFoldersEnabled();
-    this.view?.webview.postMessage({
-      type: 'history',
-      sessions: this.deps.chatWindowManager.listChats(),
-      deletedSessions: this.deps.chatWindowManager.listDeletedChats(),
-      folders: enabled ? this.deps.chatWindowManager.listFolders() : [],
-      chatFoldersEnabled: enabled,
-    });
-  }
+  postHistory(message = this.view && this.deps.chatWindowManager.historyMessage()) { this.view?.webview.postMessage(message); }
   async pushQuotas(quotas?: AnyRecord | null) {
     if (!this.view) return;
     this.view.webview.postMessage({ type: 'quotas', quotas: quotas || await readQuotas() });
@@ -16972,6 +17560,7 @@ function activate(context: import('vscode').ExtensionContext) {
   unrenderedTracker.configure({ sessionDir: SESSION_DIR, flagInChat: flagUnrenderedEventsEnabled, wikiPath: fs.existsSync(repoWikiPath) ? repoWikiPath : null });
   context.subscriptions.push({ dispose: () => unrenderedTracker.flush() });
   const FeedbackService = getFeedbackService();
+  require('./lib/json-store.ts').onRecovery((text) => void vscode.window.showWarningMessage(text));
   feedbackService = new FeedbackService({
     dir: path.join(SESSION_DIR, 'feedback'),
     host: {
@@ -17035,7 +17624,7 @@ function activate(context: import('vscode').ExtensionContext) {
   const geminiAccounts = new GeminiAccounts({
     ...signHooks('gemini', (account) => resetQuotaConnection(account)),
     store: { get: () => context.globalState.get('geminiAccounts'), set: (value) => context.globalState.update('geminiAccounts', value) },
-    root: path.join(context.globalStorageUri.fsPath, 'gemini-accounts'),
+    root: resolveAccountsRoot({ storageDir: context.globalStorageUri.fsPath, name: 'gemini-accounts' }),
     onChange: notifyProviderAccountsChanged,
     onSwitch: async (kind, account) => {
       resetQuotaConnection(account);
@@ -17075,7 +17664,7 @@ function activate(context: import('vscode').ExtensionContext) {
   const codexAccounts = new CodexAccounts({
     ...signHooks('codex', () => disposeIdleCodexServers()),
     store: { get: () => context.globalState.get('codexAccounts'), set: (value) => context.globalState.update('codexAccounts', value) },
-    root: path.join(context.globalStorageUri.fsPath, 'codex-accounts'),
+    root: resolveAccountsRoot({ storageDir: context.globalStorageUri.fsPath, name: 'codex-accounts' }),
     onChange: notifyProviderAccountsChanged,
     onSwitch: async (kind, account) => {
       disposeIdleCodexServers();
@@ -17088,7 +17677,7 @@ function activate(context: import('vscode').ExtensionContext) {
   const copilotAccounts = new CopilotAccounts({
     ...signHooks('copilot', () => resetCopilotUsageCache()),
     store: { get: () => context.globalState.get('copilotAccounts'), set: (value) => context.globalState.update('copilotAccounts', value) },
-    root: path.join(context.globalStorageUri.fsPath, 'copilot-accounts'),
+    root: resolveAccountsRoot({ storageDir: context.globalStorageUri.fsPath, name: 'copilot-accounts' }),
     onChange: notifyProviderAccountsChanged,
     onSwitch: async (kind, account) => {
       resetCopilotUsageCache();
@@ -17101,7 +17690,7 @@ function activate(context: import('vscode').ExtensionContext) {
   const grokAccounts = new GrokAccounts({
     ...signHooks('grok'),
     store: { get: () => context.globalState.get('grokAccounts'), set: (value) => context.globalState.update('grokAccounts', value) },
-    root: path.join(context.globalStorageUri.fsPath, 'grok-accounts'),
+    root: resolveAccountsRoot({ storageDir: context.globalStorageUri.fsPath, name: 'grok-accounts' }),
     onChange: notifyProviderAccountsChanged,
     onSwitch: async (kind, account) => {
       refreshQuotas();
@@ -17135,6 +17724,10 @@ function activate(context: import('vscode').ExtensionContext) {
       void vscode.window.showWarningMessage(`${providers.get(agent)?.accountName || agent}: ${text}`);
     }
   };
+  // Claude keeps no usage on disk until it has run, so a new computer showed no quota after a good sign-in: ask for it.
+  const showClaudeUsage = (maxAge?: number) => {
+    if (['connected', 'ready'].includes(cliAccounts.auth.claude)) void refreshClaudeUsage(workspaceDir, maxAge)?.then(() => refreshQuotas());
+  };
   const cliAccounts = new CliAccounts({
     vscode, cwd: workspaceDir, profiles: providerAccounts,
     store: { get: () => context.globalState.get('cliConnections'), set: (value) => context.globalState.update('cliConnections', value) },
@@ -17146,6 +17739,7 @@ function activate(context: import('vscode').ExtensionContext) {
     onChange: () => { cliHub.connectionsChanged(); try { publishAgentModels(); } catch { /* not created yet */ } },
     onChecked: () => {
       void turnAwayDuplicates();
+      showClaudeUsage();
       if (!cliHub.modelsBusy) cliHub.ready = cliHub.refreshModels();
       return cliHub.ready;
     },
@@ -17162,6 +17756,7 @@ function activate(context: import('vscode').ExtensionContext) {
         return turnAwayDuplicates(agent, accountId);
       }
       if (agent === 'gemini') resetQuotaConnection(geminiAccounts.active, { force: true });
+      if (agent === 'claude') showClaudeUsage(0); // maybe another account: the last reading does not count
       refreshQuotas();
     },
   });
@@ -17179,6 +17774,7 @@ function activate(context: import('vscode').ExtensionContext) {
   // If no binary is bundled or startup fails, RustStreamEngine seamlessly falls back to stdio `clanker-core`.
   let daemonStartPromise: Promise<any> = Promise.resolve(null);
   let onDaemonSynced: (() => void) | null = null;
+  let chatManagerDisposed = false;
   const syncLocalDaemon = () => {
     if (!isDaemonModeEnabled()) {
       daemonStartPromise = Promise.resolve(null);
@@ -17204,8 +17800,9 @@ function activate(context: import('vscode').ExtensionContext) {
   // A minute after start, out of the way of everything else: drop attachments and finished tasks' staging that nothing
   // points to any more and that are two weeks old (lib/storage-gc.js).
   setTimeout(() => {
-    const removed = sweepStorage(SESSION_DIR);
-    if (removed.attachments || removed.staging) console.log(`[ai-chat-panel] storage sweep: ${removed.attachments} unused attachments (${(removed.bytes / 1048576).toFixed(1)} MB), ${removed.staging} finished task folders`);
+    void Promise.resolve(sweepStorageAsync(SESSION_DIR)).then((removed) => {
+      if (removed?.attachments || removed?.staging) console.log(`[ai-chat-panel] storage sweep: ${removed.attachments} unused attachments (${(removed.bytes / 1048576).toFixed(1)} MB), ${removed.staging} finished task folders`);
+    }).catch(() => {});
   }, 60000).unref?.();
   const sweepVoice = () => {
     const removed = voiceArchive.sweepVoiceArchive(voiceDir);
@@ -17230,7 +17827,7 @@ function activate(context: import('vscode').ExtensionContext) {
   }
 
   function getPermissionMode() {
-    return vscode.workspace.getConfiguration('aiChatPanel').get('permissionMode', 'fullAccess');
+    return vscode.workspace.getConfiguration('aiChatPanel').get('permissionMode', 'ask');
   }
 
   const schedulerQueue = new SchedulerQueue({ workspaceDir, sessionDir: SESSION_DIR, keepAwake });
@@ -17242,7 +17839,7 @@ function activate(context: import('vscode').ExtensionContext) {
   context.subscriptions.push({ dispose: () => idePresence.dispose() });
   schedulerQueue.guard = () => { if (runnerActive(SESSION_DIR)) throw new Error('A scheduled prompt is running while the editor was closed. The queue opens when it finishes.'); };
   let launcher = null;
-  let chatWindowManager = null;
+  let chatWindowManager: ChatWindowManager | null = null;
   // Knowledge bases (lib/knowledge.js): GitHub repos agents read as reference, cloned locally so they work offline.
   let teamSkillRevision = '';
   const broadcastKnowledge = () => {
@@ -17360,12 +17957,12 @@ function activate(context: import('vscode').ExtensionContext) {
     resolveCadFile: resolveCadForStage,
     getGithubRefs: () => getGithubRefs(SESSION_DIR),
     onOpenFile: (filePath) => {
-      const host = chatWindowManager?.activeHost?.();
-      if (host) void host.openFile(filePath);
+      const host = chatWindowManager?.activeHost;
+      if (host) void host.openFile(filePath, undefined);
       else void vscode.window.showTextDocument(vscode.Uri.file(filePath), { viewColumn: vscode.ViewColumn.One, preserveFocus: false });
     },
     onQuoteToChat: ({ chatId, text, sourceLabel, sourceUrl, filePath, kind, focusComposer }) => {
-      const host = (chatId && [...(chatWindowManager?.hosts || [])].find((h) => h.run?.chat?.id === chatId)) || chatWindowManager?.activeHost?.();
+      const host = (chatId && [...(chatWindowManager?.hosts || [])].find((h) => h.run?.chat?.id === chatId)) || chatWindowManager?.activeHost;
       if (!host || !text) return;
       const body = sourceUrl && !String(text).includes(sourceUrl) ? `${text}\n${sourceUrl}` : text;
       host.postReplyQuote({
@@ -17377,7 +17974,7 @@ function activate(context: import('vscode').ExtensionContext) {
       });
     },
     onAttachCadView: ({ chatId, path: filePath, name, snap }) => {
-      const host = (chatId && [...(chatWindowManager?.hosts || [])].find((h) => h.run?.chat?.id === chatId)) || chatWindowManager?.activeHost?.();
+      const host = (chatId && [...(chatWindowManager?.hosts || [])].find((h) => h.run?.chat?.id === chatId)) || chatWindowManager?.activeHost;
       if (!host) return;
       // A captured view goes the same way as one from the chat: picture, exact camera and moment as an attachment.
       if (snap?.dataUrl && snap.cad && filePath && typeof host.saveMarkup === 'function') {
@@ -17417,16 +18014,8 @@ function activate(context: import('vscode').ExtensionContext) {
     projects,
     isEnabled: () => vscode.workspace.getConfiguration('aiChatPanel').get<boolean>('syncWorkspaceFolders', false) === true,
     isTestMode: () => context.extensionMode === vscode.ExtensionMode?.Test,
-    beforeUpdate: () => {
-      for (const run of chatWindowManager?.runs.values() || []) run.save();
-      if (watchdog?.chat) chatStore.save(watchdog.chat);
-    },
-    canRemoveProject: (project) => {
-      const runs = [...(chatWindowManager?.runs.values() || [])].filter(run => run.chat.projectId === project.id);
-      return !runs.some(run => run.turn || run.starting || run.remote || run.streamEngine.hasBackgroundAgents);
-    },
-    onProjectsChanged: async ({ added = [], renamed = [], removed = [] } = {}) => {
-      if (removed.length) await chatWindowManager?.pruneProjectFolders?.();
+    beforeUpdate: () => chatWindowManager?.saveAll(),
+    onProjectsChanged: async ({ added = [], renamed = [] } = {}) => {
       for (const project of renamed) {
         for (const entry of chatStore.list().filter(chat => chat.projectId === project.id && chat.models.includes('codex'))) {
           const chat = chatWindowManager?.runs.get(entry.id)?.chat || chatStore.load(entry.id);
@@ -17434,18 +18023,57 @@ function activate(context: import('vscode').ExtensionContext) {
         }
       }
       for (const host of chatWindowManager?.hosts || []) host.postProject();
-      if (added.length || renamed.length || removed.length) notifyHistory();
+      if (added.length || renamed.length) notifyHistory();
     },
-    notifyWarning: (message) => void vscode.window.showWarningMessage(`Clanker Controller: ${message}`),
+    // Per window: a folder closed in this one is not added to it again.
+    closedFolders: { get: () => context.workspaceState.get<string[]>('closedSyncFolders', []), set: keys => context.workspaceState.update('closedSyncFolders', keys) },
   });
   context.subscriptions.push({ dispose: () => workspaceSync.dispose() });
+  const projectFilesView = createProjectFilesView({
+    vscode,
+    projects,
+    activeId: () => chatWindowManager?.activeHost?.chat?.projectId || chatWindowManager?.selectedProjectId || defaultProjectId,
+    pinnedIds: () => { const ids = context.globalState.get('pinnedProjectIds'); return Array.isArray(ids) ? ids : []; },
+  });
+  context.subscriptions.push(projectFilesView);
   const postTurnStore = postTurnChecks.createPostTurnStore(path.join(SESSION_DIR, 'post-turn-checks.json'));
   const activeEditorTracker = createActiveEditorTracker(vscode.window);
+  const { RemoteNodes } = require('./lib/remote-nodes.ts');
+  const remoteNodes = new RemoteNodes();
+  context.subscriptions.push(remoteNodes);
+  const { RemotePanel, daemonFor } = require('./lib/remote-panel.ts');
+  const { HubCleanup } = require('./lib/remote-chats-elsewhere.ts');
+  const hubCleanup = new HubCleanup({ nodes: remoteNodes, file: path.join(SESSION_DIR, 'deleted-on-other-computers.json'), log, tell: (text: string) => { void vscode.window.showInformationMessage(text); }, arrived: (chatId, items, label) => (chatWindowManager ? chatWindowManager.takeWaiting(chatId, items, label) : 'later') });
+  const remotePanel = new RemotePanel({
+    channelTools: {
+      choose: (items: AnyRecord[], title: string, placeHolder: string) => vscode.window.showQuickPick(items as any[], { title, placeHolder, ignoreFocusOut: true }),
+      input: (title: string, placeHolder: string, { password = false }: { password?: boolean } = {}) => vscode.window.showInputBox({ title, placeHolder, password, ignoreFocusOut: true }),
+      tell: (text: string, detail: string, ...choices: string[]) => vscode.window.showInformationMessage(text, { modal: true, detail }, ...choices),
+      copy: async (text: string) => { await vscode.env.clipboard.writeText(text); },
+      openPage: async (url: string) => { await vscode.env.openExternal(vscode.Uri.parse(url)); },
+    },
+    nodes: remoteNodes,
+    connect: () => chatWindowManager?.connectDaemonServiceClient({ timeoutMs: 5000 }),
+    fetchDaemon: (platform: string) => daemonFor(platform, {
+      binDir: path.join(__dirname, 'bin'), cacheDir: path.join(context.globalStorageUri.fsPath, 'remote-builds'),
+      downloads: moduleHost?.modules.policy().downloads !== false,
+    }),
+    openTerminal: (name: string, program: string, args: string[]) => vscode.window.createTerminal({ name, shellPath: program, shellArgs: args }).show(),
+    confirmRemove: async (label: string) => (await vscode.window.showWarningMessage(`Remove ${label} from the list?`, { modal: true, detail: 'Chats that run there cannot be reached from here any more. Nothing is deleted on that computer.' }, 'Remove')) === 'Remove',
+  });
   chatWindowManager = new ChatWindowManager(context.extensionUri, {
     secrets: context.secrets,
-    sessionManager, chatStore, projects, postTurnStore, workspaceSync, defaultProjectId, cliAccounts, geminiApiKeys, knowledge, voiceCapture, voiceDir, workspaceDir, sessionDir: SESSION_DIR, attachmentsDir, vendorAssetCache, cadSceneCache, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, getCostMeter: () => costMeter, codexCommands, codexThreadTitles, codexChatSync, slashCommands, schedulerQueue, notifySchedulerQueue, onQueueResumed: (chatId) => void watchdog?.tick(chatId), renameChat, getEditorTheme: () => editorTheme, getActiveEditorFile: (dir) => activeEditorTracker.forWorkspace(dir), notify, notifyHistory, onActivityChanged: () => syncActivityIndicators(), onDaemonDrainChanged: () => onDaemonSynced?.(), onTelegramEvent, keepAwake, livePreview, livePreviewWatch, stageManager,
+    remoteNodes, remotePanel, hubCleanup, sessionManager, chatStore, projects, postTurnStore, workspaceSync, projectFilesView, scheduledChat: () => watchdog?.chat, defaultProjectId, cliAccounts, geminiApiKeys, knowledge, voiceCapture, voiceDir, workspaceDir, sessionDir: SESSION_DIR, attachmentsDir, vendorAssetCache, cadSceneCache, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, getCostMeter: () => costMeter, codexCommands, codexThreadTitles, codexChatSync, slashCommands, schedulerQueue, notifySchedulerQueue, onQueueResumed: (chatId) => void watchdog?.tick(chatId), renameChat, getEditorTheme: () => editorTheme, getActiveEditorFile: (dir) => activeEditorTracker.forWorkspace(dir), notify, notifyHistory, onActivityChanged: () => { syncActivityIndicators(); projectFilesView.touch(); }, onDaemonDrainChanged: () => onDaemonSynced?.(), onTelegramEvent, keepAwake, livePreview, livePreviewWatch, stageManager,
     authGate, checkOnline,
     // Which scheduling mode (usage reset, timer, calendar) the clock starts with: the one used last, kept for good.
+    publicClouds: {
+      get: (repo: string) => context.globalState.get<string[]>('publicClouds', []).includes(repo),
+      add: (repo: string) => context.globalState.update('publicClouds', [...new Set([...context.globalState.get<string[]>('publicClouds', []), repo])]),
+    },
+    cloudProjects: {
+      get: (projectId) => context.globalState.get('antigravityProjects', {})[projectId] || '',
+      set: (projectId, name) => void context.globalState.update('antigravityProjects', { ...context.globalState.get('antigravityProjects', {}), [projectId]: name }),
+    },
     getScheduleMode: () => context.globalState.get('scheduleMode', 'reset'),
     setScheduleMode: (mode) => { if (['reset', 'timer', 'calendar'].includes(mode)) void context.globalState.update('scheduleMode', mode); },
     getWelcomePresetDone: () => context.globalState.get('welcomePresetDone', Boolean(context.globalState.get('discoveredModels', []).length || context.globalState.get('favoriteModels', []).length || chatStore.hasAnyChats())),
@@ -17495,7 +18123,6 @@ function activate(context: import('vscode').ExtensionContext) {
   context.subscriptions.push({ dispose: () => { dictateSocket.stop(); hotkeyDispatcher.dispose(); } }, vscode.window.onDidChangeWindowState((state) => {
     if (state.focused) {
       dictateSocket.touch();
-      workspaceSync.syncToWorkspace();
     }
   }));
   // Warm the ESM transcription/cleanup modules once startup settles so the first short dictation pays zero cold import lag.
@@ -17649,7 +18276,7 @@ function activate(context: import('vscode').ExtensionContext) {
       }
     }),
     vscode.commands.registerCommand('aiChatPanel.openGithubStage', async () => {
-      const host = chatWindowManager?.activeHost?.();
+      const host = chatWindowManager?.activeHost;
       const repoRoot = host?.run?.deps?.workspaceDir || workspaceDir || '';
       await stageManager.openGithub({
         repoRoot,
@@ -17661,8 +18288,8 @@ function activate(context: import('vscode').ExtensionContext) {
     }),
     vscode.commands.registerCommand('aiChatPanel.jumpToWaitingAgent', async () => {
       const runs = chatWindowManager ? [...chatWindowManager.runs.values()] : [];
-      const waiting = runs.filter((r) => Boolean(r?.pendingApproval || r?.pendingQuestion || r?.state === 'waiting'));
-      const activeId = chatWindowManager?.activeHost?.()?.run?.chat?.id || '';
+      const waiting = runs.filter((r) => r.state === 'waiting');
+      const activeId = chatWindowManager?.activeHost?.run?.chat?.id || '';
       const target = waiting.find((r) => r.chat?.id && r.chat.id !== activeId) || waiting[0] || null;
       const targetId = target?.chat?.id || activityTargetChatId;
       if (targetId) {
@@ -17671,7 +18298,7 @@ function activate(context: import('vscode').ExtensionContext) {
           existingHost.panel.reveal?.();
           return;
         }
-        const host = chatWindowManager?.activeHost?.() || [...(chatWindowManager?.hosts || [])][0];
+        const host = chatWindowManager?.activeHost || [...(chatWindowManager?.hosts || [])][0];
         if (host?.restoreChat) {
           await host.restoreChat(targetId);
           host.panel.reveal?.();
@@ -17687,7 +18314,7 @@ function activate(context: import('vscode').ExtensionContext) {
           existingHost.panel.reveal?.();
           return;
         }
-        const host = chatWindowManager?.activeHost?.() || [...(chatWindowManager?.hosts || [])][0];
+        const host = chatWindowManager?.activeHost || [...(chatWindowManager?.hosts || [])][0];
         if (host?.restoreChat) {
           await host.restoreChat(activityTargetChatId);
           host.panel.reveal?.();
@@ -17811,6 +18438,7 @@ function activate(context: import('vscode').ExtensionContext) {
   // An open window holds its chat in memory and saves it whole, so it takes
   // the new name too; otherwise its next save would put the old one back.
   function renameChat(id, title) {
+    chatWindowManager.takeOutsideChanges(chatWindowManager.runs.get(id)); // the rename starts from the file, so the open copy must not be older
     const chat = chatStore.rename(id, title);
     if (!chat) return;
     void codexThreadTitles.sync(chat, projects.get(chat.projectId));
@@ -17834,11 +18462,20 @@ function activate(context: import('vscode').ExtensionContext) {
     chime = chime && vol > 0 && vscode.workspace.getConfiguration('aiChatPanel').get<boolean>('completionSound', true) !== false;
     notifyReply({ appName: vscode.env.appName, chime, volume: vol / 100, toast: vscode.window.state.focused ? null : { agent, text, chatTitle } });
   }
-  function notifyHistory() {
-    launcher?.postHistory();
-    for (const host of chatWindowManager?.hosts || []) host.postHistory();
+  // A reload replays dozens of settled background agents in one go, each asking for a new list: the first is sent at once,
+  // the rest of a burst as one, and never so often that listing takes more than a fifth of the host's time.
+  const sendHistory = () => {
     syncActivityIndicators();
-  }
+    if (!chatWindowManager) return;
+    const message = chatWindowManager.historyMessage();
+    launcher?.postHistory(message);
+    for (const host of chatWindowManager.hosts) {
+      try { host.postHistory(message); } catch (error) { log.warn('history', 'A window closed while its list was sent:', error); }
+    }
+  };
+  const historyBurst = coalesce(sendHistory);
+  context.subscriptions.push(historyBurst);
+  function notifyHistory() { historyBurst.request(); }
   watchdog = new SchedulerWatchdog({
     knowledge, queue: schedulerQueue, projects, workspaceDir, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, telegram: null, onQueueChange: notifySchedulerQueue, onQueueWait: (message) => chatWindowManager.runs.get(message.chatId)?.post(message), chatStore, onHistoryChange: notifyHistory, notify, isAgentEnabled: (agent) => cliAccounts.isEnabled(agent), resumeInChat: (task) => chatWindowManager?.resumeChat(task),
     launchRoutine: async (task) => {
@@ -17884,8 +18521,7 @@ function activate(context: import('vscode').ExtensionContext) {
   const waitForCliUpdate = agent => cliHub.pendingUpdate(agent);
   const warmupConfig = () => vscode.workspace.getConfiguration('aiChatPanel');
   const warmupChanged = () => { void launcher?.pushFleet(); for (const host of chatWindowManager?.hosts || []) void host.settingsPane?.pushFleet(); };
-  const cloudWarmup = new CloudWarmup({ context, vscode, models: () => getAvailableModels(), locate: agent => locate(agent).path || '',
-    enabledAgents: () => cliAccounts.enabledAgents(), subscription: agent => subscriptionBilled(agent), readQuotas, onChange: warmupChanged });
+  const cloudWarmup = new CloudWarmup({ context, vscode, onChange: warmupChanged });
   cloudWarmup.start();
   context.subscriptions.push(cloudWarmup);
   const sessionWarmup = new SessionWarmup({
@@ -17981,7 +18617,7 @@ function activate(context: import('vscode').ExtensionContext) {
     settleApproval: ({ actionId, chatId, approved, always }) => {
       const run = chatId ? chatWindowManager?.runs.get(chatId) : [...(chatWindowManager?.runs.values() || [])].find((r) => r.pending.has(actionId));
       if (!run || !run.pending.has(actionId)) return { found: false };
-      const settled = run.respond(actionId, (engine) => engine.respondApproval(actionId, approved, always));
+      const settled = run.respond(actionId, (engine) => engine.respondToApproval(actionId, approved, { always: Boolean(always) }));
       if (settled === false) return { found: false };
       run.post({ type: 'approval_cancelled', actionId });
       remoteGateway.broadcast({ type: 'card_settled', chatId: run.chat.id, actionId });
@@ -18164,7 +18800,7 @@ function activate(context: import('vscode').ExtensionContext) {
     const snap = localDecision ? localDecision.snapshot(getLocalDecisionModel()) : null;
     const payload = { type: 'localDecision', decisionBackend: getDecisionBackend(), localDecision: snap };
     const seen = new Set();
-    for (const pane of [launcher, ...(chatWindowManager?.hosts || []).map((host) => host.settingsPane)]) {
+    for (const pane of [launcher, ...[...(chatWindowManager?.hosts || [])].map((host) => host.settingsPane)]) {
       const webview = pane?.view?.webview;
       if (!webview || seen.has(webview)) continue;
       seen.add(webview);
@@ -18368,6 +19004,7 @@ function activate(context: import('vscode').ExtensionContext) {
   chatWindowManager.deps.ensureModels = () => cliHub.ready;
   chatWindowManager.deps.waitForCliUpdate = waitForCliUpdate;
   watchdog.waitForCliUpdate = waitForCliUpdate;
+  watchdog.ensureModels = () => cliHub.ready;
   // Keep the editor alive and enforce the configured RAM ceiling (default 95%, lib/oom-guard.js).
   const collectAgentPids = () => {
     const pids = new Set();
@@ -18469,9 +19106,9 @@ function activate(context: import('vscode').ExtensionContext) {
   const storedLedger = context.globalState.get<AnyRecord>('apiValueLedger');
   const needsSeed = !storedLedger
     || storedLedger.v !== getApiCostMod().LEDGER_VERSION
-    || !storedLedger.byAgent?.codex
-    || !storedLedger.byAgent?.gemini
-    || !storedLedger.byAgent?.claude;
+    // Ledgers from before a CLI's costs were known lack that CLI. Once rebuilt, a missing CLI means it was never used:
+    // reading every chat again at each start would freeze the editor for seconds.
+    || (!storedLedger.rebuilt && !(storedLedger.byAgent?.codex && storedLedger.byAgent?.gemini && storedLedger.byAgent?.claude));
   if (needsSeed) {
     // Stream one chat at a time instead of loading every saved chat snapshot into a single array (hundreds of MB).
     const iterChats = function* () {
@@ -18703,8 +19340,8 @@ function activate(context: import('vscode').ExtensionContext) {
     void host.dictateFromFolder(dir);
   }
   // A recording that never got its text (the IDE closed, the network was down) is offered once, 20 s after start.
-  setTimeout(() => {
-    const pending = voiceArchive.listRecordings(voiceDir).filter((recording) => recording.needsAttention && !recording.meta.noticed && !(voiceCapture.isRecording() && recording.dir === voiceCapture.dir));
+  setTimeout(async () => {
+    const pending = (await voiceArchive.listRecordingsInBackground(voiceDir)).filter((recording) => recording.needsAttention && !recording.meta.noticed && !(voiceCapture.isRecording() && recording.dir === voiceCapture.dir));
     if (!pending.length) return;
     for (const recording of pending) voiceArchive.updateMeta(recording.dir, { noticed: true });
     const text = pending.length === 1 ? `A voice recording needs recovery (${describeRecording(pending[0])}). The audio is kept for 7 days.` : `${pending.length} voice recordings need recovery. The audio is kept for 7 days.`;
@@ -18728,16 +19365,16 @@ function activate(context: import('vscode').ExtensionContext) {
       if (event.affectsConfiguration('aiChatPanel.statusWording')) {
         const mode = statusWording();
         for (const host of chatWindowManager.hosts) void host.panel.webview.postMessage({ type: 'statusWording', mode });
-        void launcher?.sendFleet(false);
+        void launcher?.pushFleet(false);
       }
       if (event.affectsConfiguration('aiChatPanel.policyHookEnabled') || event.affectsConfiguration('aiChatPanel.policyHookCommand')) {
-        void launcher?.sendFleet(false);
-        for (const host of chatWindowManager.hosts) void host.settingsPane?.sendFleet?.(false);
+        void launcher?.pushFleet(false);
+        for (const host of chatWindowManager.hosts) void host.settingsPane?.pushFleet(false);
       }
       if (event.affectsConfiguration('aiChatPanel.ctrlEnterBehavior')) {
         const mode = ctrlEnterBehavior();
         for (const host of chatWindowManager.hosts) void host.panel.webview.postMessage({ type: 'ctrlEnterBehavior', mode });
-        void launcher?.sendFleet(false);
+        void launcher?.pushFleet(false);
       }
       if (event.affectsConfiguration('aiChatPanel.openFailedToolCards')) for (const host of chatWindowManager.hosts) void host.panel.webview.postMessage({ type: 'toolPrefs', openFailed: openFailedToolCards() });
       if (event.affectsConfiguration('aiChatPanel.linkIcons')) {
@@ -18761,12 +19398,12 @@ function activate(context: import('vscode').ExtensionContext) {
       if (event.affectsConfiguration('aiChatPanel.detailLevel')) {
         const lvl = detailLevel();
         for (const host of chatWindowManager.hosts) void host.panel.webview.postMessage({ type: 'detailLevel', level: lvl });
-        void launcher.sendFleet(false);
+        void launcher.pushFleet(false);
       }
       if (event.affectsConfiguration('aiChatPanel.mediaVolume')) {
         const vol = mediaVolume();
         for (const host of chatWindowManager.hosts) void host.panel.webview.postMessage({ type: 'mediaVolume', volume: vol });
-        void launcher.sendFleet(false);
+        void launcher.pushFleet(false);
       }
       if (['voiceHotkey', 'voiceHotkeyMode', 'voiceSounds', 'voicePauseMedia', 'voiceMicDevice', 'voiceProvider', 'voiceTranscriptionMode', 'voiceGroqModel', 'voiceCloudflareModel', 'voiceLocalModel', 'customProviderBaseUrl', 'customProviderWhisperModel', 'customProviderChatModel'].some((name) => event.affectsConfiguration(`aiChatPanel.${name}`))) {
         void syncCustomProviderEnv().then(() => broadcastVoice());
@@ -18790,7 +19427,7 @@ function activate(context: import('vscode').ExtensionContext) {
   // Clanker's settings as one plain JSON file in the session folder: edits apply live, no restart.
   const broadcastSettingsFile = (result) => {
     const seen = new Set();
-    for (const pane of [launcher, ...(chatWindowManager?.hosts || []).map((host) => host.settingsPane)]) {
+    for (const pane of [launcher, ...[...(chatWindowManager?.hosts || [])].map((host) => host.settingsPane)]) {
       const webview = pane?.view?.webview;
       if (!webview || seen.has(webview)) continue;
       seen.add(webview);
@@ -18865,6 +19502,11 @@ function activate(context: import('vscode').ExtensionContext) {
     composerLayoutStore: { get: () => context.globalState.get('composerLayout', null), set: (value) => void context.globalState.update('composerLayout', value) },
   };
   launcher = new LauncherViewProvider(context.extensionUri, launcherDeps);
+  remotePanel.on('changed', () => {
+    launcher?.postRemoteNodes();
+    for (const host of chatWindowManager.hosts) if (host.settingsPane && host.settingsPane !== launcher) host.settingsPane.postRemoteNodes();
+    for (const run of chatWindowManager.runs.values()) run.post(run.placeMessage());
+  });
   chatWindowManager.launcherDeps = launcherDeps; // the chat windows' Chat Settings popup runs on the same handlers
   setImmediate(() => launcher.postSkills());
   context.subscriptions.push(vscode.window.registerUriHandler({
@@ -18884,10 +19526,12 @@ function activate(context: import('vscode').ExtensionContext) {
     const watcher = fs.watch(SESSION_DIR, (_event, name) => {
       if (name !== 'projects.json' && name !== 'voice-dictionary.json') return;
       clearTimeout(refreshTimer);
-      refreshTimer = setTimeout(() => (name === 'projects.json' ? launcher.refreshProjects() : launcher.refreshVoiceDictionary()), 250);
+      refreshTimer = setTimeout(() => { if (name === 'projects.json') { launcher.refreshProjects(); projectFilesView.projectsChanged(); } else launcher.refreshVoiceDictionary(); }, 250);
     });
     context.subscriptions.push({ dispose: () => { clearTimeout(refreshTimer); watcher.close(); } });
   } catch { /* no watcher: a reload shows an icon that was set outside Settings */ }
+  // The same chat may be open in another IDE window, or be worked on by the runner for scheduled prompts.
+  try { context.subscriptions.push(chatWindowManager.watchOutsideChanges(chatStore.dir)); } catch { /* no watcher: it is looked up before anything here changes the chat */ }
   require('./lib/dots-github-host.ts').start(context, SESSION_DIR);
   // People & Agents: a Dot writing through the agent bridge (clankerd) appends to people/<id>.jsonl; light up the rail row.
   try {
@@ -19039,6 +19683,10 @@ function activate(context: import('vscode').ExtensionContext) {
       hotkeyDispatcher.dispatch('editor', 'down', { supportsHold: false });
     }),
     vscode.commands.registerCommand('aiChatPanel.openVoiceRecordings', () => { fs.mkdirSync(voiceDir, { recursive: true }); return vscode.env.openExternal(vscode.Uri.file(voiceDir)); }),
+    vscode.commands.registerCommand('aiChatPanel.openChatFromComputer', () => {
+      const host = chatWindowManager.getOrCreateActive();
+      return getRemotePlaceActionsMod().openElsewhere(host, null, host.placeTools()).catch((error: Error) => void vscode.window.showWarningMessage(error.message));
+    }),
     vscode.commands.registerCommand('aiChatPanel.chooseProject', () => chatWindowManager.getOrCreateActive().chooseProject()),
     vscode.commands.registerCommand('aiChatPanel.switchGeminiAccount', async () => switchAccountFor('gemini')),
     vscode.commands.registerCommand('aiChatPanel.switchProviderAccount', async () => {
@@ -19057,10 +19705,23 @@ function activate(context: import('vscode').ExtensionContext) {
       workspaceSync.importWorkspaceFolders();
       const result = workspaceSync.syncToWorkspace({ force: true });
       for (const host of chatWindowManager.hosts) host.postProject();
-      if (result.ok === false) vscode.window.showWarningMessage('Clanker Controller: VS Code could not update workspace folders.');
+      if (result.worktree) vscode.window.showInformationMessage('Clanker Controller: This window holds one worktree and is kept that way. Your projects are in Explorer under Clanker Projects.');
+      else if (result.ok === false) vscode.window.showWarningMessage('Clanker Controller: VS Code could not update workspace folders.');
       else vscode.window.showInformationMessage(result.changed ? 'Clanker Controller: Synced projects with VS Code Explorer.' : 'Clanker Controller: Projects are already in sync with VS Code Explorer.');
     }),
     vscode.commands.registerCommand('aiChatPanel.listProjects', () => projects.list()),
+    // The Clanker Projects section in Explorer. A command that is run from the Command Palette asks for the project.
+    vscode.commands.registerCommand('aiChatPanel.refreshProjectFiles', () => projectFilesView.refresh()),
+    vscode.commands.registerCommand('aiChatPanel.findProjectFile', (node) => projectFilesView.findFile(node)),
+    vscode.commands.registerCommand('aiChatPanel.openProjectWindow', async (node) => {
+      const project = await projectFilesView.pick(node, 'Open which project in a new window?');
+      if (project?.root) await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(project.root), { forceNewWindow: true });
+    }),
+    vscode.commands.registerCommand('aiChatPanel.addProjectToWindow', async (node) => {
+      const project = await projectFilesView.pick(node, 'Add which project to this window?');
+      if (project?.root) chatWindowManager.addProjectFolder(project);
+    }),
+    vscode.commands.registerCommand('aiChatPanel.revealProjectFile', (node) => (node?.resourceUri ? vscode.commands.executeCommand('revealFileInOS', node.resourceUri) : undefined)),
     vscode.commands.registerCommand('aiChatPanel.newChatWindow', () => {
       chatWindowManager.open(undefined, { detached: true });
     }),
@@ -19267,7 +19928,6 @@ function activate(context: import('vscode').ExtensionContext) {
     );
   }
 
-  let chatManagerDisposed = false;
   const disposeChatManager = () => {
     if (chatManagerDisposed) return;
     chatManagerDisposed = true;
@@ -19278,7 +19938,15 @@ function activate(context: import('vscode').ExtensionContext) {
   stopChatStorage = () => { disposeChatManager(); return recovery.flush(); };
   context.subscriptions.push({ dispose: () => sessionManager.dispose() }, { dispose: disposeChatManager }, { dispose: () => watchdog.stop() }, { dispose: () => { void telegram?.stop(); } }, tunnel, tunnelStatus);
   // Bring VS Code's Explorer into sync with all folder-backed Clanker projects once activation finishes.
-  workspaceSync.syncToWorkspace();
+  // Someone who still has sync on is first asked, once, whether the Clanker Projects section replaces it.
+  void (context.extensionMode === vscode.ExtensionMode?.Test ? Promise.resolve() : offerProjectsSection({
+    vscode,
+    asked: { get: () => context.globalState.get('projectsSectionOffered', false), set: value => context.globalState.update('projectsSectionOffered', value) },
+    projectRoot: () => projects.get(chatWindowManager.activeHost?.chat?.projectId || chatWindowManager.selectedProjectId || defaultProjectId)?.root || null,
+    isBusy: () => [...chatWindowManager.runs.values()].some(run => run.turn || run.starting || run.streamEngine.hasBackgroundAgents),
+    beforeReopen: () => chatWindowManager.saveAll(),
+    showSection: () => vscode.commands.executeCommand('aiChatPanel.projectFiles.focus'),
+  })).catch(error => log.warn('projects', 'The Clanker Projects section could not be offered:', error?.message || error)).then(() => { workspaceSync.syncToWorkspace(); });
   if (isDaemonModeEnabled()) {
     const bootProbe = (async () => {
       const capMs = 1500;
@@ -19329,10 +19997,11 @@ function activate(context: import('vscode').ExtensionContext) {
     chatWindowManager.daemonDiscoveryPromise = bootProbe;
     void bootProbe.then((snap) => {
       if (chatManagerDisposed) return;
-      chatWindowManager.recoverCrashedChats(snap?.sessions instanceof Map ? snap.sessions : new Map());
+      const held = chatWindowManager.recoverCrashedChats(snap?.sessions instanceof Map ? snap.sessions : new Map());
+      chatWindowManager.takeOverWhenOwnerEnds(held, async () => (await listAllActiveSessions({ timeoutMs: 1200 }))?.sessions || new Map());
     });
   } else {
-    chatWindowManager.recoverCrashedChats();
+    chatWindowManager.takeOverWhenOwnerEnds(chatWindowManager.recoverCrashedChats(), async () => new Map());
   }
 }
 

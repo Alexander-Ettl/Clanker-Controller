@@ -170,7 +170,7 @@
     return actions;
   }
 
-  const WORKSPACE_SYNC = ['syncWorkspaceFolders', 'setWorkspaceSync', 'Sync projects with Explorer', 'Mirror project folders with Explorer. Removing a folder there can unregister it in Clanker.'];
+  const WORKSPACE_SYNC = ['syncWorkspaceFolders', 'setWorkspaceSync', 'Sync projects with Explorer', 'Open every project as a workspace folder in this window. Not needed for the Clanker Projects section in Explorer, and slow with many projects.'];
   const EDITOR_SHORTCUTS = ['enableEditorShortcuts', 'setEditorShortcuts', 'Enable built-in editor shortcuts', 'Use F9 for dictation outside text editors and Ctrl+Alt+Shift+L to add a selection to chat.'];
   const EDITOR_OPTIONS = [
     WORKSPACE_SYNC,
@@ -178,14 +178,14 @@
     ['openChatOnStartup', 'setOpenChatOnStartup', 'Open chat on startup', 'Show Clanker in the secondary sidebar when the editor starts.'],
     ['oomGuard', 'setOomGuard', 'Protect against low memory', 'Limit runaway processes. On Linux this writes systemd memory limits and can change which apps the OS closes first.'],
   ];
+  // Explorer sync stays a setting, but is neither recommended nor offered during setup.
   const SETUP_OPTIONS = [
-    ...EDITOR_OPTIONS,
+    ...EDITOR_OPTIONS.filter((option) => option !== WORKSPACE_SYNC),
     ['autoUpdateClis', 'setAutoUpdateClis', 'Automatically update idle CLIs', 'Update connected CLIs while they are idle.'],
     ['sessionWarmup', 'setSessionWarmup', 'Start usage windows early', 'Send a tiny background prompt to start eligible subscription windows.'],
   ];
   // What each onboarding option changes outside Clanker, for the setup-style step and the opt-out list.
   const SETUP_IMPACT = {
-    syncWorkspaceFolders: ['VS Code', 'Adds your project folders to the Explorer workspace.'],
     enableEditorShortcuts: ['VS Code', 'Adds the F9 and Ctrl+Alt+Shift+L keybindings.'],
     openChatOnStartup: ['VS Code', 'Opens the secondary sidebar when the editor starts.'],
     oomGuard: ['System', 'Caps runaway processes. On Linux, writes systemd memory limits.'],
@@ -196,7 +196,7 @@
     recommended: {
       title: 'Recommended settings are on', lead: 'Turn off anything you don’t want. Every option stays in Settings.',
       next: 'Continue with Recommended',
-      note: '<strong>This changes VS Code and your system.</strong> Recommended edits your Explorer workspace, keybindings and startup layout, updates CLIs on its own, and on Linux writes systemd memory limits. Turning an option off later stops it, but folders it added and limits it wrote stay until you remove them.',
+      note: '<strong>This changes VS Code and your system.</strong> Recommended edits your keybindings and startup layout, updates CLIs on its own, and on Linux writes systemd memory limits. Turning an option off later stops it, but limits it wrote stay until you remove them.',
     },
     custom: {
       title: 'Choose what runs automatically', lead: 'Everything starts off. Turn on only what you want.',
@@ -892,37 +892,16 @@
           <div class="cs-row cs-warmup-status" data-role="sessionWarmupStatusRow" hidden>
             <div class="cs-info"><span class="cs-desc" data-role="sessionWarmupStatus"></span></div>
           </div>
-          <div class="cs-row">
-            <div class="cs-info"><span class="cs-title">Start windows in Google Cloud <span class="cs-tag">Experimental</span></span><span class="cs-desc">Use your weekly work calendar even while this computer is off. Runs in your own Google Cloud account.</span></div>
-            <button class="cs-switch" data-role="cloudWarmupEnabled" role="switch" aria-checked="false" aria-label="Start windows in Google Cloud" type="button"></button>
-          </div>
           <div class="cs-cloud-warmup" data-role="cloudWarmupPanel" hidden>
-            <p class="cs-note cs-cloud-warning">Google Cloud could charge you if set up incorrectly or if you exceed its shared free allowances. More providers, retries, builds, image storage and networking can add costs. Budget alerts do not cap spending.</p>
-            <p class="cs-desc">Cloud sign-ins are separate from your desktop. Subscription credentials are stored in your private Google Cloud project. API keys are skipped. No shared Clanker backend.</p>
+            <span class="cs-title">Cloud warm-up in Google Cloud</span>
+            <p class="cs-desc">Clanker no longer offers this, because it keeps a provider sign-in in your Google Cloud project. Remove it to delete that sign-in and everything that was set up for it.</p>
+            <p class="cs-desc" role="status" aria-live="polite" data-role="cloudWarmupStatus"></p>
             <div class="cs-actions cs-cloud-actions">
-              <button class="cs-btn is-primary" data-role="cloudWarmupConnect" type="button">Connect Google Cloud</button>
-              <button class="cs-btn is-quiet" data-role="cloudWarmupInstall" type="button">Get Google Cloud CLI</button>
+              <button class="cs-btn is-primary" data-role="cloudWarmupRemove" type="button">Remove</button>
+              <button class="cs-btn" data-role="cloudWarmupPause" type="button">Pause</button>
+              <button class="cs-btn is-quiet" data-role="cloudWarmupRefresh" type="button">Refresh</button>
+              <button class="cs-btn is-quiet" data-role="cloudWarmupConsole" type="button">Open Google console</button>
             </div>
-            <p class="cs-desc" data-role="cloudWarmupProject"></p>
-            <fieldset class="cs-cloud-calendar"><legend>Weekly work calendar</legend>
-              <label class="cs-cloud-zone">Timezone <input class="cs-area" data-role="cloudWarmupTimezone" aria-label="Work calendar timezone" placeholder="Europe/Berlin" spellcheck="false"></label>
-              <label class="cs-cloud-zone">Start windows <select class="cs-select" data-role="cloudWarmupLead" aria-label="Hours before work"><option value="1">1 hour before work</option><option value="2">2 hours before work</option><option value="3" selected>3 hours before work</option><option value="4">4 hours before work</option></select></label>
-              <div class="cs-cloud-days" data-role="cloudWarmupDays"></div>
-              <p class="cs-desc">Same-day shifts, on the hour. Planned starts repeat every five hours until work ends, then pause overnight. A running provider window cannot be moved. Local-clock schedules follow daylight saving; duplicate slots are skipped.</p>
-              <button class="cs-btn" data-role="cloudWarmupSave" type="button">Save calendar</button>
-            </fieldset>
-            <p class="cs-desc" data-role="cloudWarmupEstimate"></p>
-            <p class="cs-desc" data-role="cloudWarmupExpiry"></p>
-            <div class="cs-actions cs-cloud-actions">
-              <button class="cs-btn is-primary" data-role="cloudWarmupDeploy" type="button">Review &amp; deploy</button>
-              <button class="cs-btn" data-role="cloudWarmupRefresh" type="button">Refresh status</button>
-              <button class="cs-btn" data-role="cloudWarmupRenew" type="button">Renew for 30 days</button>
-            </div>
-            <div class="cs-cloud-providers" data-role="cloudWarmupProviders"></div>
-            <p class="cs-desc">Cloud warm-up supports Codex only. If you deployed a Claude runner previously, remove its cloud resources and revoke its token.</p>
-            <p class="cs-note" role="status" aria-live="polite" data-role="cloudWarmupStatus">Off. No Google resources have been created.</p>
-            <p class="cs-desc">Stops prompts after 30 days unless renewed. Login warnings appear when Clanker is open; phone or email alerts while the PC is off are not configured. Pausing retains cloud resources and credentials.</p>
-            <div class="cs-actions cs-cloud-actions"><button class="cs-btn is-quiet" data-role="cloudWarmupConsole" type="button">Open Google console</button><button class="cs-btn is-quiet" data-role="cloudWarmupRemove" type="button">Remove cloud runner &amp; credentials</button></div>
           </div>
         </section>
 
@@ -1144,7 +1123,7 @@
             </div>
             <div class="permission-mode-picker pill-track" role="radiogroup" aria-label="Permission mode">
               <button class="permission-pill" data-mode="ask" type="button" title="Ask when the provider can show approval prompts; headless Gemini skips blocked actions">Ask</button>
-              <button class="permission-pill" data-mode="auto" type="button" title="Automated safety classifier where supported">Auto</button>
+              <button class="permission-pill" data-mode="auto" type="button" title="Claude and Codex review each action automatically. Copilot and Grok approve everything, like Full Access.">Auto</button>
               <button class="permission-pill" data-mode="fullAccess" type="button" title="Full execution access without confirmation prompts">Full Access</button>
             </div>
           </div>
@@ -1332,7 +1311,7 @@
             <button class="cs-btn is-small" data-role="openExternalSessions" type="button">Scan &amp; import…</button>
           </div>
           <div class="cs-row cs-row-wrap">
-            <div class="cs-info"><span class="cs-title">Recommended settings</span><span class="cs-desc">Apply recommendations to settings you haven’t set. This can sync Explorer folders, enable editor shortcuts, open Clanker on startup, apply Linux memory limits, update idle CLIs, warm usage windows, and use Groq for missing chat titles when connected.</span></div>
+            <div class="cs-info"><span class="cs-title">Recommended settings</span><span class="cs-desc">Apply recommendations to settings you haven’t set. This can enable editor shortcuts, open Clanker on startup, apply Linux memory limits, update idle CLIs, warm usage windows, and use Groq for missing chat titles when connected.</span></div>
             <button class="cs-btn is-small" data-role="applyRecommendedSettings" type="button">Apply recommendations</button>
           </div>
           <p class="cs-status cs-status-flush" data-role="recommendedSettingsStatus" role="status" aria-live="polite"></p>
@@ -1641,7 +1620,8 @@
 
 
     <div class="cs-pane" data-pane="remote" role="tabpanel" hidden>
-      <div class="cs-pane-head"><h3 class="cs-pane-title">Remote</h3><p class="cs-pane-sub">Mobile continuity over LAN or Tailscale, Telegram approvals, and Cloudflare tunnels.</p></div>
+      <div class="cs-pane-head"><h3 class="cs-pane-title">Remote</h3><p class="cs-pane-sub">Run chats on your other computers, and reach your chats from your phone.</p></div>
+      <div class="cs-grp" data-role="computersGroup"></div>
       <div class="cs-grp" data-role="remoteGatewayGroup">
         <div class="cs-grp-head"><span class="cs-grp-title">Mobile Continuity</span></div>
         <section class="cs-card" data-role="remoteGatewayCard">
@@ -2394,7 +2374,7 @@
         const [a, b] = row.querySelectorAll('.cs-usage-head span'); a.textContent = name; b.textContent = `${Math.round(used).toLocaleString()} of ${cap.toLocaleString()}`; return row;
       };
       const usageCard = el('section', 'cs-card cs-route-usage', `<div class="cs-usage-title"><span class="cs-title">Used today</span><span class="cs-desc"></span></div>`);
-      usageCard.querySelector('.cs-desc').textContent = `Counted on this computer. Resets at ${new Date(snapshot.reset).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+      usageCard.querySelector('.cs-desc').textContent = `Counted on this computer. Resets at ${window.chatTime.clockTime(snapshot.reset)}`;
       const groqRpdCap = usage.groq_rpd_limit > 0 ? Math.min(cfg.groq_rpd, usage.groq_rpd_limit) : cfg.groq_rpd;
       const bars = el('div', 'cs-usage'); bars.append(bar('Cloudflare Neurons', usage.neurons || 0, cfg.cloudflare_neurons), bar('Groq requests', usage.groq_requests || 0, groqRpdCap), bar('Groq tokens', usage.groq_tokens || 0, cfg.groq_tpd));
       usageCard.append(bars);
@@ -3174,8 +3154,8 @@
         claude: ['is-ok', 'Supported (auto classifier)'],
         codex: ['is-ok', 'Supported (auto-review sandbox)'],
         gemini: ['is-warn', 'No auto review — blocked actions skipped'],
-        copilot: ['is-warn', 'No auto review — all tools allowed'],
-        grok: ['is-warn', 'No auto review — always approve'],
+        copilot: ['is-warn', 'Same as Full Access — every tool is approved'],
+        grok: ['is-warn', 'Same as Full Access — every tool is approved'],
         acp: ['is-ok', 'Supported (prompt on action)'],
         dots: ['is-ok', 'Supported (review results in People)'],
       },
@@ -3191,7 +3171,7 @@
     };
     const PERM_DESC: Record<string, string> = {
       ask: 'Ask when an agent needs approval. Headless Gemini and Copilot skip blocked actions.',
-      auto: 'Automated risk review where supported. Others fall back as shown below.',
+      auto: 'Claude and Codex review each action automatically. Copilot and Grok have no review: there, Auto means Full Access.',
       fullAccess: 'Full execution access for every agent without confirmation prompts. Dots apply clean patches automatically.',
     };
 
@@ -3501,7 +3481,7 @@
       const minutes = Math.max(0, Math.round((seconds * 1000 - Date.now()) / 60000));
       if (minutes < 60) return `Resets in ${minutes} min`;
       if (minutes < 24 * 60) return `Resets in ${Math.floor(minutes / 60)} h ${minutes % 60} min`;
-      return `Resets ${new Date(seconds * 1000).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}`;
+      return `Resets ${window.chatTime.clockTime(seconds * 1000, { weekday: 'short' })}`;
     };
     function closeAccountUsage() { usagePop?.close(); }
     function showAccountUsage(agent, account, anchor, isActive) {
@@ -3825,9 +3805,16 @@
       key: '', accountId: null, cap: null, error: '', focus: null,
       adding: false, advanced: false,
       calibratingKeyId: null, calInput: '',
+      removingKeyId: null, removingTimer: null,
       refreshing: false, refreshStartedAt: 0, refreshBeforeKey: '',
       refreshOutcome: '', checkedAt: 0, fresh: false,
       refreshFinishTimer: null, refreshFallbackTimer: null, freshTimer: null,
+    };
+    const disarmKeyRemoval = () => {
+      clearTimeout(apiUi.removingTimer);
+      apiUi.removingKeyId = null;
+      const trash: HTMLElement | null = $('providers').querySelector('.cs-apikey-rm[data-armed]');
+      if (trash) { delete trash.dataset.armed; trash.title = trash.getAttribute('aria-label'); }
     };
     let lastGeminiApi = null;
     let lastApiValue = null;
@@ -3867,7 +3854,7 @@
     const apiSpendKey = (api) => (api ? `${api.spentUsd}|${api.remainingUsd}|${(api.keys || []).map((k) => `${k.id}:${k.spentUsd}:${k.state}:${k.inflightUsd || 0}`).join(',')}` : '');
     const formatCheckTime = (ts) => {
       if (!ts) return '';
-      try { return new Date(ts).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); }
+      try { return window.chatTime.clockTime(ts); }
       catch { return ''; }
     };
     const settleApiRefresh = ({ checkedAt = Date.now() } = {}) => {
@@ -4013,6 +4000,10 @@
           spentBtn.classList.toggle('is-open', apiUi.calibratingKeyId === key.id);
           const syncedAtText = key.calibratedAt ? `Synced at ${formatCheckTime(key.calibratedAt)} · ` : '';
           spentBtn.title = `${syncedAtText}Click to match Google AI Studio spend`;
+          if (key.state === 'unreadable') {
+            spentBtn.textContent = 'Not readable';
+            spentBtn.title = 'The system keychain does not return this key, so it is not used. Unlock the keychain, or enter the same key again below.';
+          }
           spentBtn.setAttribute('aria-label', `Sync spend for ${rowLabel} (${spentBtn.textContent})`);
           spentBtn.setAttribute('aria-expanded', String(apiUi.calibratingKeyId === key.id));
           spentBtn.addEventListener('click', () => {
@@ -4028,10 +4019,15 @@
           const trash = document.createElement('button');
           trash.type = 'button'; trash.className = 'cs-icon-btn is-danger cs-apikey-rm'; trash.innerHTML = ICON.trash;
           trash.title = `Remove ${rowLabel}`; trash.setAttribute('aria-label', `Remove ${rowLabel}`);
+          // Kept outside the button, which is made anew whenever the list is drawn.
+          if (apiUi.removingKeyId === key.id) { trash.dataset.armed = '1'; trash.title = 'Click again to remove'; }
           trash.addEventListener('click', () => {
-            if (trash.dataset.armed) { send({ op: 'remove', id: key.id }); return; }
+            const again = apiUi.removingKeyId === key.id;
+            disarmKeyRemoval();
+            if (again) { send({ op: 'remove', id: key.id }); return; }
+            apiUi.removingKeyId = key.id;
             trash.dataset.armed = '1'; trash.title = 'Click again to remove';
-            setTimeout(() => { delete trash.dataset.armed; trash.title = `Remove ${rowLabel}`; }, 4000);
+            apiUi.removingTimer = setTimeout(disarmKeyRemoval, 4000);
           });
           row.append(trash);
           list.append(row);
@@ -4410,7 +4406,9 @@
                     : status.checking ? ['', 'Checking for updates…']
                       : info.latest ? ['ok', 'Up to date'] : ['', 'Update check unavailable'];
 
-      const permission = REGISTRY.find((provider) => provider.id === agent)?.headlessApprovals === false && currentPermMode !== 'fullAccess' ? 'Restricted (no prompts)'
+      const provider = REGISTRY.find((entry) => entry.id === agent);
+      const permission = provider?.autoApprovesAll && currentPermMode === 'auto' ? 'Auto = Full Access'
+        : provider?.headlessApprovals === false && currentPermMode !== 'fullAccess' ? 'Restricted (no prompts)'
         : currentPermMode === 'fullAccess' ? 'Full Access' : currentPermMode === 'auto' ? 'Auto' : 'Ask';
       const labels = unavailable ? [unavailable.reason] : [permission, ...models.map((model) => model.label.replace(/^Claude /, ''))];
 
@@ -4862,7 +4860,7 @@
     function triggerAcpProbe({ id, command, args }) {
       const key = String(id || 'acp').trim().toLowerCase() || 'acp';
       acpProbeState.set(key, { testing: true });
-      deferPaneRender('accounts', 'acpAgents', renderAcpAgents);
+      deferPaneRender('models', 'acpAgents', renderAcpAgents);
       vscode.postMessage({ type: 'testAcpAgent', id: key, command, args });
     }
 
@@ -4917,7 +4915,7 @@
         toggle.textContent = acpMoreOpen ? 'Hide catalog' : `+ ${extra.length} more`;
         toggle.addEventListener('click', () => {
           acpMoreOpen = !acpMoreOpen;
-          deferPaneRender('accounts', 'acpAgents', renderAcpAgents);
+          deferPaneRender('models', 'acpAgents', renderAcpAgents);
           if (acpMoreOpen) requestAnimationFrame(() => $('acpSearch')?.focus());
         });
         primaryChips.push(toggle);
@@ -5444,7 +5442,7 @@
       if (Array.isArray(payload.agents)) acpAgentsState = payload.agents;
       if (Array.isArray(payload.presets) && payload.presets.length) acpPresetsState = payload.presets;
       if (Array.isArray(payload.catalog)) unifiedCatalogState = payload.catalog;
-      deferPaneRender('accounts', 'acpAgents', renderAcpAgents);
+      deferPaneRender('models', 'acpAgents', renderAcpAgents);
       renderUnifiedProviders();
       renderAvailable();
       if (payload.error) {
@@ -5460,7 +5458,7 @@
     function acpProbeResult(payload: Record<string, any> = {}) {
       const id = String(payload.id || '').trim().toLowerCase();
       if (id) acpProbeState.set(id, { testing: false, ...payload });
-      deferPaneRender('accounts', 'acpAgents', renderAcpAgents);
+      deferPaneRender('models', 'acpAgents', renderAcpAgents);
       renderUnifiedProviders();
       const advId = ($('upAdvId')?.value || '').trim().toLowerCase();
       if (advId && (!id || advId === id)) {
@@ -5491,7 +5489,7 @@
 
     $('acpSearch')?.addEventListener('input', (event) => {
       acpFilterText = event.target.value || '';
-      deferPaneRender('accounts', 'acpAgents', renderAcpAgents);
+      deferPaneRender('models', 'acpAgents', renderAcpAgents);
     });
     $('acpAddBtn')?.addEventListener('click', () => openAcpForm({ id: '', label: '', command: '', args: ['acp'] }, { isEdit: false }));
     $('acpCancelBtn')?.addEventListener('click', () => closeAcpForm());
@@ -5538,7 +5536,7 @@
         ...(acpEditingColor ? { color: acpEditingColor } : {}),
       });
     });
-    deferPaneRender('accounts', 'acpAgents', renderAcpAgents);
+    deferPaneRender('models', 'acpAgents', renderAcpAgents);
 
     function cliConnections(next) {
       connections = next;
@@ -6043,91 +6041,21 @@
       vscode.postMessage({ type: 'setSessionWarmup', enabled });
     });
     // What the last pings did, one clause per CLI: "Claude Haiku 5.5 Low 06:30, 21 tokens".
-    let cloudSnapshot = null, cloudDraft = false;
-    const cloudPost = (action, extra = {}) => vscode.postMessage({ type: 'cloudWarmup', action, ...extra });
-    const cloudDayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-    for (const day of [1, 2, 3, 4, 5, 6, 0]) {
-      const row = document.createElement('div'); row.className = 'cs-cloud-day'; row.dataset.day = String(day);
-      const label = document.createElement('label');
-      const check = document.createElement('input'); check.type = 'checkbox'; check.dataset.field = 'enabled'; check.setAttribute('aria-label', `${cloudDayNames[day]} work day`);
-      label.append(check, cloudDayNames[day].slice(0, 3)); row.append(label);
-      for (const [field, title] of [['start', 'Start'], ['end', 'End']]) {
-        const select = document.createElement('select'); select.className = 'cs-select'; select.dataset.field = field; select.setAttribute('aria-label', `${cloudDayNames[day]} work ${title.toLowerCase()}`);
-        for (let hour = field === 'start' ? 0 : 1; hour <= (field === 'start' ? 23 : 24); hour++) {
-          const option = document.createElement('option'); option.value = String(hour); option.textContent = `${String(hour).padStart(2, '0')}:00`; select.append(option);
-        }
-        const wrapper = document.createElement('label'); wrapper.append(title, select); row.append(wrapper);
-      }
-      const preview = document.createElement('span'); preview.className = 'cs-desc cs-cloud-preview'; row.append(preview);
-      $('cloudWarmupDays').append(row);
-    }
-    function cloudSchedule() {
-      const days = Array(7);
-      for (const row of $('cloudWarmupDays').children) days[Number(row.dataset.day)] = { enabled: row.querySelector('[data-field=enabled]').checked, start: Number(row.querySelector('[data-field=start]').value), end: Number(row.querySelector('[data-field=end]').value) };
-      return { timezone: $('cloudWarmupTimezone').value.trim(), leadHours: Number($('cloudWarmupLead').value), days };
-    }
-    function cloudPreview() {
-      const schedule = cloudSchedule();
-      for (const row of $('cloudWarmupDays').children) {
-        const d = schedule.days[Number(row.dataset.day)], times = [];
-        for (let h = d.start - schedule.leadHours; d.enabled && h >= 0 && h < d.end && times.length < 5; h += 5) times.push(`${String(h).padStart(2, '0')}:00`);
-        row.querySelector('.cs-cloud-preview').textContent = d.enabled ? times.length ? `Start ${times.join(' · ')}` : 'Choose valid work hours' : 'Rest day';
-        for (const select of row.querySelectorAll('select')) select.disabled = !d.enabled || Boolean(cloudSnapshot?.busy);
-      }
-    }
-    for (const el of [$('cloudWarmupDays'), $('cloudWarmupTimezone'), $('cloudWarmupLead')]) el.addEventListener('change', () => { cloudDraft = true; cloudPreview(); });
-    $('cloudWarmupTimezone').addEventListener('input', () => { cloudDraft = true; });
-    $('cloudWarmupEnabled').addEventListener('click', () => cloudPost('enable', { enabled: $('cloudWarmupEnabled').getAttribute('aria-checked') !== 'true' }));
-    $('cloudWarmupSave').addEventListener('click', () => { cloudDraft = false; cloudPost('save', { schedule: cloudSchedule() }); });
-    $('cloudWarmupDeploy').addEventListener('click', () => {
-      if (cloudDraft) { $('cloudWarmupStatus').textContent = 'Save your calendar before deploying.'; return; }
-      cloudPost('deploy');
-    });
-    for (const [role, action] of [['Connect', 'connect'], ['Install', 'install'], ['Refresh', 'refresh'], ['Renew', 'renew'], ['Remove', 'remove'], ['Console', 'console']]) $('cloudWarmup' + role).addEventListener('click', () => cloudPost(action));
+    for (const role of ['Remove', 'Pause', 'Refresh', 'Console']) $('cloudWarmup' + role).addEventListener('click', () => vscode.postMessage({ type: 'cloudWarmup', action: role.toLowerCase() }));
     function renderCloudWarmup(snapshot) {
-      cloudSnapshot = snapshot || { enabled: false, providers: [] };
-      const { enabled, deployed, connected, busy } = cloudSnapshot;
-      $('cloudWarmupEnabled').setAttribute('aria-checked', String(Boolean(enabled)));
-      $('cloudWarmupEnabled').disabled = Boolean(busy);
-      $('cloudWarmupPanel').hidden = !enabled && !deployed && !connected;
-      $('cloudWarmupStatus').textContent = cloudSnapshot.status || 'Off. No Google resources have been created.';
-      $('cloudWarmupProject').textContent = connected ? `Project: ${cloudSnapshot.project} · ${cloudSnapshot.region || 'us-central1'}` : 'Requires the Google Cloud CLI and a project with billing enabled.';
-      for (const button of $('cloudWarmupPanel').querySelectorAll('button')) button.disabled = Boolean(busy);
-      $('cloudWarmupDeploy').disabled = Boolean(busy || !enabled || !connected);
-      $('cloudWarmupRefresh').disabled = Boolean(busy || !deployed);
-      $('cloudWarmupRenew').disabled = Boolean(busy || !deployed);
-      $('cloudWarmupRemove').hidden = !connected;
-      $('cloudWarmupConsole').hidden = !connected;
-      if (!cloudDraft) {
-        const schedule = cloudSnapshot.schedule || { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, leadHours: 3, days: Array.from({ length: 7 }, (_, d) => ({ enabled: d > 0 && d < 6, start: 9, end: 18 })) };
-        $('cloudWarmupTimezone').value = schedule.timezone; $('cloudWarmupLead').value = schedule.leadHours;
-        for (const row of $('cloudWarmupDays').children) {
-          const d = schedule.days[Number(row.dataset.day)];
-          row.querySelector('[data-field=enabled]').checked = d.enabled;
-          for (const field of ['start', 'end']) row.querySelector(`[data-field=${field}]`).value = d[field];
-        }
-      }
-      for (const input of $('cloudWarmupPanel').querySelectorAll('input, select')) input.disabled = Boolean(busy);
-      cloudPreview();
-      $('cloudWarmupEstimate').textContent = cloudSnapshot.estimate ? `Selected providers: ${cloudSnapshot.providers.filter(p => p.selected).length}. Approx. ${cloudSnapshot.estimate.callsPerWeek} prompts/week; ${cloudSnapshot.estimate.cpuSeconds.toLocaleString()} vCPU-seconds/month. Estimate excludes other Google usage and storage/build costs.` : '';
-      $('cloudWarmupExpiry').textContent = cloudSnapshot.expiresAt ? `Prompt permission expires ${new Date(cloudSnapshot.expiresAt).toLocaleString()}. The timer and stored resources remain until removed.` : '';
-      $('cloudWarmupProviders').replaceChildren(...(cloudSnapshot.providers || []).map(p => {
-        const row = document.createElement('div'); row.className = 'cs-row';
-        const info = document.createElement('div'); info.className = 'cs-info';
-        const title = document.createElement('span'); title.className = 'cs-title'; title.textContent = p.label;
-        const desc = document.createElement('span'); desc.className = 'cs-desc';
-        const state = cloudSnapshot.states?.[p.agent];
-        desc.textContent = !p.selected ? 'Not deployed; connect a subscription locally, then deploy.' : state?.status === 'reconnect' ? 'Reconnect required. Cloud prompts paused for this provider.' : p.connected ? `${state?.status || 'Ready'}${state?.at ? ` · ${new Date(state.at).toLocaleString()}` : ''}` : 'Separate cloud sign-in required.';
-        info.append(title, desc); row.append(info);
-        const button = document.createElement('button'); button.className = 'cs-btn'; button.type = 'button'; button.textContent = p.connected ? 'Reconnect' : 'Connect'; button.disabled = Boolean(busy || !deployed || !p.selected);
-        button.addEventListener('click', () => cloudPost('authenticate', { agent: p.agent })); row.append(button); return row;
-      }));
+      $('cloudWarmupPanel').hidden = !snapshot;
+      if (!snapshot) return;
+      const ends = snapshot.enabled && snapshot.expiresAt > Date.now() ? ` It stops by itself on ${new Date(snapshot.expiresAt).toLocaleDateString()}.` : '';
+      $('cloudWarmupStatus').textContent = `Project ${snapshot.project}: ${snapshot.status}${ends}`;
+      for (const button of $('cloudWarmupPanel').querySelectorAll('button')) button.disabled = Boolean(snapshot.busy);
+      $('cloudWarmupPause').hidden = !snapshot.enabled;
+      $('cloudWarmupRefresh').hidden = !snapshot.deployed;
     }
     function renderWarmup(warmup) {
       const on = Boolean(warmup?.enabled);
       $('sessionWarmup').setAttribute('aria-checked', String(on));
       if (!warmup) return;
-      const clock = at => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const clock = at => window.chatTime.clockTime(at);
       const parts = Object.values<any>(warmup.last || {}).filter(item => item?.at && Date.now() - item.at < 12 * 3600000).map(item => item.status === 'running' ? `${item.label}: window already running`
         : item.status === 'failed' ? `${item.label}: failed, ${item.error || 'no answer'}` : `${item.label} ${clock(item.at)}${item.tokens != null ? `, ${item.tokens.toLocaleString()} tokens` : ''}`);
       $('sessionWarmupStatus').textContent = parts.join(' · ');
@@ -7403,6 +7331,20 @@
     }
     $('dictAI').addEventListener('click', () => vscode.postMessage({ type: 'voiceDictionaryWithAI' }));
     $('dictClearScanned').addEventListener('click', () => vscode.postMessage({ type: 'voiceDictionaryClearScanned', ...(dictScope === SCOPE_ALL ? {} : { projectId: dictScope }) }));
+
+    // ---------- Computers a chat can run on ----------
+    let computersMounted = false;
+    let computersPayload = null;
+    deferPaneRender('remote', 'mountComputers', () => {
+      if (computersMounted || !window.ClankerSettingsComputers) return;
+      computersMounted = true;
+      if (computersPayload) window.ClankerSettingsComputers.updateSettingsComputers(computersPayload);
+      window.ClankerSettingsComputers.mountSettingsComputers($('computersGroup'), { postMessage: (msg) => vscode.postMessage(msg) });
+    });
+    function remoteNodes(payload) {
+      computersPayload = payload;
+      if (computersMounted) window.ClankerSettingsComputers.updateSettingsComputers(payload);
+    }
 
     // ---------- Mobile Continuity Local Gateway (SERVER-01) ----------
     const rgGroupEl = $('remoteGatewayGroup');
@@ -11375,7 +11317,7 @@
       const n = Number(ts);
       if (!Number.isFinite(n) || n <= 0) return '';
       const d = new Date(n);
-      return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+      return window.chatTime.clockTime(d, { month: 'short', day: 'numeric' });
     };
 
     const renderSdSecrets = () => {
@@ -11552,7 +11494,7 @@
       if (msg?.error) probeState.error = msg.error;
       renderProbeUi();
     };
-    return { modules, typingPrefs, fleet, resets, quotas, cliStatus, cliConnections, geminiApiKeyError, geminiApiKeyRefreshed, showTab, syncSidebarControls, voice, hotkeyConflicts, hotkeyProbeHit, hotkeyProbeEnded, micDevices, micTestState, micTestChunk, stopMicTest, projectIcons, postTurnSettings, focusPostTurn, remoteGateway, acpAgents, acpProbeResult, skills, skillEntry, openSkill, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, videoPresets, videoHarnessDocResult, videoRoutineInstalled, voiceDictionary, groqResult, customProviderResult, settingsFileResult, repairResult, routingResult, apiValue, usageHistory, secureRecipientsList, secureRecipientsError, secureKeygenResult, secureDecryptFilePicked, secureDecryptResult, clearSecureDialogs, secretDropState, secretDropError, policyHook: renderPolicyHook,
+    return { modules, typingPrefs, fleet, resets, quotas, cliStatus, cliConnections, geminiApiKeyError, geminiApiKeyRefreshed, showTab, syncSidebarControls, voice, hotkeyConflicts, hotkeyProbeHit, hotkeyProbeEnded, micDevices, micTestState, micTestChunk, stopMicTest, projectIcons, postTurnSettings, focusPostTurn, remoteGateway, remoteNodes, acpAgents, acpProbeResult, skills, skillEntry, openSkill, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, videoPresets, videoHarnessDocResult, videoRoutineInstalled, voiceDictionary, groqResult, customProviderResult, settingsFileResult, repairResult, routingResult, apiValue, usageHistory, secureRecipientsList, secureRecipientsError, secureKeygenResult, secureDecryptFilePicked, secureDecryptResult, clearSecureDialogs, secretDropState, secretDropError, policyHook: renderPolicyHook,
       localDecision(payload) {
         if (!payload) return;
         renderDecisionEngine({

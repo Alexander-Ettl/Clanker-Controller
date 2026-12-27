@@ -130,7 +130,8 @@ function keepAwake({ platform = process.platform, reason, spawnImpl = spawn, onC
       });
       child.once('error', fail);
       child.once('exit', code => fail(new Error(`Sleep helper exited (${code}); retrying`)));
-      timeout = setTimeout(() => fail(new Error('Sleep helper did not confirm its request; retrying')), readyMs); timeout.unref?.();
+      // After a long block of the host this timer runs before the confirmation that is already waiting in the pipe is read.
+      timeout = setTimeout(() => setImmediate(() => { if (!active) fail(new Error('Sleep helper did not confirm its request; retrying')); }), readyMs); timeout.unref?.();
       child.unref?.(); child.stdout.unref?.();
     } catch (error) { fail(error); }
   };

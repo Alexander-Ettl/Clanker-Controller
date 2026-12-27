@@ -253,3 +253,25 @@ test('truncateUtf8 respects byte cap and avoids invalid surrogate cuts', () => {
   assert.ok(Buffer.byteLength(cut, 'utf8') <= 48);
   assert.equal(Buffer.from(cut, 'utf8').toString('utf8'), cut);
 });
+
+test('the byte budget trims to the same events and sizes that measuring every agent again would give', () => {
+  const log: any[] = [];
+  for (let a = 0; a < 6; a++) {
+    log.push({ type: 'subagent_start', id: `a${a}`, agent: 'claude', at: 1 });
+    for (let i = 0; i < 40 + a * 13; i++) log.push({ type: 'subagent_event', id: `a${a}`, at: 2 + i, event: { type: 'tool_start', toolId: `t${i}`, name: 'Bash', detail: `ü${'x'.repeat((i * 37) % 300)}` } });
+  }
+  const full = buildSubagentSnapshot(log, { maxBytes: 10_000_000 });
+  const size = (agents: any[]) => Buffer.byteLength(JSON.stringify(agents));
+  // The straightforward version: cut a quarter of the longest list, measure everything again.
+  for (const maxBytes of [60_000, 30_000, 12_000, 3000]) {
+    const want = structuredClone(full);
+    while (size(want) + 1 > maxBytes) {
+      const longest = want.reduce((best: any, agent: any) => (agent.events.length > best.events.length ? agent : best));
+      if (!longest.events.length) break;
+      longest.events.splice(0, Math.max(1, Math.ceil(longest.events.length * 0.25)));
+    }
+    const got = buildSubagentSnapshot(log, { maxBytes });
+    assert.ok(size(got) <= maxBytes);
+    assert.deepEqual(got.map((agent: any) => agent.events), want.map((agent: any) => agent.events), `budget ${maxBytes}`);
+  }
+});

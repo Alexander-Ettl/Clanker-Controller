@@ -23,7 +23,6 @@ const HELP = 'Edit a value and save: Clanker applies it at once. Set a value to 
   + 'Allowed values are listed in clanker-settings.schema.json. permissionMode, verifyCommand, and allowedVscodeCommands are only applied from Settings > Developer > Import.';
 
 const RECOMMENDED_SETTINGS = Object.freeze({
-  syncWorkspaceFolders: true,
   enableEditorShortcuts: true,
   openChatOnStartup: true,
   oomGuard: true,

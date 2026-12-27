@@ -14,11 +14,37 @@ Pushing a tag `v<version>` that matches `extensions/chat/package.json` runs `.gi
 
 A tag build checks `OVSX_PAT` before packaging. A retry uses the workflow from the original tagged commit, skips already published packages and updates the existing GitHub release assets. Use a new version tag to pick up workflow changes. A manual run on a branch builds and uploads packages for inspection.
 
+## Pre-release channel (VS Code Marketplace, Open VSX, GitHub)
+
+VS Code Marketplace and Open VSX reject prerelease semver suffixes (`-beta`, `-rc`) and instead separate channels by minor-version parity on strict `major.minor.patch` versions:
+
+- **Even minor (`0.6.x`, `0.8.x`, …)** — **Stable** channel. Every default user auto-updates to this line. Requires `docs/release-notes/v<version>.md` with a hosted visual collage (or `<!-- no-visual-changes -->`) and publishes both chat and theme packages.
+- **Odd minor (`0.7.x`, `0.9.x`, …)** — **Pre-release** channel. Pushing a tag like `v0.7.0` matching `extensions/chat/package.json` automatically:
+  1. Packages the three `ai-chat-panel` VSIXs (`linux-x64`, `win32-x64`, universal) with `vsce package --pre-release` (leaving the stable `clanker-theme` package untouched).
+  2. Creates the GitHub Release flagged as **Pre-release** (`--prerelease`), attaching the `.vsix` files and optional `clanker-module-*.tgz` archives. If `docs/release-notes/v<version>.md` exists it is used (still blocking local image paths); otherwise GitHub generates release notes automatically so dogfood builds stay fast.
+  3. Publishes to **Open VSX** (`ovsx publish --pre-release`) and **VS Code Marketplace** (`vsce publish --pre-release`).
+
+**How to use it across your devices without affecting stable users:**
+- On your test machines, open **Clanker Controller** in VS Code or Antigravity IDE Extensions and click **Switch to Pre-Release Version** (or run `code --install-extension clanker-controller.ai-chat-panel --pre-release`). Those devices auto-update through `0.7.0 → 0.7.1 → …` while everyone else stays on `0.6.x`.
+- When the pre-release line is ready for all users, bump to the next even minor (`0.8.0`), write `docs/release-notes/v0.8.0.md` + collage, merge, and tag `v0.8.0`.
+- For a local pre-release packaging rehearsal:
+
+  ```bash
+  node scripts/package-marketplace.mts --publisher clanker-controller --only chat --no-bin --pre-release
+  ```
+
 ## Every release
 
 1. Bump `extensions/chat/package.json` for a new chat extension release. Leave the theme version unchanged unless the theme changed. The `v*` extension workflow does not release the standalone desktop app; `desktop-v*` is a separate workflow.
    Write release notes in `docs/release-notes/v<version>.md` (Highlights, Improvements, Fixes, then the compare link, written for users, not a commit list). When the version includes visual changes, generate a release collage (`docs/release-notes/assets/v<version>-collage.png`) using the `github-ai-disclosure` skill's `scripts/build-collage.mjs` and embed its `https://raw.githubusercontent.com/...` URL (or include `<!-- no-visual-changes -->` for purely non-visual releases). The `Release` workflow refuses a tag without valid release notes and visual proof/opt-out, and uses the file as the GitHub release body.
 2. Check that everything is clean: `npm run check`, `npm run typecheck`, `npm test`.
+   Then run the same on your own computers, with the packages of the candidate:
+
+   ```bash
+   node scripts/verify-release-nodes.mts local <ssh host>... --commit <sha> --vsix <folder with the .vsix files>
+   ```
+
+   It copies the commit there, runs the tests, starts a hub with stand-in tools and opens the package in a clean VS Code, all at once on every computer. It never talks to a provider. The evidence is in `out/release-check/<sha>.json`; "skipped" is not "passed".
 3. Rehearse the full matrix with a manual **Release** workflow run on the candidate **branch** (not a tag). It builds Linux x64 and Windows x64 binaries, packages and verifies their platform-specific VSIXs plus the universal fallback, and uploads artifacts without publishing. For a local chat-only rehearsal without native binaries:
 
    ```bash

@@ -103,6 +103,10 @@ export const COMPONENT_GROUPS: ComponentGroup[] = [
       ['ctrl+f', 'cmd+f', 'search bar', 'find bar', 'in-chat search', 'highlight matches', 'next match', 'filter replies', 'search transcript']),
     item('Echo 6', 'voice-listening', 'Voice recording', 'The microphone reports active input with reduced effects.', 'voice-reduced', '.voice-status[data-signal]',
       ['dictation', 'speech to text', 'whisper', 'groq voice', 'mic waveform', 'listening indicator', 'audio recording', 'voice input', 'reduced motion']),
+    item('Echo 7', 'place-popover', 'Run this chat on', 'Choose This computer, provider Cloud, or an SSH machine with OS tiles and status.', 'remote-place', '#placeMenu.is-open',
+      ['run on', 'place picker', 'remote computer', 'cloud runner', 'ssh host', 'this computer', 'os tiles', 'popover', 'switch machine'], { width: 420 }),
+    item('Echo 8', 'place-strip', 'Remote chat strip', 'Above-composer bar for remote changes, offline retry, cloud notices and guest suggestions.', 'remote-place', '.place-strip:not([hidden])',
+      ['place strip', 'bring here', 'remote diff', 'cloud notice', 'guest suggestion', 'offline retry', 'island bud'], { width: 520 }),
   ] },
   { id: 'execution', title: 'Tools, work and queue', items: [
     item('Foxtrot 1', 'queued-turn', 'Queued prompt', 'The user submits more work while the active turn is running.', 'queue', '.turn-queue-item',
@@ -213,6 +217,8 @@ export const COMPONENT_GROUPS: ComponentGroup[] = [
       ['apps hub', 'linear integration', 'discover app', 'unconnected connector', 'install integration', 'add app']),
     item('Lima 8', 'prompt-injections', 'Agent guidance', 'Discloses every Clanker agent guidance note, pure agent defaults toggle, and live verbatim preview.', 'settings-models', '[data-role="systemPromptCard"]',
       ['agent guidance', 'guidance notes', 'prompt injections', 'pure agent defaults', 'system prompt', 'disclosure', 'transparent prompts', 'exact text sent', 'visual reply cue', 'mcp tools'], { width: 640 }),
+    item('Lima 9', 'remote-computers', 'Remote computers', 'Manage SSH computers with OS tiles, per-tool sign-in, skill sync, phone pairing and problem fixes.', 'settings-remote', '[data-role="computersCard"]',
+      ['remote computers', 'ssh setup', 'home server', 'office pc', 'settings remote', 'phone and browser', 'slack teams', 'sync skills'], { width: 680 }),
   ] },
   { id: 'media', title: 'Files and previews', items: [
     item('Mike 1', 'file-image', 'Image', 'A linked image is shown edge to edge in its native card.', 'catalog-image', '.chat-image-card.is-ready[data-path="out/after-preview.png"]',

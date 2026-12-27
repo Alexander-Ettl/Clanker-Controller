@@ -5,7 +5,7 @@ Git repo (`main`), V1 monorepo. Skip `README.md` for coding tasks—go straight 
 - `core/` — Rust workspace (`clanker-core`, `clanker-stream`, `clanker-protocol`, `clanker-client`, `clankerd`, `protocol/`).
 - `modules/` — optional tools an agent can ask for (`simulation`, `drawings`); contract, company rules and how to add one: `modules/README.md`.
 - `extensions/theme/` (`clanker-theme`), `packages/voice-router/`.
-- `apps/{desktop,atlas,site,proposal,share-worker}/`, `docs/` (`docs/README.md`, `docs/wiki/`), `scripts/`, root `TODO.md` (single backlog; update when completing/deferring work; every to-do carries *Created* / *Last edited* timestamps, and one last edited over 30 days ago must be re-validated before implementation — see "Maintaining This File").
+- `apps/{desktop,atlas,site,proposal,share-worker,hub-web}/` (`hub-web` is the phone page that `clankerd` serves; `core/clankerd/build.rs` bundles it), `docs/` (`docs/README.md`, `docs/wiki/`), `scripts/`, root `TODO.md` (single backlog; update when completing/deferring work; every to-do carries *Created* / *Last edited* timestamps, and one last edited over 30 days ago must be re-validated before implementation — see "Maintaining This File").
 - For dictated Atlas changes, resolve all references together with `node scripts/atlas-callsigns.mts "Alpha seven, Echo 1, Acorn four"`. Keep existing call signs attached to their targets. For Atlas design variants, read `apps/atlas/variants/README.md` and add one uniquely named CSS or HTML file per design. Leave deployment to the coordinator. A multi-agent redesign round (feedback ledger → ≤10 Astra lanes) follows `apps/atlas/redesign/README.md`.
 
 ## Environment & Git

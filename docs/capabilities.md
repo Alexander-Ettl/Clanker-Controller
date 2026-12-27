@@ -16,7 +16,7 @@ One list, one place per capability. The README, the site and the store page copy
 - **Usage rings** per provider with the percentage left in the 5-hour window and the reset time (`lib/quota*.js`, the rail).
 - **Scheduler.** A prompt that hits a limit queues **Continue** for the reset; you can schedule prompts for a clock time, queue them behind the running turn, reorder them and move one to another provider. Prompts run while the editor is open (`lib/scheduler-queue.js`); an optional timer (Command Palette: *Run Scheduled Prompts While the Editor Is Closed*) runs due ones with the editor closed through `lib/headless-runner.js`, in the chat's own project root, and steps aside when an editor opens (`lib/runner-lock.js`). The headless run has no Telegram or approval prompts: a turn that needs an answer is stopped and says so in the chat.
 - **Repeating prompts.** `/loop 5m <prompt>` repeats a prompt in the chat (bounded by `--max` runs and `--for` time; `/loop stop` ends it) through the scheduler queue's recurrence (`lib/loop-command.js`).
-- **Early usage windows.** A tiny ping every 5 hours starts each subscription window (`lib/session-warmup.js`); an optional Google Cloud variant runs it without your PC ([guide](cloud-usage-windows.md)).
+- **Early usage windows.** A tiny ping every 5 hours starts each subscription window (`lib/session-warmup.ts`).
 - **API value meter and per-turn reply cost**: every turn priced at pay-per-token rates, as a comparison and not a bill (`lib/cost-meter.js`).
 
 ## Safety and undo
@@ -38,6 +38,7 @@ One list, one place per capability. The README, the site and the store page copy
 - **Projects.** Register folders; a chat has one primary project root that stays explicit across queued and scheduled turns (`extensions/chat/PROJECTS.md`).
 - **A worktree per chat.** `/worktree new` gives a chat its own git worktree and branch so two agents in one repository can't overwrite each other; queued and scheduled turns follow it (`lib/chat-worktree.js`, `ProjectRegistry.context`; [how](../extensions/chat/PROJECTS.md)).
 - **Loops.** A durable scan, fix and verify pipeline over a project, fixes made in an isolated worktree, with budgets and resumption ([loops](loops.md), `lib/loop-engine.js`).
+- **Chats on your other computers, in provider clouds and on your phone** ([guide](remote-and-cloud.md)): the turn goes on when the laptop sleeps, code travels over SSH and comes back with Apply and Undo, guests and Slack or Teams only suggest.
 - **Remote control.** Telegram ([setup](telegram-setup.md), [risks](telegram-security-and-risks.md)) and an optional Cloudflare tunnel.
 - **UI.** Liquid Glass chat windows, a launcher rail, pinned chats, a composer that behaves like a Dynamic Island, attachment previews, and the Clanker Paper and Ink colour themes (`extensions/theme/`).
 

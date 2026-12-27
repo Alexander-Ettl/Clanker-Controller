@@ -13,6 +13,7 @@ Start at the [root README](../README.md). For remaining work, use [TODO.md](../T
 | [Publishing](publishing.md) | Marketplace and Open VSX packages, publisher setup and release steps |
 | [Chat extension](../extensions/chat/README.md) | Layout, install, checks and packaging; [design notes](design-notes/chat-extension.md) for architecture decisions, voice input and typing assistance |
 | [Projects and storage](../extensions/chat/PROJECTS.md) | Project selection, chat ownership and repository boundaries |
+| [Another computer, clouds and phone](remote-and-cloud.md) | Running chats on a hub, in a provider’s cloud, from a phone, with guests, Slack and Teams |
 | [Chat storage and recovery](chat-recovery.md) | Backup location, automatic restore, and protection against Full Access tools |
 | [Rust core](../core/README.md) | `clanker-core`, `clanker-stream`, `clanker-protocol`, `clankerd` daemon |
 | [V1 GPUI & 3D architecture](architecture-v1-gpui.md) | Decided standalone GPUI desktop + `clankerd` + hybrid 3D `PreviewSurface` + sharing roadmap |

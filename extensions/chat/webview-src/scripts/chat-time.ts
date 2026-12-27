@@ -70,7 +70,14 @@
     return formatDate(date, locale, sameYear ? { month: 'long' } : { month: 'long', year: 'numeric' });
   }
 
-  const api = { chatTime, chatDayGroup, messageTime, formatDate };
+  /** The time of day in the user's clock format (24h, 12h or the language's own), with any further date parts in `extra`. */
+  function clockTime(when: string | number | Date, extra: Intl.DateTimeFormatOptions = {}) {
+    const prefs = root.TIME_PREFS || {};
+    const hourCycle = ({ '24h': 'h23', '12h': 'h12' } as const)[prefs.timeFormat || '24h'];
+    return formatDate(new Date(when), prefs.locale, { ...extra, hour: '2-digit', minute: '2-digit', ...(hourCycle ? { hourCycle } : {}) });
+  }
+
+  const api = { chatTime, chatDayGroup, messageTime, formatDate, clockTime };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.chatTime = api;
 })(typeof window !== 'undefined' ? window : globalThis);

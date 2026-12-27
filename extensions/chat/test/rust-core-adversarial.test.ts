@@ -1083,6 +1083,7 @@ process.stdin.on('end', () => {
   const done = await sawCrashComplete;
   assert.equal(done.type, 'turn_complete');
   assert.equal(done.interrupted, true);
+  assert.equal(done.interruptionReason, 'engine_stopped', 'nobody pressed Stop');
   assert.equal(crashEvents.filter((e) => e.type === 'turn_complete').length, 1, 'exactly one interrupted turn_complete');
   assert.equal(
     crashEvents.filter((e) => e.type === 'notice' && /clanker-core exited unexpectedly/i.test(e.text)).length,

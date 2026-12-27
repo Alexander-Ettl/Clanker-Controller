@@ -21,7 +21,7 @@ Other flows depend on your settings and the services you connect:
 | Loops | Scouts and reviewers send selected excerpts, diffs or images to their providers. Editors can read and use the contents of the working copy. Pattern redaction covers only the paths and patterns described below. |
 | Telegram | Telegram processes enabled alerts, remote prompts and replies. A Cloudflare tunnel, when enabled, carries remote interface traffic. |
 | Feedback | Submitting a report sends the selected text and diagnostics to a public GitHub issue. Attachments added on GitHub are public with the issue. Review the report and its attachments before posting. |
-| Google Cloud warm-up | The optional Codex-only experiment stores a separate Codex login and schedule in the user-selected Google Cloud project. The job sends a fixed warm-up prompt. See [setup and removal](cloud-usage-windows.md). |
+| Google Cloud warm-up | No longer offered. Earlier versions could store a separate Codex login and a schedule in the user-selected Google Cloud project. Where that still exists, Chat Settings > Usage & Limits shows it and removes it with the stored login. |
 
 Clanker stores its own chat history, attachments, logs and other working data locally. Copies may also exist in the CLI's
 own history, with the selected services or in backups. Removing a local chat does not delete copies held by another service.

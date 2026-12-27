@@ -40,7 +40,7 @@ test('a failed helper clears its status and reacquires protection', async () => 
 test('missing acknowledgement retries, and release cancels retries', async () => {
   const children = [], errors = [];
   const hold = keepAwake({ platform: 'win32', readyMs: 5, retryMs: 50, spawnImpl: () => { const child = helper(); children.push(child); return child; }, onError: error => errors.push(error) });
-  await new Promise(resolve => setTimeout(resolve, 20));
+  for (let i = 0; i < 2000 && !errors.length; i++) await new Promise(resolve => setTimeout(resolve, 1));
   assert.equal(errors.length, 1); assert.equal(children[0].killed, true);
   hold.release(); await new Promise(resolve => setTimeout(resolve, 65));
   assert.equal(children.length, 1);
@@ -106,4 +106,16 @@ test('Linux docked setup with closed lid and external monitor never locks or tog
     assert.deepEqual(calls.slice(0, 2), ['lock', 'off']);
   } finally { hold.release(); }
   assert.equal(calls.at(-1), 'on');
+});
+
+test('a helper that answered while the host was blocked is not restarted', { skip: process.platform === 'win32' }, async () => {
+  const { spawn } = require('node:child_process');
+  const errors = []; let starts = 0;
+  const hold = keepAwake({ platform: 'linux', lid: false, readyMs: 100, spawnImpl: (_cmd, _args, options) => { starts++; return spawn('sh', ['-c', 'sleep 0.05; echo awake; exec sleep 5'], options); }, onError: error => errors.push(error.message) });
+  try {
+    // The answer arrives and the time runs out, both unread; timers come before input when an immediate held the host.
+    await new Promise<void>(resolve => setImmediate(() => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400); resolve(); }));
+    await new Promise(resolve => setTimeout(resolve, 60));
+    assert.deepEqual([hold.active, starts, errors], [true, 1, []]);
+  } finally { hold.release(); }
 });

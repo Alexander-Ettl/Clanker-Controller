@@ -7,6 +7,7 @@
 // never process.env, so billing-mode.js keeps warm-up pings off.
 
 const crypto = require('node:crypto') as typeof import('node:crypto');
+const log = require('./log.ts') as { warn: (source: string, ...parts: unknown[]) => void };
 const { computeCalibratedSpentUsd, readGoogleSpendCapStatus, syncGoogleSpendCap, probeGeminiApiKeyHealth } = require('./google-spend-cap.ts') as {
   computeCalibratedSpentUsd: (input?: {
     spentUsd?: number | string;
@@ -21,7 +22,9 @@ const { computeCalibratedSpentUsd, readGoogleSpendCapStatus, syncGoogleSpendCap,
 
 type PriorityMode = 'auto' | 'api-first' | 'subscription-first';
 type CapPeriod = 'week' | 'month';
-type KeyHealthState = 'ok' | 'warn' | 'capped';
+type KeyHealthState = 'ok' | 'warn' | 'capped' | 'unreadable';
+/** When a key the keychain did not return is asked for again: a keychain still locked at start-up opens a little later. */
+const SECRET_RETRY_MS = [5_000, 30_000, 120_000, 600_000];
 
 interface GoogleSpendCapStatusResult {
   ok: boolean;
@@ -405,16 +408,28 @@ class GeminiApiKeys {
     this.lastInflightPushAt = 0;
   }
 
-  /** Reads every key from SecretStorage once at start-up. A key missing there (a cleared keychain) drops off the list. */
-  async load(): Promise<this> {
-    const missing: string[] = [];
+  /**
+   * Reads every key from SecretStorage at start-up. An empty answer does not mean the key is gone: a locked or slow keychain
+   * says the same. So it stays on the list, is not used, shows as unreadable, and is asked for again a few times.
+   */
+  async load(retries: number[] = SECRET_RETRY_MS): Promise<this> {
+    const before = this.unreadableKeys().length;
     for (const { id } of this.keys) {
-      const key = await this.secrets.get(secretName(id));
-      if (key) this.secretsCache.set(id, key); else missing.push(id);
+      if (this.secretsCache.has(id)) continue;
+      const key = await Promise.resolve(this.secrets.get(secretName(id))).catch((error: unknown) => { log.warn('gemini keys', 'The keychain failed:', error); return ''; });
+      if (key && this.keys.some((k) => k.id === id)) this.secretsCache.set(id, key);
     }
-    if (missing.length) { this.keys = this.keys.filter((k) => !missing.includes(k.id)); await this.save(); }
+    const missing = this.unreadableKeys();
+    if (missing.length) {
+      log.warn('gemini keys', `The keychain returned nothing for ${missing.map((k) => `"${k.label}"`).join(', ')}. ${missing.length === 1 ? 'It stays' : 'They stay'} on the list and ${missing.length === 1 ? 'is' : 'are'} not used.`);
+      if (retries.length) setTimeout(() => void this.load(retries.slice(1)), retries[0]).unref?.();
+    }
+    if (missing.length !== before) this.onChange();
     return this;
   }
+
+  /** Keys on the list whose secret the keychain has not returned. */
+  unreadableKeys(): GeminiKeyRecord[] { return this.keys.filter((k) => !this.secretsCache.has(k.id)); }
 
   save(): unknown {
     const result = this.store.set({
@@ -567,7 +582,7 @@ class GeminiApiKeys {
       } catch { /* fall through to lightweight key probe */ }
     }
     const secret = this.secretsCache.get(id);
-    if (!secret) return { ok: false, exhausted: true, capSource: 'google', reason: 'API key secret is missing from keychain.' };
+    if (!secret) return { ok: false, exhausted: true, capSource: 'google', reason: 'The keychain does not return this API key. Enter it again in Settings.' };
     const probe = typeof probeImpl === 'function' ? probeImpl : this.probeKey;
     if (typeof probe !== 'function') return { ok: true, skipped: true };
     const res = await probe(secret);
@@ -744,9 +759,17 @@ class GeminiApiKeys {
   async add(label: string | undefined, key: string | undefined, accountId: string | null = null): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
     const secret = String(key || '').trim();
     if (!KEY_SHAPE.test(secret)) return { ok: false, error: 'Enter the full Google AI Studio API key without spaces (AQ. or AIza).' };
-    if (this.keys.length >= MAX_KEYS) return { ok: false, error: `At most ${MAX_KEYS} keys.` };
     const twin = [...this.secretsCache].find(([, value]) => value === secret);
     if (twin) return { ok: false, error: `This key is already in the pool as ${this.keys.find((k) => k.id === twin[0])?.label}.` };
+    // Entered again because the keychain lost it: the same row, with its name and what it has spent.
+    const lost = this.unreadableKeys().find((k) => k.hint === secret.slice(-4));
+    if (lost) {
+      await this.secrets.store(secretName(lost.id), secret);
+      this.secretsCache.set(lost.id, secret);
+      await this.save();
+      return { ok: true, id: lost.id };
+    }
+    if (this.keys.length >= MAX_KEYS) return { ok: false, error: `At most ${MAX_KEYS} keys.` };
     const id = `k${crypto.randomBytes(4).toString('hex')}`;
     const name = String(label || '').trim().slice(0, MAX_LABEL) || `Key ${this.keys.length + 1}`;
     const linked = typeof accountId === 'string' && accountId.trim() ? accountId.trim() : null;
@@ -961,6 +984,13 @@ class GeminiApiKeys {
     // priority === 'api-first'
     const key = this.pick();
     if (key) return { use: true, id: key.id, label: key.label, hint: key.hint, key: key.key, left: key.left, capUsd: this.capUsd };
+    const unreadable = this.unreadableKeys().length;
+    if (unreadable === this.keys.length) {
+      const why = `The keychain does not return ${unreadable === 1 ? 'your Gemini API key' : 'any of your Gemini API keys'}. Unlock it, or enter the key again in Settings.`;
+      return this.autoSwitch || isAutomated
+        ? { use: false, fallbackNotice: `Switched to Antigravity subscription. ${why}` }
+        : { use: false, capUsd: this.capUsd, period: this.period, blocked: why };
+    }
     if (this.autoSwitch || isAutomated) {
       return {
         use: false, resetsAt,
@@ -1052,9 +1082,9 @@ class GeminiApiKeys {
       const ratio = spentUsd / this.capUsd;
       const cooledDown = this.isCooledDown(id);
       const googleEnforced = this.isGoogleEnforced(id);
-      const state: KeyHealthState = cooledDown || remainingUsd < Math.min(MIN_START_USD, this.capUsd) || ratio >= 1 ? 'capped' : ratio >= WARN_AT ? 'warn' : 'ok';
+      const state: KeyHealthState = !this.secretsCache.has(id) ? 'unreadable' : cooledDown || remainingUsd < Math.min(MIN_START_USD, this.capUsd) || ratio >= 1 ? 'capped' : ratio >= WARN_AT ? 'warn' : 'ok';
       const capSource: 'google' | 'clanker' | null = googleEnforced || (cooledDown && row.cooldownReason) ? 'google' : state === 'capped' ? 'clanker' : null;
-      if (accountId) {
+      if (accountId && state !== 'unreadable') {
         const cur = byAccount[accountId] || { remainingUsd: 0, spentUsd: 0, capUsd: 0, count: 0, state: 'ok' as KeyHealthState };
         cur.remainingUsd = round(cur.remainingUsd + remainingUsd);
         cur.spentUsd = round(cur.spentUsd + spentUsd);

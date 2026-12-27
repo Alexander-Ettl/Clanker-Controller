@@ -248,6 +248,7 @@ interface DaemonHandshakeCacheEntry {
 }
 
 interface ClankerdClientError extends Error {
+  data?: unknown;
   code: string;
   cause?: unknown;
 }
@@ -985,6 +986,8 @@ class ClankerdClient extends EventEmitter {
   _connectTimer: ReturnType<typeof setTimeout> | null;
   _authTimer: ReturnType<typeof setTimeout> | null;
   _ctlForwardHandler: CtlForwardHandler | null;
+  /** Stay connected without a running chat: a link to another computer also carries its messages and state. */
+  keepOpen: boolean;
   _onProcessExit: () => void;
 
   constructor(options: ClankerdClientOptions = {}) {
@@ -1068,6 +1071,7 @@ class ClankerdClient extends EventEmitter {
     this._connectTimer = null;
     this._authTimer = null;
     this._ctlForwardHandler = null;
+    this.keepOpen = false;
     this._onProcessExit = () => {
       this.shutdownNow();
     };
@@ -1243,7 +1247,7 @@ class ClankerdClient extends EventEmitter {
       this.engines.delete(chatId);
     }
     this.trackedChildPids.delete(chatId);
-    if (this.engines.size === 0 && !this._ctlForwardHandler && this.listenerCount('routineUpdate') === 0) {
+    if (this.engines.size === 0 && !this.keepOpen && !this._ctlForwardHandler && this.listenerCount('routineUpdate') === 0) {
       this.shutdownGraceful({ shutdownDaemon: this.ownsDaemon });
     }
   }
@@ -1304,14 +1308,16 @@ class ClankerdClient extends EventEmitter {
     });
   }
 
-  sendRpc(method: string, params: Record<string, unknown> = {}): Promise<unknown> {
+  /** `onResult` runs the moment the answer is read, before any later frame: what follows it belongs after this answer. */
+  sendRpc(method: string, params: Record<string, unknown> = {}, onResult?: (result: any) => void): Promise<unknown> {
     if (this.dead || this.state === 'closed') {
       return Promise.reject(makeClientError('clankerd client is closed', 'DAEMON_CLOSED'));
     }
     const id = `rpc-${++this.cmdSeq}`;
     const payload = `${JSON.stringify({ v: PROTOCOL_VERSION, kind: 'req', id, method, params })}\n`;
     return new Promise<unknown>((resolve, reject) => {
-      this.pendingCmds.set(id, { resolve, reject, chatId: null });
+      const settle = onResult ? (result: unknown): void => { onResult(result); resolve(result); } : resolve;
+      this.pendingCmds.set(id, { resolve: settle, reject, chatId: null });
       const onErr = (err: unknown): void => {
         this.pendingCmds.delete(id);
         reject(err);
@@ -1331,8 +1337,8 @@ class ClankerdClient extends EventEmitter {
     return this.sendRpc('clankerd/list_sessions', {});
   }
 
-  attachSession(chatId: string, { replay = true }: { replay?: boolean } = {}): Promise<unknown> {
-    return this.sendRpc('clankerd/attach_session', { chatId, replay: Boolean(replay) });
+  attachSession(chatId: string, { replay = true, onResult }: { replay?: boolean; onResult?: (result: any) => void } = {}): Promise<unknown> {
+    return this.sendRpc('clankerd/attach_session', { chatId, replay: Boolean(replay) }, onResult);
   }
 
   detachSession(chatId: string): Promise<unknown> {
@@ -1752,10 +1758,9 @@ class ClankerdClient extends EventEmitter {
           pending.resolve(frame.result);
         } else {
           const errObj = typeof frame.error === 'object' && frame.error ? frame.error : undefined;
-          pending.reject(makeClientError(
-            errObj?.message || 'clankerd command failed',
-            errObj?.code || 'DAEMON_COMMAND_ERROR',
-          ));
+          const failure = makeClientError(errObj?.message || 'clankerd command failed', errObj?.code || 'DAEMON_COMMAND_ERROR');
+          if (errObj?.data !== undefined) failure.data = errObj.data;
+          pending.reject(failure);
         }
       }
       return;
@@ -1764,6 +1769,10 @@ class ClankerdClient extends EventEmitter {
     if (frame.kind === 'req') {
       if (frame.method === 'clanker/routine.update') {
         this.emit('routineUpdate', frame.params || {});
+        return;
+      }
+      if (frame.method === 'clanker/hub.changed') {
+        this.emit('hubChanged', frame.params || {});
         return;
       }
       if (frame.method === 'clanker/ctl.forward') {
@@ -2461,6 +2470,11 @@ async function forceKillPid(pid: number | null | undefined, timeoutMs = 800): Pr
         windowsHide: true,
       });
     } catch {   }
+    // `taskkill` looks at every process first. On a busy computer it runs out of time and ends nothing.
+    try { if (isPidAlive(pid)) process.kill(pid, 'SIGKILL'); } catch {   }
+    // Windows ends a process a moment after `taskkill` is done.
+    const deadline = Date.now() + Math.max(100, timeoutMs);
+    while (isPidAlive(pid) && Date.now() < deadline) await sleepMs(30);
     return !isPidAlive(pid);
   }
   try {

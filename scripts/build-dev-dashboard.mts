@@ -204,7 +204,7 @@ if (fs.existsSync(path.join(atlasDir, 'assets'))) {
 }
 
 fs.mkdirSync(path.join(publicDir, 'media'), { recursive: true });
-for (const file of ['clanker-dark.svg', 'clanker.svg', 'style.css', 'settings.css', 'attachment-docs.css', 'glass-ui.css', 'launcher.css', 'routine-card.css', 'schedule-timer.css', 'git-tree.css', 'agent-icons.js', 'cad-parsers.js', 'cad-viewer.js', 'cad-import-worker.js', 'attachment-markup.js', 'composer-features.js']) {
+for (const file of ['clanker-dark.svg', 'clanker.svg', 'style.css', 'settings.css', 'place-menu.css', 'attachment-docs.css', 'glass-ui.css', 'launcher.css', 'routine-card.css', 'schedule-timer.css', 'git-tree.css', 'agent-icons.js', 'cad-parsers.js', 'cad-viewer.js', 'cad-import-worker.js', 'attachment-markup.js', 'composer-features.js']) {
   const src = fs.existsSync(path.join(panelMedia, file)) ? path.join(panelMedia, file) : path.join(realUi, file);
   if (fs.existsSync(src)) fs.copyFileSync(src, path.join(publicDir, 'media', file));
 }

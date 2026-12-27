@@ -8,8 +8,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, GetLastError, LocalFree, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_NO_DATA,
-    ERROR_OPERATION_ABORTED, ERROR_PIPE_CONNECTED, ERROR_PIPE_NOT_CONNECTED, HANDLE,
+    CloseHandle, GetLastError, LocalFree, ERROR_BROKEN_PIPE, ERROR_FILE_NOT_FOUND,
+    ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_OPERATION_ABORTED, ERROR_PIPE_BUSY,
+    ERROR_PIPE_CONNECTED, ERROR_PIPE_NOT_CONNECTED, GENERIC_READ, GENERIC_WRITE, HANDLE,
     INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Security::Authorization::{
@@ -20,7 +21,8 @@ use windows_sys::Win32::Security::{
     TOKEN_USER,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    ReadFile, WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX,
+    CreateFileW, ReadFile, WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED,
+    OPEN_EXISTING, PIPE_ACCESS_DUPLEX, SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
 };
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
@@ -40,6 +42,11 @@ const WAIT_SLICE_MS: u32 = 100;
 /// `\\.\pipe\clankerd-<pid>`.
 pub fn default_endpoint() -> String {
     format!("{PIPE_PREFIX}clankerd-{}", std::process::id())
+}
+
+/// Pipe for `name`, separate for each user; the pipe itself only admits its owner.
+pub fn private_endpoint(name: &str) -> io::Result<String> {
+    Ok(format!("{PIPE_PREFIX}{name}-{}", current_user_sid()?))
 }
 
 struct OwnedHandle(HANDLE);
@@ -301,6 +308,45 @@ struct PipeInner {
 pub struct Conn(Arc<PipeInner>);
 
 impl Conn {
+    /// Opens a connection to a daemon of the same user. Overlapped, so that one thread can
+    /// wait for a frame while another sends one.
+    pub fn connect(endpoint: &str) -> io::Result<Self> {
+        let name = wide(endpoint);
+        let started = std::time::Instant::now();
+        loop {
+            // SAFETY: `name` is NUL-terminated; no security attributes or template are passed.
+            let h = unsafe {
+                CreateFileW(
+                    name.as_ptr(),
+                    GENERIC_READ | GENERIC_WRITE,
+                    0,
+                    ptr::null(),
+                    OPEN_EXISTING,
+                    // The other end may identify us but not act as us.
+                    FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
+                    ptr::null_mut(),
+                )
+            };
+            if h != INVALID_HANDLE_VALUE {
+                return Ok(Self(Arc::new(PipeInner {
+                    handle: OwnedHandle(h),
+                    closed: AtomicBool::new(false),
+                })));
+            }
+            let err = io::Error::last_os_error();
+            // Between two clients the listener has no free instance for a moment.
+            let wait_ms = match err.raw_os_error().map(|c| c as u32) {
+                Some(ERROR_PIPE_BUSY) => 3000,
+                Some(ERROR_FILE_NOT_FOUND) => 300,
+                _ => 0,
+            };
+            if started.elapsed() >= std::time::Duration::from_millis(wait_ms) {
+                return Err(err);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
     pub fn try_clone(&self) -> io::Result<Self> {
         Ok(self.clone())
     }

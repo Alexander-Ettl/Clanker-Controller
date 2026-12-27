@@ -10,6 +10,7 @@ const {
 const {
   extractChatRecords,
   summarizeRecords,
+  UsageHistoryAggregator,
 } = require('../lib/usage-history.ts');
 
 const makeGet = (values: Record<string, unknown> = {}) =>
@@ -176,4 +177,21 @@ test('usage-history aggregates exact clankerOverhead with cache-aware USD pricin
   assert.equal(ov.bySource[0].tokens, 4800);
   assert.ok(ov.usd > 0);
   assert.ok(ov.mcpUsd < (5200 * 3.0) / 1e6, 'resumed cached MCP schemas use discounted cached rate');
+});
+
+test('a daemon from before overhead tracking does not hide the tracked turns', async () => {
+  const at = '2026-12-25T12:00:00Z';
+  const chat = { id: 'c1', updatedAt: at, messages: [{ role: 'assistant', agent: 'claude', modelId: 'claude-opus-5-6', at,
+    usage: { fresh: 10, cachedInput: 5000, cacheWrite: 0, output: 20 },
+    clankerOverhead: { v: 1, textTokens: 516, mcpTokens: 2830, bySource: {} } }] };
+  const chatStore = { dir: '/chats', list: () => [{ id: 'c1', updatedAt: at }], load: () => chat };
+  const compute = (answer) => new UsageHistoryAggregator().computeFromStoreAsync({
+    chatStore, now: Date.parse(at), daemonClient: { usageSummarize: async () => answer } });
+
+  const old = await compute({ totals: { turns: 1 } });
+  assert.equal(old.clankerOverhead.trackedTurns, 1);
+  assert.equal(old.clankerOverhead.totalTokens, 3346);
+
+  const current = { totals: { turns: 1 }, clankerOverhead: { trackedTurns: 1 } };
+  assert.equal(await compute(current), current, 'an up-to-date daemon is used as is');
 });
