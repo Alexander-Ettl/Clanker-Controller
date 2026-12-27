@@ -18,7 +18,7 @@ Secret Drop lets you hand a password, API key, or token to an agent-invoked comm
 
 Clanker publishes the standalone `~/.clanker/clanker-secret` shim (plus `.js` and `.cmd` on Windows) alongside `clanker-ctl` on activation. [CLI bridge](../../../extensions/chat/lib/clanker-secret.ts#L1-L148)
 
-- `clanker-secret list` — prints available secret names (and optional notes) over the authenticated local IPC socket. Secret values are never returned. Claude Code can also list names via `clanker_inspect` (`target: "secrets"`).
+- `clanker-secret list` — prints available secret names (and optional notes) over the authenticated local IPC socket. Secret values are never returned. Agents with the `clanker` MCP tools can also list names via `clanker_inspect` (`target: "secrets"`).
 - `clanker-secret run <NAME> [--cwd <dir>] [--timeout <sec>] -- <command...>` — connects to the running Clanker extension host, shows a modal **Allow once** approval dialog displaying the secret name, exact command, and working directory, and—only if you approve—spawns the command directly (`shell: false`) with `env[NAME]` injected solely into that child process.
 
 ## Guardrails and known limits

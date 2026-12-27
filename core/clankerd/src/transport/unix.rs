@@ -21,6 +21,46 @@ pub fn default_endpoint() -> String {
         .into_owned()
 }
 
+/// macOS clears old files out of its temporary folder, and a hub runs for weeks. A socket's path holds 103 characters there.
+fn lasting_dir() -> Option<PathBuf> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let home = PathBuf::from(std::env::var_os("HOME").filter(|v| !v.is_empty())?).join(".clanker");
+    let dir = home.join("run");
+    (dir.as_os_str().len() <= 60 && fs::create_dir_all(&home).is_ok()).then_some(dir)
+}
+
+/// Endpoint for `name` in a folder only this user can enter.
+pub fn private_endpoint(name: &str) -> io::Result<String> {
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    let uid = unsafe { libc::geteuid() };
+    let dir = match std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
+        Some(dir) if Path::new(&dir).is_dir() => PathBuf::from(dir).join("clankerd"),
+        _ => lasting_dir().unwrap_or_else(|| std::env::temp_dir().join(format!("clankerd-{uid}"))),
+    };
+    match fs::DirBuilder::new().mode(0o700).create(&dir) {
+        Ok(()) => {}
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+            let meta = fs::symlink_metadata(&dir)?;
+            if !meta.is_dir() || meta.uid() != uid {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!("{} belongs to another user", dir.display()),
+                ));
+            }
+            if meta.permissions().mode() & 0o077 != 0 {
+                fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+            }
+        }
+        Err(err) => return Err(err),
+    }
+    Ok(dir
+        .join(format!("{name}.sock"))
+        .to_string_lossy()
+        .into_owned())
+}
+
 pub struct Listener {
     inner: UnixListener,
     path: PathBuf,
@@ -66,11 +106,15 @@ impl Listener {
                     match peer_is_same_user(&stream) {
                         Ok(true) => return Ok(Some(Conn(stream))),
                         Ok(false) => {
-                            eprintln!("clankerd: rejected connection from another user");
+                            clanker_core::log_line!(
+                                "clankerd: rejected connection from another user"
+                            );
                             let _ = stream.shutdown(Shutdown::Both);
                         }
                         Err(err) => {
-                            eprintln!("clankerd: could not verify peer credentials: {err}");
+                            clanker_core::log_line!(
+                                "clankerd: could not verify peer credentials: {err}"
+                            );
                             let _ = stream.shutdown(Shutdown::Both);
                         }
                     }
@@ -208,6 +252,19 @@ fn peer_is_same_user(_stream: &UnixStream) -> io::Result<bool> {
 pub struct Conn(UnixStream);
 
 impl Conn {
+    /// Opens a connection to a daemon of the same user.
+    pub fn connect(endpoint: &str) -> io::Result<Self> {
+        let stream = UnixStream::connect(endpoint)?;
+        // The bearer token goes out on this socket, so make sure who is listening first.
+        if !peer_is_same_user(&stream)? {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "the daemon socket belongs to another user",
+            ));
+        }
+        Ok(Self(stream))
+    }
+
     pub fn try_clone(&self) -> io::Result<Self> {
         self.0.try_clone().map(Self)
     }

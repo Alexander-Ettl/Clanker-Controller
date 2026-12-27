@@ -14,6 +14,9 @@
 //!   command and SIGTERM/SIGINT/Ctrl+C all end in the same teardown, which
 //!   reaps every child CLI tree before the process exits.
 
+// A daemon outlives whoever reads its stderr: use `clanker_core::log_line!`.
+#![deny(clippy::print_stderr)]
+
 pub mod acp_host;
 pub mod agent_bridge;
 pub mod agent_bridge_events;
@@ -21,18 +24,38 @@ pub mod agent_bridge_files;
 pub mod agent_bridge_oauth;
 pub mod agent_bridge_work;
 pub mod auth;
+pub mod autostart;
+pub mod cloud;
+pub mod code_sync;
 pub mod config;
 pub mod ctl_server;
 pub mod daemon;
 pub mod dots_batch;
+#[allow(clippy::print_stderr)] // a short command whose caller waits for it
 pub mod dots_cli;
 mod dots_github;
 pub mod frames;
 pub mod hub;
+pub mod hub_care;
+pub mod hub_channels;
+pub mod hub_chats;
+pub mod hub_code;
 pub mod hub_core;
+pub mod hub_home;
+pub mod hub_record;
+pub mod hub_rules;
+pub mod hub_web;
+pub mod hub_web_http;
+pub mod link;
+pub mod node_info;
+pub mod node_setup;
+pub mod nodes;
+pub mod personal;
+pub mod remote;
 pub mod remote_gateway;
 pub mod routine_orchestrator;
 pub mod services;
+pub mod sign_in;
 pub mod signals;
 pub mod state;
 pub mod transport;

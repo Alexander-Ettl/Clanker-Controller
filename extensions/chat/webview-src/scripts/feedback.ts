@@ -497,7 +497,7 @@
       function update() {
         const viaCli = gh.available && !files.length && !editing;
         submit.disabled = busy || !ready();
-        submit.innerHTML = busy ? '<span class="fb-spin" aria-hidden="true"></span><span>Sending…</span>' : editing ? `${ICON.check.replace('width="18" height="18"', 'width="14" height="14"')}<span>Save changes</span>` : `${ICON.send}<span>${viaCli ? 'Send to GitHub' : 'Continue on GitHub'}</span>`;
+        submit.innerHTML = busy ? '<dot-matrix class="fb-spin" activity="bridge"></dot-matrix><span>Sending…</span>' : editing ? `${ICON.check.replace('width="18" height="18"', 'width="14" height="14"')}<span>Save changes</span>` : `${ICON.send}<span>${viaCli ? 'Send to GitHub' : 'Continue on GitHub'}</span>`;
         browserBtn.hidden = !(gh.available && !files.length && !editing);
         browserBtn.disabled = busy || !ready();
         via.innerHTML = editing ? `${ICON.lock}<span>${gh.available ? `Saved as @${esc(gh.login)} through the GitHub CLI.` : 'GitHub opens so you can edit the issue there.'}</span>`

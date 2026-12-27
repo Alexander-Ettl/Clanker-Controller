@@ -51,7 +51,7 @@ try {
       assert.ok(look.textLeft > look.x && look.textRight < look.right);
       assert.equal(look.h, 22);
       assert.deepEqual([look.border, look.background, look.shadow, look.blur, look.rim], ['0px', 'none rgba(0, 0, 0, 0)', 'none', 'none', 'none']);
-      assert.equal(await pill.locator('.pending-orb').isVisible(), false);
+      assert.equal(await pill.locator('.pending-glyph').isVisible(), false);
       assert.equal(await breath(), active ? 'compact-emote-breathe' : 'none');
     }
 

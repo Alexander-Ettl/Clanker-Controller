@@ -166,7 +166,10 @@ class ProviderAccounts {
     if (id === DEFAULT) this.defaultHidden = true;
     else {
       this.accounts = this.accounts.filter((a) => a.id !== id);
-      fs.rmSync(path.join(this.root, id), { recursive: true, force: true });
+      const at = path.join(this.root, id);
+      // The folder can be a link to where it lay before (see resolveAccountsRoot): the sign-in itself has to go, not only the link.
+      try { fs.rmSync(fs.realpathSync(at), { recursive: true, force: true }); } catch { /* already gone */ }
+      fs.rmSync(at, { recursive: true, force: true });
     }
     if (this.active === id) this.active = this.fallback();
     await this.save();

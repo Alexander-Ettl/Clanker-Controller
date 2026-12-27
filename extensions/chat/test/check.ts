@@ -19,6 +19,10 @@ const files = [
       .filter((name) => /\.(?:js|ts)$/.test(name) && !name.endsWith('.d.ts'))
       .map((name) => `${dir}/${name}`);
   }),
+  ...(fs.existsSync(path.join(repoRoot, 'modules')) ? fs.readdirSync(path.join(repoRoot, 'modules')).flatMap((id) => ['src', 'test'].flatMap((part) => {
+    const full = path.join(repoRoot, 'modules', id, part);
+    return fs.existsSync(full) ? fs.readdirSync(full).filter((name) => name.endsWith('.ts')).map((name) => path.relative(root, path.join(full, name))) : [];
+  })) : []),
 ];
 
 const isVendoredBundle = (rel: string) => /^(?:extensions\/chat\/(?:lib|media)\/vendor)\//.test(rel);

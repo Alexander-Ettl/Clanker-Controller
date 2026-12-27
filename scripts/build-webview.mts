@@ -44,6 +44,16 @@ const foundationOptions = {
   logLevel: 'silent',
 };
 
+// Islands only Settings needs. The bundle becomes part of settings.js, which loads when Settings opens first.
+const SETTINGS_PARTS = ['settings-computers'];
+const settingsIslandOptions = {
+  ...foundationOptions,
+  entryPoints: [path.join(extRoot, 'webview-src', 'islands', 'settings-computers.tsx')],
+  globalName: 'ClankerSettingsComputers',
+  outfile: path.join(outDir, 'settings-computers.js'),
+  sourcemap: false,
+};
+
 const scriptsSrcDir = path.join(extRoot, 'webview-src', 'scripts');
 
 const STARTUP_CHAT_SCRIPTS = [
@@ -61,6 +71,9 @@ const STARTUP_CHAT_SCRIPTS = [
   'drop-zone',
   'bubble-shape',
   'clanker-mascot',
+  'dot-matrix',
+  'modules-ui',
+  'place-menu',
   'status-words',
   'composer-features',
   'composer-mentions',
@@ -85,6 +98,9 @@ const STARTUP_RAIL_SCRIPTS = [
   'drop-zone',
   'bubble-shape',
   'clanker-mascot',
+  'dot-matrix',
+  'modules-ui',
+  'place-menu',
   'status-words',
   'composer-features',
   'composer-mentions',
@@ -118,7 +134,7 @@ function emitStartupBundles() {
 
 // The 3D viewer's helper modules ship inside cad-viewer.js, so every page that loads the viewer
 // (chat, stage, CLI, proposal site) gets them without a longer script list.
-const CAD_VIEWER_PARTS = ['cad-analysis', 'cad-lookdev', 'cad-panels', 'cad-motion', 'cad-motion-glb', 'cad-stock', 'cad-tools', 'cad-toolpath-gl', 'cad-toolpath', 'cad-timeline'];
+const CAD_VIEWER_PARTS = ['dot-matrix', 'cad-analysis', 'cad-lookdev', 'cad-panels', 'cad-motion', 'cad-motion-glb', 'cad-stock', 'cad-tools', 'cad-toolpath-gl', 'cad-toolpath', 'cad-timeline'];
 // The import worker is a blob made from cad-parsers.js, so the G-code reader has to be inside that file.
 const CAD_PARSER_PARTS = ['cad-gcode'];
 const CAD_PARTS_MARK = '/* cad-viewer parts */';
@@ -137,6 +153,7 @@ function appendCadParts(target, names) {
 function appendCadViewerParts() {
   appendCadParts('cad-viewer', CAD_VIEWER_PARTS);
   appendCadParts('cad-parsers', CAD_PARSER_PARTS);
+  appendCadParts('settings', SETTINGS_PARTS);
 }
 
 function listClassicScripts() {
@@ -176,6 +193,7 @@ function classicScriptsOptions(entryPoints) {
 if (watch) {
   const ctx = await esbuild.context(foundationOptions);
   await ctx.watch();
+  await esbuild.build(settingsIslandOptions);
   const scripts = listClassicScripts();
   if (scripts.length) {
     const sCtx = await esbuild.context(classicScriptsOptions(scripts));
@@ -184,6 +202,7 @@ if (watch) {
   console.log(`Watching webview-src (${scripts.length} scripts + entry.ts) -> ${outDir}`);
 } else {
   const scripts = listClassicScripts();
+  await esbuild.build(settingsIslandOptions); // first: it goes into settings.js
   await Promise.all([
     esbuild.build(foundationOptions),
     scripts.length ? esbuild.build(classicScriptsOptions(scripts)) : Promise.resolve(),

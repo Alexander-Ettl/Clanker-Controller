@@ -344,9 +344,9 @@ const COMPETITOR_MATRIX_SEED: readonly CompetitorMatrixSeedRow[] = [
     verdict: 'Lets agents inspect and run explicitly allowlisted editor commands (such as arduino.closeSerialMonitor) via clanker_apply or clanker-ctl while hard-denying shell, file delete, settings write, task and debug commands and blocking Restricted Mode.',
   },
   {
-    id: 'prompt-injections', name: 'Transparent Prompt Injections & Pure Agent Defaults', category: 'Workflow & Safety', status: 'edge', priority: '',
+    id: 'prompt-injections', name: 'Transparent Agent Guidance & Pure Agent Defaults', category: 'Workflow & Safety', status: 'edge', priority: '',
     clanker: 'Settings → Models · pureAgentDefaults · live verbatim preview',
-    verdict: 'Discloses every Clanker prompt injection (Shared System Prompt, Generative UI & Visual Reply Cue, clanker-settings.json hint, clanker-preview hint, and Reaction/Present MCP tools) with per-injection switches, custom editors, a live Fresh vs. Resumed verbatim preview, and a one-click Pure Agent Defaults toggle.',
+    verdict: 'Discloses every Clanker agent guidance note (Shared System Prompt, Generative UI & Visual Reply Cue, clanker-settings.json hint, clanker-preview hint, and Reaction/Present MCP tools) with per-note switches, custom editors, a live Fresh vs. Resumed verbatim preview, and a one-click Pure Agent Defaults toggle.',
   },
   {
     id: 'external-sessions', name: 'Import external CLI sessions with native resume', category: 'Providers & Routing', status: 'edge', priority: '',
@@ -372,6 +372,12 @@ const COMPETITOR_MATRIX_SEED: readonly CompetitorMatrixSeedRow[] = [
     id: 'live-voice-dictation', name: 'Live streaming voice dictation & queued replies', category: 'Editor & Chat', status: 'edge', priority: '',
     clanker: 'Deepgram Nova-3 WebSocket live mode · mid-turn queued replies',
     verdict: 'Streams interim dictation straight into the composer with pause-settled punctuation (no post-LLM wait) alongside non-interrupting mid-turn reply queues.',
+  },
+  {
+    id: 'remote-computers-cloud', name: 'Run chats on SSH computers & provider clouds', category: 'Workflow & Safety', status: 'edge', priority: '',
+    clanker: 'Run this chat on popover · SSH hub · provider Cloud · phone & guest web',
+    providers: { claude: ['yes', 'Local, Cloud & SSH'], codex: ['yes', 'Local, Worktree, Cloud & SSH'], gemini: ['part', 'Cloud / remote agent'], copilot: ['part', 'Cloud coding agent'] },
+    verdict: 'Switch any chat between This computer, provider Cloud (Claude, Codex, Antigravity, Copilot for GitHub repos), and your own Linux, Windows or macOS machines over SSH with OS tiles, inline diagnostics, diff bring-back, skill sync and phone/guest web access.',
   },
 ];
 

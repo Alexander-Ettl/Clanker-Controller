@@ -18,17 +18,20 @@ test('reaction-mcp exports clanker_present constants, compact schema, and friend
 
   assert.equal(/use it sparingly/i.test(reactionMcp.TOOL.description), false);
 
-  const baseTools = reactionMcp.handle({ id: 1, method: 'tools/list' }, {}).tools;
+  const baseTools = reactionMcp.handle({ id: 1, method: 'tools/list' }, { env: {} }).tools;
   assert.deepEqual(baseTools.map((t: any) => t.name), ['react', 'clanker_present']);
   const ctlTools = reactionMcp.handle(
     { id: 2, method: 'tools/list' },
-    { CLANKER_CTL_TOKEN: 'tok', CLANKER_CTL_SOCKET: '/tmp/clanker.sock' },
+    { env: { CLANKER_CTL_TOKEN: 'tok', CLANKER_CTL_SOCKET: '/tmp/clanker.sock' } },
   ).tools;
-  assert.deepEqual(ctlTools.map((t: any) => t.name), ['react', 'clanker_present', 'clanker_inspect', 'clanker_apply']);
+  assert.deepEqual(ctlTools.map((t: any) => t.name), [
+    'react', 'clanker_present', 'clanker_inspect', 'clanker_open', 'clanker_message',
+    'clanker_routine_start', 'clanker_routine_control', 'clanker_worktree_create', 'clanker_module_install', 'clanker_vscode_command',
+  ]);
 
-  // Compact lazy schema lists the 10 allowed kinds and never 'secure'
+  // Compact lazy schema lists the allowed kinds and never 'secure'
   const kinds = reactionMcp.PRESENT_TOOL.inputSchema.properties.kind.enum;
-  assert.deepEqual(kinds, ['chart', 'plot', 'calc', 'metric', 'compare', 'map', 'flowchart', 'timeline', 'diff', 'checklist', 'group']);
+  assert.deepEqual([...kinds].sort(), ['calc', 'chart', 'checklist', 'compare', 'diff', 'flowchart', 'group', 'heatmap', 'map', 'metric', 'plot', 'sequence', 'slider', 'timeline']);
   assert.equal(kinds.includes('secure'), false);
 });
 
@@ -57,7 +60,7 @@ test('clanker_present validates all kinds and returns lazy 1-line schema hints o
       params: { name: 'clanker_present', arguments: args },
     });
     assert.equal(res.isError, undefined, `expected valid ${args.kind}`);
-    assert.equal(res.content[0].text, 'Rendered visual block inline.');
+    assert.match(res.content[0].text, new RegExp(`^Valid ${args.kind} block`));
   }
 
   const invalidCases = [

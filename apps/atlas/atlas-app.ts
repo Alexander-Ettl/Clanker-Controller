@@ -1,5 +1,7 @@
 import { setupChatResize } from './screen-resize.js';
 import { createComponentMap, type ComponentMapHandle } from './component-map.js';
+import { createDotMatrixPage, type DotMatrixPageHandle } from './dot-matrix-page.js';
+import { createAgentContextPage, type AgentContextPageHandle } from './agent-context-page.js';
 import { ATLAS_EXTRA_SCREENS } from './baseline-manifest.js';
 import {
   COLOR_TOKENS,
@@ -15,7 +17,7 @@ import {
 } from './atlas-data.js';
 import { setupCompareComposer } from './compare-composer.js';
 
-type AtlasPage = 'screens' | 'hosts' | 'style' | 'compare' | 'auto';
+type AtlasPage = 'screens' | 'hosts' | 'style' | 'dot-matrix' | 'context' | 'compare' | 'auto';
 type NavPage = AtlasPage | 'walkthrough';
 type ThemeMode = 'dark' | 'light';
 
@@ -96,9 +98,11 @@ const SCREENS: readonly ScreenEntry[] = [
   { id: 'share', guide: 'chat/projects-and-worktrees/#share-a-chat', group: 'Organize', title: 'Share and import chat', sub: 'Highlighted redactions and read-only fork', state: 'share',
     lede: 'Select completed turns, review highlighted redactions before saving a .clanker-share file or copying Markdown, and open received files read-only.', next: ['knowledge', 'manage'] },
   { id: 'knowledge', guide: 'chat/projects-and-worktrees/#knowledge-bases', group: 'Organize', title: 'Knowledge and team skills', sub: 'Offline GitHub repos and skill review', state: 'settings-knowledge',
-    lede: 'Link GitHub or GitHub Enterprise repos to all projects or chosen ones for offline reference, and review repo skills before trusting them.', next: ['settings'] },
+    lede: 'Link GitHub or GitHub Enterprise repos to all projects or chosen ones for offline reference, and review repo skills before trusting them.', next: ['remote-place', 'settings'] },
+  { id: 'remote-place', guide: 'integrations/remote-and-editor-bridges/#run-a-chat-on-another-computer-or-cloud', group: 'Organize', title: 'Remote computers & cloud', sub: 'Run this chat on popover, OS tiles & composer strip', state: 'remote-place',
+    lede: 'Switch a chat between This computer, provider Clouds (Claude, Codex, Antigravity, Copilot), and your own Linux, Windows or macOS machines over SSH with live status, inline diagnostics and diff bring-back.', next: ['settings'] },
   { id: 'settings', guide: 'providers/connections-and-usage/', group: 'Organize', title: 'Settings and detail', sub: 'Accounts, Safety & Privacy, ACP, Usage & Remote', state: 'settings',
-    lede: 'Manage unified CLI & ACP accounts, Gemini API key pools, Safety & Privacy (Secret Drop & age key manager), Usage History across 30+ projects, per-project Post-Turn checks, Remote Gateway QR pairing, Auto-Routing, Typing assist and Voice in a responsive left-rail Settings sheet.', next: [] },
+    lede: 'Manage unified CLI & ACP accounts, Gemini API key pools, Safety & Privacy (Secret Drop & age key manager), Usage History across 30+ projects, per-project Post-Turn checks, Remote computers & Gateway QR pairing, Auto-Routing, Typing assist and Voice in a responsive left-rail Settings sheet.', next: [] },
   { id: 'repair', guide: 'operations/host-and-background-services/#reset-and-repair', group: 'Organize', title: 'Reset and repair', sub: 'Fix a broken install from Settings', state: 'settings-developer',
     lede: 'Settings → Developer → Reset & repair. Repair clears crash leftovers and sets damaged files aside. Reset asks first and keeps a backup. Chats, projects and accounts stay.', next: [] },
   ...ATLAS_EXTRA_SCREENS,
@@ -123,7 +127,7 @@ const HOSTS: readonly HostEntry[] = [
 ];
 
 const STORY_IDS = new Set<string>(['radio', 'consultant']);
-const VALID_PAGES = new Set<NavPage>(['screens', 'hosts', 'walkthrough', 'style', 'compare', 'auto']);
+const VALID_PAGES = new Set<NavPage>(['screens', 'hosts', 'walkthrough', 'style', 'dot-matrix', 'context', 'compare', 'auto']);
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string): T => {
   const el = document.getElementById(id);
@@ -132,6 +136,8 @@ const byId = <T extends HTMLElement = HTMLElement>(id: string): T => {
 };
 
 let componentMap: ComponentMapHandle | undefined;
+let dotMatrixPage: DotMatrixPageHandle | undefined;
+let agentContextPage: AgentContextPageHandle | undefined;
 
 const state: AtlasState = {
   page: 'screens',
@@ -342,11 +348,11 @@ function showPage(page: NavPage): void {
     if (page === 'screens' && STORY_IDS.has(state.screen) && location.hash === '#screens') state.screen = 'active';
   }
   layoutScreens();
-  const pages: readonly AtlasPage[] = ['screens', 'hosts', 'style', 'compare', 'auto'];
+  const pages: readonly AtlasPage[] = ['screens', 'hosts', 'style', 'dot-matrix', 'context', 'compare', 'auto'];
   for (const p of pages) byId(`page-${p}`).hidden = p !== state.page;
   selectAttr('data-page', page === 'walkthrough' || (state.page === 'screens' && STORY_IDS.has(state.screen)) ? 'walkthrough' : state.page);
   const hint = document.querySelector<HTMLElement>('.top .hint');
-  if (hint) hint.style.visibility = ['style', 'compare', 'auto'].includes(state.page) ? 'hidden' : 'visible';
+  if (hint) hint.style.visibility = ['style', 'dot-matrix', 'context', 'compare', 'auto'].includes(state.page) ? 'hidden' : 'visible';
   if (state.page === 'screens') showScreen(state.screen);
   if (state.page === 'hosts') showHost(state.host);
   if (state.page === 'style') {
@@ -354,6 +360,16 @@ function showPage(page: NavPage): void {
     componentMap ??= createComponentMap(byId('componentMap'), theme);
   }
   componentMap?.setActive(state.page === 'style');
+  if (state.page === 'dot-matrix') {
+    history.replaceState(null, '', '#dot-matrix');
+    dotMatrixPage ??= createDotMatrixPage();
+  }
+  dotMatrixPage?.setActive(state.page === 'dot-matrix');
+  if (state.page === 'context') {
+    history.replaceState(null, '', '#context');
+    agentContextPage ??= createAgentContextPage();
+    void agentContextPage.load();
+  }
   if (state.page === 'compare') renderCompare(true);
   if (state.page === 'auto') {
     const autoFrame = byId<HTMLIFrameElement>('autoFrame');
@@ -652,7 +668,7 @@ document.addEventListener('keydown', (e: KeyboardEvent) => {
     return;
   }
   if (e.key === 't' || e.key === 'T') setTheme(!state.paper);
-  if (['style', 'compare', 'auto'].includes(state.page)) return;
+  if (['style', 'dot-matrix', 'context', 'compare', 'auto'].includes(state.page)) return;
   if (e.key === 'ArrowDown' || e.key === 'j') {
     e.preventDefault();
     step(1);
@@ -670,6 +686,28 @@ window.addEventListener('message', (e: MessageEvent<{ deckKey?: string }>) => {
   if (e.data?.deckKey === 'ArrowUp' || e.data?.deckKey === 'ArrowLeft') step(-1);
 });
 
+document.getElementById('openDotMatrixInMap')?.addEventListener('click', () => {
+  showPage('style');
+  const mapHost = byId('componentMap');
+  mapHost.scrollIntoView({ behavior: 'auto', block: 'nearest' });
+  const select = mapHost.querySelector<HTMLSelectElement>('select.map-jump-select');
+  if (select) {
+    select.value = 'cluster:dot-matrix';
+    select.dispatchEvent(new Event('change'));
+  }
+});
+
+document.getElementById('openPromptInjectionsCard')?.addEventListener('click', () => {
+  showPage('style');
+  const mapHost = byId('componentMap');
+  mapHost.scrollIntoView({ behavior: 'auto', block: 'nearest' });
+  const select = mapHost.querySelector<HTMLSelectElement>('select.map-jump-select');
+  if (select) {
+    select.value = 'specimen:prompt-injections';
+    select.dispatchEvent(new Event('change'));
+  }
+});
+
 setupCompareComposer();
 renderStyleGuide();
 
@@ -683,6 +721,7 @@ function applyHash(): void {
     state.cmpStatus = item as CompetitorStatusId;
   }
   showPage(page);
+  if (page === 'dot-matrix' && item) dotMatrixPage?.selectGlyph(item);
 }
 
 window.addEventListener('hashchange', applyHash);

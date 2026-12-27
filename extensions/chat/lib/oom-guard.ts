@@ -9,17 +9,21 @@
 //     - Dedicated `clanker-agents.slice`: caps the sum of all spawned agent CLIs and their child tools, plus each CLI
 //       launches in its own `clanker-agent-*.scope` via `systemd-run --user --scope` with OOMPolicy=continue so a
 //       runaway build/test tool is killed by the kernel in seconds without touching VS Code or the agent CLI.
+//       A CLI that the background service started is moved there once it runs (`adoptAgents`).
+//     - The slice may use what everything else leaves free below the limit (`capAgents`). The kernel enforces it, so it
+//       also holds when this process is starved and none of the layers below gets to run.
 //  2. Selective oom_score_adj (Linux):
 //     - VS Code core processes and direct agent CLI binaries go to the lowest user-allowed value (floor, usually 100).
 //     - Language servers go to HELPER_ADJ (500).
-//     - Child tools spawned by agents are NEVER shielded down to the floor; if one grows past 20% of RAM it goes to
-//       RUNAWAY_CHILD_ADJ (800) so the kernel kills the leak instead of desktop apps or VS Code.
+//     - Child tools spawned by agents inherit the CLI's value and are raised to HELPER_ADJ, above the desktop's 200; one
+//       past 20% of RAM goes to RUNAWAY_CHILD_ADJ (800). What an agent started is a tool whatever its name: a test copy
+//       of `clankerd` or VS Code is not the one that runs here.
 //  3. Active cross-platform memory watchdog (Linux, Windows, macOS):
 //     - Adaptive polling (10s normal, 2s above limit-15%).
 //     - At limit-10% (85%): closes idle warm CLI sessions (agy + Codex) and trims extension caches.
 //     - At limit-5% (90%): holds queued/scheduled turns back until memory recovers.
 //     - At limit (95%): emergency brake — sheds idle sessions/caches, and if still >= limit, terminates the largest
-//       runaway non-core Clanker child process and notifies open chats.
+//       runaway command of an agent (one process, or all of them when many share the memory) and notifies open chats.
 //  4. Interactive + queued gating (`waitForMemory`): avoids launching new CLIs over the configured RAM ceiling.
 
 const nodeFs = require('node:fs') as typeof import('node:fs');
@@ -161,6 +165,10 @@ const LANGUAGE_SERVER = /pylance|server\.bundle\.js|tsserver|typescript-language
 const EDITOR_PROCESS = /(?:^|[\\/])(?:code|code-insiders|codium|cursor|windsurf|antigravity|electron)(?:\.exe)?$/i;
 // Direct agent CLI binaries shielded at the floor; tools they spawn (node, python, chrome-headless, etc.) are not.
 const AGENT_CLI = /(?:^|[\\/])(?:claude|codex|agy|copilot|grok|gemini)(?:\.exe)?$/i;
+// Clanker's own daemon: it carries every running turn, so it is shielded like the editor and never stopped to save memory.
+const CLANKER_DAEMON = /(?:^|[\\/])(?:clankerd|clanker-core)(?:\.exe)?$/i;
+/** A cap that moved less than this is left alone. */
+const CAP_STEP_MB = 256;
 // Apps that are never made expendable: terminals (their shells may run your work) and other editors.
 const KEEP_APP = /konsole|terminal|kitty|alacritty|wezterm|foot|tilix|yakuake|ghostty|xterm|code|codium|cursor|windsurf|antigravity|kate|zed/i;
 
@@ -315,6 +323,20 @@ function descendantsOf(roots: Iterable<number>, procs: readonly ProcessInfo[]): 
   return seen;
 }
 
+/** What agents started, whatever it is called: everything below an agent CLI, and orphans of it in the agents' slice. */
+function agentTools(procs: readonly ProcessInfo[], agentPids: Iterable<number> = []): Set<number> {
+  const roots = new Set(agentPids);
+  for (const proc of procs) if (AGENT_CLI.test(proc.exe)) roots.add(proc.pid);
+  const tools = descendantsOf(roots, procs);
+  for (const proc of procs) {
+    // The shared service may have been started from an agent's shell; it left that shell and serves every window.
+    const sharedDaemon = CLANKER_DAEMON.test(proc.exe) && / --shared\b/.test(proc.cmdline);
+    if (proc.cgroup.includes(`/${AGENT_SLICE}/`) && !sharedDaemon) tools.add(proc.pid);
+  }
+  for (const proc of procs) if (AGENT_CLI.test(proc.exe) || roots.has(proc.pid)) tools.delete(proc.pid);
+  return tools;
+}
+
 class OomGuard {
   hasWork: () => boolean;
   releaseIdle: () => number;
@@ -348,6 +370,8 @@ class OomGuard {
   scopeSeq: number;
   lastTrimAt: number;
   lastEmergencyAt: number;
+  adopted: Map<number, string>;
+  capMb: number;
 
   constructor({
     hasWork = () => false,
@@ -405,6 +429,8 @@ class OomGuard {
     this.scopeSeq = 0;
     this.lastTrimAt = -Infinity;
     this.lastEmergencyAt = -Infinity;
+    this.adopted = new Map<number, string>(); // pid -> start time of the CLIs that were moved into the agents' slice
+    this.capMb = 0;
   }
 
   get supported(): boolean { return this.platform === 'linux'; }
@@ -443,6 +469,8 @@ class OomGuard {
       const stats = this.checkMemory();
       const limit = this.ramLimitPercent();
       const elevated = Boolean(stats && stats.usedPct >= limit - 15);
+      // A tool can fill the memory well within one maintenance interval.
+      if (this.supported && stats && (elevated || this.hasWork())) this.guardAgents(listProcesses(this.fs), stats);
       this.scheduleMemoryCheck(elevated ? this.fastPollMs : this.memPollMs);
     }, delayMs);
     this.memTimer.unref?.();
@@ -501,6 +529,82 @@ class OomGuard {
     };
   }
 
+  /** Keeps what agents run inside the limited slice and first in line when memory runs out. */
+  guardAgents(procs: readonly ProcessInfo[], stats: MemoryStats): void {
+    try {
+      this.shieldEditor(procs);
+      this.adoptAgents(procs);
+      this.capAgents(procs, stats);
+    } catch (error: unknown) { this.log(`oom guard: ${errorMessageOf(error)}`); }
+  }
+
+  /**
+   * Moves agent CLIs that run outside the agents' slice into it, with everything they started. The background service starts
+   * them without `wrapSpawn`, in the editor's own unit, where a runaway test takes the editor and the desktop along.
+   */
+  adoptAgents(procs: readonly ProcessInfo[]): void {
+    if (!this.scopeSupported) return;
+    const alive = new Set(procs.map((proc) => proc.pid));
+    for (const pid of this.adopted.keys()) if (!alive.has(pid)) this.adopted.delete(pid);
+    const known = new Set(this.listAgentPids() || []);
+    const tools = agentTools(procs, known);
+    const starters = new Set(procs.filter((proc) => proc.pid === this.selfPid || (CLANKER_DAEMON.test(proc.exe) && !tools.has(proc.pid))).map((proc) => proc.pid));
+    for (const proc of procs) {
+      if (tools.has(proc.pid) || starters.has(proc.pid) || proc.cgroup.includes(`/${AGENT_SLICE}/`)) continue;
+      if (!known.has(proc.pid) && !(AGENT_CLI.test(proc.exe) && starters.has(proc.ppid))) continue;
+      if (this.adopted.get(proc.pid) === proc.start) continue;
+      this.adopted.set(proc.pid, proc.start);
+      const below = descendantsOf([proc.pid], procs);
+      this.moveToSlice([proc.pid, ...below], (moved) => {
+        if (moved) return;
+        // One of its tools ended meanwhile. The CLI alone will do: what it starts from now on follows it.
+        this.moveToSlice([proc.pid], (alone) => {
+          if (alone) return;
+          this.adopted.delete(proc.pid); // tried again with the next pass
+          this.log(`oom guard: could not limit the memory of agent process ${proc.pid}`);
+        });
+      });
+    }
+  }
+
+  moveToSlice(pids: number[], done: (moved: boolean) => void): void {
+    const unit = `clanker-agent-adopted-${this.selfPid}-${++this.scopeSeq}.scope`;
+    this.exec('busctl', [
+      '--user', '--quiet', 'call', 'org.freedesktop.systemd1', '/org/freedesktop/systemd1', 'org.freedesktop.systemd1.Manager', 'StartTransientUnit',
+      'ssa(sv)a(sa(sv))', unit, 'fail', '4',
+      'PIDs', 'au', String(pids.length), ...pids.map(String),
+      'Slice', 's', AGENT_SLICE,
+      'OOMPolicy', 's', 'continue',
+      'CollectMode', 's', 'inactive-or-failed',
+      '0',
+    ], { timeout: 5000 }, (error) => done(!error));
+  }
+
+  /** Lets all agents together use what everything else leaves free below the limit, and no more. */
+  capAgents(procs: readonly ProcessInfo[], stats: MemoryStats): void {
+    const inSlice = procs.find((proc) => proc.cgroup.includes(`/${AGENT_SLICE}/`))?.cgroup;
+    if (!inSlice || !Number.isFinite(stats.availableMb)) return;
+    const slice = inSlice.slice(0, inSlice.indexOf(`/${AGENT_SLICE}/`) + AGENT_SLICE.length + 1);
+    let text = '';
+    try { text = String(this.fs.readFileSync(`/sys/fs/cgroup${slice}/memory.stat`, 'utf8')); } catch { return; }
+    // Files in /tmp count too where it lives in memory (shmem). The page cache does not: the kernel takes it back by itself.
+    const mb = (key: string): number => (Number(new RegExp(`^${key} (\\d+)`, 'm').exec(text)?.[1]) || 0) / 1048576;
+    const agentsMb = mb('anon') + mb('shmem');
+    const othersMb = Math.max(0, stats.usedMb - agentsMb);
+    const room = stats.totalMb * (this.ramLimitPercent() / 100) - othersMb;
+    // Never below what is in use: over the limit, `stopLargestRunaway` chooses what ends.
+    const cap = Math.round(Math.max(room, agentsMb + 128, Math.min(1024, stats.totalMb * 0.15)));
+    if (Math.abs(cap - this.capMb) < CAP_STEP_MB) return;
+    this.capMb = cap;
+    this.exec('systemctl', ['--user', 'set-property', '--runtime', AGENT_SLICE, `MemoryMax=${cap}M`], { timeout: 5000 }, (error) => { if (error) this.capMb = 0; });
+  }
+
+  uncapAgents(): void {
+    if (!this.capMb) return;
+    this.capMb = 0;
+    this.exec('systemctl', ['--user', 'set-property', '--runtime', AGENT_SLICE, 'MemoryMax=infinity'], { timeout: 5000 }, () => {});
+  }
+
   /** Stops a systemd agent scope so the kernel reaps every remaining descendant, even detached orphans. */
   stopScope(unit: string | null | undefined): void {
     if (!this.supported || !unit) return;
@@ -510,13 +614,13 @@ class OomGuard {
   /** One Linux maintenance pass: drop-ins, selective editor shield, expendable apps while working. */
   tick(): void {
     if (!this.supported) return;
-    if (!this.enabled()) { this.restore(); return; }
+    if (!this.enabled()) { this.uncapAgents(); this.restore(); return; }
     try {
       this.probeScope();
       const key = `${this.ramLimitPercent()}`;
       if (this.dropInsKey !== key) { this.dropInsKey = key; this.ensureDropIns(); }
       const procs = listProcesses(this.fs);
-      this.shieldEditor(procs);
+      this.guardAgents(procs, this.memory());
       if (this.hasWork()) this.markExpendable(procs); else this.restore(procs);
     } catch (error: unknown) { this.log(`oom guard: ${errorMessageOf(error)}`); }
   }
@@ -563,39 +667,56 @@ class OomGuard {
     }
   }
 
-  /** Finds and terminates the single largest RSS non-core Clanker child process when RAM hits the ceiling. */
+  /** Finds and ends what an agent runs that takes the most memory when RAM hits the ceiling. */
   stopLargestRunaway(stats: MemoryStats, limit: number): EmergencyStopInfo | null {
     if (!this.supported) return null;
     const procs = listProcesses(this.fs);
     const agentRoots = new Set((this.listAgentPids() || []).filter((pid) => Number.isInteger(pid) && pid > 1));
-    const agentDescendants = descendantsOf(agentRoots, procs);
+    const tools = agentTools(procs, agentRoots);
     const own = cgroupOf(this.selfPid, this.fs);
     const sliceSegment = `/${AGENT_SLICE}/`;
 
-    const isCoreEditor = (proc: ProcessInfo): boolean => proc.pid === this.selfPid || (EDITOR_PROCESS.test(proc.exe) && !LANGUAGE_SERVER.test(proc.program));
-    const isAgentToolChild = (proc: ProcessInfo): boolean => agentDescendants.has(proc.pid) && !isCoreEditor(proc);
-    const isAgentSliceChild = (proc: ProcessInfo): boolean => proc.cgroup.includes(sliceSegment) && !isCoreEditor(proc);
-    const isOwnRunawayHelper = (proc: ProcessInfo): boolean => Boolean(own && proc.cgroup === own && !isCoreEditor(proc) && !AGENT_CLI.test(proc.exe) && (LANGUAGE_SERVER.test(proc.program) || proc.rssMb >= EMERGENCY_MIN_RSS_MB));
+    const isCore = (proc: ProcessInfo): boolean => proc.pid === this.selfPid
+      || (!tools.has(proc.pid) && (CLANKER_DAEMON.test(proc.exe) || (EDITOR_PROCESS.test(proc.exe) && !LANGUAGE_SERVER.test(proc.program))));
+    const isOwnRunawayHelper = (proc: ProcessInfo): boolean => Boolean(own && proc.cgroup === own && !AGENT_CLI.test(proc.exe) && !agentRoots.has(proc.pid) && (LANGUAGE_SERVER.test(proc.program) || proc.rssMb >= EMERGENCY_MIN_RSS_MB));
 
-    // Prefer terminating a runaway tool subprocess spawned by an agent before touching an agent CLI itself.
-    const toolCandidates = procs
-      .filter((p) => (isAgentToolChild(p) || (isAgentSliceChild(p) && !AGENT_CLI.test(p.exe)) || isOwnRunawayHelper(p)) && p.rssMb >= EMERGENCY_MIN_RSS_MB)
-      .sort((a, b) => b.rssMb - a.rssMb);
-    const agentCandidates = procs
-      .filter((p) => (agentRoots.has(p.pid) || isAgentSliceChild(p)) && !isCoreEditor(p) && p.rssMb >= EMERGENCY_MIN_RSS_MB)
-      .sort((a, b) => b.rssMb - a.rssMb);
-    const victim = toolCandidates[0] || agentCandidates[0];
+    // Prefer a tool that an agent started before touching an agent CLI itself.
+    const candidates = new Map(procs.filter((p) => !isCore(p) && (tools.has(p.pid) || isOwnRunawayHelper(p))).map((p) => [p.pid, p]));
+    // One command can spread its memory over many processes. They are weighed, and end, together.
+    const commands = new Map<number, ProcessInfo[]>();
+    for (const proc of candidates.values()) {
+      let top = proc;
+      for (let up = candidates.get(top.ppid), steps = 0; up && steps < 100; up = candidates.get(top.ppid), steps++) top = up;
+      const members = commands.get(top.pid);
+      if (members) members.push(proc); else commands.set(top.pid, [proc]);
+    }
+    const sum = (list: readonly ProcessInfo[]): number => list.reduce((mb, p) => mb + p.rssMb, 0);
+    const heaviest = [...commands].map(([pid, members]) => ({ top: candidates.get(pid)!, members, rssMb: sum(members) }))
+      .filter((command) => command.rssMb >= EMERGENCY_MIN_RSS_MB).sort((a, b) => b.rssMb - a.rssMb)[0];
+    let victim: ProcessInfo | undefined, ending: ProcessInfo[] = [];
+    if (heaviest) {
+      const largest = heaviest.members.reduce((a, b) => (b.rssMb > a.rssMb ? b : a));
+      const alone = largest.rssMb >= heaviest.rssMb / 2;
+      victim = alone ? largest : heaviest.top;
+      ending = alone ? [largest] : heaviest.members;
+    } else {
+      victim = procs.filter((p) => (agentRoots.has(p.pid) || (p.cgroup.includes(sliceSegment) && AGENT_CLI.test(p.exe))) && !isCore(p) && p.rssMb >= EMERGENCY_MIN_RSS_MB)
+        .sort((a, b) => b.rssMb - a.rssMb)[0];
+      if (victim) ending = [victim];
+    }
     if (!victim) return null;
 
-    const name = path.basename(victim.exe || '') || victim.program.split(' ')[0] || `pid ${victim.pid}`;
-    try { this.signal(victim.pid, 'SIGTERM'); } catch { /* may already be exiting */ }
-    const escalate = setTimeout(() => {
-      try { this.signal(victim.pid, 'SIGKILL'); } catch { /* already gone */ }
-    }, 1500);
+    // Chromium/Electron renderers overwrite /proc/<pid>/cmdline with spaces instead of NULs, putting the full
+    // flag list inside argv[0]; strip at the first whitespace so the process name stays short and legible.
+    const exeToken = (victim.exe || '').trim().split(/\s+/)[0] || '';
+    const name = path.basename(exeToken) || victim.program.trim().split(/\s+/)[0] || `pid ${victim.pid}`;
+    const send = (sig: NodeJS.Signals): void => { for (const { pid } of ending) { try { this.signal(pid, sig); } catch { /* already gone */ } } };
+    send('SIGTERM');
+    const escalate = setTimeout(() => send('SIGKILL'), 1500);
     escalate.unref?.();
 
-    const info: EmergencyStopInfo = { pid: victim.pid, name, cmdline: victim.cmdline.slice(0, 160), rssMb: Math.round(victim.rssMb), usedPct: Number(stats.usedPct.toFixed(1)), maxRamPercent: limit };
-    this.log(`memory guard: RAM ${info.usedPct}% >= ${limit}% limit — stopped runaway process ${info.name} (pid ${info.pid}, ${info.rssMb} MB RSS)`);
+    const info: EmergencyStopInfo = { pid: victim.pid, name, cmdline: victim.cmdline.slice(0, 240), rssMb: Math.round(sum(ending)), usedPct: Number(stats.usedPct.toFixed(1)), maxRamPercent: limit };
+    this.log(`memory guard: RAM ${info.usedPct}% >= ${limit}% limit — stopped runaway process ${info.name} (pid ${info.pid}${ending.length > 1 ? ` and ${ending.length - 1} more` : ''}, ${info.rssMb} MB RSS)`);
     try { this.onEmergencyStop?.(info); } catch { /* ignore listener errors */ }
     return info;
   }
@@ -617,6 +738,7 @@ class OomGuard {
     const runawayMb = totalMb * 0.2;
     const floor = this.lowestAllowed();
     const sliceSegment = `/${AGENT_SLICE}/`;
+    const tools = agentTools(procs, this.listAgentPids() || []);
     for (const proc of procs) {
       const inOwn = Boolean(own && proc.cgroup === own);
       const inAgentSlice = proc.cgroup.includes(sliceSegment);
@@ -625,12 +747,14 @@ class OomGuard {
         if (proc.adj < HELPER_ADJ) this.write(proc.pid, HELPER_ADJ);
         continue;
       }
-      const isCore = proc.pid === this.selfPid || (inOwn && EDITOR_PROCESS.test(proc.exe)) || AGENT_CLI.test(proc.exe);
+      const isTool = tools.has(proc.pid) && proc.pid !== this.selfPid;
+      const isCore = !isTool && (proc.pid === this.selfPid || (inOwn && EDITOR_PROCESS.test(proc.exe)) || AGENT_CLI.test(proc.exe) || CLANKER_DAEMON.test(proc.exe));
       if (isCore) {
         if (Number.isFinite(floor) && proc.adj > floor) this.write(proc.pid, floor);
-      } else if (proc.rssMb > runawayMb && proc.adj < RUNAWAY_CHILD_ADJ) {
-        // Never shield runaway child tools (node, python, chrome-headless, builds); make the kernel kill them first.
-        this.write(proc.pid, RUNAWAY_CHILD_ADJ);
+      } else {
+        // Tools (node, python, chrome-headless, builds) inherit the CLI's low value; the kernel must take them before the desktop.
+        const wanted = proc.rssMb > runawayMb ? RUNAWAY_CHILD_ADJ : isTool ? HELPER_ADJ : 0;
+        if (proc.adj < wanted) this.write(proc.pid, wanted);
       }
     }
   }
@@ -744,6 +868,7 @@ module.exports = {
   memoryStats,
   clampRamPercent,
   descendantsOf,
+  agentTools,
   AGENT_SLICE,
   DEFAULT_MAX_RAM_PERCENT,
   MIN_MAX_RAM_PERCENT,

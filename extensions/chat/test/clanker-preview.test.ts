@@ -124,11 +124,7 @@ test('publish writes self-resolving launcher and wrapper whose --help works with
   }
 });
 
-test('fea distinguishes a setup from a study and cannot silently solve an edited mesh', async () => {
-  const cmd = preview.parseArgs(['fea', 'beam.step', '--study', 'beam.json', '--out', 'result']);
-  assert.equal(cmd.cmd, 'fea');
-  assert.equal(cmd.opts.study, path.resolve('beam.json'));
-  assert.equal(preview.parseArgs(['fea', 'arm.step', '--occurrence', 'pin']).opts.occurrence, 'pin');
-  await assert.rejects(preview.main(['fea', __filename, '--controls', 'size.json']), /source geometry/);
-  await assert.rejects(preview.main(['fea', __filename]), /STEP or XBF/);
+test('batch pictures and mesh accuracy are read from the command line', () => {
+  assert.equal(preview.parseArgs(['inspect', 'a.step', '--mesh-tolerance', '0.02']).opts.meshTolerance, 0.02);
+  assert.deepEqual(preview.parseArgs(['render', 'a.step', '--views', 'iso,front']).opts.views, ['iso', 'front']);
 });

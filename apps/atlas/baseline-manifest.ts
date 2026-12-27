@@ -26,7 +26,7 @@ export const ATLAS_BASELINE: Group[] = [
     { id: 'find', state: 'find', ready: '.chat-find:not([hidden]) input', width: 390 },
   ] },
   { id: 'media', title: 'Media and file previews', covers: 'Text, table, audio, image/card preview and attachment chips', shots: [
-    { id: 'media', state: 'media', ready: '.msg-user', match: 'Export the voiceover' },
+    { id: 'media', state: 'media', ready: '.msg-user', match: 'Export the mockup' },
     { id: 'pdf', state: 'media', ready: '.chat-media-card[data-path*="release-brief.pdf"].is-ready img', crop: '.chat-media-card[data-path*="release-brief.pdf"]' },
   ] },
   { id: 'genui', title: 'Intelligent UI', covers: 'Metric, chart, calculator, plot, compare, map, and grouped adaptive controls', shots: [
@@ -71,6 +71,10 @@ export const ATLAS_BASELINE: Group[] = [
   ] },
   { id: 'knowledge', title: 'Knowledge and skills', covers: 'Project scopes, ready/offline/dirty sources, skill-trust status', shots: [
     { id: 'knowledge', state: 'settings-knowledge', ready: '#settingsModal [data-pane="knowledge"]', width: 900 },
+  ] },
+  { id: 'remote-place', title: 'Remote computers and cloud', covers: 'Run this chat on popover with OS tiles, composer diff strip, and Settings → Remote → Computers', shots: [
+    { id: 'remote-place', state: 'remote-place', ready: '#placeMenu.is-open', width: 480 },
+    { id: 'remote-computers', state: 'settings-remote', ready: '#settingsModal [data-role="computersCard"]', width: 900 },
   ] },
   { id: 'voice', title: 'Voice and reduced effects', covers: 'Listening feedback and level, simulated volume, settings microphone test controls', shots: [
     { id: 'voice', state: 'voice-reduced', ready: '.voice-status[data-signal]', width: 390 },

@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { readJsonStore, writeJsonStore } = require('./json-store.ts');
 
 const ICON_TYPES = { '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.ico': 'image/x-icon' };
 const ICON_LIMIT = 256 * 1024; // the rail ships the icon inside the 'project' message, so it stays small
@@ -79,16 +80,21 @@ function realPath(file) {
 }
 const key = folder => process.platform === 'win32' ? folder.toLowerCase() : folder;
 
+const REMOVED_LIMIT = 200;
+const isList = value => Array.isArray(value);
+
 // User-local identities survive folder moves. No project code or history is stored in this registry.
 class ProjectRegistry {
   declare sessionDir: any;
   declare file: string;
+  declare removedFile: string;
   declare recovery: any;
   declare _listCache: any;
 
   constructor(sessionDir, recovery) {
     this.sessionDir = sessionDir;
     this.file = path.join(sessionDir, 'projects.json');
+    this.removedFile = path.join(sessionDir, 'projects-removed.json');
     this.recovery = recovery;
     this._listCache = null; // { stamp, items }
   }
@@ -141,7 +147,10 @@ class ProjectRegistry {
     const items = this.list();
     const existing = root && items.find(item => item.root && key(item.root) === key(root));
     if (existing) return existing;
-    const project = { id: crypto.randomUUID(), name: String(name || (root && path.basename(root)) || 'Planning').trim().slice(0, 120), root };
+    // A folder that comes back is the same project: its chats still carry the old id, and would belong to nothing under a new one.
+    const before = root && this.removed().find(item => key(item.root) === key(root) && !items.some(other => other.id === item.id));
+    const project: Record<string, any> = { id: before?.id || crypto.randomUUID(), name: String(name || (root && path.basename(root)) || 'Planning').trim().slice(0, 120), root };
+    if (before?.icon) try { checkIcon(iconFile(project, before.icon)); project.icon = before.icon; } catch { /* the picture is gone */ }
     items.push(project); this.write(items);
     return project;
   }
@@ -161,11 +170,18 @@ class ProjectRegistry {
     if (changes.name) project.name = String(changes.name).trim().slice(0, 120);
     this.write(items); return project;
   }
-  /** Unregisters a project. Its folder and the chats bound to it stay untouched. */
+  /** Folder projects that were unregistered, the latest first. */
+  removed() { return (readJsonStore(this.removedFile, isList).value || []).filter(item => typeof item?.id === 'string' && typeof item.root === 'string'); }
+  /** Unregisters a project. Its folder and the chats bound to it stay untouched, and adding the folder again brings it back. */
   remove(id) {
     const items = this.list(), at = items.findIndex(item => item.id === id);
     if (at < 0) throw new Error('Project not found.');
     const [project] = items.splice(at, 1);
+    if (project.root) {
+      const others = this.removed().filter(item => item.id !== project.id && key(item.root) !== key(project.root));
+      try { writeJsonStore(this.removedFile, [project, ...others].slice(0, REMOVED_LIMIT), isList); }
+      catch (error) { require('./log.ts').warn('projects', 'The removed project could not be remembered:', error?.message || error); }
+    }
     this.write(items); return project;
   }
   /** The project whose folder holds `file`. Roots are stored resolved, so a path that reaches them another way (8.3 short names, junctions, a subst drive) is resolved once if the plain match fails. */
@@ -206,70 +222,6 @@ class ProjectRegistry {
     const isolated = project?.root && worktree?.path ? worktree : null;
     if (isolated && !fs.existsSync(isolated.path) && !allowMissing) throw new Error(`The worktree for this chat (${isolated.path}) is gone. Type /worktree remove to go back to the project folder.`);
     return { project, sessionDir, attachmentsDir, workspaceDir: isolated ? isolated.path : projectRoot, projectRoot, worktree: isolated };
-  }
-  _hasRecoveryOnlyProjects() {
-    if (!this.recovery || typeof this.recovery.projectBackup !== 'function') return false;
-    try {
-      return !fs.existsSync(this.file) && fs.existsSync(this.recovery.projectBackup());
-    } catch {
-      return false;
-    }
-  }
-  /**
-   * CORE-01 Tier 3: Rust `clankerd` fast path for reading & normalizing `projects.json`
-   * with transparent JS fallback when the daemon is unavailable or recovery-only restore is needed.
-   */
-  async listViaDaemon({ daemonClient = null } = {}) {
-    const svc = daemonClient || (() => {
-      try { return require('./clankerd-client.ts').getActiveServiceClient('projects', 1); } catch { return null; }
-    })();
-    if (svc && typeof svc.listProjects === 'function' && !this._hasRecoveryOnlyProjects()) {
-      try {
-        const res = await svc.listProjects({ file: path.resolve(this.file) });
-        if (res && Array.isArray(res.projects)) {
-          const frozen = res.projects.map(item => ({ ...item }));
-          this._listCache = { stamp: this._cacheStamp(), items: frozen };
-          return {
-            source: 'clankerd',
-            projects: frozen.map(item => ({ ...item })),
-            quarantined: Number(res.quarantined) || 0,
-            recoveredFromBackup: Boolean(res.recoveredFromBackup),
-          };
-        }
-      } catch { /* fall back to local JS registry */ }
-    }
-    const projects = this.list();
-    return { source: 'js', projects, quarantined: 0, recoveredFromBackup: false };
-  }
-  /**
-   * CORE-01 Tier 3: Rust `clankerd` atomic normalized save for `projects.json`
-   * with transparent JS fallback when the daemon is unavailable.
-   */
-  async saveViaDaemon(items, { daemonClient = null } = {}) {
-    const payload = Array.isArray(items) ? items : [];
-    const svc = daemonClient || (() => {
-      try { return require('./clankerd-client.ts').getActiveServiceClient('projects', 1); } catch { return null; }
-    })();
-    if (svc && typeof svc.saveProjects === 'function') {
-      try {
-        this._listCache = null;
-        const res = await svc.saveProjects({ file: path.resolve(this.file), projects: payload });
-        if (res?.saved && Array.isArray(res.projects)) {
-          this.recovery?.saveProjects(res.projects);
-          const frozen = res.projects.map(item => ({ ...item }));
-          this._listCache = { stamp: this._cacheStamp(), items: frozen };
-          return {
-            source: 'clankerd',
-            saved: true,
-            projects: frozen.map(item => ({ ...item })),
-            count: Number.isFinite(res.count) ? res.count : frozen.length,
-          };
-        }
-      } catch { /* fall back to local JS registry */ }
-    }
-    this.write(payload);
-    const saved = this.list();
-    return { source: 'js', saved: true, projects: saved, count: saved.length };
   }
 }
 

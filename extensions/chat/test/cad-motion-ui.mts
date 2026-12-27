@@ -244,7 +244,7 @@ const suites: Record<string, () => Promise<void>> = {
     await page.waitForFunction(() => /Frame [2-9]/.test(document.querySelector('.cad-film-count')?.textContent || ''), null, { timeout: 30000 });
     await pill('Stop').click();
     await page.waitForSelector('text=Export stopped', { timeout: 20000 });
-    await page.waitForTimeout(200);
+    for (let i = 0; i < 100 && fs.readdirSync(tmp).length > 1; i++) await page.waitForTimeout(100); // the file goes once ffmpeg has ended
     assert.deepEqual(fs.readdirSync(tmp).sort(), ['case.mp4']);
     await motion('play').click(); const t = await state((s) => s.motion.time); await page.waitForFunction((was: number) => (window as any).vp.state.motion.time !== was, t, { timeout: 20000 });
     // The GLB opens in the same viewer and has its own clip.
@@ -256,6 +256,16 @@ const suites: Record<string, () => Promise<void>> = {
     await page.locator('[data-action="motion"]').click();
     assert.deepEqual(await page.evaluate(() => (window as any).vp.motionDoc().tracks.map((x: any) => x.type)), ['clip']);
     exporter.dispose(); await page.close();
+  },
+
+  // A card two abreast in the chat (366 px): the profile button once hung below the picture's edge.
+  async narrowCard() {
+    const { page, load } = await open(366, 268);
+    await load('case.stl', null, true);
+    const [stage, profile, tools] = await Promise.all(['.cad-stage', '.cad-profile', '.cad-hud > .cad-hud-group:last-child'].map((s) => page.locator(s).boundingBox()));
+    assert.ok(profile!.y + profile!.height <= tools!.y + 1 || profile!.x >= tools!.x + tools!.width, 'the profile button is clear of the toolbar');
+    assert.ok(profile!.y + profile!.height <= stage!.y + stage!.height, `the profile button stays in the picture: ${JSON.stringify({ stage, profile })}`);
+    await page.close();
   },
 
   async compact() {

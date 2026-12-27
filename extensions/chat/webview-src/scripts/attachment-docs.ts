@@ -1760,6 +1760,7 @@
 
   function cadViewerFrame(attachment: any, name: string, fmt: (size: number) => string, hooks: AttachmentDocHooks = {}) {
     const view = frame(name, fmt(attachment.size));
+    view.body.classList.add('is-cad-body'); // from the start, so the window opens at full size instead of growing once the viewer loads
     const existing = hooks.cadViewport && !hooks.cadViewport.isDisposed?.() ? hooks.cadViewport : null;
     if (!existing && !window.cadViewer?.createViewport) {
       if (window.clankerLazy?.ensureCadViewer) {
@@ -1772,7 +1773,14 @@
           lazySub = cadViewerFrame(attachment, name, fmt, hooks);
           view.root.replaceChildren(...lazySub.element.childNodes);
         }).catch(() => { if (!disposed) view.status('CAD viewer unavailable'); });
-        return { element: view.root, dispose: () => { disposed = true; lazySub?.dispose?.(); } };
+        // Snapshot and Comment are offered right away; they answer once the viewer is there.
+        return {
+          element: view.root,
+          captureView: async () => (await lazySub?.captureView?.()) || null,
+          pickReviewPoint: (x, y) => lazySub?.pickReviewPoint?.(x, y) || null,
+          clearReviewPoint: () => lazySub?.clearReviewPoint?.(),
+          dispose: () => { disposed = true; lazySub?.dispose?.(); },
+        };
       }
       view.status('CAD viewer unavailable');
       return { element: view.root, dispose: () => {} };
@@ -1790,7 +1798,6 @@
       if (originParent) originParent.replaceChild(placeholder, elNode);
       const restoreHooks = vp.setHooks?.(hooks);
       vp.setCompact?.(false);
-      view.body.classList.add('is-cad-body');
       view.body.replaceChildren(elNode);
       let restored = false;
       dispose = () => {
@@ -1817,13 +1824,13 @@
         formatOverride: attachment.convertedFormat || (attachment.name || attachment.path || '').split('.').at(-1) || '',
         size: attachment.size,
         compact: false,
+        autoCenter: true,
         onMarkup: hooks.onMarkup || null,
         onAttachView: hooks.onAttachView || null,
         onAnswerSelection: hooks.onAnswerSelection || null,
         onBlenderRender: hooks.onBlenderRender || null,
         onOpenSlicer: hooks.onOpenSlicer || null,
       });
-      view.body.classList.add('is-cad-body');
       view.body.replaceChildren(vp.element);
       dispose = vp.dispose;
     }

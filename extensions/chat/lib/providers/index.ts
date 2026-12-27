@@ -11,6 +11,7 @@
 //   company       who makes the models                    color         '#rrggbb', the provider's accent
 //   cli           the command a person types              icon          optional SVG string; a monogram is drawn without one
 //   headlessApprovals  false when it cannot ask for approval run headless (default true)
+//   autoApprovesAll    true when Auto mode approves every tool, the same as Full Access; the UI says so
 //   nativeAutoCompaction  true or (env) => boolean when the CLI manages its context automatically
 //   locate(h)     candidate paths for the binary, best first; h = { onPath, inExtensions, join, home, local, npmGlobal }
 //   npmPackage    latest version comes from the npm registry   latestVersion(fetch)  or from here (null = unknown)
@@ -20,6 +21,7 @@
 //   terminalLogin sign-in runs in a visible setup terminal (device codes, questions)
 //   autoSelectLogin  ms after the setup terminal opens to press Enter on the CLI's login menu (when `login` is empty and the bare CLI asks)
 //   watchSignIn   its status command is real, so Clanker checks it while the setup terminal is open and closes the terminal on success
+//                 ('signedOut': only when that check said signed out before, because it cannot see an ended sign-in)
 //   authStatus    { args, input?, timeoutMs?, interpret(result, ctx?) -> 'connected' | 'ready' | 'signin' | 'broken' | 'missing' | 'unknown' }
 //   entitlement   optional ({ result, home, env, languageServer }) -> null | { kind: 'plan', reason, detail } (may be async; null = fine, undefined = cannot tell, the last verdict stands); run after each sign-in check
 //                 that says connected. Say so here when the CLI stays "signed in" after the plan that unlocks it ends.
@@ -69,7 +71,7 @@ function autoCompacts(id, env = process.env) {
 }
 
 /** What the webviews need: no functions, nothing about the machine. */
-const displayList = () => all().map(({ id, name, accountName, company, color, cli, icon, headlessApprovals, optional, isAcp }) => ({ id, name, accountName, company, color, cli, headlessApprovals: headlessApprovals !== false, ...(optional ? { optional: true } : {}), ...(isAcp ? { isAcp: true } : {}), ...(icon ? { icon } : {}) }));
+const displayList = () => all().map(({ id, name, accountName, company, color, cli, icon, headlessApprovals, autoApprovesAll, optional, isAcp }) => ({ id, name, accountName, company, color, cli, headlessApprovals: headlessApprovals !== false, ...(autoApprovesAll ? { autoApprovesAll: true } : {}), ...(optional ? { optional: true } : {}), ...(isAcp ? { isAcp: true } : {}), ...(icon ? { icon } : {}) }));
 
 /** The accent rules a provider needs in the webviews (the built-in ones also sit in style.css; the same rule twice is harmless). */
 function accentCss(list = displayList()) {

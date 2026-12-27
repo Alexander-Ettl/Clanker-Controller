@@ -13,11 +13,13 @@ const {
   pickStatusWord,
 } = require('../webview-src/scripts/status-words.ts');
 
-test('VALID_MODES includes emote at index 1 and normalizeMode defaults to emote on fresh installs', () => {
-  assert.deepEqual(VALID_MODES, ['plain', 'emote', 'expressive', 'silly', 'unhinged']);
+test('VALID_MODES starts with expressive (dot matrix) followed by emote, silly, unhinged and normalizes legacy plain', () => {
+  assert.deepEqual(VALID_MODES, ['expressive', 'emote', 'silly', 'unhinged']);
+  assert.equal(normalizeMode('plain'), 'expressive');
+  assert.equal(normalizeMode('expressive'), 'expressive');
   assert.equal(normalizeMode('emote'), 'emote');
-  assert.equal(normalizeMode('unknown'), 'emote');
-  assert.equal(normalizeMode(undefined), 'emote');
+  assert.equal(normalizeMode('unknown'), 'expressive');
+  assert.equal(normalizeMode(undefined), 'expressive');
   assert.deepEqual(EMOTE_THINK_DECK, ['💡', '🤔', '🧠', '✨']);
   assert.equal(EMOTE_TOOL_MAP.shell, '🚀');
   assert.equal(EMOTE_TOOL_MAP.edit, '✏️');

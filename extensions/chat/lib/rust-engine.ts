@@ -167,6 +167,7 @@ interface StreamEngineLike extends EventEmitterType {
   cwd: string;
   attachmentsDir: string | null;
   knowledgeDirs: string[];
+  hooksTrusted: boolean;
   models: Record<string, string | undefined>;
   permissionMode: string | null;
   interactive: boolean;
@@ -241,6 +242,8 @@ interface RustStreamEngineOptions {
   permissionMode?: string | null;
   keepAgyWarm?: boolean;
   promptReactions?: boolean | (() => boolean) | null;
+  /** Offer the local `clanker` MCP server; default: as `promptReactions`. */
+  clankerTools?: boolean | (() => boolean) | null;
   agyIdleMs?: number;
   codexIdleMs?: number;
   daemonStartAckTimeoutMs?: number;
@@ -282,6 +285,12 @@ interface InlineReactionScannerLike {
   flush(): { emoji: string; text: string };
 }
 
+const log = require('./log.ts') as { warn: (source: string, ...parts: unknown[]) => void; info: (source: string, ...parts: unknown[]) => void };
+/** How long the backup runs before the usual engine is tried again (doubling), and after how many failures it is left alone. */
+const ENGINE_RETRY_MS = 60_000;
+const ENGINE_MAX_FAILURES = 3;
+const saidPerWindow = new Set<string>(); // facts about this installation, the same in every chat
+const { claudeGuardFile } = require('./command-guard.ts') as { claudeGuardFile: (dir?: string | null, options?: { trusted?: boolean }) => string };
 const reactionMcpConfigFile = (...args: unknown[]): string => (require('./reaction-mcp.ts') as { reactionMcpConfigFile: (...a: unknown[]) => string }).reactionMcpConfigFile(...args);
 const createInlineReactionScanner = (): InlineReactionScannerLike => {
   const { InlineReactionScanner } = require('./reaction-mcp.ts') as { InlineReactionScanner: new () => InlineReactionScannerLike };
@@ -1041,12 +1050,14 @@ class RustStreamEngine extends EventEmitter {
   attachmentsDir: string | null;
   sessionDir: string | null;
   knowledgeDirs: string[];
+  hooksTrusted: boolean;
   models: Record<string, string | undefined>;
   interactive: boolean;
   permissionMode: string | null;
   sessionName: string;
   keepAgyWarm: boolean;
   promptReactions: () => boolean;
+  clankerTools: () => boolean;
   agyIdleMs: number;
   codexIdleMs: number;
   wrapSpawn: unknown;
@@ -1102,6 +1113,13 @@ class RustStreamEngine extends EventEmitter {
   _runningSubagents: Set<string>;
   _attachingLiveBuffer: Array<{ event: Record<string, any>; turnId: string | null }> | null;
   _crashedFallbackToNode: boolean;
+  _engineFailures: number;
+  _coreLaunchError: string;
+  _engineRetryAt: number;
+  _onBackup: boolean;
+  _backupNote: string;
+  _daemonFailures: number;
+  _daemonRetryAt: number;
   _disposed: boolean;
   _inlineReactionScanner: InlineReactionScannerLike;
   _stripLeadingNewlinesAfterReact: boolean;
@@ -1119,6 +1137,7 @@ class RustStreamEngine extends EventEmitter {
       permissionMode = null,
       keepAgyWarm = true,
       promptReactions = null,
+      clankerTools = null,
       agyIdleMs = AGY_IDLE_MS,
       codexIdleMs = CODEX_IDLE_MS,
       daemonStartAckTimeoutMs = 12000,
@@ -1148,12 +1167,14 @@ class RustStreamEngine extends EventEmitter {
     this.attachmentsDir = attachmentsDir || null;
     this.sessionDir = sessionDir || null;
     this.knowledgeDirs = [];
+    this.hooksTrusted = false;
     this.models = models;
     this.interactive = Boolean(interactive);
     this.permissionMode = permissionMode;
     this.sessionName = '';
     this.keepAgyWarm = keepAgyWarm !== false;
     this.promptReactions = typeof promptReactions === 'function' ? promptReactions : () => promptReactions === true;
+    this.clankerTools = typeof clankerTools === 'function' ? clankerTools : () => clankerTools ?? this.promptReactions();
     this.agyIdleMs = Number.isFinite(agyIdleMs) ? agyIdleMs : AGY_IDLE_MS;
     this.codexIdleMs = Number.isFinite(codexIdleMs) ? codexIdleMs : CODEX_IDLE_MS;
     this.wrapSpawn = wrapSpawn;
@@ -1215,6 +1236,13 @@ class RustStreamEngine extends EventEmitter {
     this._runningSubagents = new Set();
     this._attachingLiveBuffer = null;
     this._crashedFallbackToNode = false;
+    this._engineFailures = 0;
+    this._coreLaunchError = '';
+    this._engineRetryAt = 0;
+    this._onBackup = false;
+    this._backupNote = '';
+    this._daemonFailures = 0;
+    this._daemonRetryAt = 0;
     this._disposed = false;
     this._inlineReactionScanner = createInlineReactionScanner();
     this._stripLeadingNewlinesAfterReact = false;
@@ -1271,6 +1299,7 @@ class RustStreamEngine extends EventEmitter {
       this._nodeEngine.cwd = this.cwd;
       this._nodeEngine.attachmentsDir = this.attachmentsDir;
       this._nodeEngine.knowledgeDirs = this.knowledgeDirs;
+      this._nodeEngine.hooksTrusted = this.hooksTrusted;
       this._nodeEngine.models = this.models;
       this._nodeEngine.permissionMode = this.permissionMode;
       this._nodeEngine.interactive = this.interactive;
@@ -1292,11 +1321,13 @@ class RustStreamEngine extends EventEmitter {
       permissionMode: this.permissionMode,
       keepAgyWarm: this.keepAgyWarm,
       promptReactions: this.promptReactions,
+      clankerTools: this.clankerTools,
       agyIdleMs: this.agyIdleMs,
       codexIdleMs: this.codexIdleMs,
       pollBridgeAgents: false,
     });
     engine.knowledgeDirs = this.knowledgeDirs;
+    engine.hooksTrusted = this.hooksTrusted;
     engine.sessionName = this.sessionName;
     engine.chatEnv = { ...(this.chatEnv || {}) };
     engine.on('event', (event: { type?: string }) => {
@@ -1336,6 +1367,7 @@ class RustStreamEngine extends EventEmitter {
           : coreTarget.binary;
         throw new Error(`Failed to launch clanker-core (${label}): ${errorMessage(error)}. Refusing silent fallback to Node.`);
       }
+      this._coreLaunchError = `it could not be started: ${errorMessage(error)}`;
       return null;
     }
   }
@@ -1382,6 +1414,7 @@ class RustStreamEngine extends EventEmitter {
       this._daemonFallbackToStdio = result.transport !== 'daemon';
     }
     if (result.fallbackReason && result.transport === 'stdio') {
+      if (target) this._useStdioInstead(result.fallbackReason);
       this.emit('diagnostic', {
         agent: 'clankerd',
         text: `clankerd unavailable (${result.fallbackReason}); using stdio clanker-core fallback.`,
@@ -1486,7 +1519,7 @@ class RustStreamEngine extends EventEmitter {
       return;
     }
 
-    this._daemonFallbackToStdio = true;
+    this._useStdioInstead(reason);
     this.emit('diagnostic', {
       agent: 'clankerd',
       text: `clankerd unavailable (${reason}); falling back to stdio clanker-core.`,
@@ -1517,7 +1550,7 @@ class RustStreamEngine extends EventEmitter {
       return;
     }
 
-    this._crashedFallbackToNode = true;
+    this._useBackup(`neither the background service nor its replacement started: ${reason}`);
     this._transport = 'node';
     this._activeBackend = 'node';
     const node = this._getNodeEngine();
@@ -1568,6 +1601,7 @@ class RustStreamEngine extends EventEmitter {
         cwd: this.cwd,
         spawnImpl: this.spawn,
         promptReactions: Boolean(this.promptReactions()),
+        clankerTools: Boolean(this.clankerTools()),
         ...cfgObj,
         env: mergedEnv,
       });
@@ -1649,6 +1683,7 @@ class RustStreamEngine extends EventEmitter {
       attachments,
       cwd: this.cwd,
       promptReactions: Boolean(this.promptReactions()),
+      clankerTools: Boolean(this.clankerTools()),
       ...(effModel ? { model: effModel } : {}),
       ...(effMode ? { mode: effMode } : {}),
       planMode: Boolean(planMode),
@@ -1677,6 +1712,66 @@ class RustStreamEngine extends EventEmitter {
     return isAcpId && Boolean(typeof opts?.acpCommand === 'string' && opts.acpCommand.trim());
   }
 
+  /** Tells the chat and the log about a swap. Nobody should find out from the behaviour that another engine is running. */
+  _say(text: string): void {
+    log.warn('engine', text);
+    this.emit('event', { type: 'notice', agent: this._activeAgent || undefined, text });
+  }
+
+  /** The usual engine failed: the built-in one takes over for a while. The chat hears it now, or with its next turn when none is running. */
+  _useBackup(reason: string, { now = true }: { now?: boolean } = {}): string {
+    this._crashedFallbackToNode = true;
+    this._onBackup = true;
+    this._engineFailures += 1;
+    const wait = ENGINE_RETRY_MS * 2 ** (this._engineFailures - 1);
+    this._engineRetryAt = this._engineFailures >= ENGINE_MAX_FAILURES ? Infinity : Date.now() + wait;
+    const next = this._engineRetryAt === Infinity
+      ? `It failed ${this._engineFailures} times, so this chat stays on the backup until the window is reloaded.`
+      : `The usual one is tried again in ${Math.round(wait / 60_000)} min.`;
+    const text = `The usual engine stopped working (${reason}). This chat runs on the built-in backup engine. ${next}`;
+    this._backupNote = now ? '' : text;
+    if (now) this._say(text); else log.warn('engine', text);
+    return text;
+  }
+
+  /** Says once that this installation has no usual engine for a turn. Checked anew each turn, so nothing sticks. */
+  _noteMissing(text: string): void {
+    this._onBackup = true;
+    if (saidPerWindow.has(text)) return;
+    saidPerWindow.add(text);
+    this._say(text);
+  }
+
+  /** Before a turn: is it time to try the usual engine, or the background service, again? */
+  _retryUsualEngine(): void {
+    if (this._crashedFallbackToNode && Date.now() >= this._engineRetryAt) {
+      this._crashedFallbackToNode = false;
+      if (this._backupNote) { this._backupNote = ''; this._onBackup = false; } // it failed between turns and no turn ran on the backup
+    }
+    if (!this._daemonFallbackToStdio || this._activeTurn || Date.now() < this._daemonRetryAt) return;
+    this._daemonFallbackToStdio = false;
+    if (!this._resolveActiveDaemonTarget()) { this._daemonFallbackToStdio = true; return; }
+    if (this._client?.transport === 'stdio') {
+      this._client.unregisterEngine(this.chatId, this);
+      this._client = null;
+    }
+  }
+
+  _useStdioInstead(reason: string): void {
+    this._daemonFallbackToStdio = true;
+    this._daemonFailures += 1;
+    this._daemonRetryAt = this._daemonFailures >= ENGINE_MAX_FAILURES ? Infinity : Date.now() + ENGINE_RETRY_MS * 2 ** (this._daemonFailures - 1);
+    this._onBackup = true;
+    this._say(`The background service cannot be reached (${reason}). This chat runs without it, so closing the editor ends a running turn.${this._daemonRetryAt === Infinity ? ' It stays that way until the window is reloaded.' : ''}`);
+  }
+
+  /** The usual engine took a turn. */
+  _usualEngineAnswered(): void {
+    if (!this._onBackup || this._crashedFallbackToNode || this._daemonFallbackToStdio) return;
+    this._onBackup = false;
+    this._say('The usual engine is running this chat again.');
+  }
+
   _shouldRouteToNode(opts: StartTurnOptions): boolean {
     const { agent, model, live = false, compact = false, autoCompact = false, billing = null } = opts;
     if (agent === 'groq') return true;
@@ -1696,8 +1791,8 @@ class RustStreamEngine extends EventEmitter {
   effectivePermissionMode(agent: string, override: string | null = null): string {
     const mode = override || this.permissionMode;
     if (mode) return mode;
-    if (agent === 'claude') return 'auto';
-    return 'fullAccess';
+    // No setting reached this turn. Never read that as permission for everything.
+    return agent === 'claude' ? 'auto' : 'ask';
   }
 
   start(opts: StartTurnOptions = {} as StartTurnOptions): unknown {
@@ -1727,7 +1822,9 @@ class RustStreamEngine extends EventEmitter {
       return this._startAcp(opts);
     }
 
+    this._retryUsualEngine();
     if (this._shouldRouteToNode(opts)) {
+      if (this._backupNote) { const note = this._backupNote; this._backupNote = ''; this._say(note); }
       if (this._activeBackend === 'rust' && this._activeTurn) {
         this._cancelRust();
       }
@@ -1745,8 +1842,9 @@ class RustStreamEngine extends EventEmitter {
       return res;
     }
 
-    // Ensure clanker-core is available before dispatching; if missing on non-strict builds, fall back cleanly.
+    // Ensure clanker-core is available before dispatching; if missing on non-strict builds, fall back and say so.
     let client: CoreClientLike | null = null;
+    this._coreLaunchError = '';
     try {
       client = this._ensureClient();
     } catch (error) {
@@ -1754,7 +1852,9 @@ class RustStreamEngine extends EventEmitter {
       client = null;
     }
     if (!client) {
-      this._crashedFallbackToNode = true;
+      this._activeAgent = agent;
+      if (this._coreLaunchError) this._useBackup(this._coreLaunchError);
+      else this._noteMissing('The usual engine (clanker-core) is not part of this installation, so chats run on the built-in backup engine. Reinstall Clanker Controller to get it back.');
       const node = this._getNodeEngine();
       this._activeBackend = 'node';
       this._activeTurn = true;
@@ -1773,10 +1873,11 @@ class RustStreamEngine extends EventEmitter {
       if (this.requireRustCore) {
         throw new Error(`clanker-core handshake does not advertise provider "${agent}". Refusing silent fallback to Node.`);
       }
+      this._activeAgent = agent;
+      this._noteMissing(`The running engine does not know ${agent} yet, so its chats run on the built-in backup engine. Reload the window to start the current version.`);
       const node = this._getNodeEngine();
       this._activeBackend = 'node';
       this._activeTurn = true;
-      this._activeAgent = agent;
       return node.start(opts);
     }
 
@@ -1827,7 +1928,15 @@ class RustStreamEngine extends EventEmitter {
     Object.assign(env, activeAccountEnv || {});
     Object.assign(env, this.chatEnv || {});
     if (process.env.CLAUDE_CONFIG_DIR) env.CLAUDE_CONFIG_DIR = process.env.CLAUDE_CONFIG_DIR;
-    if (useReactions) env.CLANKER_REACTION_MCP_CONFIG = reactionMcpConfigFile();
+    // Only the Claude driver draws `react` and `clanker_present` calls; the others get the host tools and use fenced blocks.
+    if ((agent === 'claude' || agent === 'copilot' || agent === 'codex' || rustAcpTurn) && this.clankerTools()) {
+      env.CLANKER_REACTION_MCP_CONFIG = reactionMcpConfigFile({ react: useReactions, ui: agent === 'claude' });
+    }
+    // The project's PreToolUse rules, asked before every tool call in every permission mode (lib/command-guard.ts).
+    if (agent === 'claude') {
+      const guardFile = claudeGuardFile(this.cwd, { trusted: this.hooksTrusted });
+      if (guardFile) env.CLANKER_CLAUDE_SETTINGS = guardFile;
+    }
     if (isCompacting) {
       env.NO_CHIME = '1';
       env.ANTIGRAVITY_NO_CHIME = '1';
@@ -1906,6 +2015,7 @@ class RustStreamEngine extends EventEmitter {
         if (this._startAckTurnId === turnId) {
           this._clearStartAckWatchdog({ recovered: true });
         }
+        if (!this._disposed && this._currentTurnId === turnId) this._usualEngineAnswered();
       },
       (err: unknown) => {
         // Unexpected crash or pre-ready daemon fallback is handled centrally; if the daemon
@@ -2520,6 +2630,10 @@ class RustStreamEngine extends EventEmitter {
       this._pendingApprovals.clear();
       this._pendingQuestions.clear();
       this._acpHostCapabilities?.cleanupTerminals();
+      if (!event.interrupted) {
+        this._engineFailures = 0;
+        if (this._transport === 'daemon') this._daemonFailures = 0;
+      }
       if (!this._hasIdleWarm) {
         this._cachedPids = [];
       }
@@ -2639,18 +2753,20 @@ class RustStreamEngine extends EventEmitter {
     this._pendingQuestions.clear();
     this._runningSubagents.clear();
     this._acpHostCapabilities?.cleanupTerminals();
-    this._crashedFallbackToNode = true;
+    const text = this._useBackup(`clanker-core exited unexpectedly: ${detail}`, { now: false });
 
     if (wasDispatched) {
+      this._backupNote = '';
       this.emit('event', {
         type: 'notice',
         agent,
-        text: `clanker-core exited unexpectedly (${detail}); interrupted the active turn and switched to the built-in Node engine for subsequent turns.`,
+        text: `This turn was interrupted. ${text}`,
       });
       this.emit('event', {
         type: 'turn_complete',
         agent,
         interrupted: true,
+        interruptionReason: 'engine_stopped',
       });
     }
   }

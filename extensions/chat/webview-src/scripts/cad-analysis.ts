@@ -198,10 +198,11 @@
   const RAY_HIT_SCRATCH: RayHit = { t: 0, tri: -1, backFace: false };
 
   /** Allocation-free raycast into `out` with front-to-back BVH child ordering and subtree culling. Returns true on hit. */
-  function castRayInto(out: RayHit, scene, ox, oy, oz, dx, dy, dz, maxT = Infinity, skipBody = -1, hidden: Set<number> | null = null): boolean {
+  function castRayInto(out: RayHit, scene, ox, oy, oz, dx, dy, dz, maxT = Infinity, skipBody = -1, hidden: Set<number> | null = null, onlyBody = -1): boolean {
     const bvh = scene._bvh || buildBvh(scene);
     const { order, boxes, first, count, nodeBody, triData } = bvh;
     if (skipBody >= 0 && nodeBody[0] === skipBody) return false;
+    const leftOut = (node: number) => (skipBody >= 0 && nodeBody[node] === skipBody) || (onlyBody >= 0 && nodeBody[node] >= 0 && nodeBody[node] !== onlyBody);
     const parts = scene.triParts, bodies = (scene._bodies || bodiesOf(scene)).ids;
     const ix = 1 / (dx || 1e-30), iy = 1 / (dy || 1e-30), iz = 1 / (dz || 1e-30);
     const rootNear = aabbNear(boxes, 0, ox, oy, oz, ix, iy, iz, maxT);
@@ -215,8 +216,8 @@
       const cnt = count[node];
       if (!cnt) {
         const l = first[node], r = l + 1;
-        const dl = (skipBody >= 0 && nodeBody[l] === skipBody) ? Infinity : aabbNear(boxes, l * 6, ox, oy, oz, ix, iy, iz, best);
-        const dr = (skipBody >= 0 && nodeBody[r] === skipBody) ? Infinity : aabbNear(boxes, r * 6, ox, oy, oz, ix, iy, iz, best);
+        const dl = leftOut(l) ? Infinity : aabbNear(boxes, l * 6, ox, oy, oz, ix, iy, iz, best);
+        const dr = leftOut(r) ? Infinity : aabbNear(boxes, r * 6, ox, oy, oz, ix, iy, iz, best);
         if (top + 2 > rayStack.length) {
           const next = new Int32Array(rayStack.length * 2); next.set(rayStack); rayStack = next;
           const nextD = new Float32Array(rayDist.length * 2); nextD.set(rayDist); rayDist = nextD;
@@ -233,7 +234,7 @@
       }
       for (let k = first[node], end = k + cnt; k < end; k++) {
         const t = order[k];
-        if ((skipBody >= 0 && bodies[t] === skipBody) || (hidden !== null && hidden.has(parts[t]))) continue;
+        if ((skipBody >= 0 && bodies[t] === skipBody) || (onlyBody >= 0 && bodies[t] !== onlyBody) || (hidden !== null && hidden.has(parts[t]))) continue;
         const o = k * 9;
         const ax = triData[o], ay = triData[o + 1], az = triData[o + 2];
         const e1x = triData[o + 3], e1y = triData[o + 4], e1z = triData[o + 5];
@@ -270,7 +271,7 @@
     { id: 'brass', label: 'Brass', density: 8.5 }, { id: 'ti64', label: 'Titanium Gr 5', density: 4.43 },
   ];
 
-  /** Volume (mm³), area (mm²) and centre of gravity (model units) by the divergence theorem. */
+  /** Volume (mm³), area (mm²) and volume centroid (model units) by the divergence theorem. Density comes in with `weigh`. */
   function massProperties(scene, { hidden }: AnalysisOptions = {}) {
     const k = unitToMm(scene.unit), pos = scene.positions, C = scene.bounds.center, bodies = bodiesOf(scene), tp = bodies.ids;
     const hiddenBodies = scene.faceRegions ? null : hidden;
@@ -305,6 +306,30 @@
     total.center[0] = total.center[0] * tInv + cx0; total.center[1] = total.center[1] * tInv + cy0; total.center[2] = total.center[2] * tInv + cz0;
     total.volume *= k * k * k; total.area *= k * k;
     return { parts, total };
+  }
+
+  /**
+   * Weighs an assembly of mixed materials. `densities` is a list of [name part, g/cm³ or material id]; the first match wins and
+   * `*` matches everything. The centre of mass is only given when every part has a density: a partial one would look right and be wrong.
+   */
+  function weigh(mass, densities: [string, number | string][], hidden: Set<number> | null = null) {
+    const rules = densities.map(([name, value]) => {
+      const density = typeof value === 'number' ? value : MATERIALS.find((m) => m.id === String(value).toLowerCase())?.density;
+      if (!(density! > 0)) throw new Error(`No density for "${value}". Use g/cm³ or one of ${MATERIALS.map((m) => m.id).join(', ')}.`);
+      return { name: name.toLowerCase(), density: density!, used: false };
+    });
+    const parts: { name: string; density: number; grams: number }[] = [], unweighed: string[] = [], sum = [0, 0, 0];
+    let grams = 0;
+    for (const p of mass.parts) {
+      if (hidden?.has(p.part) || !p.volume) continue;
+      const rule = rules.find((r) => r.name === '*' || String(p.name).toLowerCase().includes(r.name));
+      if (!rule) { unweighed.push(p.name); continue; }
+      rule.used = true;
+      const g = p.volume / 1000 * rule.density;
+      grams += g; parts.push({ name: p.name, density: rule.density, grams: g });
+      for (let c = 0; c < 3; c++) sum[c] += p.center[c] * g;
+    }
+    return { grams, centerOfMass: grams && !unweighed.length ? sum.map((v) => v / grams) : null, parts, unweighed, unused: rules.filter((r) => !r.used && r.name !== '*').map((r) => r.name) };
   }
 
   const formatMass = (grams) => (grams >= 1000 ? `${(grams / 1000).toFixed(2)} kg` : grams >= 10 ? `${grams.toFixed(1)} g` : `${grams.toFixed(2)} g`);
@@ -436,7 +461,7 @@
     const roots = new Set<number>();
     for (let i = 0; i < parent.length; i++) roots.add(find(i));
     total.shells = roots.size;
-    return { parts, total, watertight: !total.open && !total.nonManifold, printable: !total.open && !total.nonManifold && !total.flipped && !total.inverted, segments: Float32Array.from(segments) };
+    return { parts, total, edges: eCount, watertight: !total.open && !total.nonManifold, printable: !total.open && !total.nonManifold && !total.flipped && !total.inverted, segments: Float32Array.from(segments) };
   }
 
   // ---------- Heatmaps ----------
@@ -589,52 +614,240 @@
       summary: Number.isFinite(thinnest) ? `Thinnest ${thinnest.toFixed(2)} mm · ${Math.round(thin).toLocaleString('en-US')} mm² under ${minWall} mm` : 'No closed walls found' };
   }
 
-  /** Gaps and overlaps between parts: one ray per triangle, outward, against every other part. */
+  // ---------- Part-to-part distances ----------
+  /** How far each flat triangle can lie off the curved face it stands for (model units). Flat faces and hard edges give 0. */
+  function facetError(scene): Float32Array {
+    const { ids, source } = weldCorners(scene), pos = scene.positions, N = scene.normals, n = scene.triParts.length, faces = scene.triFaces;
+    const out = new Float32Array(n), edges = new Map<number, number>(), V = source.length;
+    // Triangles of one B-rep face are curved whatever their angle; a plain mesh only tells us that small bends are curves.
+    const oneFace = Math.cos(100 * Math.PI / 180), plainMesh = Math.cos(35 * Math.PI / 180);
+    const height = (t: number, e: number) => {
+      const a = t * 9 + e * 3, b = t * 9 + ((e + 1) % 3) * 3;
+      const l = Math.hypot(pos[b] - pos[a], pos[b + 1] - pos[a + 1], pos[b + 2] - pos[a + 2]);
+      return l > 0 ? triArea(pos, t) * 2 / l : 0;
+    };
+    for (let t = 0; t < n; t++) for (let e = 0; e < 3; e++) {
+      const a = ids[t * 3 + e], b = ids[t * 3 + (e + 1) % 3];
+      if (a === b) continue;
+      const key = a < b ? a * V + b : b * V + a, seen = edges.get(key);
+      if (seen === undefined) { edges.set(key, t * 3 + e); continue; }
+      const u = (seen / 3) | 0;
+      const known = faces && faces[t] >= 0 && faces[u] >= 0; // -1: the file has no CAD faces
+      if (known && faces[u] !== faces[t]) continue;
+      const cos = N[t * 3] * N[u * 3] + N[t * 3 + 1] * N[u * 3 + 1] + N[t * 3 + 2] * N[u * 3 + 2];
+      if (cos > 0.9999999 || cos < (known ? oneFace : plainMesh)) continue;
+      const sag = Math.min(height(t, e), height(u, seen % 3)) * Math.tan(Math.acos(cos) / 4) * 0.5;
+      out[t] += sag; out[u] += sag; // a face that bends both ways, such as a ball, is off by both bends
+    }
+    return out;
+  }
+
+  /** Squared distance from a point to a triangle that starts at `o` in `pos`. */
+  function pointTriangle2(pos, o: number, px: number, py: number, pz: number): number {
+    const ax = pos[o], ay = pos[o + 1], az = pos[o + 2];
+    const ux = pos[o + 3] - ax, uy = pos[o + 4] - ay, uz = pos[o + 5] - az, vx = pos[o + 6] - ax, vy = pos[o + 7] - ay, vz = pos[o + 8] - az;
+    const wx = px - ax, wy = py - ay, wz = pz - az;
+    const at = (s: number, t: number) => { const x = wx - ux * s - vx * t, y = wy - uy * s - vy * t, z = wz - uz * s - vz * t; return x * x + y * y + z * z; };
+    const uu = ux * ux + uy * uy + uz * uz, uv = ux * vx + uy * vy + uz * vz, vv = vx * vx + vy * vy + vz * vz;
+    const wu = wx * ux + wy * uy + wz * uz, wv = wx * vx + wy * vy + wz * vz, det = uu * vv - uv * uv;
+    if (det > 1e-20 * uu * vv) {
+      const s = (vv * wu - uv * wv) / det, t = (uu * wv - uv * wu) / det;
+      if (s >= 0 && t >= 0 && s + t <= 1) return at(s, t);
+    }
+    const on = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
+    const s = uu ? on(wu / uu) : 0, t = vv ? on(wv / vv) : 0;
+    const ee = uu - 2 * uv + vv, r = ee ? on((uu - uv - wu + wv) / ee) : 0;
+    return Math.min(at(s, 0), at(0, t), at(1 - r, r));
+  }
+
+  /** Squared distance between the edges a→b and c→d. */
+  function edgeEdge2(pos, a: number, b: number, c: number, d: number): number {
+    const ux = pos[b] - pos[a], uy = pos[b + 1] - pos[a + 1], uz = pos[b + 2] - pos[a + 2];
+    const vx = pos[d] - pos[c], vy = pos[d + 1] - pos[c + 1], vz = pos[d + 2] - pos[c + 2];
+    const wx = pos[a] - pos[c], wy = pos[a + 1] - pos[c + 1], wz = pos[a + 2] - pos[c + 2];
+    const uu = ux * ux + uy * uy + uz * uz, vv = vx * vx + vy * vy + vz * vz, uv = ux * vx + uy * vy + uz * vz;
+    const uw = ux * wx + uy * wy + uz * wz, vw = vx * wx + vy * wy + vz * wz, den = uu * vv - uv * uv;
+    const on = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
+    let s = den > 1e-12 * uu * vv ? on((uv * vw - vv * uw) / den) : 0;
+    const t = vv ? on((uv * s + vw) / vv) : 0;
+    s = uu ? on((uv * t - uw) / uu) : 0;
+    const x = wx + ux * s - vx * t, y = wy + uy * s - vy * t, z = wz + uz * s - vz * t;
+    return x * x + y * y + z * z;
+  }
+
+  let boxStack = new Int32Array(256), boxBase = 0;
+  /** Calls `visit` for every triangle whose BVH leaf comes within `grow()` of the box. `grow` may shrink on the way. */
+  function nearTriangles(scene, box: number[] | Float64Array, grow: () => number, visit: (t: number) => void, onlyBody = -1, skipBody = -1) {
+    const { order, boxes, first, count, nodeBody } = buildBvh(scene), bodies = bodiesOf(scene).ids;
+    const base = boxBase; // `visit` may search again: a nested search stacks on top of this one
+    let top = base;
+    boxStack[top++] = 0;
+    while (top > base) {
+      const node = boxStack[--top], b = node * 6, g = grow(), owner = nodeBody[node];
+      if (owner >= 0 && ((onlyBody >= 0 && owner !== onlyBody) || owner === skipBody)) continue;
+      if (boxes[b] > box[3] + g || boxes[b + 3] < box[0] - g || boxes[b + 1] > box[4] + g || boxes[b + 4] < box[1] - g || boxes[b + 2] > box[5] + g || boxes[b + 5] < box[2] - g) continue;
+      if (!count[node]) {
+        if (top + 2 > boxStack.length) { const next = new Int32Array(boxStack.length * 2); next.set(boxStack); boxStack = next; }
+        boxStack[top++] = first[node]; boxStack[top++] = first[node] + 1;
+        continue;
+      }
+      boxBase = top;
+      for (let i = first[node], end = i + count[node]; i < end; i++) {
+        const t = order[i];
+        if (bodies[t] !== skipBody && (onlyBody < 0 || bodies[t] === onlyBody)) visit(t);
+      }
+      boxBase = base;
+    }
+  }
+
+  /** True when rays in two odd directions both leave through the back of a face: one ray can slip through an edge. */
+  function insideBody(scene, body: number, x: number, y: number, z: number): boolean {
+    const hit: RayHit = { t: 0, tri: -1, backFace: false };
+    return castRayInto(hit, scene, x, y, z, 0.5773, 0.2113, 0.7887, Infinity, -1, null, body) && hit.backFace
+      && castRayInto(hit, scene, x, y, z, -0.3015, 0.9045, -0.3015, Infinity, -1, null, body) && hit.backFace;
+  }
+
+  /** Distance from a point to the nearest surface of one body, and the triangle it lies on. */
+  function bodyDistance(scene, body: number, x: number, y: number, z: number): { distance: number; tri: number } {
+    // The ray hit that led here bounds the search: start from the closest of a few axis rays instead of infinity.
+    let best = Infinity, tri = -1;
+    const hit: RayHit = { t: 0, tri: -1, backFace: false };
+    for (const [dx, dy, dz] of [[1, 0.013, 0.007], [-1, 0.013, 0.007], [0.007, 1, 0.013], [0.007, -1, 0.013], [0.013, 0.007, 1], [0.013, 0.007, -1]])
+      if (castRayInto(hit, scene, x, y, z, dx, dy, dz, best, -1, null, body)) { best = hit.t * 1.0002; tri = hit.tri; }
+    let best2 = best * best;
+    nearTriangles(scene, [x, y, z, x, y, z], () => best, (t) => {
+      const d2 = pointTriangle2(scene.positions, t * 9, x, y, z);
+      if (d2 < best2) { best2 = d2; best = Math.sqrt(d2); tri = t; }
+    }, body);
+    return { distance: best, tri };
+  }
+
+  /**
+   * Overlaps, contacts and gaps between parts. Rays colour the surface and find buried faces; a triangle-to-triangle pass
+   * then measures each pair, so edges and corners count too. A pair that touches anywhere is a contact, not a gap.
+   * Curved faces are flat triangles here: `accuracy` says how far that can be off, and nothing below it is called certain.
+   */
   async function clearanceMap(scene, { gap = 0.2, hidden, signal, onProgress }: AnalysisOptions & { gap?: number } = {}) {
-    const N = scene.normals, tp = scene.triParts, pos = scene.positions, n = tp.length, k = unitToMm(scene.unit);
-    const eps = Math.max(scene.bounds.radius * 1e-4, 0.01 / k), reach = scene.bounds.radius * 4, paint = newPaint(scene);
+    const N = scene.normals, tp = scene.triParts, pos = scene.positions, n = tp.length, k = unitToMm(scene.unit), paint = newPaint(scene);
     const hiddenParts = hidden?.size ? hidden : null;
     const bodies = bodiesOf(scene), bodyCount = bodies.names.length;
+    const legend = [[hex(RED), 'Overlap'], [hex(AMBER), `Gap under ${gap} mm`], [hex(BLUE), 'Touching']];
+    // Positions are 32-bit floats, so the smallest distance worth trusting follows from how far the parts lie from the origin.
+    const reachOut = Math.max(...[...scene.bounds.min, ...scene.bounds.max].map(Math.abs));
+    const eps = Math.max(0.002 / k, reachOut * 1e-6), touch = eps * 2.5, reach = scene.bounds.radius * 4, limit = gap / k;
     if (bodyCount <= 1) {
       for (let t = 0; t < n; t++) if (!hiddenParts?.has(tp[t])) paintTri(paint, t, SLATE);
-      return { kind: 'clearance', paint, spots: [], stats: { interference: [], tight: [] },
-        legend: [[hex(RED), 'Overlap'], [hex(AMBER), `Gap under ${gap} mm`], [hex(BLUE), 'Touching']],
-        summary: 'No overlaps or tight gaps' };
+      return { kind: 'clearance', paint, spots: [], stats: { interference: [], touching: [], tight: [], limit: gap, touchLimit: touch * k, accuracy: 0 }, legend, summary: 'No overlaps or tight gaps' };
     }
-    const overlaps = new Map<number, number>(), gaps = new Map<number, number>();
+    type Pair = { area: number; depth: number; contact: boolean; shallow: number; gap2: number; error: number; probes: number };
+    const pairs = new Map<number, Pair>(), sag = facetError(scene);
+    const pairOf = (a: number, b: number): Pair => {
+      const key = a < b ? a * bodyCount + b : b * bodyCount + a;
+      let pair = pairs.get(key);
+      if (!pair) pairs.set(key, pair = { area: 0, depth: 0, contact: false, shallow: 0, gap2: Infinity, error: 0, probes: 0 });
+      return pair;
+    };
     buildBvh(scene);
-    const hitOut: RayHit = { t: 0, tri: -1, backFace: false };
-    const k2 = k * k, touchEps = eps * k * 2, eps2 = eps * 2;
+    const hit: RayHit = { t: 0, tri: -1, backFace: false };
+    /** Files a buried point as overlap, or as contact when the depth is within what the mesh can resolve. */
+    const buried = (pair: Pair, depth: number, error: number, area: number): boolean => {
+      if (depth <= Math.max(touch, error)) { pair.contact = true; pair.shallow = Math.max(pair.shallow, depth); pair.error = Math.max(pair.error, error); return false; }
+      pair.area += area; pair.depth = Math.max(pair.depth, depth);
+      return true;
+    };
     await inSlices(n, (t) => {
       const body = bodies.ids[t], o = t * 9;
       if (hiddenParts?.has(tp[t])) return;
       const nx = N[t * 3], ny = N[t * 3 + 1], nz = N[t * 3 + 2];
-      const x = (pos[o] + pos[o + 3] + pos[o + 6]) * (1 / 3) - nx * eps;
-      const y = (pos[o + 1] + pos[o + 4] + pos[o + 7]) * (1 / 3) - ny * eps;
-      const z = (pos[o + 2] + pos[o + 5] + pos[o + 8]) * (1 / 3) - nz * eps;
+      const cx = (pos[o] + pos[o + 3] + pos[o + 6]) / 3, cy = (pos[o + 1] + pos[o + 4] + pos[o + 7]) / 3, cz = (pos[o + 2] + pos[o + 5] + pos[o + 8]) / 3;
+      const x = cx - nx * eps, y = cy - ny * eps, z = cz - nz * eps;
       let color = SLATE;
-      if (castRayInto(hitOut, scene, x, y, z, nx, ny, nz, reach, body, hiddenParts)) {
-        const other = bodies.ids[hitOut.tri];
-        const key = body < other ? body * bodyCount + other : other * bodyCount + body;
-        if (hitOut.backFace && hitOut.t > eps2) {
-          color = RED;
-          overlaps.set(key, (overlaps.get(key) || 0) + triArea(pos, t) * k2);
-        } else if (!hitOut.backFace) {
-          const d = Math.max(0, hitOut.t - eps) * k;
-          if (d > touchEps && d < gap) {
-            color = AMBER;
-            const prev = gaps.get(key);
-            if (prev === undefined || d < prev) gaps.set(key, d);
-          } else if (d <= touchEps) color = BLUE;
-        }
+      if (castRayInto(hit, scene, x, y, z, nx, ny, nz, reach, body, hiddenParts)) {
+        const other = bodies.ids[hit.tri], d = hit.t - eps, error = sag[t] + sag[hit.tri];
+        if (hit.backFace && (d <= eps || insideBody(scene, other, cx, cy, cz))) {
+          let depth: number, wall = error;
+          if (d > eps) { const near = bodyDistance(scene, other, cx, cy, cz); depth = near.distance; wall = sag[t] + (near.tri >= 0 ? sag[near.tri] : 0); }
+          else {
+            // Both skins coincide and face the same way, so both solids lie behind them: the thinner one is the depth.
+            const probe: RayHit = { t: 0, tri: -1, backFace: false };
+            const behind = (id: number) => (castRayInto(probe, scene, cx - nx * eps * 3, cy - ny * eps * 3, cz - nz * eps * 3, -nx, -ny, -nz, reach, -1, null, id) ? probe.t : 0);
+            depth = Math.min(behind(body), behind(other));
+          }
+          color = buried(pairOf(body, other), depth, wall, triArea(pos, t) * k * k) ? RED : BLUE;
+        } else if (hit.backFace) color = SLATE;
+        else if (d <= touch) { color = BLUE; pairOf(body, other).contact = true; }
+        else if (d < limit) color = AMBER;
       }
       paintTri(paint, t, color);
-    }, { signal, onProgress });
-    const name = (key: number) => `${bodies.names[(key / bodyCount) | 0]} ↔ ${bodies.names[key % bodyCount]}`;
-    return { kind: 'clearance', paint, spots: [],
-      stats: { interference: [...overlaps].map(([key, area]) => ({ parts: name(key), area })), tight: [...gaps].map(([key, d]) => ({ parts: name(key), gap: d })) },
-      legend: [[hex(RED), 'Overlap'], [hex(AMBER), `Gap under ${gap} mm`], [hex(BLUE), 'Touching']],
-      summary: overlaps.size ? `${overlaps.size} overlapping pair${overlaps.size === 1 ? '' : 's'}: ${name([...overlaps.keys()][0])}` : gaps.size ? `No overlap · ${gaps.size} gap${gaps.size === 1 ? '' : 's'} under ${gap} mm` : 'No overlaps or tight gaps' };
+    }, { signal, onProgress: onProgress && ((done) => onProgress(done * 0.5)) });
+
+    const box = new Float64Array(6), other = new Float64Array(6);
+    const boxOf = (t: number, out: Float64Array) => { const o = t * 9; for (let c = 0; c < 3; c++) { out[c] = Math.min(pos[o + c], pos[o + 3 + c], pos[o + 6 + c]); out[c + 3] = Math.max(pos[o + c], pos[o + 3 + c], pos[o + 6 + c]); } };
+    /** One edge through one triangle: how deep does the part of the edge behind that face lie inside the body? */
+    const pierce = (pair: Pair, edge: number, e: number, tri: number) => {
+      const a = edge * 9 + e * 3, b = edge * 9 + ((e + 1) % 3) * 3, o = tri * 9, nx = N[tri * 3], ny = N[tri * 3 + 1], nz = N[tri * 3 + 2];
+      const da = (pos[a] - pos[o]) * nx + (pos[a + 1] - pos[o + 1]) * ny + (pos[a + 2] - pos[o + 2]) * nz;
+      const db = (pos[b] - pos[o]) * nx + (pos[b + 1] - pos[o + 1]) * ny + (pos[b + 2] - pos[o + 2]) * nz;
+      if ((da > 0) === (db > 0) || Math.min(Math.abs(da), Math.abs(db)) < eps) return;
+      const f = da / (da - db), px = pos[a] + (pos[b] - pos[a]) * f, py = pos[a + 1] + (pos[b + 1] - pos[a + 1]) * f, pz = pos[a + 2] + (pos[b + 2] - pos[a + 2]) * f;
+      if (pointTriangle2(pos, o, px, py, pz) > eps * eps) return;
+      pair.contact = true;
+      if (pair.probes++ > 1000) return;
+      const q = da < 0 ? a : b, lx = pos[q] - px, ly = pos[q + 1] - py, lz = pos[q + 2] - pz, l = Math.hypot(lx, ly, lz);
+      const dx = lx / l, dy = ly / l, dz = lz / l, id = bodies.ids[tri];
+      const inside = castRayInto(hit, scene, px + dx * eps, py + dy * eps, pz + dz * eps, dx, dy, dz, l, -1, null, id) ? hit.t + eps : l;
+      for (const s of [0.5, 0.98]) {
+        const x = px + dx * inside * s, y = py + dy * inside * s, z = pz + dz * inside * s;
+        if (!insideBody(scene, id, x, y, z)) continue;
+        const near = bodyDistance(scene, id, x, y, z);
+        if (Number.isFinite(near.distance)) buried(pair, near.distance, sag[edge] + Math.max(sag[tri], near.tri >= 0 ? sag[near.tri] : 0), 0);
+      }
+    };
+    await inSlices(n, (t) => {
+      const body = bodies.ids[t], o = t * 9;
+      if (hiddenParts?.has(tp[t])) return;
+      boxOf(t, box);
+      nearTriangles(scene, box, () => limit, (u) => {
+        const with_ = bodies.ids[u];
+        if (with_ < body || hiddenParts?.has(tp[u])) return;
+        const known = pairs.get(body * bodyCount + with_);
+        if (known?.area) return; // measured by the rays above
+        boxOf(u, other);
+        let apart2 = 0;
+        for (let c = 0; c < 3; c++) { const d = Math.max(box[c] - other[c + 3], other[c] - box[c + 3]); if (d > 0) apart2 += d * d; }
+        if (apart2 >= Math.min(limit * limit, known ? (known.contact ? eps * eps : known.gap2) : Infinity)) return;
+        const pair = known || pairOf(body, with_), v = u * 9;
+        if (!apart2) for (let e = 0; e < 3; e++) { pierce(pair, t, e, u); pierce(pair, u, e, t); }
+        if (pair.contact) return;
+        let d2 = Infinity;
+        for (let i = 0; i < 9; i += 3) {
+          d2 = Math.min(d2, pointTriangle2(pos, v, pos[o + i], pos[o + i + 1], pos[o + i + 2]), pointTriangle2(pos, o, pos[v + i], pos[v + i + 1], pos[v + i + 2]));
+          for (let j = 0; j < 9; j += 3) d2 = Math.min(d2, edgeEdge2(pos, o + i, o + (i + 3) % 9, v + j, v + (j + 3) % 9));
+        }
+        if (d2 <= touch * touch) pair.contact = true;
+        else if (d2 < pair.gap2) { pair.gap2 = d2; pair.error = sag[t] + sag[u]; }
+      }, -1, body);
+    }, { signal, onProgress: onProgress && ((done) => onProgress(0.5 + done * 0.5)) });
+
+    const interference: any[] = [], touching: any[] = [], tight: any[] = [], seen = new Map<string, number>();
+    for (const name of bodies.names) seen.set(name, (seen.get(name) || 0) + 1);
+    // Two bodies of one name are told apart by the index that --only and controls files use.
+    const label = (i: number) => (seen.get(bodies.names[i])! > 1 ? `${bodies.names[i]} #${i}` : bodies.names[i]);
+    for (const [key, p] of pairs) {
+      const parts = `${label((key / bodyCount) | 0)} ↔ ${label(key % bodyCount)}`, d = Math.sqrt(p.gap2), accuracy = p.error * k;
+      if (p.depth) interference.push({ parts, area: p.area, depth: p.depth * k });
+      else if (p.contact) touching.push({ parts, ...(p.shallow > touch ? { apparentDepth: p.shallow * k, accuracy, uncertain: true } : {}) });
+      else if (d < limit) tight.push({ parts, gap: d * k, accuracy, ...(d <= p.error ? { uncertain: true } : {}) });
+    }
+    interference.sort((a, b) => b.depth - a.depth); tight.sort((a, b) => a.gap - b.gap);
+    let worst = 0;
+    for (let t = 0; t < n; t++) if (sag[t] > worst && !hiddenParts?.has(tp[t])) worst = sag[t];
+    const rough = worst * k > gap / 4 ? ` · curved faces ±${(worst * k).toFixed(2)} mm` : '';
+    const count = (list: any[], noun: string) => `${list.length} ${noun}${list.length === 1 ? '' : 's'}`;
+    return { kind: 'clearance', paint, spots: [], legend,
+      stats: { interference, touching, tight, limit: gap, touchLimit: touch * k, accuracy: worst * k },
+      summary: (interference.length ? `${count(interference, 'overlapping pair')}: ${interference[0].parts}`
+        : tight.length ? `No overlap · ${count(tight, 'gap')} under ${gap} mm` : touching.length ? `No overlap · ${count(touching, 'contact')}` : 'No overlaps or tight gaps') + rough };
   }
 
   // ---------- Revision diff ----------
@@ -917,7 +1130,7 @@
 
   const api = {
     designSpec, designMesh, simulationMap, simulationPeak,
-    PROFILES, PROFILE_IDS, detectProfile, defaultModeFor, hasMaterials, MATERIALS, unitToMm, massProperties, formatMass, billOfMaterials, meshHealth, overhangMap, draftMap, thicknessMap, clearanceMap,
+    PROFILES, PROFILE_IDS, detectProfile, defaultModeFor, hasMaterials, MATERIALS, unitToMm, massProperties, weigh, formatMass, billOfMaterials, meshHealth, overhangMap, draftMap, thicknessMap, clearanceMap,
     diffScenes, bodiesOf, platesOf, bedLines, layerInfo, describeFeature, arcCoverage, pickCloud, sortByDepth, niceLength, castRay, buildBvh,
   };
   if (typeof module === 'object' && module.exports) module.exports = api;

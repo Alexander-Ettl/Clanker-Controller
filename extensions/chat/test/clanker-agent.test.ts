@@ -10,7 +10,7 @@ const { spawnSync } = require('node:child_process');
 // The vendor CLIs are never started: their locations are faked before the recipes load, and the worker runs a stand-in script.
 const locator = require('../lib/binary-locator.ts');
 locator.locate = (agent) => ({ agent, path: `C:\\fake\\${agent}.exe`, checked: [] });
-const { researchSpec, fixerSpec, parseLine } = require('../lib/investigation-fixer.ts');
+const { researchSpec, fixerSpec, parseLine, projectListing } = require('../lib/investigation-fixer.ts');
 const agent = require('../lib/clanker-agent.ts');
 
 const SPEC = path.join(__dirname, 'clanker-agent-spec.ts');
@@ -278,6 +278,29 @@ test('the extension publishes a launcher at a fixed place and the model list the
   assert.equal(listed.status, 0, listed.stderr);
   assert.match(listed.stdout, /gemini\s+Gemini 4 Argon Medium/);
   assert.doesNotMatch(listed.stdout, /Low|has not published/);
+});
+
+test('the published wrapper finds Node itself when it is not in PATH', { skip: process.platform === 'win32' }, () => {
+  const home = tmp();
+  agent.publish({ models: CATALOG, home, nodeBin: process.execPath });
+  const listed = spawnSync(path.join(home, 'clanker-agent'), ['models', 'argon'], { encoding: 'utf8', env: { HOME: home, CLANKER_HOME: home, PATH: '/usr/bin:/bin' } });
+  assert.equal(listed.status, 0, listed.stderr);
+  assert.match(listed.stdout, /Gemini 4 Argon/);
+});
+
+test('steps count as progress before the first word, for every vendor', () => {
+  const step = (line) => { const state: any = { reply: '', partial: '' }; parseLine(JSON.stringify(line), state); return [state.steps, state.activity]; };
+  assert.deepEqual(step({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Read', input: { file_path: 'a.ts' } }] } }), [1, 'Read a.ts']);
+  assert.equal(step({ type: 'item.started', item: { type: 'command_execution', command: 'ls' } })[0], 1);
+  assert.equal(step({ event: 'step_update', step_update: { state: 'ACTIVE', step_type: 'tool', tool_name: 'view_file', tool_info: { parameters: {} } } })[0], 1);
+});
+
+test('Gemini is told which files exist, without secrets or dependencies', () => {
+  const dir = tmp();
+  for (const file of ['src/part.ts', '.env', 'node_modules/x/index.ts']) { fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true }); fs.writeFileSync(path.join(dir, file), ''); }
+  const listing = projectListing(dir);
+  assert.match(listing, /src\/part\.ts/);
+  assert.doesNotMatch(listing, /\.env|node_modules\/x/);
 });
 
 test('a CLI the sidebar shows as signed out is refused at once, with the hint, and no worker starts', async () => {

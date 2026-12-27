@@ -13,6 +13,7 @@ Start at the [root README](../README.md). For remaining work, use [TODO.md](../T
 | [Publishing](publishing.md) | Marketplace and Open VSX packages, publisher setup and release steps |
 | [Chat extension](../extensions/chat/README.md) | Layout, install, checks and packaging; [design notes](design-notes/chat-extension.md) for architecture decisions, voice input and typing assistance |
 | [Projects and storage](../extensions/chat/PROJECTS.md) | Project selection, chat ownership and repository boundaries |
+| [Another computer, clouds and phone](remote-and-cloud.md) | Running chats on a hub, in a provider’s cloud, from a phone, with guests, Slack and Teams |
 | [Chat storage and recovery](chat-recovery.md) | Backup location, automatic restore, and protection against Full Access tools |
 | [Rust core](../core/README.md) | `clanker-core`, `clanker-stream`, `clanker-protocol`, `clankerd` daemon |
 | [V1 GPUI & 3D architecture](architecture-v1-gpui.md) | Decided standalone GPUI desktop + `clankerd` + hybrid 3D `PreviewSurface` + sharing roadmap |
@@ -28,6 +29,9 @@ Start at the [root README](../README.md). For remaining work, use [TODO.md](../T
 | UI and composer | [Dynamic Island composer rules](dynamic-island-composer-spec.md), [Stage canvas, multiplexing & portrait continuity](stage-and-multiplexing.md), [Intelligent UI blocks (`GENUI-01`)](intelligent-ui.md) |
 | Provider integration | [Adding a provider](adding-a-provider.md), [provider outputs wiki & priority layers](provider-outputs-wiki.md), [routing configuration](routing-config.md), [Visor bridge](ai-bridge-interface.md), [cross-vendor agents](agent-bridge.md) |
 | Settings | [Settings file: export, edit, import, agent edits](settings-file.md) |
+| Supported systems | [What is tested on which system and editor](support-matrix.md) |
+| Optional modules | [What they are, rules for a company, how to add one](../modules/README.md) |
+| Strength studies (FEA) | [What is verified, how exactly, and what is not](verification/README.md) |
 | Loops | [Loop guide](loops.md) |
 | Remote access & compliance | [Telegram setup](telegram-setup.md), [EU compliance notes](compliance-eu.md), [Enterprise & sovereign hosting vision](enterprise-vision.md) |
 | Visual reference | [Auto model selection flowchart](model-selector-flow.html) (served in Atlas) |

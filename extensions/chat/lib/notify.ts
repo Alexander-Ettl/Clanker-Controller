@@ -15,6 +15,8 @@ const NAMES = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' };
 // tile, 256x256, which Windows shows beside "Clanker Controller". Rendered from that SVG by hand: redo it if the logo changes.
 const TOAST_ICON = path.join(extensionRoot(), 'media', 'icon-toast.png');
 
+const toastTitle = (toast): string => `${NAMES[toast.agent] || 'Your AI'} replied${toast.chatTitle ? ` · ${toast.chatTitle}` : ''}`;
+
 /** Plain first sentence (or first ~140 chars) of a Markdown reply. */
 function firstSentence(markdown) {
   const text = String(markdown || '')
@@ -73,14 +75,22 @@ function playFirst(candidates, spawnImpl) {
 
 function notifyLinux({ toast, chime, volume = 1, appName, spawnImpl, existsImpl }) {
   if (toast) {
-    const title = `${NAMES[toast.agent] || 'Your AI'} replied${toast.chatTitle ? ` · ${toast.chatTitle}` : ''}`;
     try {
-      const child = spawnImpl('notify-send', ['--app-name', appName || 'Clanker Controller', '--icon', TOAST_ICON, '--', title, firstSentence(toast.text) || 'Your response is ready.'], { stdio: 'ignore' });
+      const child = spawnImpl('notify-send', ['--app-name', appName || 'Clanker Controller', '--icon', TOAST_ICON, '--', toastTitle(toast), firstSentence(toast.text) || 'Your response is ready.'], { stdio: 'ignore' });
       child.on('error', () => {});
       child.unref?.();
     } catch { /* no notification daemon is fine */ }
   }
   if (chime && volume > 0) playFirst(LINUX_PLAYERS([SOUND, LINUX_FALLBACK_SOUND].find((file) => existsImpl(file)) || SOUND, volume), spawnImpl);
+}
+
+// The text goes in as arguments, so nothing in a reply can become script. macOS shows it under the name "Script Editor".
+const MAC_TOAST = ['on run argv', 'display notification (item 2 of argv) with title (item 1 of argv)', 'end run'].flatMap((line) => ['-e', line]);
+const MAC_FALLBACK_SOUND = '/System/Library/Sounds/Glass.aiff';
+
+function notifyMac({ toast, chime, volume, spawnImpl, existsImpl }) {
+  if (toast) playFirst([['osascript', [...MAC_TOAST, toastTitle(toast), firstSentence(toast.text) || 'Your response is ready.']]], spawnImpl);
+  if (chime && volume > 0) playFirst([['afplay', ['-v', volume.toFixed(2), existsImpl(SOUND) ? SOUND : MAC_FALLBACK_SOUND]]], spawnImpl);
 }
 
 /** Fire and forget; never throws. `toast` is { agent, text, chatTitle } or null; `chime: false` makes it a silent toast (or nothing). */
@@ -89,10 +99,11 @@ function notifyReply({ toast = null, appName = '', chime = true, volume = 1, pla
   if (process.env.NO_CHIME === '1' || process.env.AI_CHAT_PANEL_COMPACT === '1' || vol <= 0) chime = false;
   if (!chime && !toast) return;
   if (platform === 'linux') { notifyLinux({ toast, chime, volume: vol, appName, spawnImpl, existsImpl }); return; }
+  if (platform === 'darwin') { notifyMac({ toast, chime, volume: vol, spawnImpl, existsImpl }); return; }
   if (platform !== 'win32') return;
   const env: Record<string, any> = { ...process.env, CHAT_SOUND: chime ? SOUND : '', CHAT_SOUND_VOLUME: vol.toFixed(2), CHAT_APP_NAME: appName, CHAT_TOAST_ICON: TOAST_ICON };
   if (toast) {
-    env.CHAT_TOAST_TITLE = `${NAMES[toast.agent] || 'Your AI'} replied${toast.chatTitle ? ` · ${toast.chatTitle}` : ''}`;
+    env.CHAT_TOAST_TITLE = toastTitle(toast);
     env.CHAT_TOAST_BODY = firstSentence(toast.text) || 'Your response is ready.';
   }
   try {

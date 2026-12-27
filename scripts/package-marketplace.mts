@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Builds the Marketplace / Open VSX packages for the extensions. See docs/publishing.md.
-//   node scripts/package-marketplace.mts --publisher <id> [--target linux-x64|win32-x64|universal] [--stage <dir>] [--bin-dir <dir> | --no-bin] [--only chat|theme] [--no-vendor-diet] [--fast-occt-dir <dir> | --no-fast-occt]
+//   node scripts/package-marketplace.mts --publisher <id> [--target linux-x64|win32-x64|universal] [--stage <dir>] [--bin-dir <dir> | --no-bin] [--only chat|theme] [--pre-release] [--no-vendor-diet] [--fast-occt-dir <dir> | --no-fast-occt]
 //
 // Why a staging copy: the repo keeps `publisher: "local"` so the installed dev junctions keep their extension ID
 // and chat storage. The published build needs a real publisher, the shared voice-router/lib bundled in, optional
@@ -19,6 +19,7 @@ import { generateManifest, verifyManifestDir } from './build-rust-core.mts';
 import { readPdfjsPackageInfo, syncPdfjs } from './sync-pdfjs.mts';
 import { bundleStagedChatExtension } from './bundle-extension.mts';
 import { stageFastOcct } from './stage-fast-occt.mts';
+import { buildModules } from './build-modules.mts';
 import { fetchFastOcct } from './fetch-fast-occt.mts';
 
 const require = createRequire(import.meta.url);
@@ -41,6 +42,7 @@ if (target && !PLATFORM_KEY_RE.test(target)) {
   process.exit(2);
 }
 const only = opt('only');
+const preRelease = args.includes('--pre-release');
 const noBin = args.includes('--no-bin');
 const noVendorDiet = args.includes('--no-vendor-diet');
 const fastOcctArg = opt('fast-occt-dir');
@@ -101,6 +103,20 @@ function readSourceBinVersion(dir) {
   return undefined;
 }
 
+/**
+ * A chat can run on a computer with another system (extensions/chat/lib/remote-panel.ts). The package only has the build for
+ * its own system, so the manifest names the others: files of the same release, used only when their hash fits.
+ */
+function nameRemoteDaemons(sourceRoot, destBin) {
+  const source = JSON.parse(fs.readFileSync(path.join(sourceRoot, 'manifest.json'), 'utf8'));
+  const manifestPath = path.join(destBin, 'manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  manifest.release = JSON.parse(fs.readFileSync(path.join(path.dirname(destBin), 'package.json'), 'utf8')).version;
+  manifest.remoteDaemons = Object.fromEntries(Object.entries<any>(source.daemons || {}).filter(([platform]) => platform !== target)
+    .map(([platform, daemon]) => [platform, { file: `clankerd-${platform}${platform.startsWith('win32') ? '.exe' : ''}`, sha256: daemon.sha256, size: daemon.size }]));
+  fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+}
+
 function prepareRustBinaries(dest) {
   const destBin = path.join(dest, 'bin');
   if (noBin) {
@@ -129,6 +145,7 @@ function prepareRustBinaries(dest) {
     }
     preserveUnixBinPermissions(destBin);
     generateManifest(destBin, { ...(sourceVersion ? { version: sourceVersion } : {}), fixUnixPermissions: true });
+    if (binDir && fs.existsSync(path.join(sourceRoot, 'manifest.json'))) nameRemoteDaemons(sourceRoot, destBin);
     const result = verifyManifestDir(destBin, {
       requirePlatforms: [target],
       verifyHostBinary: false,
@@ -287,6 +304,12 @@ const EXTENSIONS = [
       // By default every package (CI, release, laptop) stages the same CI-built, hash-pinned kernel; a mismatch fails.
       if (!noFastOcct) stageFastOcct(fastOcctArg ? path.resolve(fastOcctArg) : await fetchFastOcct(), dest);
       applyVendorDiet(dest);
+      // The package names the optional modules and their hashes; the archives themselves belong to the GitHub release.
+      const { version } = JSON.parse(fs.readFileSync(path.join(dest, 'package.json'), 'utf8'));
+      const modules = await buildModules({ out: outDir, baseUrl: `https://github.com/${REPO}/releases/download/v${version}` });
+      fs.mkdirSync(path.join(dest, 'modules'), { recursive: true });
+      fs.renameSync(path.join(outDir, 'catalog.json'), path.join(dest, 'modules', 'catalog.json'));
+      console.log(`[package] Built ${modules.length} module archives (${modules.map((m) => `${m.id}: ${Math.round(m.size / 1024)} KB`).join(', ')})`);
       const webviewOut = path.join(dest, 'media', 'webview-bundle.js');
       const webviewBuild = spawnSync(process.execPath, [path.join(root, 'scripts', 'build-webview.mts'), '--release', `--outfile=${webviewOut}`], { cwd: root, stdio: 'inherit' });
       if (webviewBuild.status !== 0 || !fs.existsSync(webviewOut)) {
@@ -325,9 +348,20 @@ for (const ext of EXTENSIONS) {
   delete manifest.private; // vsce refuses to publish a private package
   fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 
+  if (preRelease && !/^\d+\.\d+\.\d+$/.test(String(manifest.version || ''))) {
+    console.error(`Pre-release versions must use numeric major.minor.patch (odd minor, e.g. 0.7.0), got "${manifest.version}".`);
+    process.exit(2);
+  }
+
   const file = path.join(outDir, `${manifest.name}-${manifest.version}${extTarget ? `-${extTarget}` : ''}.vsix`);
-  const cmd = ['--yes', '@vscode/vsce', 'package', '--no-dependencies', '--allow-star-activation', '--out', file, ...(extTarget ? ['--target', extTarget] : [])];
-  console.log(`\n== ${manifest.displayName} (${publisher}.${manifest.name}@${manifest.version}${extTarget ? ` [${extTarget}]` : ''})`);
+  const cmd = [
+    '--yes', '@vscode/vsce', 'package',
+    '--no-dependencies', '--allow-star-activation',
+    ...(preRelease ? ['--pre-release'] : []),
+    '--out', file,
+    ...(extTarget ? ['--target', extTarget] : []),
+  ];
+  console.log(`\n== ${manifest.displayName} (${publisher}.${manifest.name}@${manifest.version}${extTarget ? ` [${extTarget}]` : ''}${preRelease ? ' [pre-release]' : ''})`);
   const r = spawnSync(npx, cmd, { cwd: dest, env, stdio: 'inherit', shell: process.platform === 'win32' });
   if (r.status !== 0) process.exit(r.status || 1);
   const vsixMb = (fs.statSync(file).size / (1024 * 1024)).toFixed(2);

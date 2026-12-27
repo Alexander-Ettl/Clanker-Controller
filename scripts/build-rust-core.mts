@@ -326,6 +326,9 @@ export function verifyManifestDir(binDir, {
       if (daemonHandshake.version !== manifest.version) {
         throw new Error(`Daemon handshake version=${daemonHandshake.version} does not match manifest.json version=${manifest.version}`);
       }
+      if (daemonHandshake.web === false) {
+        throw new Error('clankerd was built without the hub\'s web page: core/clankerd/build.rs needs Node 24 (see the cargo warning).');
+      }
       if (daemonHandshake.authMethod !== 'clankerd/authenticate') {
         throw new Error(`Daemon handshake authMethod=${daemonHandshake.authMethod} (expected clankerd/authenticate)`);
       }
@@ -425,6 +428,20 @@ function verifyVendorManifestInVsix(tempDir) {
   };
 }
 
+/** Every module the package offers must lie beside it with the hash it expects, or installing it fails for everyone. */
+function verifyModuleCatalog(extensionDir, archiveDir) {
+  const { modules } = JSON.parse(fs.readFileSync(path.join(extensionDir, 'modules', 'catalog.json'), 'utf8'));
+  if (!modules?.length) throw new Error('Packaged VSIX has an empty module catalog.');
+  for (const m of modules) {
+    if (!/^https:\/\//.test(m.url || '')) throw new Error(`Module "${m.id}" has no download address.`);
+    const archive = path.join(archiveDir, path.basename(m.url));
+    if (!fs.existsSync(archive)) throw new Error(`Module archive missing beside the VSIX: ${path.basename(m.url)}`);
+    const hash = crypto.createHash('sha256').update(fs.readFileSync(archive)).digest('hex');
+    if (hash !== m.sha256) throw new Error(`Module archive ${path.basename(m.url)} does not match the catalog in the VSIX.`);
+  }
+  console.log(`[vsix-verify] Module archives match the catalog (${modules.map((m) => m.id).join(', ')})`);
+}
+
 export function verifyVsix(vsixPathOrDir, { requirePlatforms = [], skipBin = false } = {}) {
   const vsixPath = resolveVsixFile(vsixPathOrDir);
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-vsix-verify-'));
@@ -451,6 +468,7 @@ export function verifyVsix(vsixPathOrDir, { requirePlatforms = [], skipBin = fal
       'extension/media/vendor/vendor-manifest.json',
       'extension/media/context-icons.json',
       'extension/lib/blender_kit.py',
+      'extension/modules/catalog.json',
     ]) {
       const full = path.join(tempDir, rel);
       if (!fs.existsSync(full) || fs.statSync(full).size === 0) {
@@ -458,6 +476,7 @@ export function verifyVsix(vsixPathOrDir, { requirePlatforms = [], skipBin = fal
       }
     }
     const vendorCheck = verifyVendorManifestInVsix(tempDir);
+    verifyModuleCatalog(path.join(tempDir, 'extension'), path.dirname(vsixPath));
     const binSummary = skipBin ? 'no-bin (universal JS fallback)' : result.verified.map((v) => v.platformKey).join(', ');
     console.log(
       `[vsix-verify] Verified ${path.basename(vsixPath)} (${binSummary}; PDF.js core + vendor-manifest.json [occt@${vendorCheck.occtVersion}, pdfjs-extras@${vendorCheck.pdfjsVersion} (${vendorCheck.pdfjsExtraFileCount} hashed), stripped=${vendorCheck.stripped}] OK)`,

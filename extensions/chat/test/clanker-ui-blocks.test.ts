@@ -313,6 +313,23 @@ test('prepareSpec: the secure box keeps only a valid public key, drops actions a
   assert.equal(grouped.skipped, 1);
 });
 
+test('prepareSpec: compare actions keep optional column mapping', () => {
+  const res = prepareSpec({
+    type: 'compare',
+    title: 'Pick a label',
+    columns: [{ label: 'Agent Guidance', badge: 'Pick', highlight: true }, { label: 'Host Context' }],
+    rows: [{ feature: 'Tone', values: ['Helpful', 'Technical'] }],
+    actions: [
+      { label: 'Use Agent Guidance', prompt: 'Go with Agent Guidance.', column: 0 },
+      { label: 'Use Host Context', prompt: 'Go with Host Context.', column: 'Host Context' },
+    ],
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.normalized.actions.length, 2);
+  assert.equal(res.normalized.actions[0].column, 0);
+  assert.equal(res.normalized.actions[1].column, 'Host Context');
+});
+
 test('map-tiles: validates coordinates, builds keyless Esri/OSM URLs, caches to memory & disk, and rejects invalid images', async () => {
   const { normalizeTileRequest, tileUrls, fetchMapTile, clearMapTileCache } = require('../lib/map-tiles.ts');
   clearMapTileCache();

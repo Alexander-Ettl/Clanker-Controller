@@ -24,6 +24,7 @@ interface ClankerLazyAssets {
   investigationsCss?: string;
   scheduleTimer?: string;
   scheduleTimerCss?: string;
+  placeMenuCss?: string;
   logViewer?: string;
   chatFind?: string;
   uiBlocks?: string;
@@ -114,8 +115,16 @@ interface ClankerLogViewerApi {
   handle: (message: { type?: string; entries?: ClankerLogEntry[]; entry?: ClankerLogEntry }) => boolean;
 }
 
+interface ClankerAppsHubPins {
+  has: (id: string) => boolean;
+  set: (id: string, on: boolean) => void;
+  /** The logo the host found for an app, asked for on first use. */
+  icon: (id: string) => string;
+}
+
 interface ClankerAppsHubApi {
   show: (tab?: string) => void;
+  refresh: () => void;
   handle: (message: Record<string, any>) => boolean;
 }
 
@@ -327,7 +336,8 @@ interface Window {
   AGENT_NAMES?: Record<string, string>;
   syncProviders?: (providersList?: ClankerProviderDescriptor[], accentCssText?: string) => void;
   initLogViewer?: (options: { vscode: VsCodeWebviewApi; modal: ClankerLogViewerModal }) => ClankerLogViewerApi;
-  initAppsHub?: (options: { vscode: VsCodeWebviewApi; modal: ClankerLogViewerModal }) => ClankerAppsHubApi;
+  initAppsHub?: (options: { vscode: VsCodeWebviewApi; modal: ClankerLogViewerModal; pins?: ClankerAppsHubPins }) => ClankerAppsHubApi;
+  appBrandMark?: (...names: string[]) => { svg: string; color: string } | null;
   initPeople?: (options: { vscode: VsCodeWebviewApi; modal: ClankerPeopleModal }) => ClankerPeopleApi;
   clankerLog?: (level: string, source: string, message: unknown, stack?: string, details?: string) => void;
   shapeBubbleCard?: (card: Element) => void;

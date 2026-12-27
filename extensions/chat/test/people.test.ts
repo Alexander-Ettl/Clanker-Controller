@@ -301,20 +301,55 @@ test('chat and skill links encrypt redacted content and never count as incoming 
   assert.deepEqual(people.readEvents(dir, contactId).map(e => e.type), ['share', 'share']);
 });
 
-test('local agents can list, read (recording ✓✓ readBy), and react via handleCtlOp people.*', async t => {
-  const dir = tmp();
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+function loadChatWindowManager() {
   const Module = require('node:module');
   const original = Module._load;
   require('./model-fixture.ts').seedModels();
-  let ChatWindowManager;
   try {
     Module._load = function (request, ...args) {
       if (request === 'vscode') return { env: { language: 'en' }, workspace: { getConfiguration: () => ({ get: () => undefined }) } };
       return original.call(this, request, ...args);
     };
-    ({ ChatWindowManager } = require('../extension.ts'));
+    return require('../extension.ts').ChatWindowManager;
   } finally { Module._load = original; }
+}
+
+test('handleCtlOp keeps routine files, delegate folders and runs inside the calling project', async t => {
+  const dir = tmp();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const project = path.join(dir, 'project');
+  fs.mkdirSync(project);
+  fs.writeFileSync(path.join(dir, 'outside.md'), '# private');
+  fs.symlinkSync(path.join(dir, 'outside.md'), path.join(project, 'inside.md'));
+  const mgr = Object.create(loadChatWindowManager().prototype);
+  mgr.deps = { sessionDir: dir };
+  const touched = [];
+  mgr.ensureRoutines = () => ({
+    get: (id) => (id === 'r-other' ? { runId: id, projectId: 'p-other' } : null),
+    activeRunForChat: () => null,
+    list: () => [],
+    pause: (id) => touched.push(id),
+  });
+  const ctx = { chatId: 'chat-1', projectId: 'p-1', workspaceDir: project, repoRoot: null };
+  for (const sourcePath of ['../outside.md', 'inside.md']) {
+    await assert.rejects(() => mgr.handleCtlOp('routine.start', { sourcePath }, ctx), /inside the current project/);
+  }
+  await assert.rejects(() => mgr.handleCtlOp('agent.delegate', { to: 'x', prompt: 'y', cwd: dir }, ctx), /inside this project/);
+  for (const op of ['routine.status', 'routine.control', 'lane.inspect', 'lane.steer', 'supervisor.start']) {
+    await assert.rejects(() => mgr.handleCtlOp(op, { runId: 'r-other', action: 'pause', laneId: 'a', prompt: 'x' }, ctx), /another project/, op);
+  }
+  await assert.rejects(() => mgr.handleCtlOp('routine.status', { runId: 'r-other' }, { ...ctx, projectId: null }), /another project/, 'a chat without a project');
+  fs.symlinkSync(dir, path.join(project, 'up'));
+  await assert.rejects(() => mgr.handleCtlOp('agent.delegate', { to: 'x', prompt: 'y', cwd: path.join(project, 'up', 'new') }, ctx), /existing folder/);
+  await assert.rejects(() => mgr.handleCtlOp('routine.start', { sourcePath: 'up/new.md' }, ctx), /inside the current project/);
+  assert.deepEqual(touched, []);
+  await assert.rejects(() => mgr.handleCtlOp('nope', {}, ctx), /Valid: routine\.start/);
+});
+
+test('local agents can list, read (recording ✓✓ readBy), and react via handleCtlOp people.*', async t => {
+  const dir = tmp();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const ChatWindowManager = loadChatWindowManager();
 
   const cFile = path.join(dir, 'contacts.json');
   const dot = contacts.add(cFile, { name: 'Todd', kind: 'agent', vendor: 'openai-dots' });

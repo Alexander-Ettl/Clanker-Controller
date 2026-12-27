@@ -2,7 +2,7 @@
 
 // Shared composer inline markdown & link parser (UMD: window.ComposerMarkdown + Node require).
 // Parses metric-neutral live formatting ranges (*italic*, **bold**, ***bold-italic***, `code`, ~~strike~~,
-// headings, lists, blockquotes, fenced code blocks, and bare/markdown links with GitHub detection)
+// headings, lists, blockquotes, fenced code blocks, and bare/markdown links with the site they lead to)
 // without mutating raw text or conflicting with @mentions, snake_case identifiers, or math expressions.
 (function (root, factory) {
   const api = factory();
@@ -31,6 +31,8 @@
     closeStart: number;
     url?: string;
     isGithub?: boolean;
+    /** Lower-case host name, for the site's icon. */
+    host?: string;
     originStart?: number;
     originEnd?: number;
     originLabel?: string;
@@ -46,7 +48,7 @@
 
   // Official GitHub Octocat mark (16x16 viewBox, inherits currentColor).
   const GITHUB_ICON_SVG =
-    '<svg class="cm-gh-ico" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">' +
+    '<svg class="cm-site-ico" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">' +
     '<path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38' +
     ' 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13' +
     '-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66' +
@@ -56,25 +58,37 @@
     ' 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2' +
     ' 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>';
 
-  const GITHUB_ORIGIN_RE = /^(?:https?:\/\/)?(?:(www|gist)\.)?(github\.com)(?=[/?#]|$)/i;
-  const BARE_URL_RE = /(?:https?:\/\/[^\s<>]+|\bwww\.[^\s<>]+|\b(?:gist\.)?github\.com\/[^\s<>]*)/gi;
+  // Tabler Icons Outline "world", MIT, Copyright (c) 2020-2026 Paweł Kuna: a site without an icon of its own.
+  const GLOBE_ICON_SVG =
+    '<svg class="cm-site-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0M3.6 9h16.8M3.6 15h16.8M11.5 3a17 17 0 0 0 0 18M12.5 3a17 17 0 0 1 0 18"/></svg>';
+
+  // Without https:// a name is only a link when its ending is no everyday word, file or property ("done.it", "main.rs", "java.io").
+  // The second list needs a path behind it: "youtu.be/x", "socket.io/docs".
+  const SURE_ENDINGS = 'com|org|net|edu|gov|dev|ai|de|eu|ch|fr|nl|uk|jp|au|dk|se|cz|tv';
+  const PATH_ENDINGS = 'io|app|co|be|me|to|gg|gl|ly|sh|so|xyz|info|site|cloud|page|link|blog|news|us|ca|es|it|at|in|br|no|fi|pt|pl';
+  const NAME = '[a-z0-9](?:[a-z0-9-]*[a-z0-9])?';
+  const BARE_URL_RE = new RegExp(
+    `https?:\\/\\/[^\\s<>]+|\\bwww\\.[^\\s<>]+|\\b(?:${NAME}\\.)+(?:(?:${SURE_ENDINGS})(?![a-z0-9_@(-]|\\.[a-z0-9_])(?::\\d+)?(?:[/?#][^\\s<>]*)?|(?:${PATH_ENDINGS})\\/[^\\s<>]+)`, 'gi');
+  const ORIGIN_RE = /^(https?:\/\/)?([^/?#:\s]+)/i;
+  const GITHUB_HOST_RE = /^(?:www\.|gist\.)?github\.com$/;
   const WORD_CHAR_RE = /[\p{L}\p{N}_]/u;
 
-  function isGithubUrl(rawUrl: string): boolean {
-    return GITHUB_ORIGIN_RE.test(String(rawUrl || '').trim());
+  /** The part of a link that its site icon covers: "https://", or the name itself where nothing stands before it. */
+  function splitOrigin(rawUrl: string): { host: string; isGithub: boolean; originEnd: number; label: string; compact: boolean } | null {
+    const match = ORIGIN_RE.exec(String(rawUrl || ''));
+    if (!match) return null;
+    const host = match[2].toLowerCase(), isGithub = GITHUB_HOST_RE.test(host);
+    return match[1]
+      ? { host, isGithub, originEnd: match[1].length, label: match[1], compact: false }
+      : { host, isGithub, originEnd: match[0].length, label: match[2].replace(/^www\./i, ''), compact: true };
   }
 
-  function splitGithubOrigin(rawUrl: string): { originEnd: number; label: string; compact: boolean } | null {
-    const match = GITHUB_ORIGIN_RE.exec(String(rawUrl || ''));
-    if (!match) return null;
-    const scheme = /^https?:\/\//i.exec(rawUrl);
-    if (scheme) {
-      return { originEnd: scheme[0].length, label: scheme[0], compact: false };
-    }
-    const prefix = match[0];
-    const sub = (match[1] || '').toLowerCase();
-    const label = sub === 'gist' ? 'gist.github.com' : 'github.com';
-    return { originEnd: prefix.length, label, compact: true };
+  function originFields(rawUrl: string, at: number): Partial<ComposerInlineToken> {
+    const origin = splitOrigin(rawUrl);
+    return origin
+      ? { host: origin.host, isGithub: origin.isGithub, originStart: at, originEnd: at + origin.originEnd, originLabel: origin.label, compactOrigin: origin.compact }
+      : { isGithub: false };
   }
 
   function normalizeHref(rawUrl: string): string {
@@ -178,7 +192,6 @@
       if (!isFree(s, e)) continue;
       const label = m[1];
       const url = m[2];
-      const gh = splitGithubOrigin(url);
       const urlOffset = s + 1 + label.length + 2; // after `](`
       claim({
         start: rangeStart + s,
@@ -189,28 +202,21 @@
         labelStart: rangeStart + s + 1,
         labelEnd: rangeStart + s + 1 + label.length,
         url: normalizeHref(url),
-        isGithub: Boolean(gh),
-        ...(gh ? {
-          originStart: rangeStart + urlOffset,
-          originEnd: rangeStart + urlOffset + gh.originEnd,
-          originLabel: gh.label,
-          compactOrigin: gh.compact,
-        } : {}),
+        ...originFields(url, rangeStart + urlOffset),
       });
     }
 
-    // 3. Bare URLs (https://..., http://..., www...., github.com/...)
+    // 3. Bare URLs (https://..., http://..., www...., youtube.com)
     BARE_URL_RE.lastIndex = 0;
     while ((m = BARE_URL_RE.exec(line))) {
       const s = m.index;
-      if (s > 0 && /[A-Za-z0-9_@/]/.test(line[s - 1])) continue;
+      if (s > 0 && /[A-Za-z0-9_@/\\.$-]/.test(line[s - 1])) continue;
       const cleaned = trimTrailingUrlPunctuation(m[0]);
-      if (cleaned.length < 8) continue;
+      if (/^(?:https?:\/\/|www\.)/i.test(cleaned) && cleaned.length < 8) continue;
       // Bare http(s):// with no host should not highlight yet while the user is still typing.
       if (/^https?:\/\/[^.\s]*$/i.test(cleaned) && !/^https?:\/\/(?:localhost|127\.0\.0\.1)(?:[:/?#]|$)/i.test(cleaned)) continue;
       const e = s + cleaned.length;
       if (!isFree(s, e)) continue;
-      const gh = splitGithubOrigin(cleaned);
       const schemeMatch = /^https?:\/\//i.exec(cleaned);
       claim({
         start: rangeStart + s,
@@ -219,13 +225,7 @@
         openEnd: rangeStart + s + (schemeMatch ? schemeMatch[0].length : 0),
         closeStart: rangeStart + e,
         url: normalizeHref(cleaned),
-        isGithub: Boolean(gh),
-        ...(gh ? {
-          originStart: rangeStart + s,
-          originEnd: rangeStart + s + gh.originEnd,
-          originLabel: gh.label,
-          compactOrigin: gh.compact,
-        } : {}),
+        ...originFields(cleaned, rangeStart + s),
       });
     }
 
@@ -388,8 +388,8 @@
 
   return {
     GITHUB_ICON_SVG,
-    isGithubUrl,
-    splitGithubOrigin,
+    GLOBE_ICON_SVG,
+    splitOrigin,
     parseComposerMarkdown,
   };
 });

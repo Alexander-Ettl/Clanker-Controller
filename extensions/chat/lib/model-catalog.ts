@@ -112,6 +112,14 @@ function defaultModel(agent) {
     || AVAILABLE_MODELS.find((option) => option.agent === agent) || null;
 }
 
+/** The model a scheduled task runs on. A chosen model that is gone throws: another one would run unasked, with nobody there to notice. */
+function taskModel(task) {
+  if (!task.modelId) return defaultModel(task.model) || {};
+  const chosen = modelOption(task.modelId);
+  if (chosen?.agent !== task.model) throw new Error(`Selected model ${task.modelId} is unavailable, so this prompt was not run. Refresh Models or choose another model for it.`);
+  return chosen;
+}
+
 function resolveModel(name) {
   const query = displayName(name).toLowerCase();
   return modelOption(name) || [...MODEL_CATALOG, ...AVAILABLE_MODELS].find((option) => option.label.toLowerCase() === query
@@ -138,4 +146,4 @@ function quotaFor(quotas, optionOrId, fallbackAgent) {
   return (key && quotas?.[key]) || (agent && quotas?.[agent]) || null;
 }
 
-module.exports = { MODEL_CATALOG, AVAILABLE_MODELS, displayName, normalizeModels, visionSupported, setModelCatalog, setFavoriteModels, setEnabledAgents, defaultModel, modelOption, resolveModel, quotaPoolKey, quotaFor };
+module.exports = { MODEL_CATALOG, AVAILABLE_MODELS, displayName, normalizeModels, visionSupported, setModelCatalog, setFavoriteModels, setEnabledAgents, defaultModel, modelOption, taskModel, resolveModel, quotaPoolKey, quotaFor };

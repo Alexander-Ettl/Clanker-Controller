@@ -21,7 +21,7 @@ function helperFor(platform, reason = 'A task is running') {
   const why = String(reason || '').replace(/[\r\n]+/g, ' ').trim() || 'A task is running';
   if (platform === 'win32') return ['powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(SCRIPT, 'utf16le').toString('base64')]];
   if (platform === 'linux') return ['systemd-inhibit', ['--what=sleep', '--who=Clanker Controller', `--why=${why}`, '--mode=block', 'sh', '-c', WATCH]];
-  if (platform === 'darwin') return ['caffeinate', ['-i', '-w', String(process.pid), 'sh', '-c', 'echo awake; sleep 86400']]; // not yet run on a Mac
+  if (platform === 'darwin') return ['caffeinate', ['-i', 'sh', '-c', WATCH]]; // caffeinate ignores its own -w beside a command
   return null;
 }
 
@@ -130,7 +130,8 @@ function keepAwake({ platform = process.platform, reason, spawnImpl = spawn, onC
       });
       child.once('error', fail);
       child.once('exit', code => fail(new Error(`Sleep helper exited (${code}); retrying`)));
-      timeout = setTimeout(() => fail(new Error('Sleep helper did not confirm its request; retrying')), readyMs); timeout.unref?.();
+      // After a long block of the host this timer runs before the confirmation that is already waiting in the pipe is read.
+      timeout = setTimeout(() => setImmediate(() => { if (!active) fail(new Error('Sleep helper did not confirm its request; retrying')); }), readyMs); timeout.unref?.();
       child.unref?.(); child.stdout.unref?.();
     } catch (error) { fail(error); }
   };

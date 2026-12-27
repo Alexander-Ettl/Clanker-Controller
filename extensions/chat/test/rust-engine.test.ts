@@ -115,6 +115,41 @@ test('RustStreamEngine falls back gracefully to Node when non-strict and no bina
   const events = await runTurn(engine, { agent: 'claude', prompt: 'Fallback turn', model: 'claude-sonnet-5-5' });
   assert.match(events.find((e) => e.type === 'delta')?.text || '', /Fallback turn/);
   assert.equal(events.at(-1).type, 'turn_complete');
+  assert.match(events.find((e) => e.type === 'notice')?.text || '', /not part of this installation.*backup engine/, 'the chat hears which engine runs');
+  const second = await runTurn(engine, { agent: 'claude', prompt: 'Again', model: 'claude-sonnet-5-5' });
+  assert.equal(second.some((e) => e.type === 'notice'), false, 'once is enough');
+});
+
+test('the backup engine is announced, the usual one is tried again, and a chat that keeps failing stays put', (t) => {
+  const engine = new RustStreamEngine({ cwd: os.tmpdir(), requireRustCore: false, permissionMode: null });
+  t.after(() => engine.dispose());
+  const said = [];
+  engine.on('event', (e) => { if (e.type === 'notice') said.push(e.text); });
+  const realNow = Date.now;
+  let now = realNow();
+  Date.now = () => now;
+  t.after(() => { Date.now = realNow; });
+  const claude = { agent: 'claude' };
+
+  assert.equal(engine.effectivePermissionMode('codex'), 'ask', 'no setting is not full access');
+  engine._activeAgent = 'claude'; engine._activeTurn = engine._turnDispatched = true;
+  engine._onSidecarCrash('exit code 1');
+  assert.match(said[0], /turn was interrupted.*clanker-core exited unexpectedly: exit code 1.*backup engine.*tried again in 1 min/);
+  engine._retryUsualEngine();
+  assert.equal(engine._shouldRouteToNode(claude), true);
+  now += 61_000;
+  engine._retryUsualEngine();
+  assert.equal(engine._shouldRouteToNode(claude), false, 'the usual engine gets another try');
+  engine._usualEngineAnswered();
+  assert.match(said[1], /usual engine is running this chat again/);
+  engine._usualEngineAnswered();
+  assert.equal(said.length, 2);
+
+  engine._useBackup('boom'); now += 121_000; engine._retryUsualEngine();
+  assert.equal(engine._shouldRouteToNode(claude), false);
+  engine._useBackup('boom'); now += 24 * 3_600_000; engine._retryUsualEngine();
+  assert.match(said.at(-1), /failed 3 times.*until the window is reloaded/);
+  assert.equal(engine._shouldRouteToNode(claude), true);
 });
 
 test('RustStreamEngine routes Groq turns to internal Node StreamEngine', async (t) => {
@@ -237,4 +272,20 @@ test('RustStreamEngine lazy Node fallback does not spawn a duplicate BridgeAgent
   nodeEngine.bridgeAgents.poll(cwd);
   engine.bridgeAgents.poll(cwd);
   assert.equal(starts.length, 1, 'no duplicate subagent_start emitted after lazy Node engine creation');
+});
+
+test('the Rust engine starts Claude with the project\'s command rules, in Full Access too', { skip: !CORE_BIN || process.platform === 'win32' }, async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-rust-guard-'));
+  const cwd = path.join(root, 'ws');
+  fs.mkdirSync(path.join(cwd, '.clanker'), { recursive: true });
+  fs.writeFileSync(path.join(cwd, '.clanker', 'hooks.json'), JSON.stringify({ hooks: [{ name: 'No deploys', event: 'PreToolUse', matcher: 'deploy', action: 'block' }] }));
+  const seen = path.join(root, 'args.json');
+  const fake = path.join(root, 'claude');
+  fs.writeFileSync(fake, `#!${process.execPath}\nrequire('node:fs').writeFileSync(${JSON.stringify(seen)}, JSON.stringify(process.argv.slice(2)));\nconsole.log(JSON.stringify({ type: 'result', result: 'ok' }));\n`, { mode: 0o755 });
+  const engine = new RustStreamEngine({ cwd, coreBinaryPath: CORE_BIN, isolatedSidecar: true, permissionMode: 'fullAccess', locateImpl: (agent) => ({ agent, path: fake, checked: [] }) });
+  t.after(() => { engine.dispose(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 40 }); });
+  await runTurn(engine, { agent: 'claude', prompt: 'hi', model: 'claude-sonnet-5-5' });
+  const args = JSON.parse(fs.readFileSync(seen, 'utf8'));
+  assert.ok(args.includes('--dangerously-skip-permissions'));
+  assert.match(fs.readFileSync(args[args.indexOf('--settings') + 1], 'utf8'), /command-guard/);
 });

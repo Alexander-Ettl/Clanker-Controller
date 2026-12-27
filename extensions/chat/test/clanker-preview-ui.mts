@@ -75,7 +75,7 @@ function analyzePng(file, tolerance = 16) {
   }
   const contentW = maxX >= minX ? maxX - minX + 1 : 0;
   const contentH = maxY >= minY ? maxY - minY + 1 : 0;
-  return { width: w, height: h, contentW, contentH, fillX: contentW / w, fillY: contentH / h, nonBg, darkInk };
+  return { width: w, height: h, contentW, contentH, fillX: contentW / w, fillY: contentH / h, nonBg, darkInk, centre: [...pixels.subarray((h >> 1) * stride + (w >> 1) * bpp, (h >> 1) * stride + (w >> 1) * bpp + 3)] };
 }
 
 function makeAssemblyObj() {
@@ -249,6 +249,16 @@ try {
   const hairStats = analyzePng(hairSubsetPng);
   const cartoonStats = analyzePng(cartoonSubsetPng);
   assert.ok(cartoonStats.darkInk > hairStats.darkInk * 1.45);
+
+  // Two cubes that touch, one of them #E8632B: colours stay what the file says, touching is not a mesh fault, one load gives both views.
+  const pair = path.join(import.meta.dirname, 'fixtures', 'touching-colours.step'), cli = path.join(import.meta.dirname, '..', 'lib', 'clanker-preview.ts');
+  const batch = spawnSync(process.execPath, [cli, 'render', pair, '--views', 'front,iso', '--only', 'Orange', '--no-overlay', '--size', '300x300', '--out', path.join(tmp, 'pair.png'), '--json'], { encoding: 'utf8', timeout: 60000 });
+  assert.equal(batch.status, 0, batch.stderr);
+  for (const view of ['front', 'iso']) assert.ok(fs.existsSync(path.join(tmp, `pair-${view}.png`)), `${view} of the batch`);
+  const [r, g, b] = analyzePng(path.join(tmp, 'pair-front.png')).centre;
+  assert.ok(r > 170 && g / r > 0.3 && g / r < 0.6 && b / r < 0.35, `orange stays orange, got ${[r, g, b]}`);
+  const health = spawnSync(process.execPath, [cli, 'validate', pair, '--require-watertight', '--json'], { encoding: 'utf8', timeout: 60000 });
+  assert.equal(health.status, 0, `touching parts are watertight: ${health.stdout}${health.stderr}`);
 
   console.log(`clanker-preview E2E passed (13 renders + CLI sheet validate) in ${((performance.now() - t0) / 1000).toFixed(2)}s`);
 } finally {

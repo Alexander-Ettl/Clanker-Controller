@@ -20,6 +20,8 @@ Originals and CSS variants use the TypeScript webview, cropped around the live e
 
 In **Files and previews**, the inline image uses the same edge-to-edge card as chat. A separate expanded viewer shows the filename and markup, download, and open controls without changing the product’s inline styling. The video shows the native player with a short synthetic clip. The map shows these controls without opening files, playing clips or downloading anything.
 
+In **Dot matrix families** (`Uniform 1`–`Uniform 6`), the Component Map groups all 44 activity glyphs into three side-by-side families split between the 13 shipped live `<dot-matrix>` states and 31 extended Clanker states (**Current · Sparse CSS**, **Static Matrix · LED Grid**, and **Kinetic Fluid · Free Dots**). Use **Dot matrix lab** (or open [Dot matrix](/atlas/#dot-matrix)) for interactive playback controls, live status-line morphing, and 1× size checks. [Dot matrix catalog](../../../apps/atlas/dot-matrix-catalog.ts#L1-L95) · [Component Map verification](../../../extensions/chat/test/atlas-dot-matrix.mts#L130-L185)
+
 When reporting a problem, identify the component, its state, the theme and the panel width. “The Antigravity quota card overflows in light mode at 390 px” is more useful than “Retry looks wrong.” Check whether the same text also wraps in dark mode. To try the interaction instead of inspecting its appearance, open [Screens](/atlas/#screens).
 
 ### Quota, network, or sign-in?

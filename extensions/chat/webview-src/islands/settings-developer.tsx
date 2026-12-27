@@ -28,6 +28,7 @@ export interface SettingsDeveloperCallbacks {
   postMessage: (msg: Record<string, unknown>) => void;
   onFlagUnrenderedChange?: (enabled: boolean) => void;
   resetIconHtml: string;
+  trashIconHtml?: string;
 }
 
 type StatusState = { text: string; tone: '' | 'ok' | 'error' };
@@ -164,7 +165,7 @@ function DeveloperPaneView() {
             <div class="cs-info">
               <span class="cs-title">Recommended settings</span>
               <span class="cs-desc">
-                Apply recommendations to settings you haven’t set. This can sync Explorer folders, enable editor shortcuts, open Clanker on startup, apply Linux memory limits, update idle CLIs, warm usage windows, and use Groq for missing chat titles when connected.
+                Apply recommendations to settings you haven’t set. This can enable editor shortcuts, open Clanker on startup, apply Linux memory limits, update idle CLIs, warm usage windows, and use Groq for missing chat titles when connected.
               </span>
             </div>
             <button
@@ -257,7 +258,8 @@ function DeveloperPaneView() {
                   }
                 }}
               >
-                Reset…
+                {cb?.trashIconHtml ? <span dangerouslySetInnerHTML={{ __html: cb.trashIconHtml }} /> : null}
+                <span>Reset…</span>
               </button>
             </div>
           </div>

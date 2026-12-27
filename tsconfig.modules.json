@@ -1,0 +1,30 @@
+{
+  "//": "Type check of the optional modules' own programs. Run: npm run typecheck.",
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": false,
+    "noEmit": true,
+    "strict": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "esModuleInterop": true,
+    "moduleDetection": "force",
+    "target": "ES2023",
+    "lib": [
+      "ES2023"
+    ],
+    "module": "commonjs",
+    "moduleResolution": "node10",
+    "skipLibCheck": true,
+    "typeRoots": [
+      "C:/Dev/tools/ts/node_modules/@types"
+    ],
+    "types": [
+      "node"
+    ],
+    "maxNodeModuleJsDepth": 0
+  },
+  "include": [
+    "modules/*/src/*.ts"
+  ]
+}

@@ -37,6 +37,33 @@ test('projects have stable, user-local identities independent of folder structur
   assert.ok(fs.existsSync(registry.file + '.bak'));
 });
 
+test('a folder that is removed and added again is the same project, so its chats stay with it', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-projects-back-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const folder = path.join(root, 'App'), other = path.join(root, 'Other'); fs.mkdirSync(folder); fs.mkdirSync(other);
+  const icon = path.join(folder, 'icon.png');
+  fs.writeFileSync(icon, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'));
+  const registry = new ProjectRegistry(path.join(root, 'user'));
+  const first = registry.add('App', folder);
+  registry.update(first.id, { icon });
+  registry.remove(first.id);
+  assert.equal(registry.get(first.id), null);
+  assert.notEqual(registry.add('Other', other).id, first.id);
+  const back = new ProjectRegistry(path.join(root, 'user')).add('App again', folder);
+  assert.deepEqual([back.id, back.name, back.icon], [first.id, 'App again', icon]);
+  // Twice in a row, and with its picture gone.
+  registry.remove(first.id); fs.rmSync(icon);
+  const again = registry.add('App', folder);
+  assert.deepEqual([again.id, again.icon], [first.id, undefined]);
+  // Its id is taken when the project moved elsewhere in the meantime.
+  registry.remove(first.id);
+  registry.write([...registry.list(), { id: first.id, name: 'Restored', root: null }]);
+  assert.notEqual(registry.add('App', folder).id, first.id);
+  // A project without a folder has nothing to come back to.
+  const planning = registry.add('Idea'); registry.remove(planning.id);
+  assert.notEqual(registry.add('Idea').id, planning.id);
+});
+
 test('file mentions walk only the selected project even outside the Explorer', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-project-files-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

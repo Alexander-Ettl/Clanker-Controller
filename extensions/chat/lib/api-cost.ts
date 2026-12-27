@@ -44,7 +44,12 @@ function agyRiser() {
   let prevTokens = null;
   return (usage, tokens) => {
     if (usage) {
-      const total = withFresh(usage, tokens);
+      let total = withFresh(usage, tokens);
+      // Some old Antigravity replies reported extra output. Bound it by
+      // tokens (fresh + output) so a counter correction cannot replay the cache.
+      if (total.fresh > 0 && tokens > total.fresh && total.output > tokens - total.fresh) {
+        total = { ...total, output: tokens - total.fresh };
+      }
       const rise = usageRise(prevUsage, total);
       prevUsage = total;
       return rise;
@@ -299,7 +304,7 @@ class CostMeter {
 
   seed(chats, { force = false } = {}) {
     if (this.ledger && !force) return;
-    let ledger = emptyLedger(this.now());
+    let ledger: ReturnType<typeof emptyLedger> & { rebuilt?: boolean } = emptyLedger(this.now());
     for (const chat of chats || []) {
       if (chat.createdAt && chat.createdAt < ledger.since) ledger.since = chat.createdAt;
       const turns = chatTurns(chat, this.live.prices, this.now());
@@ -308,6 +313,7 @@ class CostMeter {
         ledger = addTurn(ledger, { agent: chat.agent || 'claude', usd: chatTotal(chat) }, Date.parse(chat.updatedAt) || this.now());
       }
     }
+    ledger = { ...ledger, rebuilt: true };
     this.ledger = ledger;
     this.store.set(ledger);
     this.broadcast(this.message());

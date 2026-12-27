@@ -122,11 +122,10 @@ impl GrokDriver {
                 Some(PermissionMode::FullAccess | PermissionMode::Auto) => {
                     args.push("--always-approve".to_owned());
                 }
-                Some(PermissionMode::Ask) => {
+                Some(PermissionMode::Ask) | None => {
                     args.push("--permission-mode".to_owned());
                     args.push("acceptEdits".to_owned());
                 }
-                None => {}
             }
         }
 

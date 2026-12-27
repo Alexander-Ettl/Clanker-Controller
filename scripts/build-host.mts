@@ -4,6 +4,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
+import { buildModules } from './build-modules.mts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const chatDir = path.join(root, 'extensions', 'chat');
@@ -16,6 +17,7 @@ const STANDALONES = [
   'clanker-ctl.ts',
   'clanker-preview.ts',
   'clanker-secret.ts',
+  'command-guard.ts',
   'loop-workspace.ts',
   'reaction-mcp.ts',
   'run-due-cli.ts',
@@ -29,7 +31,6 @@ const VERBATIM_FILES = new Set([
 
 const EXTERNAL_ASSET_PREFIXES = [
   path.join(chatDir, 'media') + path.sep,
-  path.join(chatDir, 'cloud-warmup') + path.sep,
 ];
 
 const standaloneSrcSet = new Set(STANDALONES.map((name) => path.join(libDir, name)));
@@ -112,8 +113,10 @@ export async function buildHost() {
     }
   }
 
+  const modules = await buildModules({ out: path.join(outRoot, 'modules') });
+
   const ms = Math.round(performance.now() - t0);
-  console.log(`Built host bundle -> ${path.relative(root, outRoot)} (extension.js + ${STANDALONES.length} standalones in ${ms}ms)`);
+  console.log(`Built host bundle -> ${path.relative(root, outRoot)} (extension.js + ${STANDALONES.length} standalones, ${modules.length} modules in ${ms}ms)`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {

@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 
 use clanker_stream::claude::ClaudeDriver;
+use clanker_stream::codex::CodexDriver;
 use clanker_stream::copilot::CopilotDriver;
 use clanker_stream::gemini::GeminiDriver;
 use clanker_stream::grok::GrokDriver;
@@ -54,6 +55,7 @@ impl DriverRegistry {
         let mut reg = Self::new();
         reg.register("claude", || Box::new(ClaudeDriver::new()));
         reg.register("codex", || Box::new(CodexAppServerDriver::default()));
+        reg.register("codex-cloud", || Box::new(CodexDriver::cloud()));
         reg.register("copilot", || Box::new(CopilotDriver::new()));
         reg.register("gemini", || Box::new(GeminiDriver::new()));
         reg.register("grok", || Box::new(GrokDriver::new()));

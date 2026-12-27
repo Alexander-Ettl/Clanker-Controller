@@ -26,12 +26,34 @@ tokio = { version = "1", default-features = false, features = ["rt", "net", "io-
 proptest = "1.6"
 stateright = "0.31"
 libc = "0.2"
+flate2 = "1.1"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_System_JobObjects",
     "Win32_System_Threading",
 ] }
+
+# A hub is known by the hash of its own binary; unoptimised, hashing a debug build takes seconds in every test that starts one.
+[profile.dev.package.sha2]
+opt-level = 3
+
+# The tests send the whole unoptimised program to a stand-in computer.
+[profile.dev.package.flate2]
+opt-level = 3
+
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
+[profile.dev.package.zlib-rs]
+opt-level = 3
+
+[profile.dev.package.crc32fast]
+opt-level = 3
+
+# Without it, the test with a 15 MiB line spends 15 s in this package and runs into its limit on a busy computer.
+[profile.dev.package.regex-lite]
+opt-level = 3
 
 [profile.release]
 opt-level = "z"

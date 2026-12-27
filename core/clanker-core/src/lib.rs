@@ -1,12 +1,24 @@
 //! `clanker-core` sidecar library: provider-neutral stdio NDJSON multiplexer,
 //! Codex `app-server` driver, and cross-platform process/kill-tree/warm-`agy` supervision.
 
+/// Writes a line to stderr if anybody still reads it. `eprintln!` panics on a closed pipe, and in a release build that
+/// aborts the process: the shared daemon outlives the editor window that holds the other end of its stderr.
+#[macro_export]
+macro_rules! log_line {
+    ($($arg:tt)*) => {{
+        let _ = ::std::io::Write::write_fmt(&mut ::std::io::stderr(), format_args!("{}\n", format_args!($($arg)*)));
+    }};
+}
+
 pub mod chat_run;
 pub mod chat_store;
+pub mod code_transfer;
 pub mod codex_server;
 pub mod cost;
 pub mod drivers;
 pub mod external_sessions;
+pub mod history;
+pub mod modules;
 pub mod multiplexer;
 pub mod process;
 pub mod projects;
@@ -18,6 +30,7 @@ pub mod search;
 pub mod usage_history;
 pub mod workspace_fingerprint;
 
+pub use clanker_stream::common::text::is_limit_notice;
 pub use clanker_stream::{
     DriverAction, DriverError, DriverFinish, DriverTurnRequest, ProviderDriver,
 };
@@ -34,3 +47,6 @@ pub enum CoreError {
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
 }
+
+/// The events a daemon makes itself, when no driver does.
+pub use clanker_stream::common::events as stream_events;

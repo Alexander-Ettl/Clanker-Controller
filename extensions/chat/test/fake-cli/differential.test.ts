@@ -55,7 +55,10 @@ function makeTestEnv(t, engineOverrides = {}) {
     for (const pid of pids) {
       await waitUntil(() => !isPidAlive(pid), { timeoutMs: 2000, label: `cleanup pid ${pid}` }).catch(() => {});
     }
-    fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 40 });
+    // Windows keeps the folder of a process that just ended for a moment, and `rmSync` does not wait for all of that.
+    await waitUntil(() => {
+      try { fs.rmSync(root, { recursive: true, force: true }); return true; } catch { return false; }
+    }, { timeoutMs: 5000, label: 'the test folder to be free' });
   });
   return { root, cwd, binaryPaths, engine, diagnostics };
 }

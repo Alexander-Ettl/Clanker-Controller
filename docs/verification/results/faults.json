@@ -1,0 +1,149 @@
+{
+ "date": "2026-12-25",
+ "faults": [
+  {
+   "fault": "Surface rule: one weight 1 % too high",
+   "case": "patch",
+   "noticed": true,
+   "how": "FAIL σ_xx(corner) 18.0507 MPa vs 17.906 +0.81 % (limit 0.1 %) [uniform stress]"
+  },
+  {
+   "fault": "Shear stresses xz and yz swapped",
+   "case": "patch",
+   "noticed": true,
+   "how": "FAIL σ_xz(corner) -27.9688 MPa vs 28.6509 -197.62 % (limit 0.1 %) [uniform stress]"
+  },
+  {
+   "fault": "Pressure pulls instead of pushing",
+   "case": "lame",
+   "noticed": true,
+   "how": "FAIL u_r(bore) -4.58196 mm vs 4.5825 -199.99 % (limit 2 %) [Lamé]"
+  },
+  {
+   "fault": "Mid-side nodes of a turned face mixed up",
+   "case": "lame",
+   "noticed": true,
+   "how": "FAIL u_r(bore) -1.29959 mm vs 4.5825 -128.36 % (limit 2 %) [Lamé]"
+  },
+  {
+   "fault": "Moment turns the wrong way",
+   "case": "bend",
+   "noticed": true,
+   "how": "FAIL σ_xx(fibre) 150 MPa vs -150 +200.00 % (limit 0.1 %) [Mc/I]"
+  },
+  {
+   "fault": "Stress extrapolated 4 % too weakly",
+   "case": "bend",
+   "noticed": true,
+   "how": "FAIL σ_xx(fibre) -140.952 MPa vs -150 +6.03 % (limit 0.1 %) [Mc/I]"
+  },
+  {
+   "fault": "Remote force without its lever arm",
+   "case": "offset",
+   "noticed": true,
+   "how": "FAIL σ_xx(top) 100 MPa vs 220 -54.55 % (limit 0.1 %) [F/A + Mc/I]"
+  },
+  {
+   "fault": "Weight 4 % too low",
+   "case": "weight",
+   "noticed": true,
+   "how": "FAIL σ_zz(top) 18.8352 MPa vs 19.62 -4.00 % (limit 0.1 %) [ρgL]"
+  },
+  {
+   "fault": "Acceleration acts like gravity",
+   "case": "weight",
+   "noticed": true,
+   "how": "FAIL σ_zz(top) 3.924 MPa vs 19.62 -80.00 % (limit 0.1 %) [ρgL]"
+  },
+  {
+   "fault": "Load on a held node counted as reaction",
+   "case": "weight",
+   "noticed": true,
+   "how": "FAIL reaction 7717.2 N vs 7848 -1.67 % (limit 0.1 %) [weight]"
+  },
+  {
+   "fault": "Shear weighs too little in von Mises",
+   "case": "twist",
+   "noticed": true,
+   "how": "FAIL von Mises 107.083 MPa vs 110.266 -2.89 % (limit 2 %) [√3·Tr/J]"
+  },
+  {
+   "fault": "Mesh check stops at one small change",
+   "case": "hole",
+   "noticed": true,
+   "how": "FAIL σ_xx(edge) 293.269 MPa vs 303 -3.21 % (limit 2 %) [Howland, d/W = 0.1]"
+  },
+  {
+   "fault": "Friction 10 % too high",
+   "case": "clutch",
+   "noticed": true,
+   "how": "FAIL slip factor 2.2 × vs 2 +10.00 % (limit 5 %) [µF·⅔(R³−r³)/(R²−r²)]"
+  },
+  {
+   "fault": "Preload 10 % too high",
+   "case": "clutch",
+   "noticed": true,
+   "how": "FAIL slip factor 2.2 × vs 2 +10.00 % (limit 5 %) [µF·⅔(R³−r³)/(R²−r²)]"
+  },
+  {
+   "fault": "Sliding from the first step overlooked",
+   "case": "loose",
+   "noticed": true,
+   "how": "FAIL ok is false: springs_carry, expected slips"
+  },
+  {
+   "fault": "Loads on other parts count for a loose body",
+   "case": "hidden",
+   "noticed": true,
+   "how": "FAIL ok is true: no error, expected slips"
+  },
+  {
+   "fault": "Stress from tightening not judged",
+   "case": "tighten",
+   "noticed": true,
+   "how": "FAIL ok is true: no error, expected yields; Cannot read properties of undefined (reading 'parts')"
+  },
+  {
+   "fault": "Two bulging faces treated as a fit",
+   "case": "rods",
+   "noticed": true,
+   "how": "FAIL half width 1.82 mm vs 1.48558 +22.51 % (limit 5 %) [Hertz b]"
+  },
+  {
+   "fault": "Bearing pressure 4 % too high",
+   "case": "pinload",
+   "noticed": true,
+   "how": "FAIL σ_radial(front) -103.73 MPa vs -99.9789 -3.75 % (limit 2 %) [exact series, cosine pressure]"
+  },
+  {
+   "fault": "Thin wall on a thick part overlooked",
+   "case": "fin",
+   "noticed": true,
+   "how": "FAIL buckling factor NaN × vs 1.83858 NaN % (limit 2 %) [Lévy, one edge clamped, one free]"
+  },
+  {
+   "fault": "Buckling length taken wall by wall",
+   "case": "collar",
+   "noticed": true,
+   "how": "FAIL buckling factor NaN × vs 2.13772 NaN % (limit 3 %) [stepped column, exact stiffness of each piece]"
+  },
+  {
+   "fault": "Buckling searched only near the given load",
+   "case": "crushed",
+   "noticed": true,
+   "how": "FAIL ok is true: no error, expected buckles; Cannot read properties of undefined (reading 'factor')"
+  },
+  {
+   "fault": "Buckling forgets the preload",
+   "case": "squeezed",
+   "noticed": true,
+   "how": "FAIL factor on the load 4.016 × vs 2 +100.80 % (limit 2 %) [(Euler − preload) / load]"
+  },
+  {
+   "fault": "Gap beside a line contact closed",
+   "case": "roller",
+   "noticed": true,
+   "how": "FAIL peak_p 3940.16 MPa vs 3585.4 +9.89 % (limit 5 %) [Hertz p0]"
+  }
+ ]
+}

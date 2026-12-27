@@ -364,6 +364,14 @@ function sanitizeSlotId(raw: unknown, fallback: string): string {
   return clean || fallback;
 }
 
+// Drawn on the viewer's own 16px grid and stroke so the header and the toolbar below it read as one set.
+const stageIcon = (paths: string): string => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+const STAGE_ICONS = {
+  reload: stageIcon('<path d="M13 8a5 5 0 1 1-1.5-3.6L13 5.9"/><path d="M13 2.8v3.1H9.9"/>'),
+  open: stageIcon('<path d="M9 2.5h4.5V7M13.5 2.5l-6 6M11.5 9.5v3a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h3"/>'),
+  camera: stageIcon('<path d="M2.2 5.4a1.5 1.5 0 0 1 1.5-1.5h1.4L6 2.5h4l.9 1.4h1.4a1.5 1.5 0 0 1 1.5 1.5v6.4a1.5 1.5 0 0 1-1.5 1.5H3.7a1.5 1.5 0 0 1-1.5-1.5z"/><circle cx="8" cy="8.6" r="2.4"/>'),
+};
+
 /** Minimal, safe HTML shell for the Big-Screen CAD / 2D Stage reusing media/cad-viewer.js. */
 function renderCadStageHtml({
   cspSource = '',
@@ -412,44 +420,38 @@ function renderCadStageHtml({
 ${styleUri ? `<link rel="stylesheet" href="${escapeHtml(styleUri)}">` : ''}
 ${attachmentDocsCssUri ? `<link rel="stylesheet" href="${escapeHtml(attachmentDocsCssUri)}">` : ''}
 <style>
-  html, body { height: 100%; margin: 0; padding: 0; overflow: hidden; background: var(--vscode-editor-background, #141519); color: var(--vscode-foreground, #e5e7eb); --stage-font: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-family: var(--stage-font); }
-  .cad-stage-root { display: flex; flex-direction: column; height: 100%; width: 100%; }
+  html, body, body:not(.has-rail) { height: 100%; margin: 0; padding: 0; overflow: hidden; background: var(--vscode-editor-background, #141519); color: var(--vscode-foreground, #e5e7eb); --stage-font: var(--vscode-font-family, var(--font-text, system-ui, sans-serif)); font-family: var(--stage-font); }
+  /* Same accent source as the chat, so pressed tools match in both places. */
+  body, body.vscode-light { --accent: var(--vscode-textLink-foreground, var(--vscode-focusBorder, #0a84ff)); }
+  .cad-stage-root { position: relative; height: 100%; width: 100%; container-type: inline-size; }
+  /* The model fills the whole tab; the file name and actions float over it. */
+  .cad-stage-canvas { position: absolute; inset: 0; --cad-top: 38px; }
   .cad-stage-bar {
-    display: flex; align-items: center; justify-content: space-between; gap: 10px;
-    padding: 8px 14px; border-bottom: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.18));
-    background: var(--vscode-editorWidget-background, rgba(128,128,128,0.06));
-    flex-shrink: 0;
+    --scrim: 13 16 23;
+    position: absolute; inset: 0 0 auto; z-index: 6; display: flex; align-items: center; justify-content: space-between; gap: 14px;
+    padding: 10px 10px 26px 14px; pointer-events: none;
+    background: linear-gradient(rgb(var(--scrim) / 0.62), rgb(var(--scrim) / 0));
   }
-  .cad-stage-ident { display: flex; align-items: center; gap: 8px; min-width: 0; }
-  .cad-stage-badge {
-    font: 600 10px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.06em; text-transform: uppercase;
-    padding: 3px 7px; border-radius: 999px;
-    border: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.28));
-    color: var(--vscode-descriptionForeground, #9ca3af);
-  }
-  .cad-stage-title { font: 600 13px/1.3 var(--stage-font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .cad-stage-rev {
-    font: 500 11px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums;
-    color: var(--vscode-descriptionForeground, #9ca3af);
-    padding: 2px 6px; border-radius: 6px; background: rgba(128,128,128,0.12);
-  }
-  .cad-stage-actions { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
-  .cad-stage-slicers { display: inline-flex; align-items: center; gap: 6px; }
-  .cad-stage-slicers:empty { display: none; }
-  .cad-stage-btn {
-    appearance: none; display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 7px; cursor: pointer;
-    border: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.24));
-    background: transparent; color: inherit; font: 500 11.5px/1 var(--stage-font);
-    transition: background 0.14s ease, border-color 0.14s ease;
-  }
-  .cad-stage-btn svg { width: 14px; height: 14px; display: block; flex-shrink: 0; border-radius: 3px; }
-  .cad-stage-btn:hover { background: rgba(128,128,128,0.12); }
+  body.vscode-light .cad-stage-bar, body.vscode-high-contrast-light .cad-stage-bar { --scrim: 255 255 255; }
+  .cad-stage-ident { display: flex; align-items: baseline; gap: 10px; min-width: 0; pointer-events: auto; }
+  .cad-stage-title { margin: 0; font: 600 14px/1.4 var(--stage-font); letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cad-stage-ext, .cad-stage-rev { color: var(--vscode-descriptionForeground, #9ca3af); font-weight: 450; }
+  .cad-stage-rev { font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .cad-stage-actions, .cad-stage-slicers { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .cad-stage-actions { pointer-events: auto; }
+  .cad-stage-slicers:empty, .cad-stage-rev[hidden] { display: none; }
+  .cad-stage-btn { display: inline-flex; align-items: center; gap: 6px; font-family: var(--stage-font); white-space: nowrap; cursor: pointer; }
+  .cad-stage-btn svg { width: 15px; height: 15px; flex-shrink: 0; }
+  .cad-stage-btn [data-logo] svg { display: block; border-radius: 4px; }
   .cad-stage-btn.is-primary {
-    border-color: var(--vscode-focusBorder, #0ea5e9);
-    background: color-mix(in srgb, var(--vscode-focusBorder, #0ea5e9) 14%, transparent);
+    border-color: transparent; box-shadow: none;
+    background: var(--vscode-button-background, var(--accent)); color: var(--vscode-button-foreground, #fff);
   }
-  .cad-stage-canvas { position: relative; flex: 1 1 auto; min-height: 0; display: flex; }
-  .cad-stage-canvas > * { flex: 1 1 auto; width: 100%; height: 100%; min-height: 0; }
+  .cad-stage-btn.is-primary:hover { background: var(--vscode-button-hoverBackground, var(--accent)); }
+  @container (max-width: 620px) {
+    .cad-stage-btn:not(.is-busy) .cad-stage-label { display: none; }
+    .cad-stage-btn:not(.is-busy) { width: 28px; padding: 0; justify-content: center; }
+  }
   .cad-stage-empty {
     margin: auto; text-align: center; padding: 28px; color: var(--vscode-descriptionForeground, #9ca3af);
     font: 450 13px/1.5 var(--stage-font);
@@ -460,19 +462,20 @@ ${attachmentDocsCssUri ? `<link rel="stylesheet" href="${escapeHtml(attachmentDo
   <div class="cad-stage-root">
     <header class="cad-stage-bar">
       <div class="cad-stage-ident">
-        <span class="cad-stage-badge">CAD Stage</span>
-        <span class="cad-stage-title" id="cadStageTitle">${title}</span>
-        <span class="cad-stage-rev" id="cadStageRev">rev ${Number(revision) || 1}</span>
+        <h1 class="cad-stage-title" id="cadStageTitle">${title}</h1>
+        <span class="cad-stage-rev" id="cadStageRev"></span>
       </div>
       <div class="cad-stage-actions">
         <span class="cad-stage-slicers" id="cadStageSlicers"></span>
-        <button type="button" class="cad-stage-btn" id="cadReloadBtn" title="Reload model from disk">Reload</button>
-        <button type="button" class="cad-stage-btn" id="cadFileBtn" title="Open file in editor">Open file</button>
-        <button type="button" class="cad-stage-btn is-primary" id="cadQuoteBtn" title="Send current view snapshot to Clanker chat">Send view to chat</button>
+        <span class="cad-hud-group cad-hud-seg">
+          <button type="button" class="cad-hud-btn is-icon" id="cadReloadBtn" title="Reload from disk" aria-label="Reload from disk">${STAGE_ICONS.reload}</button>
+          <button type="button" class="cad-hud-btn is-icon" id="cadFileBtn" title="Open file in editor" aria-label="Open file in editor">${STAGE_ICONS.open}</button>
+        </span>
+        <button type="button" class="cad-hud-btn cad-stage-btn is-primary" id="cadQuoteBtn" title="Send this view to the chat">${STAGE_ICONS.camera}<span class="cad-stage-label">Send view to chat</span></button>
       </div>
     </header>
     <main class="cad-stage-canvas" id="cadStageCanvas">
-      <div class="cad-stage-empty" id="cadStageEmpty">Loading interactive 3D/2D Stage…</div>
+      <div class="cad-stage-empty" id="cadStageEmpty">Loading model…</div>
     </main>
   </div>
   <script nonce="${nonce}">{ if (typeof acquireVsCodeApi === 'function') { const api = acquireVsCodeApi(); window.acquireVsCodeApi = () => api; } }${mediaRootUri ? ` window.CLANKER_LAZY_ASSETS = Object.assign(window.CLANKER_LAZY_ASSETS || {}, { mediaRoot: ${escapeScriptJson(mediaRootUri)} });` : ''}</script>
@@ -500,6 +503,18 @@ ${attachmentDocsCssUri ? `<link rel="stylesheet" href="${escapeHtml(attachmentDo
     let currentRev = Number(INIT.revision) || 1;
     let viewport = null;
 
+    function showIdentity(name) {
+      const dot = name.lastIndexOf('.');
+      const ext = document.createElement('span');
+      ext.className = 'cad-stage-ext';
+      ext.textContent = dot > 0 ? name.slice(dot) : '';
+      titleEl.replaceChildren(dot > 0 ? name.slice(0, dot) : name, ext);
+      titleEl.title = currentModel.filePath || name;
+      revEl.textContent = 'Revision ' + currentRev;
+      revEl.title = 'Goes up each time the file is updated while this tab is open';
+      revEl.hidden = currentRev < 2;
+    }
+
     function requestOpenSlicer(filePath, slicer = '') {
       const requestId = 'stage-sl-' + (++slicerSeq);
       return new Promise((resolve, reject) => {
@@ -518,28 +533,32 @@ ${attachmentDocsCssUri ? `<link rel="stylesheet" href="${escapeHtml(attachmentDo
       for (const s of list) {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'cad-stage-btn';
+        btn.className = 'cad-hud-btn cad-stage-btn';
         btn.dataset.slicer = s.id;
         if (typeof s.icon === 'string' && s.icon.startsWith('<svg')) {
           const iconWrap = document.createElement('span');
+          iconWrap.dataset.logo = '';
           iconWrap.innerHTML = s.icon;
           btn.append(iconWrap);
         }
         const labelEl = document.createElement('span');
-        labelEl.textContent = 'Open in ' + s.label;
+        labelEl.className = 'cad-stage-label';
+        labelEl.textContent = s.label;
         btn.append(labelEl);
         btn.title = 'Open ' + (model.name || 'model') + ' in ' + s.label;
         btn.addEventListener('click', async () => {
-          const base = 'Open in ' + s.label;
+          const report = (text, ms) => {
+            labelEl.textContent = text;
+            setTimeout(() => { labelEl.textContent = s.label; btn.classList.remove('is-busy'); }, ms);
+          };
           btn.disabled = true;
+          btn.classList.add('is-busy'); // shows the label even where the header is icons only
           labelEl.textContent = 'Opening…';
           try {
             const res = await requestOpenSlicer(currentModel.filePath || '', s.id);
-            labelEl.textContent = res?.message || ('Opened in ' + s.label);
-            setTimeout(() => { if (btn.isConnected) labelEl.textContent = base; }, 2400);
+            report(res?.message || ('Opened in ' + s.label), 2400);
           } catch (err) {
-            labelEl.textContent = err?.message || 'Could not open slicer';
-            setTimeout(() => { if (btn.isConnected) labelEl.textContent = base; }, 3200);
+            report(err?.message || 'Could not open slicer', 3200);
           }
           btn.disabled = false;
         });
@@ -564,8 +583,7 @@ ${attachmentDocsCssUri ? `<link rel="stylesheet" href="${escapeHtml(attachmentDo
       const prevCam = viewport && currentModel.filePath === model.filePath ? viewport.getCamera?.() : null;
       currentModel = model;
       if (rev) currentRev = rev;
-      titleEl.textContent = model.name || 'CAD Stage';
-      revEl.textContent = 'rev ' + currentRev;
+      showIdentity(model.name || 'Untitled model');
       renderSlicerButtons(model);
       if (!window.cadViewer?.createViewport) {
         const empty = document.createElement('div');
@@ -582,6 +600,7 @@ ${attachmentDocsCssUri ? `<link rel="stylesheet" href="${escapeHtml(attachmentDo
         formatOverride: model.ext || '',
         size: model.size || 0,
         compact: false,
+        autoCenter: true,
         initialCamera: prevCam,
         sourceHint: model.sourceHint || '',
         onAttachView: (snap) => vscode.postMessage({ type: 'attachCadView', path: model.filePath || '', name: model.name || 'Model', snap }),
@@ -685,6 +704,16 @@ ${viewCssTag}
     --gh-closed: #cf222e;
     --gh-draft: #656d76;
   }
+  /* The chat's floating pill scrollbar (media/style.css), which this page does not load. High contrast stays native. */
+  html:has(> body:not(.vscode-high-contrast, .vscode-high-contrast-light)), body:not(.vscode-high-contrast, .vscode-high-contrast-light) * { scrollbar-color: auto; }
+  body:not(.vscode-high-contrast, .vscode-high-contrast-light) *::-webkit-scrollbar { width: 11px; height: 11px; background: transparent; }
+  body:not(.vscode-high-contrast, .vscode-high-contrast-light) *::-webkit-scrollbar-track { margin: 6px 0; background: transparent; }
+  body:not(.vscode-high-contrast, .vscode-high-contrast-light) *::-webkit-scrollbar-track:horizontal { margin: 0 6px; }
+  body:not(.vscode-high-contrast, .vscode-high-contrast-light) *::-webkit-scrollbar-thumb { min-width: 32px; min-height: 32px; border: 3px solid transparent; border-radius: 999px; background: color-mix(in srgb, var(--gh-fg) 22%, transparent) padding-box; }
+  body:not(.vscode-high-contrast, .vscode-high-contrast-light) *::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--gh-fg) 38%, transparent); }
+  body:not(.vscode-high-contrast, .vscode-high-contrast-light) *::-webkit-scrollbar-thumb:active { background-color: color-mix(in srgb, var(--gh-fg) 52%, transparent); }
+  body:not(.vscode-high-contrast, .vscode-high-contrast-light) *::-webkit-scrollbar-button { display: none; }
+  body:not(.vscode-high-contrast, .vscode-high-contrast-light) *::-webkit-scrollbar-corner { background: transparent; }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; padding: 0; background: var(--gh-bg); color: var(--gh-fg); font: 400 13px/1.5 var(--gh-font); }
   .gh-app { display: flex; flex-direction: column; height: 100%; }

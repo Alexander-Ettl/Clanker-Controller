@@ -1,0 +1,18 @@
+{
+  "name": "clanker-drawings",
+  "version": "1.0.0",
+  "description": "ISO/DIN sheets, parts lists and assembly plans from the STEP of any CAD program.",
+  "author": { "name": "Clanker Controller" },
+  "license": "MPL-2.0 AND LGPL-3.0-only WITH Font-exception-2.0",
+  "skills": "./skills/",
+  "clanker": {
+    "schema": 1,
+    "id": "drawings",
+    "title": "Technical drawings",
+    "summary": "Makes ISO/DIN drawings, parts lists and assembly plans from a STEP file, as PDF, PNG and DXF.",
+    "useWhen": "someone has to make, inspect or assemble a part from paper",
+    "commands": { "drawing": "ISO/DIN sheets from a STEP, measured on the model and checked" },
+    "permissions": ["Runs text-to-cad on this computer", "Reads the model you name and writes the sheets next to it"],
+    "programs": [{ "command": "cad", "title": "text-to-cad", "install": "uv tool install cad" }]
+  }
+}

@@ -138,6 +138,13 @@ test('Claude usage: rate-limit events and /usage text both yield the 5h and week
   assert.equal(parsed.sevenDay.resetsAt, new Date(2026, 8, 25, 14, 59).getTime() / 1000);
   assert.equal(parseUsageText('Unknown command', now), null);
 
+  // Claude Code 2.1.358 puts the elapsed time in between and names the year.
+  const elapsed = parseUsageText('Current session: 23% used · 42m of 5h · resets Dec 26, 6:10pm (Europe/Berlin)\nCurrent week (all models): 24% used · day 1 of 7 · resets Jan 1, 2027, 2pm (Europe/Berlin)', new Date(2026, 11, 26, 14, 0));
+  assert.deepEqual(elapsed, {
+    fiveHour: { used: 23, resetsAt: new Date(2026, 11, 26, 18, 10).getTime() / 1000 },
+    sevenDay: { used: 24, resetsAt: new Date(2027, 0, 1, 14, 0).getTime() / 1000 },
+  });
+
   const text24h = 'Current session: 80% used · resets Sep 25, 17:45 (Europe/Berlin)\nCurrent week (all models): 50% used · resets Sep 25, 22:00';
   const parsed24h = parseUsageText(text24h, now);
   assert.equal(parsed24h.fiveHour.used, 80);
@@ -153,4 +160,16 @@ test('quota bridge: Claude\'s own recorded numbers beat a stale status-bar readi
   const shaped = shapeQuotas({ claude: { used: 0, remaining: 100, resetsAt: SOON, windowMinutes: 300 } });
   assert.equal(shaped.claude.remaining, 23);
   assert.equal(shaped.claude.secondary.remaining, 35);
+});
+
+test('a prompt whose time has come goes out although the usage is unknown; a used-up or undated one waits', () => {
+  const { quotaAvailable } = require('../lib/turn-record.ts');
+  const past = new Date(Date.now() - 1000).toISOString();
+  for (const model of ['claude', 'grok', 'auto']) {
+    assert.equal(quotaAvailable({}, { model, dispatchTrigger: 'fixed-time', dispatchTime: past }, ['claude', 'grok']), true, model);
+    assert.equal(quotaAvailable({}, { model, dispatchTrigger: 'quota-reset', notBefore: past }, ['claude', 'grok']), true, model);
+    assert.equal(quotaAvailable({}, { model, dispatchTrigger: 'quota-reset' }, ['claude', 'grok']), false, `${model}: no number and no date`);
+  }
+  assert.equal(quotaAvailable({ claude: { remaining: 0 } }, { model: 'claude', dispatchTrigger: 'fixed-time', dispatchTime: past }), false);
+  assert.equal(quotaAvailable({ claude: { remaining: 40, secondary: { remaining: 0 } } }, { model: 'claude', dispatchTrigger: 'fixed-time', dispatchTime: past }), false);
 });

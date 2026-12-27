@@ -300,6 +300,28 @@ body.vscode-light:not(.vscode-high-contrast-light) .rail::before {
   background: rgb(var(--ink) / 0.24);
   box-shadow: 1px 0 0 rgb(var(--sheen) / 0.45);
 }
+/* While an elevated hover capsule crosses the rail divider, cleanly interrupt the hairline behind the capsule so it
+   never slices through the frosted Liquid Glass surface (even in themes with opaque high-contrast divider colors). */
+.rail.has-hover-cut::before {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0,
+    #000 max(0px, calc(var(--rail-cut-top, 0px) - 2px)),
+    transparent var(--rail-cut-top, 0px),
+    transparent var(--rail-cut-bottom, 0px),
+    #000 calc(var(--rail-cut-bottom, 0px) + 2px),
+    #000 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 0,
+    #000 max(0px, calc(var(--rail-cut-top, 0px) - 2px)),
+    transparent var(--rail-cut-top, 0px),
+    transparent var(--rail-cut-bottom, 0px),
+    #000 calc(var(--rail-cut-bottom, 0px) + 2px),
+    #000 100%
+  );
+}
 
 /* Project: one glass pill holding a squircle tile per project, built like the Recent pill below it (same tile size, rim,
    and concentric corner: outer radius = tile radius + padding + border). The chat's own project has the white rim; a
@@ -378,7 +400,7 @@ body.vscode-light:not(.vscode-high-contrast-light) .rail::before {
 .project-tile.is-folder-tile.is-expanded::before { background: var(--rail-tile-hover); }
 .project-tile.is-folder-tile.is-expanded { --rim: color-mix(in srgb, var(--accent) 65%, rgb(var(--ink) / 0.3)); }
 
-.project-item .history-spinner { position: absolute; top: -2px; right: -2px; z-index: 3; width: 12px; height: 12px; pointer-events: none; translate: calc(var(--dock-x, 0px) + var(--dock-pad, 0px) * 0.5) calc(var(--dock-pad, 0px) * -1); }
+.project-item .history-spinner { top: -3px; right: -3px; width: 14px; height: 14px; translate: calc(var(--dock-x, 0px) + var(--dock-pad, 0px) * 0.5) calc(var(--dock-pad, 0px) * -1); }
 .project-item { --agent: var(--auto-color); }
 .project-item[data-agent='claude'] { --agent: var(--claude-color); }
 .project-item[data-agent='codex'] { --agent: var(--codex-color); }
@@ -458,7 +480,7 @@ body.vscode-light:not(.vscode-high-contrast-light) .rail::before {
   width: var(--peek-w, 160px);
   height: 42px;
   translate: var(--dock-x, 0px) 0;
-  clip-path: inset(-24px -24px -24px calc(100% - 42px) round 21px);
+  clip-path: inset(-36px -36px -36px calc(100% - 42px) round 21px);
   color: var(--text-primary);
   cursor: pointer;
   opacity: 0;
@@ -471,7 +493,7 @@ body.vscode-light:not(.vscode-high-contrast-light) .rail::before {
   opacity: 1;
   pointer-events: auto;
   filter: drop-shadow(0 8px 16px rgb(0 0 0 / calc(0.45 * var(--shadow-k)))) drop-shadow(0 0 10px hsl(var(--hue, 220) 80% 62% / 0.28));
-  clip-path: inset(-24px round 20px);
+  clip-path: inset(-36px round 20px);
   transition: clip-path 0.24s var(--eo-ease), opacity 0.1s var(--eo-ease);
 }
 .project-peek-shape { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
@@ -488,28 +510,16 @@ body.lg-on.vscode-light:not(.vscode-high-contrast-light) .rail :is(.ring-pill, .
   background: linear-gradient(160deg, rgb(var(--sheen) / 0.06), transparent 55%), var(--rail-hover-fill);
 }
 body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .rail :is(.project-peek-fill, .history-peek-fill) { fill: var(--rail-hover-fill); }
-/* A shared-page backdrop sits above chat/modal content and below the rail's labels.
-   Keep the material light enough to see the lens bending the layer underneath. */
-/* UI-06: a hover label that reaches past the divider is fused to it by two concave fillets (liquid-glass.js drawNeck), the way a
-   dock bud is fused to the composer. Each fillet springs out of the divider (spec "Emerge") and drops back quicker, without
-   overshoot. Reduced motion: no movement, the fillets just appear. High contrast keeps the plain pill. */
-.rail-neck { position: fixed; z-index: 56; overflow: visible; pointer-events: none; opacity: 0; transition: opacity 0.1s var(--eo-ease); }
-.rail-neck.is-open { opacity: 1; transition: opacity 0.1s var(--eo-ease) 0.04s; }
-.rail-neck-arm { transform: scale(0.15); transition: transform 0.12s var(--eo-ease); transform-box: fill-box; }
-.rail-neck-arm.is-top { transform-origin: 100% 100%; }
-.rail-neck-arm.is-bottom { transform-origin: 100% 0; }
-.rail-neck.is-open .rail-neck-arm { transform: none; transition: transform 0.3s cubic-bezier(0.34, 1.36, 0.64, 1) 0.04s; }
-.rail-neck-fill { fill: var(--neck-fill, var(--popup-surface)); stroke: none; }
-.rail-neck-rim { fill: none; stroke: var(--neck-rim, rgb(var(--ink) / 0.14)); stroke-width: 1; }
-body.vscode-high-contrast .rail-neck, body.vscode-high-contrast-light .rail-neck { display: none; }
-@media (prefers-reduced-motion: reduce) { .rail-neck-arm, .rail-neck.is-open .rail-neck-arm { transform: none; transition: none; } }
+/* A shared-page frosted backdrop sits above chat/modal content and directly beneath the rail's elevated capsules,
+   matching the exact squircle/pill silhouette so underlying chat text blurs smoothly with high text legibility. */
 .rail-glass { position: fixed; z-index: 54; pointer-events: none; }
 .rail-glass[hidden] { display: none; }
 body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .rail-glass {
-  backdrop-filter: var(--lg-bd, blur(3px) saturate(115%));
-  -webkit-backdrop-filter: var(--lg-bd, blur(3px) saturate(115%));
+  backdrop-filter: var(--lg-bd, blur(16px) saturate(165%));
+  -webkit-backdrop-filter: var(--lg-bd, blur(16px) saturate(165%));
 }
-body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .rail .is-glass-hover { --rail-hover-fill: rgb(var(--popup-rgb) / 0.94); }
+body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .rail .is-glass-hover { --rail-hover-fill: rgb(var(--popup-rgb) / 0.9); }
+body.lg-on.vscode-light:not(.vscode-high-contrast-light) .rail .is-glass-hover { --rail-hover-fill: rgb(var(--popup-rgb) / 0.92); }
 /* The expanded capsule owns the source button's glass too: no second lens or internal circular rim. */
 body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .rail .round-btn:has(> .is-glass-hover) {
   backdrop-filter: none; -webkit-backdrop-filter: none;
@@ -665,14 +675,15 @@ body.vscode-light:not(.vscode-high-contrast-light) .project-chats-tray .history-
 .project-chats-tray .history-time { display: none; }
 .project-chats-tray .history-item .history-pin { left: -2px; top: -2px; width: 10px; height: 10px; translate: calc(var(--dock-x, 0px) - var(--dock-pad, 0px) * 0.65) calc(var(--dock-pad, 0px) * -0.9); }
 .project-chats-tray .history-item .history-pin svg { width: 6px; height: 6px; }
-.project-chats-tray .history-item .history-spinner { top: -2px; right: -2px; width: 11px; height: 11px; translate: calc(var(--dock-x, 0px) + var(--dock-pad, 0px) * 0.45) calc(var(--dock-pad, 0px) * -0.9); }
+.project-chats-tray .history-item .history-spinner { top: -3px; right: -3px; width: 13px; height: 13px; translate: calc(var(--dock-x, 0px) + var(--dock-pad, 0px) * 0.45) calc(var(--dock-pad, 0px) * -0.9); transition: top 0.16s var(--eo-ease), right 0.16s var(--eo-ease); }
+.project-chats-tray .history-item:is(:hover, :focus-within, .is-editing) .history-spinner { top: -6px; right: -5px; translate: var(--dock-x, 0px) 0; }
 .project-chats-tray .history-item .history-branches { right: -2px; bottom: -2px; min-width: 11px; height: 11px; padding: 0 2.5px; font-size: 8px; translate: calc(var(--dock-x, 0px) + var(--dock-pad, 0px) * 0.45) calc(var(--dock-pad, 0px) * 0.85); }
 .project-chats-tray .history-peek {
   top: -6px;
   right: -4px;
   height: 38px;
   translate: var(--dock-x, 0px) 0;
-  clip-path: inset(-24px -24px -24px calc(100% - 38px) round 19px);
+  clip-path: inset(-36px -36px -36px calc(100% - 38px) round 19px);
 }
 .project-chats-tray .history-peek-text { height: 38px; right: 40px; }
 .project-chats-tray .history-peek-mark { width: 38px; height: 38px; }
@@ -1127,7 +1138,6 @@ html.is-rail-dragging, html.is-rail-dragging * { cursor: grabbing !important; us
 .set-mark svg { width: 10px; height: 10px; }
 .set-row.is-error .set-mark { background: #ff6961; color: #fff; }
 .set-row.is-ok .set-mark { background: color-mix(in srgb, var(--fg-mint-alt) 22%, transparent); color: var(--fg-mint-alt); }
-.set-row.is-busy .set-mark { border: 2px solid rgb(var(--ink) / 0.14); border-top-color: var(--accent); animation: upd-turn .8s linear infinite; }
 .set-text { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .set-title, .set-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .set-row.is-error { min-height: 60px; }
@@ -1730,45 +1740,10 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .model-card.i
   .round-btn-attention { animation: none; }
 }
 
-/* A running chat wears the chat's own "Thinking" orb (.pending-orb in style.css: a turning ring with a glass core) in
-   its provider's colour, on the tile's top-right corner. It lives on the item, not the tile, which is clipped to the
-   bubble. Its animation and reduced-motion rule are the chat's. */
 .history-item { position: relative; --agent: var(--auto-color); }
 .history-item[data-agent='claude'] { --agent: var(--claude-color); }
 .history-item[data-agent='codex'] { --agent: var(--codex-color); }
 .history-item[data-agent='gemini'] { --agent: var(--gemini-color); }
-.history-item .history-spinner {
-  position: absolute;
-  top: -4px;
-  right: -4px;
-  z-index: 3;
-  width: 16px;
-  height: 16px;
-  pointer-events: none;
-}
-/* Crisp, visibly rotating arc at compact rail sizes (11-16px) so the spin reads clearly on both dark and light rails. */
-.rail .history-spinner {
-  --pending-loop: 1.2s;
-  border-width: 2px;
-  box-shadow: 0 0 0 1.5px var(--rail-bg, var(--chat-bg));
-}
-.rail .history-spinner::before {
-  inset: -2px;
-  background: conic-gradient(
-    from 0deg,
-    transparent 0deg 68deg,
-    color-mix(in srgb, var(--agent) 40%, transparent) 165deg,
-    color-mix(in srgb, var(--agent) 96%, var(--text-primary)) 345deg,
-    var(--agent) 360deg
-  );
-  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.4px), #000 calc(100% - 2px));
-  mask: radial-gradient(farthest-side, transparent calc(100% - 2.4px), #000 calc(100% - 2px));
-}
-.rail .history-spinner::after {
-  inset: -2px;
-  box-shadow: 0 0 5px color-mix(in srgb, var(--agent) 28%, transparent);
-}
-
 /* A pinned chat: a small glass disc with a filled pushpin on the tile's top-left corner, in the blue the project pins use.
    It sits on the item, and gives way to the hover preview. */
 .history-pin {
@@ -1893,9 +1868,9 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .model-card.i
   position: absolute;
   top: 0;
   right: 0;
-  z-index: 2; /* over the tile, under the running orb */
+  z-index: 2; /* over the tile, under the running sign */
   width: min(356px, calc(100vw - 32px));
-  clip-path: inset(-24px -24px -24px calc(100% - 40px) round 20px);
+  clip-path: inset(-36px -36px -36px calc(100% - 40px) round 20px);
   height: 46px;
   color: var(--text-primary);
   cursor: pointer;
@@ -1907,9 +1882,12 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .model-card.i
   width: min(356px, calc(100vw - 32px));
   opacity: 1;
   pointer-events: auto;
-  filter: drop-shadow(var(--shadow-popover));
-  clip-path: inset(-24px round 20px);
+  filter: drop-shadow(0 10px 24px rgb(0 0 0 / calc(0.46 * var(--shadow-k)))) drop-shadow(0 1px 3px rgb(0 0 0 / calc(0.28 * var(--shadow-k))));
+  clip-path: inset(-36px round 20px);
   transition: clip-path 0.24s var(--eo-ease), opacity 0.1s var(--eo-ease);
+}
+body.vscode-light:not(.vscode-high-contrast-light) .history-item:is(:hover, :focus-within, .is-editing) .history-peek {
+  filter: drop-shadow(0 8px 20px rgb(0 0 0 / 0.14)) drop-shadow(0 1px 3px rgb(0 0 0 / 0.08));
 }
 .history-peek-shape { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .history-peek-fill { fill: var(--charcoal); } /* the charcoal of the message bubbles and the Manage Chats cards */

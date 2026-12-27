@@ -77,7 +77,7 @@ const {
   PRESENT_TOOL_RE: RegExp;
   cleanEmoji: (value: unknown) => string;
   extractPresentMarkdown: (args: unknown) => string | null;
-  reactionMcpEntry: (opts?: { execPath?: string; script?: string }) => {
+  reactionMcpEntry: (opts?: { execPath?: string; script?: string; react?: boolean; ui?: boolean; chatEnv?: Record<string, string | undefined> }) => {
     name: string;
     command: string;
     args: string[];
@@ -247,6 +247,7 @@ interface AcpClientOptions {
   model?: string | null;
   mode?: string | null;
   promptReactions?: boolean;
+  clankerTools?: boolean;
   clientInfo?: Partial<AcpClientInfo> | null;
   clientCapabilities?: {
     fs?: { readTextFile?: boolean; writeTextFile?: boolean };
@@ -445,10 +446,11 @@ function extractAcpReactionEmoji(rawInput: unknown, output = ''): string {
   return '';
 }
 
-function mergeReactionMcpServer(mcpServers: unknown[] = [], promptReactions = false): unknown[] {
+/** `chatEnv` carries the chat's CLANKER_CTL_* values: ACP agents often start MCP servers with a clean environment. */
+function mergeReactionMcpServer(mcpServers: unknown[] = [], promptReactions = false, clankerTools = promptReactions, chatEnv: Record<string, string | undefined> = {}): unknown[] {
   const list = Array.isArray(mcpServers) ? [...mcpServers] : [];
-  if (!promptReactions) return list;
-  const entry = reactionMcpEntry();
+  if (!clankerTools) return list;
+  const entry = reactionMcpEntry({ react: promptReactions, chatEnv });
   const exists = list.some((srv) => Boolean(srv && typeof srv === 'object' && (srv as Record<string, unknown>).name === entry.name));
   if (!exists) list.push(entry);
   return list;
@@ -1548,6 +1550,7 @@ class AcpClient extends EventEmitter {
   model: string | null;
   mode: string | null;
   promptReactions: boolean;
+  clankerTools: boolean | undefined;
   clientInfo: AcpClientInfo;
   clientCapabilities: AcpClientCapabilities;
   requestTimeoutMs: number;
@@ -1605,6 +1608,7 @@ class AcpClient extends EventEmitter {
       model = null,
       mode = null,
       promptReactions = false,
+      clankerTools = undefined,
       clientInfo = DEFAULT_CLIENT_INFO,
       clientCapabilities = DEFAULT_CLIENT_CAPABILITIES,
       requestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
@@ -1626,6 +1630,7 @@ class AcpClient extends EventEmitter {
     this.model = typeof model === 'string' && model.trim() ? model.trim() : null;
     this.mode = typeof mode === 'string' && mode.trim() ? mode.trim() : null;
     this.promptReactions = Boolean(promptReactions);
+    this.clankerTools = clankerTools;
     this.clientInfo = { ...DEFAULT_CLIENT_INFO, ...(clientInfo || {}) };
     this.clientCapabilities = normalizeClientCapabilities(clientCapabilities);
     this.requestTimeoutMs = Number.isFinite(requestTimeoutMs) ? requestTimeoutMs : DEFAULT_REQUEST_TIMEOUT_MS;
@@ -1957,7 +1962,7 @@ class AcpClient extends EventEmitter {
     await this.initialize();
     const result = await this.request<AcpSessionResult>('session/new', {
       cwd: cwd || this.cwd,
-      mcpServers: mergeReactionMcpServer(mcpServers, Boolean(promptReactions)),
+      mcpServers: mergeReactionMcpServer(mcpServers, Boolean(promptReactions), this.clankerTools ?? Boolean(promptReactions), this.env),
     }, {
       onResult: (res) => {
         if (res && typeof res.sessionId === 'string' && res.sessionId) {
@@ -1987,7 +1992,7 @@ class AcpClient extends EventEmitter {
     const result = await this.request<AcpSessionResult>('session/load', {
       sessionId,
       cwd: cwd || this.cwd,
-      mcpServers: mergeReactionMcpServer(mcpServers, Boolean(promptReactions)),
+      mcpServers: mergeReactionMcpServer(mcpServers, Boolean(promptReactions), this.clankerTools ?? Boolean(promptReactions), this.env),
     }, {
       onResult: (res) => {
         this.sessionId = (res && typeof res.sessionId === 'string' && res.sessionId) || sessionId;
@@ -2018,7 +2023,7 @@ class AcpClient extends EventEmitter {
     planMode?: boolean;
   } = {}): Promise<AcpSessionResult> {
     await this.initialize();
-    const effectiveMcpServers = mergeReactionMcpServer(mcpServers, Boolean(promptReactions));
+    const effectiveMcpServers = mergeReactionMcpServer(mcpServers, Boolean(promptReactions), this.clankerTools ?? Boolean(promptReactions), this.env);
     let res: AcpSessionResult;
     if (resume && resume === this.sessionId) {
       res = { sessionId: this.sessionId };
@@ -2055,6 +2060,7 @@ class AcpClient extends EventEmitter {
       cwd = this.cwd,
       mcpServers = [],
       promptReactions = this.promptReactions,
+      clankerTools = this.clankerTools,
       timeoutMs = 0,
       mode = this.mode,
       model = this.model,
@@ -2066,12 +2072,14 @@ class AcpClient extends EventEmitter {
       cwd?: string;
       mcpServers?: unknown[];
       promptReactions?: boolean;
+      clankerTools?: boolean;
       timeoutMs?: number;
       mode?: string | null;
       model?: string | null;
       planMode?: boolean;
     } = {},
   ): Promise<AcpPromptResult> {
+    this.clankerTools = clankerTools; // the setting may have changed since this client was made
     await this.initialize();
     if (cwd) this.cwd = cwd;
     this._suppressedTools.clear();

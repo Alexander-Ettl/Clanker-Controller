@@ -739,10 +739,14 @@
       const label = String(raw.label || '').trim().slice(0, 48);
       const prompt = String(raw.prompt || '').trim().slice(0, MAX_ACTION_PROMPT);
       if (!label || !prompt) { skip?.(`Action ${idx + 1} missing label or prompt`); continue; }
+      const column = Number.isInteger(raw.column) && raw.column >= 0
+        ? Number(raw.column)
+        : (typeof raw.column === 'string' && raw.column.trim() ? raw.column.trim().slice(0, 48) : undefined);
       actions.push({
         label,
         prompt,
         variant: raw.variant === 'primary' ? 'primary' : 'secondary',
+        ...(column !== undefined ? { column } : {}),
       });
     }
     return actions;
@@ -2185,15 +2189,32 @@
 
       const row = el('div', 'cui-dumbbell-row');
       const axis = el('div', 'cui-dumbbell-axis');
-      const rail = el('span', 'cui-dumbbell-rail');
-      const span = el('span', 'cui-dumbbell-span');
-      span.style.left = `${Math.min(at(r.before), at(r.after)).toFixed(2)}%`;
-      span.style.width = `${Math.abs(at(r.after) - at(r.before)).toFixed(2)}%`;
-      span.style.background = accent;
-      axis.append(rail, span);
-      for (const [side, value, text] of [['before', r.before, r.beforeLabel || rowFmt(r.before)], ['after', r.after, r.afterLabel || rowFmt(r.after)]] as const) {
+      const from = at(r.before);
+      const to = at(r.after);
+      const [start, end] = from < to ? [from, to] : [to, from];
+      // The track stops at the dots, so it does not fill the gaps of the dashes.
+      for (const [side, edge] of [['left', 100 - start], ['right', end]] as const) {
+        const rail = el('span', 'cui-dumbbell-rail');
+        rail.style[side === 'left' ? 'right' : 'left'] = `${edge.toFixed(2)}%`;
+        axis.appendChild(rail);
+      }
+      if (from !== to) {
+        const arrow = el('span', `cui-dumbbell-arrow ${to > from ? 'is-right' : 'is-left'}`);
+        arrow.style.left = `${start.toFixed(2)}%`;
+        arrow.style.width = `${(end - start).toFixed(2)}%`;
+        arrow.style.color = accent;
+        const flow = el('span', 'cui-dumbbell-flow');
+        const dashes = svgEl('svg');
+        dashes.append(svgEl('line', { x1: 0, y1: 6, x2: '100%', y2: 6 }));
+        flow.append(dashes);
+        const head = svgEl('svg', { class: 'cui-dumbbell-head', viewBox: '0 0 9 12' });
+        head.append(svgEl('path', { d: to > from ? 'M2 1.5L7.5 6L2 10.5' : 'M7 1.5L1.5 6L7 10.5' }));
+        arrow.append(flow, head);
+        axis.appendChild(arrow);
+      }
+      for (const [side, text] of [['before', r.beforeLabel || rowFmt(r.before)], ['after', r.afterLabel || rowFmt(r.after)]] as const) {
         const dot = el('span', `cui-dumbbell-dot is-${side}`);
-        dot.style.left = `${at(value).toFixed(2)}%`;
+        dot.style.left = `${(side === 'before' ? from : to).toFixed(2)}%`;
         if (side === 'after') {
           dot.style.background = accent;
           dot.style.color = accent;
@@ -3048,12 +3069,62 @@
     return wrap;
   }
 
-  function renderCompare(spec, { streaming = false } = {}) {
+  function mapCompareColumnActions(cols: any[], actions: any[]): ({ action: any; idx: number } | null)[] | null {
+    if (!Array.isArray(cols) || !cols.length || !Array.isArray(actions) || !actions.length) return null;
+    if (actions.length > cols.length) return null;
+    const slots: ({ action: any; idx: number } | null)[] = cols.map(() => null);
+    const norm = (s: string) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const colNorms = cols.map((c) => norm(c.label));
+    const unmatched: { action: any; idx: number }[] = [];
+
+    for (let i = 0; i < actions.length; i += 1) {
+      const action = actions[i];
+      let matchedCol = -1;
+      if (Number.isInteger(action.column) && action.column >= 0 && action.column < cols.length && !slots[action.column]) {
+        matchedCol = action.column;
+      } else if (typeof action.column === 'string' && action.column.trim()) {
+        const target = norm(action.column);
+        const found = colNorms.findIndex((cn, ci) => !slots[ci] && cn && cn === target);
+        if (found >= 0) matchedCol = found;
+      } else {
+        const aNorm = norm(action.label);
+        const hits = colNorms
+          .map((cn, ci) => ({ cn, ci }))
+          .filter(({ cn, ci }) => !slots[ci] && cn.length >= 1 && (
+            aNorm === cn
+            || ` ${aNorm} `.includes(` ${cn} `)
+            || (cn.length >= 3 && aNorm.includes(cn))
+          ));
+        if (hits.length === 1) matchedCol = hits[0].ci;
+      }
+      if (matchedCol >= 0) slots[matchedCol] = { action, idx: i };
+      else unmatched.push({ action, idx: i });
+    }
+
+    if (unmatched.length && actions.length === cols.length) {
+      for (const item of unmatched) {
+        const open = slots.findIndex((s) => s === null);
+        if (open < 0) return null;
+        slots[open] = item;
+      }
+      return slots;
+    }
+
+    if (unmatched.length) return null;
+    return slots;
+  }
+
+  function renderCompare(spec, { streaming = false, onActionPrompt, onPrefillPrompt, store = null }: { streaming?: boolean; onActionPrompt?: any; onPrefillPrompt?: any; store?: any } = {}) {
     const { cols, rows, sortable } = spec;
+    const colActionSlots = mapCompareColumnActions(cols, spec.actions);
+    const hasColActions = Boolean(colActionSlots);
 
     const scroller = el('div', 'cui-table-scroll');
-    const table = el('table', 'cui-compare-table');
-    table.style.minWidth = `${90 + cols.length * 72}px`;
+    const table = el(
+      'table',
+      `cui-compare-table${hasColActions ? ' has-col-actions' : ''}${cols.length >= 3 ? ' is-multi-col' : ''}`,
+    );
+    table.style.minWidth = `${(cols.length >= 3 ? 86 : 90) + cols.length * (hasColActions ? 116 : 72)}px`;
     const thead = document.createElement('thead');
     const trHead = document.createElement('tr');
     const tbody = document.createElement('tbody');
@@ -3149,6 +3220,31 @@
     });
     thead.appendChild(trHead);
     table.append(thead, tbody);
+    if (hasColActions && colActionSlots) {
+      const tfoot = document.createElement('tfoot');
+      tfoot.className = 'cui-compare-actions';
+      const trFoot = document.createElement('tr');
+      trFoot.appendChild(el('td', 'cui-td-feature cui-compare-actions-spacer'));
+      cols.forEach((c, idx) => {
+        const td = el('td', `cui-compare-action-cell${c.highlight ? ' is-highlight' : ''}`);
+        const slot = colActionSlots[idx];
+        if (slot) {
+          const btn = buildActionButton(slot.action, slot.idx, store, {
+            onActionPrompt,
+            onPrefillPrompt,
+            streaming,
+            recommended: Boolean(c.highlight),
+            blockTitle: String(spec.title || ''),
+            colLabel: String(c.label || ''),
+          });
+          td.appendChild(btn);
+        }
+        trFoot.appendChild(td);
+      });
+      tfoot.appendChild(trFoot);
+      table.appendChild(tfoot);
+      (scroller as any).cuiInlineActions = true;
+    }
     renderRows();
     scroller.appendChild(table);
     return scroller;
@@ -3666,28 +3762,86 @@
     return wrap;
   }
 
-  function renderActions(actions: any, store: any, { onPrefillPrompt, streaming = false }: { onPrefillPrompt?: (text: string) => void; streaming?: boolean } = {}) {
+  function buildActionButton(
+    action: any,
+    idx: number,
+    store: any,
+    {
+      onActionPrompt,
+      onPrefillPrompt,
+      streaming = false,
+      recommended = false,
+      blockTitle = '',
+      colLabel = '',
+    }: {
+      onActionPrompt?: (text: string, meta?: { label?: string; title?: string; column?: string; recommended?: boolean }) => any;
+      onPrefillPrompt?: (text: string) => void;
+      streaming?: boolean;
+      recommended?: boolean;
+      blockTitle?: string;
+      colLabel?: string;
+    } = {},
+  ) {
+    const isPrimary = action.variant === 'primary' || Boolean(recommended);
+    const btn = el(
+      'button',
+      `cui-action-btn${isPrimary ? ' is-primary' : ''}${recommended ? ' is-recommended' : ''}`,
+      action.label,
+    );
+    btn.type = 'button';
+    btn.dataset.cuiAction = String(idx);
+    if (recommended) btn.dataset.cuiRecommended = '1';
+    const previewPrompt = String(action.prompt || '').replace(/\s+/g, ' ').trim().slice(0, 140);
+    btn.title = typeof onActionPrompt === 'function'
+      ? `Send or queue: ${previewPrompt}`
+      : 'Prefill prompt in composer (does not auto-send)';
+    if (streaming) btn.disabled = true;
+    btn.addEventListener('click', () => {
+      const text = interpolateTemplate(action.prompt, store ? store.get() : null);
+      if (!text) return;
+      let outcome: any = null;
+      if (typeof onActionPrompt === 'function') {
+        outcome = onActionPrompt(text, {
+          label: action.label,
+          title: blockTitle,
+          column: colLabel,
+          recommended: Boolean(recommended),
+        });
+      } else if (typeof onPrefillPrompt === 'function') {
+        onPrefillPrompt(text);
+        outcome = 'prefilled';
+      }
+      if (outcome === false) return;
+      btn.classList.add('is-confirmed');
+      const original = action.label;
+      btn.textContent = outcome === 'queued' ? 'Queued ✓' : outcome === 'sent' ? 'Sent ✓' : 'Prefilled ✓';
+      setTimeout(() => {
+        btn.textContent = original;
+        btn.classList.remove('is-confirmed');
+      }, 1400);
+    });
+    return btn;
+  }
+
+  function renderActions(
+    actions: any,
+    store: any,
+    {
+      onActionPrompt,
+      onPrefillPrompt,
+      streaming = false,
+      blockTitle = '',
+    }: {
+      onActionPrompt?: (text: string, meta?: { label?: string; title?: string; column?: string; recommended?: boolean }) => any;
+      onPrefillPrompt?: (text: string) => void;
+      streaming?: boolean;
+      blockTitle?: string;
+    } = {},
+  ) {
     if (!Array.isArray(actions) || !actions.length) return null;
     const bar = el('div', 'cui-actions');
     for (const [idx, action] of actions.entries()) {
-      const btn = el('button', `cui-action-btn${action.variant === 'primary' ? ' is-primary' : ''}`, action.label);
-      btn.type = 'button';
-      btn.dataset.cuiAction = String(idx);
-      btn.title = 'Prefill prompt in composer (does not auto-send)';
-      if (streaming) btn.disabled = true;
-      btn.addEventListener('click', () => {
-        const text = interpolateTemplate(action.prompt, store ? store.get() : null);
-        if (!text) return;
-        if (typeof onPrefillPrompt === 'function') onPrefillPrompt(text);
-        btn.classList.add('is-confirmed');
-        const original = action.label;
-        btn.textContent = 'Prefilled ✓';
-        setTimeout(() => {
-          btn.textContent = original;
-          btn.classList.remove('is-confirmed');
-        }, 1200);
-      });
-      bar.appendChild(btn);
+      bar.appendChild(buildActionButton(action, idx, store, { onActionPrompt, onPrefillPrompt, streaming, blockTitle }));
     }
     return bar;
   }
@@ -4476,42 +4630,10 @@
     const pairAfter = mkPane(spec.after.label, 'is-after');
     sideBySide.append(pairBefore.pane, pairAfter.pane);
 
-    // Footer bar: Onion range / split quick presets & percentage readout
-    const foot = el('div', 'cui-slider-foot');
-    const rangeWrap = el('div', 'cui-slider-range-wrap');
-    const rangeLbl = el('span', 'cui-slider-range-lbl', 'Split');
-    const rangeInput = document.createElement('input');
-    rangeInput.type = 'range';
-    rangeInput.className = 'cui-range cui-slider-range';
-    rangeInput.min = '0';
-    rangeInput.max = '100';
-    rangeInput.step = '1';
-    rangeInput.value = String(pct);
-    rangeInput.disabled = streaming;
-    rangeInput.setAttribute('aria-label', 'Before and after blend position');
-    const pctVal = el('span', 'cui-slider-pct', `${pct}%`);
-    rangeWrap.append(rangeLbl, rangeInput, pctVal);
-
-    const presets = el('div', 'cui-slider-presets');
-    for (const [val, txt] of [[0, spec.after.label], [50, '50 / 50'], [100, spec.before.label]]) {
-      const b = el('button', 'cui-slider-preset', String(txt)) as HTMLButtonElement;
-      b.type = 'button';
-      b.disabled = streaming;
-      b.addEventListener('click', () => {
-        if (streaming) return;
-        setPct(Number(val));
-      });
-      presets.appendChild(b);
-    }
-    foot.append(rangeWrap, presets);
-
     function syncVisual() {
       const clamped = Math.max(0, Math.min(100, pct));
       pct = clamped;
-      rangeInput.value = String(Math.round(clamped));
-      setRangeFill(rangeInput, clamped, 0, 100);
       handle.setAttribute('aria-valuenow', String(Math.round(clamped)));
-      pctVal.textContent = `${Math.round(clamped)}%`;
 
       if (viewMode === 'split') {
         beforeLayer.style.opacity = '1';
@@ -4550,13 +4672,11 @@
       const isPair = viewMode === 'side-by-side';
       stage.hidden = isPair;
       sideBySide.hidden = !isPair;
-      foot.hidden = isPair;
       divider.hidden = viewMode !== 'split';
-      rangeLbl.textContent = viewMode === 'onion' ? 'Opacity' : 'Split';
       syncVisual();
     }
 
-    // Pointer scrubbing anywhere on the stage in Split mode
+    // Pointer scrubbing anywhere on the stage in Split and Onion modes
     let dragging = false;
     const updateFromClient = (clientX, clientY) => {
       const rect = stage.getBoundingClientRect();
@@ -4567,12 +4687,12 @@
       setPct(ratio * 100);
     };
     stage.addEventListener('pointerdown', (ev) => {
-      if (streaming || viewMode !== 'split' || ev.button !== 0) return;
+      if (streaming || (viewMode !== 'split' && viewMode !== 'onion') || ev.button !== 0) return;
       dragging = true;
       stage.classList.add('is-dragging');
       try { stage.setPointerCapture(ev.pointerId); } catch { /* ignore */ }
       updateFromClient(ev.clientX, ev.clientY);
-      handle.focus({ preventScroll: true });
+      if (viewMode === 'split') handle.focus({ preventScroll: true });
     });
     stage.addEventListener('pointermove', (ev) => {
       if (!dragging) return;
@@ -4594,10 +4714,6 @@
       else if (ev.key === 'Home') { ev.preventDefault(); setPct(0); }
       else if (ev.key === 'End') { ev.preventDefault(); setPct(100); }
       else if (ev.key === ' ') { ev.preventDefault(); setPct(pct < 25 ? 50 : pct < 75 ? 100 : 0); }
-    });
-    rangeInput.addEventListener('input', () => {
-      if (streaming) return;
-      setPct(Number(rangeInput.value));
     });
 
     // Resolve images (data URI directly, or host loadPreview bridge for local paths)
@@ -4650,7 +4766,7 @@
     bindSide(spec.before.src, beforeImg, pairBefore.img);
     bindSide(spec.after.src, afterImg, pairAfter.img);
 
-    wrap.append(stage, sideBySide, foot);
+    wrap.append(stage, sideBySide);
     if (spec.note) wrap.appendChild(el('div', 'cui-card-note', spec.note));
     setMode(viewMode);
     return wrap;
@@ -5165,13 +5281,13 @@
     return wrap;
   }
 
-  function renderLeafBody(spec: any, { openExternal, onPrefillPrompt, onSecureSave, getSecureRecipients, fetchMapTile, loadImage, streaming = false, store = null, emitState = null }: { openExternal?: any; onPrefillPrompt?: any; onSecureSave?: any; getSecureRecipients?: any; fetchMapTile?: any; loadImage?: any; streaming?: boolean; store?: any; emitState?: any } = {}) {
+  function renderLeafBody(spec: any, { openExternal, onActionPrompt, onPrefillPrompt, onSecureSave, getSecureRecipients, fetchMapTile, loadImage, streaming = false, store = null, emitState = null }: { openExternal?: any; onActionPrompt?: any; onPrefillPrompt?: any; onSecureSave?: any; getSecureRecipients?: any; fetchMapTile?: any; loadImage?: any; streaming?: boolean; store?: any; emitState?: any } = {}) {
     if (spec.type === 'secure') return renderSecure(spec, { onSecureSave, getSecureRecipients, streaming });
     if (spec.type === 'chart') return renderChart(spec);
     if (spec.type === 'plot') return renderPlot(spec, { streaming, store, emitState });
     if (spec.type === 'calc') return renderCalc(spec, { streaming, store, emitState });
     if (spec.type === 'metric') return renderMetric(spec, { store });
-    if (spec.type === 'compare') return renderCompare(spec, { streaming });
+    if (spec.type === 'compare') return renderCompare(spec, { streaming, onActionPrompt, onPrefillPrompt, store });
     if (spec.type === 'flowchart') return renderFlowchart(spec, { streaming });
     if (spec.type === 'map') return renderMap(spec, { openExternal, fetchMapTile, streaming });
     if (spec.type === 'timeline') return renderTimeline(spec, { streaming, emitState });
@@ -5183,7 +5299,7 @@
     return null;
   }
 
-  function renderGroup(spec: any, { openExternal, onPrefillPrompt, fetchMapTile, loadImage, streaming = false, store = null, onStateChange = null, blockId = '' }: { openExternal?: any; onPrefillPrompt?: any; fetchMapTile?: any; loadImage?: any; streaming?: boolean; store?: any; onStateChange?: any; blockId?: string } = {}) {
+  function renderGroup(spec: any, { openExternal, onActionPrompt, onPrefillPrompt, fetchMapTile, loadImage, streaming = false, store = null, onStateChange = null, blockId = '' }: { openExternal?: any; onActionPrompt?: any; onPrefillPrompt?: any; fetchMapTile?: any; loadImage?: any; streaming?: boolean; store?: any; onStateChange?: any; blockId?: string } = {}) {
     const groupStore = store || createNumericStore(spec.state);
     for (const child of spec.items) {
       if (child.type === 'plot' && Array.isArray(child.params)) {
@@ -5241,10 +5357,12 @@
           } catch {   }
         }
         : null;
-      const childBody = renderLeafBody(child, { openExternal, onPrefillPrompt, fetchMapTile, loadImage, streaming, store: groupStore, emitState: childEmitState });
+      const childBody = renderLeafBody(child, { openExternal, onActionPrompt, onPrefillPrompt, fetchMapTile, loadImage, streaming, store: groupStore, emitState: childEmitState });
       if (childBody) sub.appendChild(childBody);
       if (child.type === 'chart' && child.note) sub.appendChild(el('div', 'cui-card-note', String(child.note)));
-      const childActions = renderActions(child.actions, groupStore, { onPrefillPrompt, streaming });
+      const childActions = (childBody as any)?.cuiInlineActions
+        ? null
+        : renderActions(child.actions, groupStore, { onActionPrompt, onPrefillPrompt, streaming, blockTitle: String(child.title || spec.title || '') });
       if (childActions) sub.appendChild(childActions);
       return sub;
     };
@@ -5422,9 +5540,10 @@
       }
     }
     function visit(src: Element) {
-      if (src.matches('.cui-actions,.cui-head-tools,.cui-readout,.cui-controls,.cui-tl-detail,[hidden]')) return;
-      const box = src.getBoundingClientRect();
-      if (!box.width || !box.height) return;
+      if (src.matches('.cui-actions,.cui-compare-actions,.cui-head-tools,.cui-readout,.cui-controls,.cui-tl-detail,[hidden]')) return;
+      // The travelling dashes are wider than the window they show through.
+      const box = (src.parentElement?.matches('.cui-dumbbell-flow') ? src.parentElement : src).getBoundingClientRect();
+      if (!box.width || !box.height || getComputedStyle(src).visibility === 'hidden') return;
       const pos = { x: left(box), y: top(box), width: box.width, height: box.height };
       if (src instanceof SVGSVGElement) {
         const copy = vector(src);
@@ -5451,7 +5570,7 @@
   }
 
 
-  function render(rawCode, { complete = true, openExternal = null, onPrefillPrompt = null, onSecureSave = null, getSecureRecipients = null, fetchMapTile = null, loadImage = null, buildFallback = null, onStateChange = null, blockId = null } = {}) {
+  function render(rawCode, { complete = true, openExternal = null, onActionPrompt = null, onPrefillPrompt = null, onSecureSave = null, getSecureRecipients = null, fetchMapTile = null, loadImage = null, buildFallback = null, onStateChange = null, blockId = null } = {}) {
     const streaming = !complete;
     const parsed = streaming ? parsePartialSpec(rawCode) : parseSpec(rawCode);
     if (!parsed.ok) {
@@ -5499,8 +5618,8 @@
 
     let body;
     try {
-      if (spec.type === 'group') body = renderGroup(spec, { openExternal, onPrefillPrompt, fetchMapTile, loadImage, streaming, store: blockStore, onStateChange, blockId: resolvedBlockId });
-      else body = renderLeafBody(spec, { openExternal, onPrefillPrompt, onSecureSave, getSecureRecipients, fetchMapTile, loadImage, streaming, store: blockStore, emitState });
+      if (spec.type === 'group') body = renderGroup(spec, { openExternal, onActionPrompt, onPrefillPrompt, fetchMapTile, loadImage, streaming, store: blockStore, onStateChange, blockId: resolvedBlockId });
+      else body = renderLeafBody(spec, { openExternal, onActionPrompt, onPrefillPrompt, onSecureSave, getSecureRecipients, fetchMapTile, loadImage, streaming, store: blockStore, emitState });
       if (!body) return typeof buildFallback === 'function' ? buildFallback() : null;
     } catch {
       if (streaming) {
@@ -5558,7 +5677,9 @@
     }
     if (body.cuiHeadTool) tools.appendChild(body.cuiHeadTool);
 
-    const actionsBar = renderActions(spec.actions, blockStore, { onPrefillPrompt, streaming });
+    const actionsBar = (body as any)?.cuiInlineActions
+      ? null
+      : renderActions(spec.actions, blockStore, { onActionPrompt, onPrefillPrompt, streaming, blockTitle: String(spec.title || '') });
     const noteEl = spec.type === 'chart' && spec.note ? el('div', 'cui-card-note', String(spec.note)) : null;
 
     if (!streaming) {

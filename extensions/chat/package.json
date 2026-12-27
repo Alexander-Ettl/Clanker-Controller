@@ -2,7 +2,7 @@
     "name": "ai-chat-panel",
     "displayName": "Clanker Controller",
     "description": "One chat for Claude Code, Codex, Gemini, GitHub Copilot, Grok and any ACP agent in VS Code and Antigravity IDE. Usage-aware scheduling, parallel worktrees, Routines, undo, CAD and GitHub Stage, and voice.",
-    "version": "0.6.5",
+    "version": "0.7.1",
     "publisher": "local",
     "license": "MPL-2.0",
     "repository": {
@@ -16,7 +16,7 @@
     "galleryBanner": { "color": "#000000", "theme": "dark" },
     "keywords": ["claude", "codex", "gemini", "antigravity", "copilot", "grok", "ai", "chat", "agent", "scheduler", "usage", "acp", "worktree", "routines", "cad", "voice"],
     "engines": {
-        "vscode": "^1.85.0"
+        "vscode": "^1.90.0"
     },
     "categories": ["AI", "Chat", "Other"],
     "activationEvents": [
@@ -49,6 +49,15 @@
             ]
         },
         "views": {
+            "explorer": [
+                {
+                    "id": "aiChatPanel.projectFiles",
+                    "name": "Clanker Projects",
+                    "contextualTitle": "Clanker Projects",
+                    "icon": "media/clanker.svg",
+                    "visibility": "collapsed"
+                }
+            ],
             "aiChatPanel": [
                 {
                     "type": "webview",
@@ -64,9 +73,21 @@
                 }
             ]
         },
+        "viewsWelcome": [
+            {
+                "view": "aiChatPanel.projectFiles",
+                "contents": "Your Clanker projects appear here without becoming workspace folders.\n[Add a Project](command:aiChatPanel.manageProjects)"
+            }
+        ],
         "commands": [
+            { "command": "aiChatPanel.findProjectFile", "title": "Find File in Project…", "category": "Clanker Controller", "icon": "$(search)" },
+            { "command": "aiChatPanel.openProjectWindow", "title": "Open Project in New Window", "category": "Clanker Controller", "icon": "$(empty-window)" },
+            { "command": "aiChatPanel.addProjectToWindow", "title": "Add Project to This Window", "category": "Clanker Controller" },
+            { "command": "aiChatPanel.revealProjectFile", "title": "Reveal in File Manager", "category": "Clanker Controller" },
+            { "command": "aiChatPanel.refreshProjectFiles", "title": "Refresh Clanker Projects", "category": "Clanker Controller", "icon": "$(refresh)" },
             { "command": "aiChatPanel.shareChat", "title": "Clanker: Share Chat" },
             { "command": "aiChatPanel.importChatShare", "title": "Clanker: Open Shared Chat" },
+            { "command": "aiChatPanel.openChatFromComputer", "title": "Clanker: Open Chat from Another Computer…" },
             { "command": "aiChatPanel.runRoutine", "title": "Clanker: Run Routine…" },
             { "command": "aiChatPanel.focusActiveActivity", "title": "Clanker: Focus Running or Pending Chat" },
             { "command": "aiChatPanel.compactContext", "title": "Clanker: Compact Context Now" },
@@ -233,6 +254,19 @@
             }
         ],
         "menus": {
+            "view/title": [
+                { "command": "aiChatPanel.refreshProjectFiles", "when": "view == aiChatPanel.projectFiles", "group": "navigation@1" }
+            ],
+            "view/item/context": [
+                { "command": "aiChatPanel.findProjectFile", "when": "view == aiChatPanel.projectFiles && viewItem == project", "group": "inline@1" },
+                { "command": "aiChatPanel.openProjectWindow", "when": "view == aiChatPanel.projectFiles && viewItem == project", "group": "inline@2" },
+                { "command": "aiChatPanel.addToChat", "when": "view == aiChatPanel.projectFiles && viewItem =~ /^(folder|file)$/", "group": "inline@1" },
+                { "command": "aiChatPanel.addToChat", "when": "view == aiChatPanel.projectFiles && viewItem =~ /^(project|folder|file)$/", "group": "1_chat@1" },
+                { "command": "aiChatPanel.findProjectFile", "when": "view == aiChatPanel.projectFiles && viewItem == project && !listMultiSelection", "group": "2_open@1" },
+                { "command": "aiChatPanel.openProjectWindow", "when": "view == aiChatPanel.projectFiles && viewItem == project && !listMultiSelection", "group": "2_open@2" },
+                { "command": "aiChatPanel.addProjectToWindow", "when": "view == aiChatPanel.projectFiles && viewItem == project && !listMultiSelection", "group": "2_open@3" },
+                { "command": "aiChatPanel.revealProjectFile", "when": "view == aiChatPanel.projectFiles && viewItem =~ /^(project|folder|file)$/ && !listMultiSelection", "group": "3_os@1" }
+            ],
             "explorer/context": [
                 {
                     "command": "aiChatPanel.addToChat",
@@ -282,6 +316,10 @@
                 }
             ],
             "commandPalette": [
+                {
+                    "command": "aiChatPanel.revealProjectFile",
+                    "when": "false"
+                },
                 {
                     "command": "aiChatPanel.addToChat",
                     "when": "false"
@@ -430,7 +468,7 @@
                 "aiChatPanel.syncWorkspaceFolders": {
                     "type": "boolean",
                     "default": false,
-                    "markdownDescription": "Keep Clanker Controller's project list and VS Code's Explorer workspace folders in two-way sync (additions, renames, relocations, and removals). Isolated `/worktree open` windows are excluded automatically."
+                    "markdownDescription": "Open every Clanker project as a workspace folder in VS Code's Explorer, and register folders you add there. Closing a folder in Explorer never unregisters its project. Not needed for the **Clanker Projects** section in Explorer, which lists all projects without opening them. `/worktree open` windows are never changed."
                 },
                 "aiChatPanel.completionSound": {
                     "type": "boolean",
@@ -466,6 +504,11 @@
                     "default": true,
                     "markdownDescription": "Show a click-to-attach recommendation above the composer for the file currently open in VS Code. Turn off to hide open-file recommendations. Settings > Chats & Sound has the switch."
                 },
+                "aiChatPanel.linkIcons": {
+                    "type": "boolean",
+                    "default": true,
+                    "markdownDescription": "Show the icon of a website beside its link while you write. Clanker asks the site itself once for its icon, by name only and never with the rest of the link, and keeps it for 30 days. Off: links show a globe and no site is asked. Settings > Chats & Sound has the switch."
+                },
                 "aiChatPanel.oomGuard": {
                     "type": "boolean",
                     "default": false,
@@ -486,10 +529,10 @@
                 },
                 "aiChatPanel.statusWording": {
                     "type": "string",
-                    "enum": ["plain", "emote", "expressive", "silly", "unhinged"],
-                    "default": "emote",
+                    "enum": ["expressive", "emote", "silly", "unhinged"],
+                    "default": "expressive",
                     "scope": "application",
-                    "markdownDescription": "Wording shown in the status pill while an agent works. **Plain** keeps literal `Thinking`. **Emote** shows a living emoji status bubble (pure emoji at Detail Level 1, emoji + verb at Level 2, emoji + label at Level 3+). **Expressive** (default) shows truthful live turn states and calm workshop phrases. **Silly** adds modern playful phrases (`Aura farming`, `Pondering the orb`). **Unhinged** goes full absurd chaos (`Skibidi rizzing`, `Mining Bitcoin`). Real tool and command labels always take priority. Applies immediately."
+                    "markdownDescription": "Wording and live indicator shown in the status pill while an agent works. **Expressive** (default) uses animated dot-matrix glyphs tailored to what the agent is doing with truthful live states and calm workshop phrases. **Emote** shows a living emoji status bubble (pure emoji at Detail Level 1, emoji + verb at Level 2, emoji + label at Level 3+). **Silly** adds playful phrases (`Aura farming`, `Pondering the orb`) with matching emotes. **Unhinged** goes full absurd chaos (`Skibidi rizzing`, `Mining Bitcoin`) with matching emotes. Real tool and command labels always take priority. Applies immediately."
                 },
                 "aiChatPanel.ctrlEnterBehavior": {
                     "type": "string",
@@ -535,7 +578,7 @@
                     "type": "string",
                     "enum": ["ask", "auto", "fullAccess"],
                     "default": "fullAccess",
-                    "markdownDescription": "Permission mode for every agent (Claude, Codex, Gemini, Copilot, Grok, ACP agents and Dots): `ask` requests approval where the agent supports prompts, `auto` uses automated risk review where supported, and `fullAccess` allows automatic execution, including auto-applying clean Dots patches. Headless Gemini skips actions requiring approval in `ask` and `auto`."
+                    "markdownDescription": "Permission mode for every agent (Claude, Codex, Gemini, Copilot, Grok, ACP agents and Dots): `ask` requests approval where the agent supports prompts, `auto` uses automated risk review in Claude and Codex (**Copilot and Grok have none: `auto` approves every tool there, the same as `fullAccess`**), and `fullAccess` allows automatic execution, including auto-applying clean Dots patches. Headless Gemini skips actions requiring approval in `ask` and `auto`."
                 },
                 "aiChatPanel.verifyCommand": {
                     "type": "string",
@@ -876,13 +919,13 @@
                     "type": "boolean",
                     "default": false,
                     "scope": "application",
-                    "markdownDescription": "Use pure agent defaults: disable all Clanker Controller prompt injections, visual reply cues, settings/preview hints, and reaction/present MCP tools so agents receive only what you type (explicit cross-vendor handoff still applies when switching models mid-chat)."
+                    "markdownDescription": "Use pure agent defaults: disable all Clanker Controller agent guidance, visual reply cues, settings/preview hints, and reaction/present MCP tools so agents receive only what you type (explicit cross-vendor handoff still applies when switching models mid-chat)."
                 },
                 "aiChatPanel.promptInjections": {
                     "type": "object",
                     "default": {},
                     "scope": "application",
-                    "markdownDescription": "Per-injection visibility toggles and optional text overrides for Clanker Controller prompt injections (Generative UI & Visual Reply Cue, Clanker Settings self-edit hint, 2D/3D Preview CLI hint, and Reply Reaction guidance). Empty text fields use the built-in defaults.",
+                    "markdownDescription": "Per-item visibility toggles and optional text overrides for Clanker Controller Agent Guidance notes (Generative UI & Visual Reply Cue, Clanker Settings self-edit hint, 2D/3D Preview CLI hint, and Reply Reaction guidance). Empty text fields use the built-in defaults.",
                     "properties": {
                         "generativeUiText": { "type": "string" },
                         "settingsHintEnabled": { "type": "boolean" },

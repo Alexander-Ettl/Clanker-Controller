@@ -7,7 +7,7 @@ Use this index to find the workflow behind an extension command or setting. The 
 | Owning workflow | Editor command IDs |
 | --- | --- |
 | [Composer and editor input](../chat/composer-and-editor-input.md) | `aiChatPanel.open`, `aiChatPanel.newChatWindow`, `aiChatPanel.addToChat`, `aiChatPanel.addSelectionToChat`, `aiChatPanel.fixDiagnostic`, `aiChatPanel.sendTerminalToChat`, `aiChatPanel.reviewGitDiff`, `aiChatPanel.commentDiffLines`, `aiChatPanel.sendFeedback`, `aiChatPanel.focusActiveActivity`, `aiChatPanel.jumpToWaitingAgent` |
-| [Projects and worktrees](../chat/projects-and-worktrees.md) | `aiChatPanel.chooseProject`, `aiChatPanel.manageProjects`, `aiChatPanel.syncWorkspaceProjects`, `aiChatPanel.shareChat`, `aiChatPanel.importChatShare` |
+| [Projects and worktrees](../chat/projects-and-worktrees.md) | `aiChatPanel.chooseProject`, `aiChatPanel.manageProjects`, `aiChatPanel.syncWorkspaceProjects`, `aiChatPanel.findProjectFile`, `aiChatPanel.openProjectWindow`, `aiChatPanel.addProjectToWindow`, `aiChatPanel.revealProjectFile`, `aiChatPanel.refreshProjectFiles`, `aiChatPanel.shareChat`, `aiChatPanel.importChatShare`, `aiChatPanel.openChatFromComputer` |
 | [History and compaction](../chat/history-and-recovery.md) | `aiChatPanel.compactContext` |
 | [Atlas Compare pairing](../integrations/remote-and-editor-bridges.md#live-atlas-pairing) | `aiChatPanel.connectCompare` |
 | [CLI connections](../providers/connections-and-usage.md) | `aiChatPanel.switchGeminiAccount`, `aiChatPanel.switchProviderAccount` |
@@ -24,7 +24,7 @@ Use this index to find the workflow behind an extension command or setting. The 
 
 ### Chat, rail and history settings
 
-- [Composer and navigation](../chat/composer-and-editor-input.md) owns `aiChatPanel.reducedEffects`, `aiChatPanel.glassRendering`, `aiChatPanel.timeFormat`, `aiChatPanel.detailLevel`, `aiChatPanel.statusWording`, `aiChatPanel.openFailedToolCards`, `aiChatPanel.suggestActiveFile`, `aiChatPanel.typingAssist`, `aiChatPanel.sidebarControls`, `aiChatPanel.railProjectFolders`, `aiChatPanel.railProjects`, `aiChatPanel.railChats`, `aiChatPanel.cadUpAxis`, `aiChatPanel.cadAutoOrient`, `aiChatPanel.cadProgramOrientations`, `aiChatPanel.cadStyleProjections`, `aiChatPanel.openChatOnStartup`, `aiChatPanel.enableEditorShortcuts`, `aiChatPanel.confirmExternalLinks`, `aiChatPanel.linkBundledSkills` and `aiChatPanel.capabilitiesHint`.
+- [Composer and navigation](../chat/composer-and-editor-input.md) owns `aiChatPanel.reducedEffects`, `aiChatPanel.glassRendering`, `aiChatPanel.timeFormat`, `aiChatPanel.detailLevel`, `aiChatPanel.statusWording`, `aiChatPanel.openFailedToolCards`, `aiChatPanel.suggestActiveFile`, `aiChatPanel.linkIcons`, `aiChatPanel.typingAssist`, `aiChatPanel.sidebarControls`, `aiChatPanel.railProjectFolders`, `aiChatPanel.railProjects`, `aiChatPanel.railChats`, `aiChatPanel.cadUpAxis`, `aiChatPanel.cadAutoOrient`, `aiChatPanel.cadProgramOrientations`, `aiChatPanel.cadStyleProjections`, `aiChatPanel.openChatOnStartup`, `aiChatPanel.enableEditorShortcuts`, `aiChatPanel.confirmExternalLinks`, `aiChatPanel.linkBundledSkills` and `aiChatPanel.capabilitiesHint`.
 - [History](../chat/history-and-recovery.md) owns `aiChatPanel.chatNames`, `aiChatPanel.chatFolders`, `aiChatPanel.workContextIcons`, `aiChatPanel.promptReactions`, `aiChatPanel.continueAfterCrash`, `aiChatPanel.autoCompactThresholdPercent` and `aiChatPanel.shareEndpoint`.
 
 ### Models, permissions and usage settings

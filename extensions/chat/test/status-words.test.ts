@@ -45,15 +45,12 @@ test('fact labels always win over honest state, seasoning, plain/silly/unhinged 
   }
 });
 
-test('plain mode uses neutral non-promising labels and ultra-narrow panels keep compact Thinking', () => {
-  const plainSeen = new Set();
-  for (let step = 0; step < PLAIN_WORDS.length; step++) {
-    const res = pickStatusWord({ mode: 'plain', state: 'reasoning', elapsedMs: step * FUN_STEP_MS, seed: 'abc' });
-    assert.ok(PLAIN_WORDS.includes(res.label), `unexpected plain label "${res.label}"`);
-    assert.equal(res.announced, 'Working');
-    plainSeen.add(res.label);
-  }
-  assert.equal(plainSeen.size, PLAIN_WORDS.length, 'plain mode covers every neutral word once before repeating');
+test('legacy plain mode normalizes to expressive and ultra-narrow panels keep compact Thinking', () => {
+  assert.equal(normalizeMode('plain'), 'expressive');
+  assert.deepEqual(
+    pickStatusWord({ mode: 'plain', state: 'reasoning', elapsedMs: 5000, seed: 'abc' }),
+    pickStatusWord({ mode: 'expressive', state: 'reasoning', elapsedMs: 5000, seed: 'abc' }),
+  );
   assert.equal(pickStatusWord({ mode: 'expressive', narrow: true, state: 'writing', elapsedMs: 45000, seed: 'abc' }).label, 'Thinking');
   assert.equal(pickStatusWord({ mode: 'expressive', narrow: true, state: 'idle', elapsedMs: 75000, seed: 'abc' }).label, 'Thinking');
 });
@@ -159,11 +156,11 @@ test('silly and unhinged opt-in modes walk a non-repeating shuffled deck across 
   }
 });
 
-test('fresh install defaults to emote and every Silly & Unhinged phrase/tool/state has exactly one safe emoji', () => {
-  assert.equal(normalizeMode(undefined), 'emote');
-  assert.equal(normalizeMode('not-a-mode'), 'emote');
+test('fresh install defaults to expressive (dot matrix) and every Silly & Unhinged phrase/tool/state has exactly one safe emoji', () => {
+  assert.equal(normalizeMode(undefined), 'expressive');
+  assert.equal(normalizeMode('not-a-mode'), 'expressive');
   const def = pickStatusWord({ elapsedMs: 500, seed: 'fresh' });
-  assert.equal(def.emoji, '💡');
+  assert.equal(def.emoji, undefined);
   assert.equal(def.announced, 'Thinking');
 
   const segmenter = new Intl.Segmenter('en', { granularity: 'grapheme' });

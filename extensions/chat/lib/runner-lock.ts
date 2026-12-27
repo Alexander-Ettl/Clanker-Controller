@@ -44,10 +44,11 @@ function ideOpen(sessionDir, now?: number) {
 }
 const runnerActive = (sessionDir, now?: number) => held(runnerFile(sessionDir), RUNNER_FRESH_MS, now);
 
+const lockText = (extra = {}) => JSON.stringify({ pid: process.pid, host: os.hostname(), at: new Date().toISOString(), ...extra });
 function write(file, extra = {}) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const temporary = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temporary, JSON.stringify({ pid: process.pid, host: os.hostname(), at: new Date().toISOString(), ...extra }));
+  fs.writeFileSync(temporary, lockText(extra));
   fs.renameSync(temporary, file);
 }
 
@@ -59,9 +60,22 @@ class IdePresence {
   constructor(sessionDir, { beatMs = BEAT_MS } = {}) { this.file = ideFile(sessionDir); this.beatMs = beatMs; this.timer = null; }
   start() {
     if (this.timer) return;
-    const beat = () => { try { write(this.file); } catch { /* a read-only folder just means the runner may start; the queue lock still protects us */ } };
-    beat();
-    this.timer = setInterval(beat, this.beatMs);
+    // The first one is on disk before anything else happens. The later ones must not hold the editor: replacing a file waits
+    // up to a second while a long chat is being flushed to the same disk.
+    try { write(this.file); } catch { /* a read-only folder just means the runner may start; the queue lock still protects us */ }
+    let writing = false;
+    const beat = async () => {
+      if (writing) return;
+      writing = true;
+      const temporary = `${this.file}.${process.pid}.tmp`;
+      try {
+        await fs.promises.writeFile(temporary, lockText());
+        await fs.promises.rename(temporary, this.file);
+      } catch { /* as above */ }
+      writing = false;
+      if (!this.timer) for (const file of [temporary, this.file]) fs.rmSync(file, { force: true }); // disposed meanwhile
+    };
+    this.timer = setInterval(() => void beat(), this.beatMs);
     this.timer.unref?.();
   }
   dispose() {

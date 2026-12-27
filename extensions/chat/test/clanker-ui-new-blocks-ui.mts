@@ -127,6 +127,7 @@ try {
     const sliderCard = page.locator('.cui-type-slider').first();
     await sliderCard.waitFor({ state: 'visible' });
     await page.waitForFunction(() => document.querySelector('.cui-type-slider .cui-slider-stage')?.classList.contains('is-loaded'));
+    assert.equal(await sliderCard.locator('.cui-slider-foot').count(), 0, 'redundant bottom slider bar is removed');
     const handle = sliderCard.locator('.cui-slider-handle');
     assert.equal(await handle.getAttribute('aria-valuenow'), '52');
     await handle.focus();
@@ -139,11 +140,16 @@ try {
     await handle.evaluate((el) => (el as HTMLElement).blur());
     await sliderCard.screenshot({ path: fileURLToPath(new URL(`slider-${theme}.png`, outDir)), animations: 'disabled' });
 
-    // Switch to Side by side and Onion modes
+    // Switch to Side by side and Onion modes (scrubbing works directly on the stage in Onion mode too)
     await sliderCard.locator('.cui-slider-mode[data-mode="side-by-side"]').click();
     assert.equal(await sliderCard.locator('.cui-slider-pair').isVisible(), true);
     await sliderCard.locator('.cui-slider-mode[data-mode="onion"]').click();
     assert.equal(await sliderCard.locator('.cui-slider-stage').isVisible(), true);
+    const stageBox = await sliderCard.locator('.cui-slider-stage').boundingBox();
+    assert.ok(stageBox);
+    await page.mouse.click(stageBox.x + stageBox.width * 0.25, stageBox.y + stageBox.height / 2);
+    const onionVal = Number(await handle.getAttribute('aria-valuenow'));
+    assert.ok(onionVal >= 20 && onionVal <= 30, `onion stage scrub updates blend (${onionVal})`);
     await sliderCard.locator('.cui-slider-mode[data-mode="split"]').click();
 
     // 2. Sequence diagram verification

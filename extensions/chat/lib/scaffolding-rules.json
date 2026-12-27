@@ -67,7 +67,7 @@
     "maxBand": "T3",
     "trigger": "cad_workspace",
     "tokenCost": 45,
-    "text": "Validate STEP/STL/3MF/KiCad deliverables visually with `~/.clanker/clanker-preview` (supports `--mode cartoon`) and link the PNG. For structural parts, run `clanker-preview fea` with explicit loads, supports and material assumptions.",
+    "text": "Validate STEP/STL/3MF/KiCad deliverables visually with `~/.clanker/clanker-preview` (supports `--mode cartoon`) and link the PNG.",
     "fallbackAboveMax": "pointer_only",
     "pointerText": "Render CAD/PCB outputs with `~/.clanker/clanker-preview`.",
     "pointerTokenCost": 14,

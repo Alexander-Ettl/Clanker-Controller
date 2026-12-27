@@ -5,6 +5,7 @@
 import { readVariants } from './atlas-variants.mts';
 import { buildWiki } from './atlas-wiki.mts';
 import { buildAtlasIconCatalog } from './atlas-icons.mts';
+import { buildAgentContextInventory } from './atlas-agent-context.mts';
 import { atlasSpecimenPage } from './atlas-specimen-page.mts';
 import { createRequire } from 'node:module';
 import { compareStream } from './atlas-compare-stream.mts';
@@ -121,6 +122,16 @@ const server = http.createServer((req, res) => {
       iconCatalogJson ??= JSON.stringify(buildAtlasIconCatalog(root));
       res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
       res.end(iconCatalogJson);
+    } catch (error) {
+      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(error instanceof Error ? error.message : String(error));
+    }
+    return;
+  }
+  if (p === '/atlas/agent-context.json') {
+    try {
+      res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(buildAgentContextInventory(root)));
     } catch (error) {
       res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(error instanceof Error ? error.message : String(error));

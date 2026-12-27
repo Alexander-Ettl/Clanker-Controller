@@ -51,11 +51,12 @@ function createMockAcpHarness({ capabilities = { loadSession: true } }: { capabi
 }
 
 test('reactionMcpEntry returns ACP v1 stdio MCP descriptor with defaults and overrides', () => {
+  const { version } = require('../package.json');
   const def = reactionMcp.reactionMcpEntry();
   assert.deepEqual(def, {
     name: 'clanker',
     command: process.execPath,
-    args: [require.resolve('../lib/reaction-mcp.ts')],
+    args: [require.resolve('../lib/reaction-mcp.ts'), '--react', 'on', '--ui', 'on', '--version', version],
     env: [{ name: 'ELECTRON_RUN_AS_NODE', value: '1' }],
   });
 
@@ -63,7 +64,7 @@ test('reactionMcpEntry returns ACP v1 stdio MCP descriptor with defaults and ove
   assert.deepEqual(custom, {
     name: 'clanker',
     command: '/usr/bin/node',
-    args: ['/opt/clanker/reaction-mcp.js'],
+    args: ['/opt/clanker/reaction-mcp.js', '--react', 'on', '--ui', 'on', '--version', version],
     env: [{ name: 'ELECTRON_RUN_AS_NODE', value: '1' }],
   });
 });
@@ -125,6 +126,7 @@ test('AcpClient passes clanker MCP server when promptReactions is enabled withou
     cwd: '/work',
     stdin: harnessOn.stdin,
     stdout: harnessOn.stdout,
+    env: {},
     promptReactions: true,
   });
   try {

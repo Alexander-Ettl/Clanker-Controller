@@ -1695,7 +1695,7 @@ test('a turn with no usable usage is charged at a typical turn, so a key never g
   assert.equal(row.estimated, 1);
 });
 
-test('caps, labels and removal; state survives a restart and a lost keychain entry drops the key', async () => {
+test('caps, labels and removal; state survives a restart, and a key the keychain does not return stays on the list', async () => {
   const f = fixture();
   const pool = await four(f);
   assert.equal((await pool.act({ op: 'cap', usd: 'abc' })).ok, false);
@@ -1710,11 +1710,50 @@ test('caps, labels and removal; state survives a restart and a lost keychain ent
   assert.equal(again.snapshot().keys[1].label, 'Work');
   assert.equal(again.plan('gemini-4-neon-high', { quotas: { gemini: { remaining: 0 } } }).use, true);
   f.secrets.delete(`geminiApiKey.${second.id}`);
-  const lost = await f.make().load();
-  assert.equal(lost.snapshot().keys.length, 3, 'a key whose secret is gone is dropped');
+  const lost = await f.make().load([]);
+  assert.equal(lost.snapshot().keys.length, 4);
+  assert.equal(lost.snapshot().keys[1].state, 'unreadable');
+  assert.equal(f.saved().keys.length, 4, 'nor is it dropped from what is saved');
+  assert.notEqual(lost.pick({ excludeId: null }).id, second.id);
   assert.equal(await lost.remove(first.id), true);
-  assert.equal(lost.snapshot().keys.length, 2);
+  assert.equal(lost.snapshot().keys.length, 3);
   assert.ok(![...f.secrets.keys()].includes(`geminiApiKey.${first.id}`));
+});
+
+test('a keychain that opens late gives the keys back; until then nothing claims a cap was reached', async () => {
+  const f = fixture();
+  const pool = f.make();
+  const secret = `AIza${'x'.repeat(31)}LAST`;
+  assert.equal((await pool.add('Work', secret)).ok, true);
+  const { id } = pool.snapshot().keys[0];
+  await pool.record(id, 2);
+  await pool.act({ op: 'priority', priority: 'api-first' });
+  await pool.act({ op: 'autoSwitch', on: false });
+  f.secrets.clear();
+  const locked = await f.make().load([5]);
+  assert.match(locked.plan('gemini-4-neon-high').blocked, /keychain does not return your Gemini API key/);
+  f.secrets.set(`geminiApiKey.${id}`, secret);
+  for (let i = 0; i < 100 && locked.snapshot().keys[0].state === 'unreadable'; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(locked.plan('gemini-4-neon-high').use, true, 'read again on its own');
+
+  f.secrets.clear();
+  const again = await f.make().load([]);
+  assert.deepEqual(await again.add('', secret), { ok: true, id }, 'typed in again it is the same entry');
+  assert.equal(again.snapshot().keys.length, 1);
+  assert.equal(again.snapshot().keys[0].spentUsd, 2);
+});
+
+test('Auto is marked as full access where a CLI approves every tool in it', () => {
+  const { displayList } = require('../lib/providers/index.ts');
+  const registry = require('../lib/providers/index.ts');
+  for (const { id, autoApprovesAll } of displayList()) {
+    const provider = registry.get(id);
+    if (typeof provider?.commandFor !== 'function') continue;
+    const args = (permissionMode) => provider.commandFor({ command: id, fullPrompt: 'hi', permissionMode, choice: {} }).args.join(' ');
+    let same; try { same = args('auto') === args('fullAccess'); } catch { continue; }
+    assert.equal(Boolean(autoApprovesAll), same, `${id}: the settings page must say what Auto does`);
+  }
+  assert.deepEqual(displayList().filter((p) => p.autoApprovesAll).map((p) => p.id).sort(), ['copilot', 'grok']);
 });
 
 test('describeBillingTransition emits once per actual route change and stays quiet when route is unchanged', () => {
@@ -2855,23 +2894,26 @@ function createFakeAgy(t) {
 
 function createFakeEngine(t, script, extra = {}) {
   const spawns = [];
+  const children = [];
   const cwd = extra.cwd || fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-agy-cwd-'));
   const engine = new StreamEngine({
     cwd,
     locateImpl: () => ({ agent: 'gemini', path: script, checked: [script] }),
     spawnImpl: (_cmd, args, options) => {
       spawns.push({ args: [...args], env: options.env });
-      return spawn(process.execPath, [script, ...args], options);
+      const child = spawn(process.execPath, [script, ...args], options);
+      children.push(child);
+      return child;
     },
     agyThoughtReader: () => [],
     agyContextReader: () => null,
     ...extra,
   });
   t.after(async () => {
-    const child = engine.warmAgy || engine.child;
-    const closed = child && child.exitCode === null ? new Promise((resolve) => child.once('close', resolve)) : Promise.resolve();
+    // Also the ones that were replaced: on Windows a process that is still ending keeps its folder from being deleted.
+    const closed = Promise.all(children.filter((child) => child.exitCode === null && child.signalCode === null).map((child) => new Promise((resolve) => child.once('close', resolve))));
     engine.dispose();
-    await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, 1000))]);
+    await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, 15_000).unref())]); // a busy Windows needs seconds
     if (!extra.cwd) fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
   return { engine, spawns, cwd };
@@ -3115,7 +3157,9 @@ function fakeCli(flags) {
   fs.writeFileSync(file, `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "fakecli 9.9.9"; exit 0; fi\necho "Usage: fakecli [options]"\n${flags.map((flag) => `echo "  ${flag} <value>   something"`).join('\n')}\n`, { mode: 0o755 });
   return file;
 }
-const verify = (...argv) => spawnSync(process.execPath, [script, ...argv], { encoding: 'utf8', env: { ...process.env, PATH: '/nonexistent' } });
+// The script also looks in ~/.local/bin, so an empty PATH alone still finds a really installed CLI.
+const noHome = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-cli-home-'));
+const verify = (...argv) => spawnSync(process.execPath, [script, ...argv], { encoding: 'utf8', env: { ...process.env, PATH: '/nonexistent', HOME: noHome, USERPROFILE: noHome } });
 
 test('the manifest covers claude, codex and agy and lists only real long flags', () => {
   assert.deepEqual(Object.keys(manifest).sort(), ['agy', 'claude', 'codex']);

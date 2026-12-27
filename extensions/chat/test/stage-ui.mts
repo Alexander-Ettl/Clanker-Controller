@@ -116,8 +116,8 @@ try {
     await page.setContent(cadHtml, { waitUntil: 'load' });
     if (theme === 'light') await page.evaluate(() => document.body.classList.add('vscode-light'));
     assert.equal(await page.locator('#cadStageTitle').textContent(), 'enclosure_v4.3mf');
-    assert.equal(await page.locator('#cadStageRev').textContent(), 'rev 3');
-    assert.deepEqual(await page.locator('#cadStageSlicers button').allTextContents(), ['Open in Bambu Studio', 'Open in OrcaSlicer']);
+    assert.equal(await page.locator('#cadStageRev').textContent(), 'Revision 3');
+    assert.deepEqual(await page.locator('#cadStageSlicers button').allTextContents(), ['Bambu Studio', 'OrcaSlicer']);
     assert.equal(await page.locator('#cadStageSlicers button svg').count(), 2, 'each slicer button renders its official SVG');
     await page.locator('#cadStageSlicers button[data-slicer="bambu-studio"]').click();
     assert.ok(postedMessages.some((m) => m?.type === 'openInSlicer' && m.path === '/tmp/enclosure_v4.3mf' && m.slicer === 'bambu-studio'), 'Stage slicer button posts openInSlicer');
@@ -125,7 +125,7 @@ try {
       const btn = document.querySelector('#cadStageSlicers button[data-slicer="bambu-studio"]') as HTMLButtonElement | null;
       const lbl = btn?.querySelector('span:last-child');
       if (btn) btn.disabled = false;
-      if (lbl) lbl.textContent = 'Open in Bambu Studio';
+      if (lbl) lbl.textContent = 'Bambu Studio';
     });
     await page.screenshot({ path: path.join(outDir, `cad-stage-${theme}.png`) });
 

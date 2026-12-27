@@ -1,0 +1,21 @@
+{
+  "name": "clanker-simulation",
+  "version": "1.0.0",
+  "description": "Strength studies of STEP parts and assemblies, and exact collision checks.",
+  "author": { "name": "Clanker Controller" },
+  "license": "MPL-2.0",
+  "skills": "./skills/",
+  "clanker": {
+    "schema": 1,
+    "id": "simulation",
+    "title": "Simulation",
+    "summary": "Checks whether a part holds its load and whether the parts of an assembly collide.",
+    "useWhen": "a part carries a load, or parts must fit or move without touching",
+    "commands": {
+      "fea": "Strength study of a STEP part or assembly: stress, bending, buckling, friction joints, fatigue",
+      "collisions": "Exact shared volume between the solids of a STEP, as built or through a movement"
+    },
+    "permissions": ["Runs text-to-cad and its CalculiX solver on this computer", "Reads the model you name and writes results to the folder you name"],
+    "programs": [{ "command": "cad", "title": "text-to-cad", "install": "uv tool install cad" }]
+  }
+}

@@ -515,11 +515,12 @@ fn resolve_agent_and_model(
     }
 }
 
+/// Only the exact setting gives full access; a missing or unknown one asks.
 fn parse_permission_mode(raw: Option<&str>) -> PermissionMode {
     match raw.map(str::trim) {
-        Some("ask") => PermissionMode::Ask,
+        Some("fullAccess") => PermissionMode::FullAccess,
         Some("auto") => PermissionMode::Auto,
-        _ => PermissionMode::FullAccess,
+        _ => PermissionMode::Ask,
     }
 }
 
@@ -938,7 +939,7 @@ impl RoutineOrchestrator {
                 Effect::Persist { .. } => {
                     let file_path = session_dir.join("routines").join(format!("{run_id}.json"));
                     if let Err(err) = atomic_write_json(&file_path, &next_state) {
-                        eprintln!(
+                        clanker_core::log_line!(
                             "clankerd: failed to persist routine {} to {}: {err}",
                             run_id,
                             file_path.display()
@@ -1258,7 +1259,7 @@ impl RoutineOrchestrator {
                 this.execute_effect(effect);
             });
         if let Err(err) = spawned {
-            eprintln!("clankerd: cannot spawn routine effect thread: {err}");
+            clanker_core::log_line!("clankerd: cannot spawn routine effect thread: {err}");
             let mut st = lock(&self.inner);
             st.in_flight_effects = st.in_flight_effects.saturating_sub(1);
         }
@@ -1800,18 +1801,23 @@ impl RoutineOrchestrator {
 
         // Issue a scoped worker ctl token so the lane can query status/worktrees/git
         // while being blocked from WORKER_FORBIDDEN_OPS.
-        let ctl_token = if let Some(ctl) = self.ctl_server() {
-            let issued = ctl.issue_token(CtlIssueTokenParams {
+        let issued = self.ctl_server().and_then(|ctl| {
+            ctl.issue_token(CtlIssueTokenParams {
                 chat_id: lane_chat_id.clone(),
                 project_id,
                 repo_root,
                 workspace_dir: Some(workspace_dir.clone()),
                 is_worker: true,
-            });
-            env.extend(issued.env);
-            issued.token
-        } else {
-            String::new()
+            })
+            .ok()
+        });
+        // Without a token the lane still runs; it just cannot ask Clanker anything.
+        let ctl_token = match issued {
+            Some(issued) => {
+                env.extend(issued.env);
+                issued.token
+            }
+            None => String::new(),
         };
 
         let raw_model = lane_def
@@ -2626,6 +2632,18 @@ fn run_gate_command(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_exact_setting_gives_a_routine_full_access() {
+        assert_eq!(
+            parse_permission_mode(Some("fullAccess")),
+            PermissionMode::FullAccess
+        );
+        assert_eq!(parse_permission_mode(Some("auto")), PermissionMode::Auto);
+        for other in [None, Some("ask"), Some(""), Some("full")] {
+            assert_eq!(parse_permission_mode(other), PermissionMode::Ask);
+        }
+    }
 
     #[test]
     fn glob_and_path_scope_match_routine_parser_behavior() {

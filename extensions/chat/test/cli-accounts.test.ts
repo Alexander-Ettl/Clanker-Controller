@@ -39,6 +39,8 @@ test('new profiles start with a welcome, legacy profiles keep their providers', 
 
 test('one or all CLIs open native sign-in; duplicate clicks reuse setup terminals', async () => {
   const f = fixture();
+  const signedIn = f.accounts.run;
+  f.accounts.run = async () => ({ ok: false, code: 1, stdout: '{"loggedIn":false}' });
   await f.accounts.connect('claude');
   assert.deepEqual(f.terminals[0].options.shellArgs, ['auth', 'login']);
   assert.equal(f.terminals[0].options.shellPath, f.paths.claude);
@@ -49,9 +51,10 @@ test('one or all CLIs open native sign-in; duplicate clicks reuse setup terminal
   assert.deepEqual(f.accounts.enabledAgents(), ['claude', 'codex', 'gemini']);
   assert.match(f.terminals[2].options.shellArgs.at(-1), /antigravity.google\/cli\/install.ps1/);
   assert.deepEqual(f.terminals[1].options.shellArgs, ['login']);
-  assert.equal(f.accounts.snapshot().providers.claude.auth, 'unknown', 'opening login is not authentication success');
+  assert.equal(f.accounts.snapshot().providers.claude.auth, 'signin', 'opening login is not authentication success');
   await f.accounts.connect('codex; Remove-Item C:/');
   assert.equal(f.terminals.length, 3);
+  f.accounts.run = signedIn;
   await f.accounts.check();
   assert.equal(f.accounts.snapshot().providers.claude.auth, 'connected');
   assert.equal(f.accounts.snapshot().providers.gemini.auth, 'missing');
@@ -64,6 +67,55 @@ test('one or all CLIs open native sign-in; duplicate clicks reuse setup terminal
   assert.equal(f.checks.some(check => check.args.includes('logout')), false);
   assert.equal(f.paths.codex, 'C:/Codex/codex.exe', 'remove keeps the installation');
   assert.deepEqual(fixture(f.saved()).accounts.enabledAgents(), ['claude', 'gemini']);
+});
+
+test('adding a CLI that is already signed in asks for no second sign-in', async () => {
+  const f = fixture();
+  await f.accounts.connect('claude');
+  assert.equal(f.terminals.length, 0);
+  assert.equal(f.accounts.snapshot().providers.claude.auth, 'connected');
+  assert.deepEqual(f.accounts.enabledAgents(), ['claude']);
+  assert.ok(f.checks.every((check) => !check.args.includes('login')));
+  await f.accounts.connect('claude', { force: true });
+  assert.equal(f.terminals.length, 1, 'signing in again on purpose still works');
+});
+
+test("Claude's setup terminal closes itself once signed in, and VS Code never brings it back", async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve)); };
+  const f = fixture();
+  let signedIn = false, checked = 0;
+  f.accounts.run = async () => ({ ok: signedIn, code: signedIn ? 0 : 1, stdout: `{"loggedIn":${signedIn}}` });
+  f.accounts.onChecked = async () => { checked++; };
+  await f.accounts.connect('claude');
+  assert.equal(f.terminals[0].options.isTransient, true, 'a restored terminal would run "claude auth login" again');
+  t.mock.timers.tick(4000); await settle();
+  assert.equal(f.terminals.length, 1, 'still waiting for the browser');
+  signedIn = true;
+  t.mock.timers.tick(4000); await settle();
+  assert.equal(f.terminals.length, 0);
+  assert.equal(f.accounts.snapshot().providers.claude.auth, 'connected');
+  assert.equal(checked, 1, 'the usage is read after this check');
+  f.accounts.dispose();
+
+  // A sign-in that ended while the status still says "signed in": closing on that status would cut the new sign-in off.
+  const ended = fixture({ enabled: ['claude'], completed: true });
+  await ended.accounts.check();
+  await ended.accounts.connect('claude', { force: true });
+  t.mock.timers.tick(8000); await settle();
+  assert.equal(ended.terminals.length, 1);
+  ended.accounts.dispose();
+});
+
+test('signing in from an error message reports it, so the usage is read', async () => {
+  const f = fixture({ enabled: ['claude'], completed: true });
+  let signedIn = false;
+  const reported = [];
+  f.accounts.onSignedIn = (agent) => { reported.push(agent); };
+  f.accounts.run = async (file, args) => { if (args.includes('login')) signedIn = true; return { ok: signedIn, code: signedIn ? 0 : 1, stdout: '{}' }; };
+  await f.accounts.check();
+  assert.deepEqual(await f.accounts.fix('claude'), { ok: true });
+  assert.deepEqual(reported, ['claude']);
 });
 
 const CRASH = `file:///C:/npm/codex.js:107

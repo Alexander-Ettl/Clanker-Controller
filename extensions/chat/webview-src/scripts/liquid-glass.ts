@@ -583,51 +583,61 @@
     doc.body.classList.toggle('lg-lightweight', lightweight);
     doc.body.classList.add('lg-on');
     // Backdrops must live outside the rail's filtered ancestors to sample the chat column below them.
-    const rail = doc.querySelector('.rail');
+    const rail = doc.querySelector('.rail') as HTMLElement | null;
     if (rail) {
       const surface = doc.createElement('div');
       surface.className = 'rail-glass'; surface.hidden = true; surface.setAttribute('aria-hidden', 'true');
       doc.body.appendChild(surface);
-      // UI-06: while a hover label is open and reaches past the divider, two concave fillets fuse it to the divider like a dock bud
-      // (docs/dynamic-island-composer-spec.md, "Emerge"). Pointer hover only; keyboard focus keeps the plain pill. Off with
-      // localStorage['clanker.railNeck'] = 'off'.
-      const neck = doc.createElementNS(NS, 'svg');
-      neck.setAttribute('class', 'rail-neck'); neck.setAttribute('aria-hidden', 'true');
-      neck.innerHTML = ['top', 'bottom'].map((side) => `<g class="rail-neck-arm is-${side}"><path class="rail-neck-fill"/><path class="rail-neck-rim"/></g>`).join('');
-      doc.body.appendChild(neck);
-      const arms = { top: neck.querySelector('.is-top'), bottom: neck.querySelector('.is-bottom') };
-      let neckKey = '';
-      const neckOff = (() => { try { return localStorage.getItem('clanker.railNeck') === 'off'; } catch { return false; } })();
-      const drawNeck = (pill: Element | null, box?: DOMRect) => {
-        if (!pill || !box) { neck.classList.remove('is-open'); return; }
-        const L = rail.getBoundingClientRect().left, R = Math.min(9, box.height / 2 - 2);
-        const hover = (pill.matches(':hover') || pill.parentElement?.matches(':hover'));
-        const show = !neckOff && hover && R > 3 && L - box.x > R + 26 && box.right > L;
-        neck.classList.toggle('is-open', Boolean(show));
-        if (!show) return;
-        const style = getComputedStyle(pill);
-        const fill = style.getPropertyValue('--rail-hover-fill').trim() || style.getPropertyValue('--popup-surface').trim();
-        const rim = style.getPropertyValue('--rim').trim();
-        const key = [L, box.y, box.height, R, fill, rim].join('|');
-        if (key === neckKey) return;
-        neckKey = key;
-        const h = box.height;
-        neck.style.cssText = `left:${L - R}px;top:${box.y - R}px;width:${R + 1}px;height:${h + 2 * R}px;--neck-fill:${fill};${rim ? `--neck-rim:${rim}` : ''}`;
-        (arms.top.firstChild as SVGPathElement).setAttribute('d', `M${R + 1} 0V${R}H0A${R} ${R} 0 0 0 ${R} 0Z`);
-        (arms.top.lastChild as SVGPathElement).setAttribute('d', `M0 ${R}A${R} ${R} 0 0 0 ${R} 0`);
-        (arms.bottom.firstChild as SVGPathElement).setAttribute('d', `M${R + 1} ${R + h}H0A${R} ${R} 0 0 1 ${R} ${2 * R + h}H${R + 1}Z`);
-        (arms.bottom.lastChild as SVGPathElement).setAttribute('d', `M0 ${R + h}A${R} ${R} 0 0 1 ${R} ${2 * R + h}`);
+      // When an elevated hover capsule crosses the rail divider, cleanly mask the 1px divider hairline behind the
+      // capsule's body so it never cuts through the frosted glass (even in themes with opaque high-contrast borders).
+      let cutKey = '';
+      const syncDividerCut = (pill: Element | null, box?: DOMRect, tail = 0, opacity = 0) => {
+        if (!pill || !box || opacity <= 0.05) {
+          if (cutKey) {
+            cutKey = '';
+            syncingRail = true;
+            rail.classList.remove('has-hover-cut');
+            rail.style.removeProperty('--rail-cut-top');
+            rail.style.removeProperty('--rail-cut-bottom');
+            syncingRail = false;
+          }
+          return;
+        }
+        const railRect = rail.getBoundingClientRect();
+        const crosses = box.left < railRect.left && box.right > railRect.left;
+        if (!crosses) {
+          if (cutKey) {
+            cutKey = '';
+            syncingRail = true;
+            rail.classList.remove('has-hover-cut');
+            rail.style.removeProperty('--rail-cut-top');
+            rail.style.removeProperty('--rail-cut-bottom');
+            syncingRail = false;
+          }
+          return;
+        }
+        const top = Math.max(0, Math.round((box.top - railRect.top) * 2) / 2);
+        const bottom = Math.max(top, Math.round((box.bottom - tail - railRect.top) * 2) / 2);
+        const key = `${top}|${bottom}`;
+        if (key === cutKey) return;
+        cutKey = key;
+        syncingRail = true;
+        rail.style.setProperty('--rail-cut-top', `${top}px`);
+        rail.style.setProperty('--rail-cut-bottom', `${bottom}px`);
+        rail.classList.add('has-hover-cut');
+        syncingRail = false;
       };
-      const kind = { sel: '.rail-glass', bezel: 16, depth: 12, chroma: 0, spec: 0.25, blur: 0.6, saturate: 1.15, brightness: 1.02 };
+      const frostBlur = 'blur(16px) saturate(165%)';
+      const kind = { sel: '.rail-glass', bezel: 14, depth: 5, chroma: 0, spec: 0.22, blur: 6, saturate: 1.5, brightness: 1.02 };
       if (!lightweight) tracked.set(surface, { kind, key: '', pendingKey: '' });
       const selector = '.ring:is(:hover, :focus-visible) .ring-pill, .round-btn-update:is(:hover, :focus-visible, .is-peek) .upd-pill, .round-btn-queue.is-sched-open .sched-pill, .project-item:is(:hover, .is-editing) .project-peek, .history-item:is(:hover, :focus-within) .history-peek';
-      let active = null, signature = '', outline = '', lastOpacity = '', until = 0, raf = 0, settle = 0, syncingRail = false;
+      let active = null, signature = '', outline = '', lastOpacity = '', lastClipPath = '', until = 0, raf = 0, settle = 0, syncingRail = false;
       cleanup(() => {
         cancelAnimationFrame(raf);
         clearTimeout(settle);
         active?.classList.remove('is-glass-hover');
+        syncDividerCut(null);
         surface.remove();
-        neck.remove();
       });
       const materialOpacity = el => parseFloat(getComputedStyle(el, el.matches('.project-peek, .history-peek') ? null : '::before').opacity) || 0;
       const hasRailMotion = el => {
@@ -645,11 +655,11 @@
           syncingRail = true;
           active?.classList.remove('is-glass-hover');
           syncingRail = false;
-          active = target; signature = ''; outline = ''; lastOpacity = ''; changed = true;
+          active = target; signature = ''; outline = ''; lastOpacity = ''; lastClipPath = ''; changed = true;
           clearTimeout(settle);
-          surface.style.backdropFilter = (surface.style as any).webkitBackdropFilter = 'blur(3px) saturate(115%)';
+          surface.style.backdropFilter = (surface.style as any).webkitBackdropFilter = frostBlur;
         }
-        if (!active) { surface.hidden = true; drawNeck(null); return; }
+        if (!active) { surface.hidden = true; syncDividerCut(null); return; }
         const b = active.getBoundingClientRect(), cs = getComputedStyle(active);
         const sig = [b.x, b.y, b.width, b.height, cs.borderRadius].join('|');
         if (sig !== signature) {
@@ -658,7 +668,7 @@
           surface.style.width = `${b.width}px`; surface.style.height = `${b.height}px`;
           surface.style.borderRadius = cs.borderRadius;
           clearTimeout(settle);
-          surface.style.backdropFilter = (surface.style as any).webkitBackdropFilter = 'blur(3px) saturate(115%)';
+          surface.style.backdropFilter = (surface.style as any).webkitBackdropFilter = frostBlur;
           if (!lightweight) settle = setTimeout(() => {
             if (surface.hidden || !visible(doc)) return;
             void apply(surface, kind).then((ok) => {
@@ -669,15 +679,16 @@
           }, 100);
         }
         const shaped = active.matches('.project-peek, .history-peek');
+        const tail = active.matches('.history-peek:not(.is-folder-peek)') && !active.closest('.project-chats-tray') ? 6 : 0;
         if (shaped && window.bubbleOutline && outline !== sig) {
           outline = sig;
-          const tail = active.matches('.history-peek:not(.is-folder-peek)') ? 6 : 0;
           const svg = `<svg xmlns="${NS}" width="${b.width}" height="${b.height}"><path fill="white" d="${window.bubbleOutline(b.width, b.height, tail)}"/></svg>`;
           surface.style.maskImage = `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
           surface.style.maskSize = '100% 100%';
         } else if (!shaped) surface.style.maskImage = '';
-        surface.style.clipPath = cs.clipPath;
-        const opacity = String(materialOpacity(active));
+        if (cs.clipPath !== lastClipPath) { lastClipPath = cs.clipPath; surface.style.clipPath = cs.clipPath; changed = true; }
+        const opNum = materialOpacity(active);
+        const opacity = String(opNum);
         if (opacity !== lastOpacity) { lastOpacity = opacity; surface.style.opacity = opacity; changed = true; }
         surface.hidden = false;
         if (!active.classList.contains('is-glass-hover')) {
@@ -685,7 +696,8 @@
           active.classList.add('is-glass-hover');
           syncingRail = false;
         }
-        drawNeck(active, b);
+        syncDividerCut(active, b, tail, opNum);
+        if (changed) until = Math.max(until, performance.now() + 180);
         if (performance.now() < until && (changed || hasRailMotion(active))) raf = requestAnimationFrame(drawRail);
       };
       const kickRail = () => {
@@ -697,13 +709,13 @@
         if (visible(doc)) { if (active || rail.querySelector(selector)) kickRail(); }
         else { cancelAnimationFrame(raf); raf = 0; clearTimeout(settle); signature = ''; }
       });
-      for (const type of ['pointerover', 'pointerout', 'focusin', 'focusout', 'transitionrun', 'transitionend']) listen(rail, type, kickRail);
+      for (const type of ['pointerover', 'pointermove', 'pointerout', 'focusin', 'focusout', 'transitionrun', 'transitionend']) listen(rail, type, kickRail);
       listen(rail, 'scroll', kickRail, true);
       listen(root, 'resize', () => { if (active || rail.querySelector(selector)) kickRail(); });
       observe(new MutationObserver(() => {
         if (syncingRail || (!active && !rail.querySelector(selector))) return;
         kickRail();
-      })).observe(rail, { attributes: true, attributeFilter: ['class'], subtree: true });
+      })).observe(rail, { attributes: true, attributeFilter: ['class', 'style'], subtree: true });
     }
     const dock = {
       defs,

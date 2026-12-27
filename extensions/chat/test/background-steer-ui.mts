@@ -112,6 +112,22 @@ try {
     const sideCard = page.locator('.side-exchange[data-exchange-id="sx-1"]');
     await sideCard.waitFor({ state: 'visible' });
     assert.match(await sideCard.textContent() || '', /8–12 minutes/);
+    // Your mid-task message is a normal bubble: tail, right aligned, room on the left, and still inside the running turn.
+    const look = await sideCard.evaluate((card: HTMLElement) => {
+      const turn = card.parentElement!;
+      const box = (el: Element) => el.getBoundingClientRect();
+      const mine = box(card.querySelector('.msg-group-user')!);
+      return {
+        tail: card.querySelector('.msg-group-user')!.classList.contains('has-shape'),
+        gapLeft: mine.left - box(card).left, offRight: Math.abs(mine.right - box(card).right),
+        note: card.querySelector('.side-exchange-note')!.textContent,
+        names: turn.querySelectorAll('.msg-role').length, inTurn: turn.querySelector('.tool-card.is-running') !== null,
+      };
+    });
+    assert.equal(look.tail, true);
+    assert.ok(look.gapLeft > 60 && look.offRight < 1, JSON.stringify(look));
+    assert.equal(look.note, 'Answered without interrupting');
+    assert.ok(look.names <= 1 && look.inTurn, 'no second model name, same task');
 
     const cardBox = await toolCard.boundingBox();
     const sideBox = await sideCard.boundingBox();
@@ -176,6 +192,15 @@ try {
     const qSteerMsg = sent.find((m: any) => m.type === 'steerQueuedTurn');
     assert.ok(qSteerMsg, 'Queue menu Send without interrupting posts steerQueuedTurn');
     assert.equal(qSteerMsg.mode, 'steer');
+
+    // Steps finished before a mid-task message keep their "N steps" row once the task moves on.
+    await send({ type: 'detailLevel', level: 3 });
+    await send({ type: 'tool_end', toolId: 'toolu_bash_long', output: 'ok' });
+    await send({ type: 'delta', text: 'The build passed.' });
+    await send({ type: 'turn_complete' });
+    await page.clock.runFor(300);
+    assert.equal(await sideCard.evaluate((card: HTMLElement) => card.previousElementSibling?.matches('.work-summary') && card.previousElementSibling.querySelector('summary')?.textContent?.includes('1 step')), true);
+    assert.equal(await sideCard.locator('xpath=preceding-sibling::*[1]').isVisible(), true);
 
     assert.deepEqual(problems, [], `Unexpected console/page errors (${theme}): ${JSON.stringify(problems)}`);
     await page.close();

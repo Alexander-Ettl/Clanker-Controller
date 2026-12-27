@@ -166,331 +166,112 @@ test('formats the time left for the rail chip', () => {
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { defaults, plan, due, slots, estimate, credential, HOUR } = require('../lib/cloud-warmup-plan.ts');
-const { execute, bucketStore, invoke } = require('../cloud-warmup/runner.ts');
-const { CloudWarmup } = require('../lib/cloud-warmup.ts');
+const { CloudWarmup, bucketStore } = require('../lib/cloud-warmup.ts');
 
+const HOUR = 3600000;
 const clone = value => value == null ? value : JSON.parse(JSON.stringify(value));
 function store(initial = {}) {
-  const objects = new Map(Object.entries(initial).map(([k, v]) => [k, { value: clone(v), generation: '1' }]));
+  const objects = new Map<string, any>(Object.entries(initial).map(([k, v]) => [k, { value: clone(v), generation: '1' }]));
   return {
     async get(name) { return clone(objects.get(name) || { value: null, generation: '0' }); },
     async put(name, value, generation) {
       const old = objects.get(name) || { value: null, generation: '0' };
-      if (generation != null && old.generation !== generation) { const error = Error('Generation conflict'); error.status = 412; throw error; }
+      if (old.generation !== generation) { const error: any = Error('Generation conflict'); error.status = 412; throw error; }
       objects.set(name, { value: clone(value), generation: String(Number(old.generation) + 1) });
     },
   };
 }
-const monday = Date.parse('2026-10-19T06:00:00Z');
-const config = () => ({ enabled: true, revision: 'a', expiresAt: monday + 30 * 24 * HOUR, schedule: { ...defaults(), timezone: 'UTC' }, providers: { codex: { model: 'gpt-mini' } } });
-const token = { auth_mode: 'chatgpt', tokens: { access_token: 'test-access', refresh_token: 'test-refresh' } };
-
-test('cloud object reads return an atomic generation and writes carry CAS preconditions', async () => {
-  const calls = [];
-  const fetchImpl = async (url, options) => {
-    calls.push({ url, options });
-    return { ok: true, status: 200, headers: { get: () => '42' }, json: async () => ({ status: 'ready' }) };
-  };
-  const s = bucketStore('private-bucket', async () => 'workload-token', fetchImpl);
-  const record = await s.get('state/codex.json');
-  assert.equal(record.generation, '42'); assert.equal(calls.length, 1);
-  await s.put('state/codex.json', { status: 'starting' }, record.generation);
-  assert.match(calls[1].url, /ifGenerationMatch=42/);
-  assert.match(calls[1].url, /state%2Fcodex.json/);
-  assert.equal(calls[1].options.headers.Authorization, 'Bearer workload-token');
-  assert.equal(calls[1].options.body, '{"status":"starting"}');
-});
-
-test('a weekly calendar anchors the 9am example and rests overnight/weekends', () => {
-  const p = plan({ ...defaults(), timezone: 'Europe/Berlin' });
-  assert.deepEqual(slots(p, 1), [6, 11, 16]);
-  assert.deepEqual(slots(p, 0), []);
-  assert.equal(due(p, Date.parse('2026-10-19T04:00:00Z')), '2026-10-19/6');
-  assert.equal(due(p, Date.parse('2026-10-19T19:00:00Z')), null);
-  assert.equal(due(p, Date.parse('2026-10-19T04:16:00Z')), null, 'late delivery is not replayed');
-  assert.equal(due(p, Date.parse('2026-10-18T04:00:00Z')), null);
-  assert.equal(estimate(p, 2).callsPerWeek, 30);
-  assert.ok(estimate(p, 2).cpuSeconds < 240000);
-});
-
-test('timezone decisions follow daylight saving without a drifting five-hour chain', () => {
-  const p = plan({ ...defaults(), timezone: 'Europe/Berlin' });
-  assert.equal(due(p, Date.parse('2026-10-23T04:00:00Z')), '2026-10-23/6');
-  assert.equal(due(p, Date.parse('2026-10-26T05:00:00Z')), '2026-10-26/6');
-  assert.equal(due(p, Date.parse('2026-10-26T04:00:00Z')), null);
-});
-
-test('invalid calendars and API-billed credentials fail closed', () => {
-  assert.throws(() => plan({ ...defaults(), timezone: 'not/a/timezone' }), /timezone/);
-  assert.throws(() => plan({ ...defaults(), leadHours: 5 }), /four/);
-  assert.throws(() => plan({ ...defaults(), days: [] }), /seven/);
-  const p = defaults(); p.days[1].start = 2;
-  assert.throws(() => plan(p), /Overnight/);
-  assert.throws(() => credential('codex', { auth_mode: 'apikey', OPENAI_API_KEY: 'secret' }), /subscription/);
-  assert.throws(() => credential('claude', 'sk-ant-api03-secret'), /subscription/);
-  assert.throws(() => credential('claude', 'sk-ant-oat01-test'), /subscription/);
-});
-
-test('cloud sends one prompt and duplicate executions never send it again', async () => {
-  const s = store({ 'config.json': config(), 'auth/codex.json': token }); let calls = 0;
-  const invokeCli = async () => { calls++; return { status: 'done' }; };
-  await execute({ store: s, now: () => monday, invokeCli });
-  await execute({ store: s, now: () => monday + 1000, invokeCli });
-  assert.equal(calls, 1);
-  assert.equal((await s.get('state/codex.json')).value.status, 'done');
-  assert.equal((await s.get('state/codex.json')).value.next, monday + 5 * HOUR);
-  assert.equal((await s.get('lease.json')).value.until, 0);
-});
-
-test('a reservation survives a lost response and prevents automatic request retries', async () => {
-  const s = store({ 'config.json': config(), 'auth/codex.json': token }); let calls = 0;
-  const invokeCli = async () => { calls++; throw Error('lost response'); };
-  await execute({ store: s, now: () => monday, invokeCli });
-  await execute({ store: s, now: () => monday + 1000, invokeCli });
-  assert.equal(calls, 1);
-  assert.equal((await s.get('state/codex.json')).value.status, 'failed');
-});
-
-test('concurrent duplicate deliveries are serialized by the generation lease', async () => {
-  const s = store({ 'config.json': config(), 'auth/codex.json': token }); let calls = 0;
-  const invokeCli = async () => { calls++; return { status: 'done' }; };
-  await Promise.all([execute({ store: s, now: () => monday, invokeCli }), execute({ store: s, now: () => monday, invokeCli })]);
-  assert.equal(calls, 1);
-});
-
-test('paused, expired, quiet-hour, and known active windows send no prompt', async () => {
-  for (const patch of [{ enabled: false }, { expiresAt: monday - 1 }]) {
-    await execute({ store: store({ 'config.json': { ...config(), ...patch } }), now: () => monday, invokeCli: () => assert.fail('no prompt') });
-  }
-  await execute({ store: store({ 'config.json': config() }), now: () => monday + HOUR, invokeCli: () => assert.fail('no prompt') });
-  await execute({ store: store({ 'config.json': config(), 'state/codex.json': { next: monday + HOUR } }), now: () => monday, invokeCli: () => assert.fail('active window') });
-});
-
-test('missing credentials require reconnect and do not keep retrying', async () => {
-  const s = store({ 'config.json': config() });
-  await execute({ store: s, now: () => monday, invokeCli: () => assert.fail('no credentials') });
-  assert.equal((await s.get('state/codex.json')).value.status, 'reconnect');
-  await execute({ store: s, now: () => monday + 5 * HOUR, invokeCli: () => assert.fail('reconnect blocks subsequent slots') });
-});
-
-test('the kill switch is checked after obtaining the lease', async () => {
-  const s = store({ 'config.json': config(), 'auth/codex.json': token });
-  const get = s.get.bind(s); let reads = 0;
-  s.get = async name => {
-    const record = await get(name);
-    if (name === 'config.json' && ++reads === 2) record.value.enabled = false;
-    return record;
-  };
-  await execute({ store: s, now: () => monday, invokeCli: () => assert.fail('paused during dispatch') });
-});
-
-test('refreshed Codex credentials persist and concurrent reconnect wins', async () => {
-  const fs = require('node:fs/promises'), path = require('node:path');
-  const auth = { auth_mode: 'chatgpt', tokens: { access_token: 'old', refresh_token: 'refresh' } };
-  for (const reconnect of [false, true]) {
-    const cfg = config(); cfg.providers = { codex: { model: 'test-model', effort: 'low' } };
-    const s = store({ 'config.json': cfg, 'auth/codex.json': auth });
-    await execute({ store: s, now: () => monday, invokeCli: async (_agent, _entry, home) => {
-      await fs.writeFile(path.join(home, '.codex/auth.json'), JSON.stringify({ ...auth, tokens: { ...auth.tokens, access_token: 'rotated' } }));
-      if (reconnect) await s.put('auth/codex.json', { ...auth, tokens: { ...auth.tokens, access_token: 'new-login' } });
-      return { status: 'done' };
-    } });
-    assert.equal((await s.get('auth/codex.json')).value.tokens.access_token, reconnect ? 'new-login' : 'rotated');
-  }
-});
-
-function host(saved = {}) {
-  const notices = [], writes = [];
-  const context = { globalState: { get: () => saved, update: async (_key, value) => writes.push(clone(value)) } };
-  const vscode = { window: { showErrorMessage: text => notices.push(text), showWarningMessage: text => notices.push(text) } };
-  const h = new CloudWarmup({ context, vscode, models: () => [], locate: () => '', enabledAgents: () => [], subscription: () => false, readQuotas: async () => ({}) });
-  return { h, notices, writes };
+const running = () => ({ enabled: true, deployed: true, provisioned: true, told: true, project: 'test-project', bucket: 'test-bucket', buildBucket: 'test-build', scheduler: 'timer@x', runner: 'runner@x', builder: 'build@x', expiresAt: Date.now() + HOUR, providers: { codex: { model: 'gpt-mini' } } });
+const remote = () => ({ enabled: true, revision: 'a', expiresAt: Date.now() + HOUR, providers: { codex: { model: 'gpt-mini' } } });
+function host(saved = {}, choose = undefined) {
+  const notices = [], window: Record<string, any> = {};
+  for (const kind of ['showErrorMessage', 'showWarningMessage', 'showInformationMessage']) window[kind] = async (text) => { notices.push(text); return choose; };
+  const h = new CloudWarmup({ context: { globalState: { get: () => saved, update: async () => {} } }, vscode: { window } });
+  return { h, notices };
 }
 
-test('opt-in defaults off and unprovisioned opt-in creates no cloud resources', async () => {
-  const { h } = host();
+test('a cloud warm-up cannot be set up, signed in or prolonged any more', async () => {
+  const { h } = host({ enabled: true, project: 'test-project' });
   h.gcloud = () => assert.fail('no cloud calls');
-  assert.equal(h.snapshot().enabled, false);
+  assert.equal(h.snapshot(), null, 'nothing is shown to people who never had one');
+  h.start();
+  for (const action of ['enable', 'connect', 'deploy', 'authenticate', 'renew', 'save', 'pause', 'remove']) await h.handle({ action, enabled: true, agent: 'codex' });
   assert.equal(h.owns('codex'), false);
-  await h.handle({ action: 'enable', enabled: true });
-  assert.equal(h.snapshot().enabled, true);
-  assert.equal(h.owns('codex'), false);
+  const { h: old, notices } = host(running());
+  old.gcloud = () => assert.fail('no cloud calls'); old.store = () => assert.fail('no cloud storage');
+  for (const action of ['enable', 'connect', 'deploy', 'authenticate', 'renew', 'save']) await old.handle({ action, enabled: true, agent: 'codex' });
+  assert.equal(notices.filter(text => /Unknown/.test(text)).length, 6);
 });
 
-test('pausing writes the cloud kill switch before stopping the timer', async () => {
-  const { h } = host({ enabled: true, deployed: true, provisioned: true, project: 'test-project', expiresAt: Date.now() + HOUR, providers: { codex: {} } });
-  const steps = [];
-  h.config = async enabled => steps.push(['config', enabled]);
-  h.gcloud = async args => steps.push(['gcloud', ...args.slice(0, 3)]);
+test('someone who still has one is told once and decides', async () => {
+  const later = host({ ...running(), told: false }, 'Later');
+  later.h.handle = () => assert.fail('nothing happens without a yes');
+  await later.h.tell();
+  assert.match(later.notices[0], /no longer offers this/);
+  assert.equal(later.h.saved.told, true);
+  const now = host({ ...running(), told: false }, 'Remove it now'), asked = [];
+  now.h.handle = async message => { asked.push(message.action); };
+  await now.h.tell();
+  assert.deepEqual(asked, ['remove']);
+});
+
+test('pausing writes the switch in the cloud before it stops the timer', async () => {
+  const { h } = host(running());
+  const cloud = store({ 'config.json': remote() }), steps = [];
+  h.store = () => cloud;
+  h.gcloud = async args => { steps.push([(await cloud.get('config.json')).value.enabled, ...args.slice(0, 3)]); };
   assert.equal(h.owns('codex'), true);
-  await h.handle({ action: 'enable', enabled: false });
-  assert.deepEqual(steps[0], ['config', false]);
-  assert.deepEqual(steps[1], ['gcloud', 'scheduler', 'jobs', 'pause']);
+  await h.handle({ action: 'pause' });
+  assert.deepEqual(steps, [[false, 'scheduler', 'jobs', 'pause']]);
   assert.equal(h.owns('codex'), false);
+  assert.equal((await cloud.get('config.json')).value.providers.codex.model, 'gpt-mini', 'nothing else of the file changes');
 });
 
-test('a failed pause does not falsely report cloud disabled', async () => {
-  const { h, notices } = host({ enabled: true, provisioned: true });
-  h.config = async () => { throw Error('offline'); };
-  await h.handle({ action: 'enable', enabled: false });
+test('a pause that did not reach the cloud is not reported as one', async () => {
+  const { h, notices } = host(running());
+  h.store = () => ({ get: async () => { throw Error('offline'); } });
+  await h.handle({ action: 'pause' });
   assert.equal(h.snapshot().enabled, true);
   assert.match(h.snapshot().status, /offline/);
   assert.equal(notices.length, 1);
 });
 
-test('re-enabling resumes the timer and does not extend expiry', async () => {
-  const expiresAt = Date.now() + HOUR;
-  const { h } = host({ enabled: false, deployed: true, project: 'test-project', expiresAt });
-  const steps = []; h.config = async value => steps.push(value); h.gcloud = async args => steps.push(args[2]);
-  await h.handle({ action: 'enable', enabled: true });
-  assert.deepEqual(steps, [true, 'resume']);
-  assert.equal(h.saved.expiresAt, expiresAt);
-});
-
-test('failed removals retain resource identities for cleanup; absent resources are idempotent', async () => {
-  const saved = { enabled: true, deployed: true, provisioned: true, project: 'test-project', bucket: 'test-bucket' };
-  const { h } = host(saved); h.config = async () => {};
+test('removing deletes every part, keeps the names after a failure, and accepts parts that are gone', async () => {
+  const { h } = host(running());
+  const cloud = store({ 'config.json': remote() });
+  h.store = () => cloud;
   h.gcloud = async () => { throw Error('permission denied'); };
   await h.handle({ action: 'remove' });
   assert.equal(h.saved.bucket, 'test-bucket');
-  assert.equal(h.saved.enabled, false);
-  h.gcloud = async () => { const e = Error('gone'); e.notFound = true; throw e; };
+  assert.equal(h.snapshot().enabled, false);
+  assert.match(h.snapshot().status, /could not be removed/);
+  const gone = [];
+  h.gcloud = async args => { gone.push(args.join(' ')); const e: any = Error('gone'); e.notFound = true; throw e; };
   await h.handle({ action: 'remove' });
-  assert.equal(h.saved.deployed, false);
-  assert.equal(h.saved.bucket, null);
+  for (const part of ['scheduler jobs', 'run jobs', 'gs://test-bucket', 'gs://test-build', 'artifacts repositories', 'timer@x', 'runner@x', 'build@x']) assert.ok(gone.some(line => line.includes(part)), part);
+  assert.equal(h.snapshot(), null);
 });
 
-test('deployment builds only the runner sources and never runs a model prompt', async () => {
-  const fs = require('node:fs'), path = require('node:path');
-  const { h } = host({ enabled: true, project: 'test-project', schedule: { ...defaults(), timezone: 'UTC' } });
-  h.models = () => [{ agent: 'claude', model: 'claude-haiku', label: 'Haiku' }, { agent: 'codex', model: 'gpt-mini', label: 'Mini' }];
-  h.enabledAgents = () => ['claude', 'codex', 'gemini', 'extra-provider'];
-  h.subscription = () => true;
-  h.vscode.window.showWarningMessage = async () => 'Deploy to my Google Cloud project';
-  h.fetchImpl = async () => ({ ok: true, json: async () => ({ version: '1.2.3' }) });
-  const commands = [], uploaded = [], s = store();
-  h.store = () => s;
-  h.gcloud = async args => {
-    commands.push(args);
-    if (args[0] === 'projects') return JSON.stringify({ projectNumber: '123456' });
-    if (args[0] === 'builds') {
-      const dir = args[2];
-      const files = fs.readdirSync(dir).sort();
-      assert.deepEqual(files, ['Dockerfile', 'build.json', 'cloud-warmup-plan.ts', 'runner.ts']);
-      const build = JSON.parse(fs.readFileSync(path.join(dir, 'build.json'), 'utf8'));
-      assert.equal(build.options.logging, 'GCS_ONLY');
-      assert.ok(args.some(a => a.startsWith('--service-account=')));
-      assert.ok(args.some(a => a.includes('/source')));
-      uploaded.push(dir);
-    }
-    return '{}';
-  };
-  await h.handle({ action: 'deploy' });
-  assert.equal(h.saved.deployed, true);
-  assert.deepEqual(Object.keys(h.saved.providers).sort(), ['codex']);
-  assert.equal((await s.get('config.json')).value.enabled, true);
-  assert.equal(commands.some(a => a.includes('--execute-now') || a.includes('execute')), false);
-  const run = commands.find(a => a[0] === 'run' && a.includes('deploy'));
-  assert.ok(run.includes('--max-retries=0')); assert.ok(run.includes('--tasks=1'));
-  assert.equal(uploaded.every(dir => !fs.existsSync(dir)), true, 'build scratch removed');
-  assert.equal(h.saved.auth, undefined, 'no desktop credentials uploaded');
-});
-
-test('declining deployment creates no resources and a failed deployment keeps cleanup information', async () => {
-  const { h } = host({ enabled: true, project: 'test-project' });
-  h.models = () => [{ agent: 'codex', model: 'gpt-mini' }]; h.enabledAgents = () => ['codex']; h.subscription = () => true;
-  h.vscode.window.showWarningMessage = async () => undefined;
-  h.gcloud = () => assert.fail('declined deploy cannot create resources');
-  await h.handle({ action: 'deploy' });
-  assert.equal(h.saved.provisioned, undefined);
-  h.vscode.window.showWarningMessage = async () => 'Deploy to my Google Cloud project';
-  h.gcloud = async args => {
-    if (args[0] === 'projects') return JSON.stringify({ projectNumber: '123' });
-    if (args[0] === 'iam') throw Error('organization policy');
-    return '{}';
-  };
-  await h.handle({ action: 'deploy' });
-  assert.equal(h.saved.provisioned, true);
-  assert.equal(h.saved.deployed, undefined);
-  assert.equal(h.saved.bucket, 'test-project-clanker-123');
-  assert.match(h.status, /organization policy/);
-});
-
-test('a timezone change updates the timer, and a cloud refresh adopts the saved remote calendar', async () => {
-  const { h } = host({ enabled: true, deployed: true, project: 'test-project' });
-  const steps = [];
-  h.gcloud = async args => steps.push(args);
-  h.config = async () => steps.push('config');
-  const next = { ...defaults(), timezone: 'Asia/Kathmandu' };
-  await h.handle({ action: 'save', schedule: next });
-  assert.ok(steps[0].includes('--time-zone=Asia/Kathmandu'));
-  assert.equal(steps[1], 'config');
-  const remote = config(); remote.schedule.timezone = 'America/New_York'; remote.expiresAt = Date.now() + 30 * 24 * HOUR; // the status line compares with the real clock, so a fixed date would expire
-  h.store = () => store({ 'config.json': remote });
-  h.api = async () => ({ state: 'PAUSED' });
+test('a refresh takes over what another computer did', async () => {
+  const { h } = host(running());
+  let cloud = store({ 'config.json': { ...remote(), enabled: false }, 'state/codex.json': { status: 'done', next: Date.now() + HOUR } });
+  h.store = () => cloud;
   await h.handle({ action: 'refresh' });
-  assert.equal(h.snapshot().schedule.timezone, 'America/New_York');
-  assert.match(h.snapshot().status, /timer is paused/);
+  assert.equal(h.snapshot().enabled, false);
+  assert.equal(h.coolingDown('codex'), true);
+  cloud = store();
+  await h.handle({ action: 'refresh' });
+  assert.match(h.snapshot().status, /Remove the rest/);
 });
 
-test('partial removal remains retryable after the runtime bucket was already deleted', async () => {
-  const { h } = host({ provisioned: true, deployed: true, enabled: true, project: 'test-project', bucket: 'test-bucket' });
-  h.config = async () => { const e = Error('missing bucket'); e.status = 404; throw e; };
-  let deletions = 0; h.gcloud = async () => { deletions++; };
-  await h.handle({ action: 'remove' });
-  assert.ok(deletions > 0); assert.equal(h.saved.provisioned, false);
-});
-
-test('cloud invocation isolates its environment and requires a completed answer', async () => {
-  const { EventEmitter } = require('node:events');
-  const fakeSpawn = (events, code = 0, check = () => {}) => (binary, args, options) => {
-    check(binary, args, options);
-    const child = new EventEmitter(); child.stdout = new EventEmitter(); child.stderr = new EventEmitter();
-    child.stdin = new EventEmitter(); child.stdin.end = prompt => {
-      assert.equal(prompt, 'respond with 1\n');
-      process.nextTick(() => { child.stdout.emit('data', events.map(JSON.stringify).join('\n')); child.emit('close', code); });
-    };
-    child.kill = () => {};
-    return child;
-  };
-  const done = [{ type: 'item.completed', item: { type: 'agent_message', text: '1' } }, { type: 'turn.completed' }];
-  const result = await invoke('codex', { model: 'gpt-mini', effort: 'low' }, 'temporary-home', {}, fakeSpawn(done, 0, (binary, args, { env, cwd }) => {
-    assert.equal(binary, 'codex'); assert.equal(cwd, 'temporary-home');
-    assert.ok(args.includes('features.shell_tool=false')); assert.ok(args.includes('web_search="disabled"'));
-    assert.equal(env.OPENAI_API_KEY, undefined); assert.equal(env.GOOGLE_APPLICATION_CREDENTIALS, undefined);
-    assert.equal(env.HOME, 'temporary-home');
-  }));
-  assert.equal(result.status, 'done');
-  assert.equal((await invoke('codex', { model: 'gpt-mini' }, 'tmp', {}, fakeSpawn([{ type: 'turn.completed' }]))).status, 'failed');
-});
-
-test('Google connection uses official sign-in, selects a billing-enabled project, and saves the account', async () => {
-  const { h } = host();
-  const commands = [];
-  h.gcloud = async args => {
-    commands.push(args);
-    if (args[0] === 'config') return 'person@example.com';
-    if (args[0] === 'projects') return JSON.stringify([{ projectId: 'test-project', name: 'Personal test' }]);
-    return '';
-  };
-  h.api = async () => ({ billingEnabled: true });
-  h.vscode.window.showQuickPick = async entries => entries[0];
-  await h.handle({ action: 'connect' });
-  assert.deepEqual(commands[0], ['auth', 'login', '--quiet']);
-  assert.equal(h.saved.project, 'test-project'); assert.equal(h.saved.account, 'person@example.com');
-  assert.equal(h.saved.provisioned, undefined); assert.equal(h.connecting, false);
-});
-
-test('legacy Claude deployments remain removable and cannot reconnect or renew', async () => {
-  const { h } = host({ enabled: false, deployed: true, provisioned: true, project: 'test-project', providers: { claude: {} } });
-  h.store = () => assert.fail('must not write or read credentials');
-  assert.equal(h.owns('claude'), false);
-  await assert.rejects(h.authenticate('claude'), /supported subscription/);
-  await h.handle({ action: 'renew' });
-  assert.match(h.status, /Remove the legacy Claude/);
-  const legacy = store({ 'config.json': { ...config(), providers: { claude: { model: 'haiku' } } } });
-  await execute({ store: legacy, now: () => monday, invokeCli: () => assert.fail('legacy Claude must not run') });
+test('cloud storage reads one generation and writes only over that one', async () => {
+  const calls = [];
+  const s = bucketStore('private-bucket', async () => 'token', async (url, options) => { calls.push({ url, options }); return { ok: true, status: 200, headers: { get: () => '42' }, json: async () => ({ status: 'ready' }) }; });
+  assert.deepEqual(await s.get('state/codex.json'), { value: { status: 'ready' }, generation: '42' });
+  await s.put('config.json', { enabled: false }, '42');
+  assert.match(calls[1].url, /ifGenerationMatch=42/);
+  assert.equal(calls[1].options.headers.Authorization, 'Bearer token');
+  assert.equal(calls[1].options.body, '{"enabled":false}');
 });
 
 })();
@@ -506,18 +287,26 @@ const { normalizeComposerLayout, togglePin, pinnedSkills, reconcileSkillPins, DE
 const { discoverSkills } = require('../lib/skills-catalog.ts');
 
 test('a first layout is the default bar plus the old + menu favorites', () => {
-  assert.deepEqual(normalizeComposerLayout(null, { favorites: ['ponytail'] }), { pins: [...DEFAULT_PINS, 'skill:ponytail'], pinsRight: ['mic'], showSkillNames: true });
+  assert.deepEqual(normalizeComposerLayout(null, { favorites: ['ponytail'] }), { pins: [...DEFAULT_PINS, 'skill:ponytail'], pinsRight: ['mic'], showSkillNames: true, v: 2 });
 });
 
 test('a stored layout keeps its order, drops unknown ids and duplicates, and ignores favorites', () => {
   const layout = normalizeComposerLayout({ pins: ['mic', 'bogus', 'skill:a', 'mic', 'skill:has space', 'perm'], showSkillNames: true }, { favorites: ['b'] });
-  assert.deepEqual(layout, { pins: ['skill:a', 'perm'], pinsRight: ['mic'], showSkillNames: true }, 'an old layout moves dictate next to send');
-  assert.deepEqual(normalizeComposerLayout({ pins: ['mic', 'model'], pinsRight: ['model', 'perm'] }), { pins: ['mic'], pinsRight: ['model', 'perm'], showSkillNames: true }, 'two ends, no item on both');
+  assert.deepEqual(layout, { pins: ['skill:a', 'perm', 'place'], pinsRight: ['mic'], showSkillNames: true, v: 2 }, 'an old layout moves dictate next to send');
+  assert.deepEqual(normalizeComposerLayout({ pins: ['mic', 'model'], pinsRight: ['model', 'perm'] }), { pins: ['mic', 'place'], pinsRight: ['model', 'perm'], showSkillNames: true, v: 2 }, 'two ends, no item on both');
   assert.deepEqual(normalizeComposerLayout({ pins: [] }).pins, [], 'an empty bar is a valid choice');
 });
 
+test('where a chat runs joins an older bar once, and stays away after it is unpinned', () => {
+  const old = normalizeComposerLayout({ pins: ['model', 'perm', 'skill:a'], pinsRight: ['mic'] });
+  assert.deepEqual(old.pins, ['model', 'perm', 'place', 'skill:a']);
+  assert.deepEqual(normalizeComposerLayout(old), old);
+  assert.deepEqual(normalizeComposerLayout(togglePin(old, 'place')).pins, ['model', 'perm', 'skill:a']);
+  assert.deepEqual(normalizeComposerLayout({ pins: [], pinsRight: ['place'] }).pinsRight, ['place'], 'never twice');
+});
+
 test('togglePin appends, removes, honours an explicit state and refuses unknown ids', () => {
-  let layout = normalizeComposerLayout({ pins: ['model'], pinsRight: ['mic'] });
+  let layout = normalizeComposerLayout({ pins: ['model'], pinsRight: ['mic'], v: 2 });
   assert.deepEqual(togglePin(layout, 'mic', true), layout, 'pinning a pinned item keeps its end');
   assert.deepEqual(togglePin(layout, 'mic').pinsRight, []);
   layout = togglePin(layout, 'skill:x');
@@ -533,6 +322,7 @@ test('reconcileSkillPins drops deleted/unknown skills from both ends of the bar'
     pins: ['model', 'skill:ship-check', 'skill:web-frontend-design', 'skill:council'],
     pinsRight: ['skill:gone-skill', 'mic'],
     showSkillNames: false,
+    v: 2,
   });
   const skills = [
     { name: 'ship-check', file: '/tmp/skills/ship-check/SKILL.md', origin: 'user' },
@@ -544,6 +334,7 @@ test('reconcileSkillPins drops deleted/unknown skills from both ends of the bar'
     pins: ['model', 'skill:ship-check', 'skill:council'],
     pinsRight: ['mic'],
     showSkillNames: false,
+    v: 2,
   });
   assert.deepEqual(res.renames, {});
 });
@@ -564,7 +355,7 @@ test('reconcileSkillPins follows a real folder rename (mv) through symlinks and 
     fs.symlinkSync(path.join(source, 'ship-check'), path.join(agentsDir, 'ship-check'), 'dir');
 
     const initialCatalog = discoverSkills({ home, env: {}, bundledDir: empty });
-    const initialLayout = normalizeComposerLayout({ pins: ['model', 'skill:web-frontend-design', 'skill:ship-check'], pinsRight: ['mic'] });
+    const initialLayout = normalizeComposerLayout({ pins: ['model', 'skill:web-frontend-design', 'skill:ship-check'], pinsRight: ['mic'], v: 2 });
     const initialPrefs = { favorites: [], icons: { 'web-frontend-design': { kind: 'preset', id: 'design' } } };
     const snap = reconcileSkillPins({ layout: initialLayout, skills: initialCatalog.skills, pinMeta: {}, skillPrefs: initialPrefs });
     assert.equal(snap.layoutChanged, false);
@@ -597,6 +388,7 @@ test('reconcileSkillPins matches in-place frontmatter rename, explicit replaces,
   const layout = normalizeComposerLayout({
     pins: ['model', 'skill:old-path', 'skill:old-alias', 'skill:old-origin', 'skill:stale-dup', 'skill:already-pinned'],
     pinsRight: ['mic'],
+    v: 2,
   });
   const pinMeta = {
     'old-path': { file: '/s/folder/SKILL.md', realFile: '/s/folder/SKILL.md', realDir: '/s/folder', dirId: '', fileId: '', authorUrl: '', origin: 'user', workspaceDir: '' },
@@ -620,7 +412,7 @@ test('reconcileSkillPins matches in-place frontmatter rename, explicit replaces,
 });
 
 test('reconcileSkillPins keeps a workspace skill when viewing another workspace if its file still exists', () => {
-  const layout = normalizeComposerLayout({ pins: ['model', 'skill:proj-a-skill', 'skill:deleted-ws-skill'], pinsRight: ['mic'] });
+  const layout = normalizeComposerLayout({ pins: ['model', 'skill:proj-a-skill', 'skill:deleted-ws-skill'], pinsRight: ['mic'], v: 2 });
   const pinMeta = {
     'proj-a-skill': { file: '/work/a/.agents/skills/proj-a-skill/SKILL.md', origin: 'workspace', workspaceDir: '/work/a' },
     'deleted-ws-skill': { file: '/work/a/.agents/skills/deleted-ws-skill/SKILL.md', origin: 'workspace', workspaceDir: '/work/a' },
@@ -2371,7 +2163,7 @@ const { schemaFrom, validate, jsonSchema, createSettingsFile, applyRecommendedSe
 const pkg = require('../package.json');
 const schema = schemaFrom(pkg);
 test('recommendations preserve explicit choices and apply only missing settings', async () => {
-  const overrides = { oomGuard: { globalValue: false }, chatNames: { workspaceValue: 'local' }, syncWorkspaceFolders: { workspaceFolderValue: false } };
+  const overrides = { oomGuard: { globalValue: false }, chatNames: { workspaceValue: 'local' } };
   const writes = {};
   const config = {
     inspect: key => overrides[key] || {},
@@ -2380,7 +2172,8 @@ test('recommendations preserve explicit choices and apply only missing settings'
   };
   assert.equal(schema['aiChatPanel.chatNames'].default, 'groq');
   const result = await applyRecommendedSettings(config, 'global');
-  assert.deepEqual(result.skipped, ['syncWorkspaceFolders', 'oomGuard', 'chatNames']);
+  assert.deepEqual(result.skipped, ['oomGuard', 'chatNames']);
+  assert.equal('syncWorkspaceFolders' in writes, false, 'opening every project as a workspace folder is not recommended');
   assert.deepEqual(writes, { enableEditorShortcuts: true, openChatOnStartup: true, autoUpdateClis: true, sessionWarmup: true });
   assert.deepEqual((await applyRecommendedSettings(config, 'global')).applied, []);
 });
@@ -2395,6 +2188,16 @@ function fixture() {
   const results = [];
   const settings = createSettingsFile({ dir, schema, get, set, onResult: (r) => results.push(r), debounceMs: 10 });
   return { dir, live, sets, results, settings, file: path.join(dir, FILE), cleanup: () => { settings.dispose(); fs.rmSync(dir, { recursive: true, force: true }); } };
+}
+
+/** Saves the settings file until its watcher has dealt with it. macOS starts a watcher late and can miss the first save. */
+async function save(f, text) {
+  const before = f.results.length;
+  for (let tries = 0; f.results.length === before && tries < 20; tries++) {
+    fs.writeFileSync(f.file, text);
+    for (let waited = 0; f.results.length === before && waited < 500; waited += 10) await wait(10);
+  }
+  assert.ok(f.results.length > before, 'the saved file was noticed');
 }
 
 test('the schema covers every aiChatPanel setting of the extension', () => {
@@ -2448,8 +2251,7 @@ test('saving the file changes the live setting, and a partial edit is enough', a
   const f = fixture();
   try {
     f.settings.start();
-    fs.writeFileSync(f.file, JSON.stringify({ 'aiChatPanel.detailLevel': 5, 'aiChatPanel.timeFormat': '12h' }));
-    await wait(120);
+    await save(f, JSON.stringify({ 'aiChatPanel.detailLevel': 5, 'aiChatPanel.timeFormat': '12h' }));
     assert.equal(f.live['aiChatPanel.detailLevel'], 5);
     assert.equal(f.live['aiChatPanel.timeFormat'], '12h');
     assert.deepEqual(f.results.at(-1).applied.sort(), ['aiChatPanel.detailLevel', 'aiChatPanel.timeFormat']);
@@ -2463,8 +2265,7 @@ test('null resets a setting to its default', async () => {
   try {
     f.live['aiChatPanel.detailLevel'] = 5;
     f.settings.start();
-    fs.writeFileSync(f.file, JSON.stringify({ 'aiChatPanel.detailLevel': null }));
-    await wait(120);
+    await save(f, JSON.stringify({ 'aiChatPanel.detailLevel': null }));
     assert.equal('aiChatPanel.detailLevel' in f.live, false);
     assert.equal(JSON.parse(fs.readFileSync(f.file, 'utf8'))['aiChatPanel.detailLevel'], 3);
   } finally { f.cleanup(); }
@@ -2475,8 +2276,7 @@ test('a file with a mistake changes nothing, stays as written, and reports why',
   try {
     f.settings.start();
     const text = '{ "aiChatPanel.detailLevel": 4, "aiChatPanel.timeFormat": "bogus" }';
-    fs.writeFileSync(f.file, text);
-    await wait(120);
+    await save(f, text);
     assert.deepEqual(f.sets, []);
     assert.equal(fs.readFileSync(f.file, 'utf8'), text, 'the file is left for the user to fix');
     assert.equal(f.results.at(-1).ok, false);
@@ -2490,8 +2290,7 @@ test('a silent file edit cannot change permissions, but an explicit import can',
   const f = fixture();
   try {
     f.settings.start();
-    fs.writeFileSync(f.file, JSON.stringify({ 'aiChatPanel.permissionMode': 'ask', 'aiChatPanel.verifyCommand': 'rm -rf x', 'aiChatPanel.detailLevel': 2 }));
-    await wait(120);
+    await save(f, JSON.stringify({ 'aiChatPanel.permissionMode': 'ask', 'aiChatPanel.verifyCommand': 'rm -rf x', 'aiChatPanel.detailLevel': 2 }));
     assert.equal(f.live['aiChatPanel.detailLevel'], 2);
     assert.equal('aiChatPanel.permissionMode' in f.live, false);
     assert.equal('aiChatPanel.verifyCommand' in f.live, false);
@@ -2557,6 +2356,36 @@ test('storage sweep removes only old, unreferenced attachments and finished task
   assert.equal(removed.attachments, 1);
   assert.equal(removed.staging, 2);
   assert.doesNotThrow(() => sweepStorage(path.join(root, 'does-not-exist')));
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('storage sweep streams large chat snapshots across chunk boundaries without loading everything into one string', async () => {
+  const { sweepStorage, sweepStorageAsync, GRACE_MS } = require('../lib/storage-gc.ts');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-chat-panel-gc-chunk-'));
+  const now = Date.now();
+  const old = new Date(now - GRACE_MS - 1000);
+  const put = (rel, text, when = old) => { const file = path.join(root, rel); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); fs.utimesSync(file, when, when); };
+  put('attachments/boundary_hit.png', 'x');
+  put('attachments/boundary_orphan.png', 'x');
+  // Place the filename right across a 256-byte chunk boundary to verify overlap handling.
+  put('chats/1_big.json', `${'a'.repeat(248)}boundary_hit.png${'b'.repeat(400)}`);
+  const removed = await sweepStorageAsync(root, { now, chunkBytes: 256 });
+  assert.deepEqual(fs.readdirSync(path.join(root, 'attachments')).sort(), ['boundary_hit.png']);
+  assert.equal(removed.attachments, 1);
+  // Sync variant behaves identically on a second orphan across a boundary.
+  put('attachments/sync_orphan.png', 'x');
+  const removedSync = sweepStorage(root, { now, chunkBytes: 256 });
+  assert.deepEqual(fs.readdirSync(path.join(root, 'attachments')).sort(), ['boundary_hit.png']);
+  assert.equal(removedSync.attachments, 1);
+
+  // Stale atomic-write `.tmp` files from past crashes are removed while fresh in-flight `.tmp` files stay.
+  put('chats/1_big.json.079e807b-22c2-46d5-bdf3-2f83a2c328c8.tmp', 'stale', new Date(now - 2 * 60 * 60 * 1000));
+  put('chats/1_big.json.11111111-2222-4333-8444-555555555555.tmp', 'fresh', new Date(now - 5_000));
+  await sweepStorageAsync(root, { now });
+  assert.deepEqual(
+    fs.readdirSync(path.join(root, 'chats')).sort(),
+    ['1_big.json', '1_big.json.11111111-2222-4333-8444-555555555555.tmp'],
+  );
   fs.rmSync(root, { recursive: true, force: true });
 });
 
@@ -3333,9 +3162,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { ProjectRegistry } = require('../lib/projects.ts');
-const { createWorkspaceProjectSync, isWorktreeWindow, planWorkspaceUpdate } = require('../lib/workspace-sync.ts');
+const { createWorkspaceProjectSync, isWorktreeWindow, offerProjectsSection, planWorkspaceUpdate } = require('../lib/workspace-sync.ts');
 
-function makeFixture(t, { initialFolders = [], enabled = true, canRemove = () => true, worktreeRoot } = {}) {
+function makeFixture(t, { initialFolders = [], enabled = true, worktreeRoot } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-ws-sync-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const sessionDir = path.join(tmp, 'session');
@@ -3353,7 +3182,6 @@ function makeFixture(t, { initialFolders = [], enabled = true, canRemove = () =>
     name,
   }));
   const calls = [];
-  const warnings = [];
   const changes = [];
   let beforeCount = 0;
   let sync;
@@ -3384,9 +3212,7 @@ function makeFixture(t, { initialFolders = [], enabled = true, canRemove = () =>
     projects,
     isEnabled: () => enabled,
     beforeUpdate: () => { beforeCount++; },
-    canRemoveProject: canRemove,
     onProjectsChanged: (info) => { changes.push(info); },
-    notifyWarning: (msg) => { warnings.push(msg); },
     worktreeRoot: worktreeRoot || path.join(tmp, 'worktrees'),
   });
   t.after(() => sync.dispose());
@@ -3398,7 +3224,6 @@ function makeFixture(t, { initialFolders = [], enabled = true, canRemove = () =>
     sync,
     mkDir,
     calls,
-    warnings,
     changes,
     get beforeCount() { return beforeCount; },
     setEnabled: (val) => { enabled = val; },
@@ -3487,7 +3312,7 @@ test('Clanker rename, relocate, and remove mirror cleanly to VS Code Explorer', 
   assert.ok(f.projects.get(pA.id) && f.projects.get(pC.id));
 });
 
-test('VS Code Explorer add, rename, and remove mirror cleanly back to Clanker projects', async (t) => {
+test('a folder added or renamed in Explorer updates the project; closing it never unregisters the project', async (t) => {
   const f = makeFixture(t);
   const a = f.mkDir('A');
   const b = f.mkDir('B');
@@ -3511,33 +3336,19 @@ test('VS Code Explorer add, rename, and remove mirror cleanly back to Clanker pr
   assert.equal(f.projects.get(pA.id).name, 'Alpha Two', 'preserves project identity on Explorer rename');
   assert.equal(f.projects.list().length, 2);
 
-  // User removes Beta from VS Code Explorer -> unregistered from Clanker.
+  // User closes Beta in VS Code Explorer: only this window changes.
   f.vscode.workspace.workspaceFolders = [{ uri: { fsPath: a }, name: 'Alpha Two' }];
-  const remRes = await f.sync.handleWorkspaceChange({
-    added: [],
-    removed: [{ uri: { fsPath: b }, name: 'Beta' }],
-  });
-  assert.equal(remRes.removed.length, 1);
-  assert.deepEqual(f.projects.list().map(p => p.name), ['Alpha Two']);
-});
+  await f.sync.handleWorkspaceChange({ added: [], removed: [{ uri: { fsPath: b }, name: 'Beta' }] });
+  assert.deepEqual(f.projects.list().map(p => p.name), ['Alpha Two', 'Beta']);
 
-test('removing a folder from Explorer with a running chat keeps the project and restores Explorer', async (t) => {
-  let busyId = null;
-  const f = makeFixture(t, { canRemove: (project) => project.id !== busyId });
-  const a = f.mkDir('A');
-  const pA = f.projects.add('Alpha', a);
-  busyId = pA.id;
-  f.vscode.workspace.workspaceFolders = [];
-
-  const res = await f.sync.handleWorkspaceChange({
-    added: [],
-    removed: [{ uri: { fsPath: a }, name: 'Alpha' }],
-  });
-  assert.equal(res.removed.length, 0);
-  assert.ok(f.projects.get(pA.id), 'running project stays registered');
-  assert.equal(f.warnings.length, 1);
-  assert.match(f.warnings[0], /running work/);
-  assert.equal(f.vscode.workspace.workspaceFolders.length, 1, 'restored back into Explorer');
+  // It stays closed when sync runs for another reason, until it is asked for by name or by the manual command.
+  assert.equal(f.sync.syncToWorkspace().changed, false);
+  assert.equal(f.sync.syncToWorkspace({ reopen: [b] }).changed, true);
+  await f.emitLastUpdate();
+  assert.deepEqual(f.vscode.workspace.workspaceFolders.map(x => x.name), ['Alpha Two', 'Beta']);
+  f.vscode.workspace.workspaceFolders = [{ uri: { fsPath: a }, name: 'Alpha Two' }];
+  await f.sync.handleWorkspaceChange({ added: [], removed: [{ uri: { fsPath: b }, name: 'Beta' }] });
+  assert.equal(f.sync.syncToWorkspace({ force: true }).changed, true, 'the manual command brings every project back');
 });
 
 test('overlapping sync calls queue until onDidChangeWorkspaceFolders arrives', async (t) => {
@@ -3575,9 +3386,20 @@ test('isolated /worktree open windows neither import into projects nor pull all 
   assert.deepEqual(f.sync.importWorkspaceFolders(), []);
   assert.equal(f.projects.list().length, 1, 'worktree folder is not registered as a project');
 
-  const res = f.sync.syncToWorkspace();
-  assert.equal(res.skipped, true);
+  assert.equal(f.sync.syncToWorkspace().skipped, true);
+  assert.equal(f.sync.syncToWorkspace({ force: true }).worktree, true, 'the manual command leaves it alone too');
+
+  // Another folder in the window does not end its isolation, and the worktree is still no project.
+  f.vscode.workspace.workspaceFolders.push({ uri: { fsPath: repo }, name: 'Repo' });
+  assert.equal(isWorktreeWindow(f.vscode.workspace.workspaceFolders, wtRoot), true);
+  assert.equal(f.sync.syncToWorkspace({ force: true }).worktree, true);
   assert.equal(f.calls.length, 0);
+
+  // A worktree folder that is added to a normal window is not registered as a project either.
+  f.vscode.workspace.workspaceFolders = [{ uri: { fsPath: repo }, name: 'Repo' }, { uri: { fsPath: wtFolder }, name: 'fix-bug' }];
+  await f.sync.handleWorkspaceChange({ added: [f.vscode.workspace.workspaceFolders[1]], removed: [] });
+  assert.equal(f.sync.importWorkspaceFolders().length, 1);
+  assert.deepEqual(f.projects.list().map(p => p.name), ['Repo']);
 });
 
 test('disabling syncWorkspaceFolders preserves project names and still allows manual sync', async (t) => {
@@ -3597,6 +3419,39 @@ test('disabling syncWorkspaceFolders preserves project names and still allows ma
   assert.equal(f.sync.syncToWorkspace({ force: true }).changed, true);
   assert.equal(f.calls.length, 1);
   assert.deepEqual(f.vscode.workspace.workspaceFolders.map(x => x.name), ['Alpha']);
+});
+
+test('the one-time question turns sync off before it reopens the window with one folder', async () => {
+  const run = async ({ answer, folders = ['/r/one', '/r/two'], busy = false, asked = false, scope = 'globalValue', stuck = false }: Record<string, any>) => {
+    let on = true;
+    const log = [];
+    const vscode = {
+      ConfigurationTarget: { Global: 'global', Workspace: 'workspace' },
+      workspace: {
+        workspaceFolders: folders.map(dir => ({ uri: { fsPath: dir }, name: path.basename(dir) })),
+        getConfiguration: () => ({ get: () => on, inspect: () => ({ [scope]: true }), update: async (key, value, target) => { log.push(`${target} ${key}=${value}`); if (!stuck) on = value; } }),
+      },
+      window: {
+        showInformationMessage: async (text, ...buttons) => { log.push(buttons.length ? `ask: ${buttons.join(' | ')}` : 'info'); return buttons.find(b => b === answer); },
+        showWarningMessage: async () => { log.push('warning'); },
+      },
+      commands: { executeCommand: async (command, uri, options) => { log.push(`${command} ${uri.fsPath} ${JSON.stringify(options)}`); } },
+    };
+    let done = asked;
+    const result = await offerProjectsSection({ vscode, asked: { get: () => done, set: value => { done = value; } }, projectRoot: () => '/r/two', isBusy: () => busy, beforeReopen: () => log.push('saved'), showSection: () => log.push('section') });
+    return { result, log, done, on };
+  };
+  const reopen = 'Turn Off and Reopen Only two';
+  assert.deepEqual(await run({ answer: reopen }), {
+    result: 'reopened', done: true, on: false,
+    log: [`ask: ${reopen} | Turn Off | Keep Syncing`, 'global syncWorkspaceFolders=false', 'saved', 'vscode.openFolder /r/two {"forceReuseWindow":true}'],
+  });
+  assert.deepEqual((await run({ answer: 'Turn Off', folders: ['/r/one'], scope: 'workspaceValue' })).log, ['ask: Turn Off | Keep Syncing', 'workspace syncWorkspaceFolders=false', 'section']);
+  assert.deepEqual((await run({ answer: reopen, busy: true })).log.slice(1), ['global syncWorkspaceFolders=false', 'info', 'section'], 'a running chat keeps its window');
+  assert.deepEqual((await run({ answer: reopen, stuck: true })).log.slice(2), ['warning'], 'no reopening while sync could add the folders again');
+  const kept = await run({ answer: 'Keep Syncing' });
+  assert.deepEqual([kept.result, kept.done, kept.on, kept.log.length], ['kept', true, true, 1]);
+  assert.deepEqual((await run({ answer: reopen, asked: true })).log, [], 'asked once only');
 });
 
 test('planWorkspaceUpdate returns null when Explorer and Clanker already match', (t) => {

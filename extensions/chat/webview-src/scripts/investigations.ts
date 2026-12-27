@@ -209,7 +209,7 @@
   }
   function clock(timestamp, now) {
     const date = new Date(timestamp);
-    const time = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const time = window.chatTime.clockTime(date);
     return date.toDateString() === new Date(now).toDateString() ? time : `${date.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${time}`;
   }
   

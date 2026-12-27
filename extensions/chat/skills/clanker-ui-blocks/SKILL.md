@@ -48,7 +48,7 @@ Single-series (`data`) or multi-series (`labels` + `series`). Optional executive
 - On `line`/`area`: `"target": { "value": 50, "label": "50 ms SLA target" }` and `"annotations": [{ "index": 3, "label": "Rust kernel shipped" }]`
 - On `stacked`: `"forecastFrom": 4` (diagonal-hatched `EST.` forecast zone) + automatic bottom proportional split bar
 - On `waterfall`: `data: [{ "label": "FY25", "value": 18.4, "kind": "baseline" }, { "label": "Price", "value": 4.2, "kind": "delta" }, { "label": "FY26", "value": 23.0, "kind": "total" }]`
-- On `dumbbell`: `data: [{ "label": "p95 latency", "before": 410, "after": 82, "unit": " ms", "delta": "-80%", "positive": true }]`
+- On `dumbbell` (an animated dashed arrow runs from `before` to `after`): `data: [{ "label": "p95 latency", "before": 410, "after": 82, "unit": " ms", "delta": "-80%", "positive": true }]`
 
 ```clanker-ui
 {
@@ -174,11 +174,11 @@ Renders a local SVG coordinate map with graticule, scale, straight-line distance
 }
 ```
 
-### 7. `group` — Composable Layouts, Shared Numeric State & Prefill Actions
+### 7. `group` — Composable Layouts, Shared Numeric State & Quick-Pick Actions
 
 Compose up to 6 child blocks (`items`) in `"layout": "stack"` (default), `"grid"`, or `"tabs"` (set optional `"tabLabel"` per child). Declare `"state": { "d": 0.2, "w": 2.2 }` so sliders in a `calc` or `plot` dynamically update sibling `plot` curves, `calc` outputs, and live `metric` items (`"expr"`).
 
-Any block or `group` can also declare up to 4 `"actions"` buttons (`{ "label", "prompt", "variant": "primary" | "secondary" }`) that interpolate `{{var}}` from live numeric state and prefill the composer (never auto-sending).
+Any block or `group` can also declare up to 4 `"actions"` buttons (`{ "label", "prompt", "variant": "primary" | "secondary" }`) that interpolate `{{var}}` from live numeric state and send immediately when idle or queue automatically (tagged `1 pick`) when busy. On a `compare` block whose actions match its columns, the buttons sit directly inside their columns at the bottom of the table, with the `highlight` column's button emphasized as the recommended pick.
 
 ```clanker-ui
 {

@@ -5,6 +5,93 @@
 const { RECORDED_OUTPUT_CHARS } = require('./chat-transcript.ts');
 const { quotaFor } = require('./model-catalog.ts');
 const { stopTarget } = require('../webview-src/scripts/tool-format.ts');
+const { randomUUID } = require('node:crypto');
+const { buildRunTelemetry } = require('./run-telemetry.ts');
+
+const hostBuild = require('./paths.ts').hostBuild();
+
+function scheduledTiming(task) {
+  // Deliberate scheduling and backoff are not time spent ready in the queue.
+  const ready = [task.createdAt, task.notBefore, task.dispatchTime, task.retryAfter]
+    .map(value => Date.parse(value)).filter(Number.isFinite);
+  return { scheduled: true, historyQueuedAt: ready.length ? Math.max(...ready) : undefined, retryCount: task.retryCount };
+}
+
+function recordDispatch(reply, message, previous, planningAt, now = Date.now()) {
+  if (!reply || reply.historyMetrics) return;
+  const queuedAt = message.historyQueuedAt;
+  const queued = message.queued || message.scheduled || Number.isFinite(queuedAt);
+  const retry = message.retry === true || message.fromConnectionRetry || message.retryOf;
+  const parent = message.retryOf || message.followUpOf || previous?.historyRunId;
+  const kind = retry ? 'retry' : message.postTurnMeta?.mode === 'command' ? 'autoFix'
+    : message.postTurnMeta ? 'skill' : queued || message.pipelineBuild || message.questionAnswer || reply.compact ? null
+    : /^(?:no[,!]|actually[, ]|that (?:didn't|did not|doesn't|does not) work|still (?:broken|fails|not working)|please (?:undo|revert)|try again\b)/i.test(String(message.text || '').trim()) ? 'possibleCorrection' : null;
+  reply.historyMetrics = {
+    build: hostBuild, dispatchedAt: now,
+    queueMs: !queued ? 0 : Number.isSafeInteger(queuedAt) && queuedAt > 0 && queuedAt <= planningAt ? planningAt - queuedAt : null,
+    setupMs: planningAt <= now ? now - planningAt : null,
+    scheduled: !!message.scheduled, queued: !!queued, engineRetries: 0, steers: 0,
+    retryCount: Number.isSafeInteger(message.retryCount) && message.retryCount >= 0 ? message.retryCount
+      : retry ? (previous?.historyMetrics?.retryCount || 0) + 1 : 0,
+    ...(kind && parent ? { followUpOf: parent, followUpKind: kind } : {}),
+  };
+}
+
+function observeRunEvent(reply, event, now = Date.now()) {
+  const metrics = reply?.historyMetrics;
+  if (!metrics || (event.agent && reply.agent && event.agent !== reply.agent)) return;
+  if (event.type === 'delta' && !event.fallback && typeof event.text === 'string' && event.text.trim()
+    && metrics.firstTextMs == null && now >= metrics.dispatchedAt) metrics.firstTextMs = now - metrics.dispatchedAt;
+  if (event.type === 'notice' && /upstream is unavailable\. Retrying/i.test(event.text || '')) metrics.engineRetries++;
+  if (event.type === 'upstream_error' && Number.isSafeInteger(event.retries)) {
+    metrics.engineRetries = Math.max(metrics.engineRetries, event.retries);
+  }
+}
+
+/** A fork copies these fields. Reattaching to a live reply must keep its original identity and clock. */
+function recordRunStart(reply, now = Date.now()) {
+  reply.historyRunId ??= randomUUID();
+  reply.historyStartedAt ??= now;
+  reply.hostVersion ??= require('../package.json').version;
+  return reply.historyStartedAt;
+}
+
+function recordScheduledTelemetry(reply, event, failed, messages = []) {
+  if (event.usage) reply.usage = event.usage;
+  if (event.totalTokens) reply.tokens = event.totalTokens;
+  const tokenUsage = reply.agent === 'gemini'
+    ? require('./api-cost.ts').agyTurnUsage(messages, reply, event.usage, event.totalTokens)
+    : event.usage || event.totalTokens;
+  reply.runTelemetry = buildRunTelemetry({
+    tokenUsage,
+    startedAt: reply.historyStartedAt, endedAt: Date.now(), agent: reply.agent, model: reply.modelId,
+    interrupted: event.interrupted, error: failed || event.error, stopReason: event.stopReason,
+    quotaLimited: Boolean(event.limitError || event.capStop || event.capBlocked),
+    timedOut: event.timedOut, maxTurns: event.maxTurns,
+  });
+}
+
+/** Provider IDs can start over on the next turn. Late completions must not rewrite a previous run. */
+function currentTool(chat, toolId) {
+  if (!toolId) return;
+  for (let i = chat.messages.length - 1; i >= 0; i--) {
+    const entry = chat.messages[i];
+    if (entry.role === 'assistant' || entry.role === 'user') break;
+    if (entry.role === 'tool' && entry.event?.toolId === toolId) return entry;
+  }
+}
+
+function recordToolStart(chat, reply, event, replay = false) {
+  const existing = (event.update || replay) && currentTool(chat, event.toolId);
+  if (existing) {
+    existing.event = { ...existing.event, ...event };
+    existing.done = Boolean(event.done);
+    return;
+  }
+  if (!Number.isFinite(event.startedAt)) event.startedAt = Date.now();
+  chat.messages.push({ role: 'tool', historyRunId: reply?.historyRunId, event, offset: reply?.text.length,
+    done: Boolean(event.done), startedAt: event.startedAt });
+}
 
 const STOP_TOOL = /^(?:task_?stop|kill_?(?:shell|bash))$/i;
 const THOUGHT_MAX_CHARS = 16384; // 16 KiB per thought fold; head + tail preserves both opening premise and conclusion
@@ -77,28 +164,37 @@ function recordProviderNotice(chat, event, reply) {
 
 /** Marks a recorded tool step finished and keeps its (capped) output, diff and duration. */
 function recordToolEnd(chat, event) {
-  if (!event.toolId) return;
-  const step = chat.messages.findLast(entry => entry.role === 'tool' && entry.event?.toolId === event.toolId);
+  const step = currentTool(chat, event.toolId);
   if (!step) return;
   const startedAt = step.startedAt ?? step.event?.startedAt;
-  const durationMs = Number.isFinite(event.durationMs) ? event.durationMs : (Number.isFinite(startedAt) ? Math.max(0, Date.now() - startedAt) : undefined);
+  step.finishedAt = Date.now();
+  const supplied = Number.isFinite(event.durationMs);
+  const durationMs = supplied ? event.durationMs : (Number.isFinite(startedAt) ? Math.max(0, step.finishedAt - startedAt) : undefined);
+  if (Number.isFinite(durationMs)) step.durationSource = supplied ? 'event' : 'host';
+  step.outputChars = String(event.output || '').length;
+  step.outputTruncated = step.outputChars > RECORDED_OUTPUT_CHARS;
   if (Number.isFinite(durationMs)) { step.durationMs = durationMs; event.durationMs = durationMs; }
   step.done = true;
   step.error = Boolean(event.error);
   const stopped = STOP_TOOL.test(String(step.event?.name || '')) ? stopTarget(event.output, step.event?.command || '') : '';
   const command = stopped || event.command;
   step.event = { ...step.event, ...(event.name ? { name: event.name } : {}), ...(command ? { command } : {}), ...(Number.isFinite(durationMs) ? { durationMs } : {}), ...(event.livePreview ? { livePreview: event.livePreview } : {}), output: String(event.output || '').slice(0, RECORDED_OUTPUT_CHARS), diff: event.diff || step.event.diff, ...(Number.isInteger(event.exitCode) ? { exitCode: event.exitCode } : {}) };
+  return step;
 }
 
-/** True when the model behind a task (or an agent name) has usage left. A missing live Antigravity number never blocks it. */
+/**
+ * True when the model behind a task (or an agent name) has usage left. A missing number (an API key, an agent without a usage
+ * display, a reading that failed) never blocks Antigravity, nor a prompt whose own time has come: it is sent as if you had
+ * pressed Send. Only a prompt that waits for a reset nobody can date stays.
+ */
 function quotaAvailable(quotas, modelOrTask, enabledAgents = null) {
   const agent = typeof modelOrTask === 'string' ? modelOrTask : modelOrTask?.model;
   if (agent === 'auto') {
     const { MODEL_CATALOG } = require('./model-catalog.ts');
     const candidates = MODEL_CATALOG.filter((entry) => !enabledAgents || enabledAgents.includes(entry.agent));
-    if (candidates.length) return candidates.some((entry) => quotaAvailable(quotas, { model: entry.agent, modelId: entry.id }));
+    if (candidates.length) return candidates.some((entry) => quotaAvailable(quotas, { ...modelOrTask, model: entry.agent, modelId: entry.id }));
     const agents = Array.isArray(enabledAgents) && enabledAgents.length ? enabledAgents : Object.keys(quotas || {});
-    return agents.some((name) => name !== 'auto' && quotaAvailable(quotas, name));
+    return agents.some((name) => name !== 'auto' && quotaAvailable(quotas, { ...modelOrTask, model: name, modelId: '' }));
   }
   const quota = typeof modelOrTask === 'string' ? quotas?.[agent] : quotaFor(quotas, modelOrTask?.modelId, agent);
   if (agent === 'gemini') {
@@ -107,9 +203,8 @@ function quotaAvailable(quotas, modelOrTask, enabledAgents = null) {
     if (geminiApiKeys()?.hasAvailableBudget(modelId, { source: 'scheduled' })) return true;
   }
   if (quota?.secondary?.remaining === 0) return false;
-  return agent === 'gemini' && typeof quota?.remaining !== 'number'
-    ? true // no live Antigravity number: never block it
-    : typeof quota?.remaining === 'number' && quota.remaining > 0;
+  if (typeof quota?.remaining === 'number') return quota.remaining > 0;
+  return agent === 'gemini' || modelOrTask?.dispatchTrigger === 'fixed-time' || Date.parse(modelOrTask?.notBefore) <= Date.now();
 }
 
 /**
@@ -163,6 +258,12 @@ function attachRunTelemetry(reply, telemetry) {
 }
 
 module.exports = {
+  recordDispatch,
+  scheduledTiming,
+  observeRunEvent,
+  recordRunStart,
+  recordScheduledTelemetry,
+  recordToolStart,
   recordProviderNotice,
   recordToolEnd,
   recordThought,

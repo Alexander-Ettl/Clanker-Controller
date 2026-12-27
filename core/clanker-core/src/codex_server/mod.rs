@@ -24,6 +24,7 @@ use clanker_stream::common::driver::{
 use clanker_stream::common::events::{
     context_reset, diagnostic, notice, session, turn_complete_interrupted, upstream_error,
 };
+use clanker_stream::common::mcp::codex_mcp_config;
 use clanker_stream::common::text::launch_failure;
 use clanker_stream::common::tools::field_str;
 use serde_json::{json, Value};
@@ -291,7 +292,7 @@ impl CodexAppServerDriver {
     fn effective_permission_mode(&self, override_mode: Option<PermissionMode>) -> PermissionMode {
         override_mode
             .or(self.options.permission_mode)
-            .unwrap_or(PermissionMode::FullAccess)
+            .unwrap_or(PermissionMode::Ask)
     }
 
     fn effective_interactive(&self, override_interactive: Option<bool>) -> bool {
@@ -506,6 +507,9 @@ impl CodexAppServerDriver {
                 );
             }
             PermissionMode::FullAccess => {}
+        }
+        if let Some(config) = codex_mcp_config(&req.cmd.env) {
+            map.insert("config".to_owned(), config);
         }
         map
     }

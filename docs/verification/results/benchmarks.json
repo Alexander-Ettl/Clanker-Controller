@@ -1,0 +1,1737 @@
+{
+ "date": "2026-12-25",
+ "tolerances_pct": {
+  "A": 0.1,
+  "B": 2,
+  "C": 3,
+  "D": 5,
+  "S": 5
+ },
+ "order": {
+  "displacement": 2.577372639545189,
+  "stress": 1.6491887232418392,
+  "study": [
+   {
+    "h": 7.676633170710051,
+    "u": 0.0012598215018876197,
+    "s": 0.014884411421770532
+   },
+   {
+    "h": 5.571321342160015,
+    "u": 0.00015131350141533564,
+    "s": 0.007877722179042949
+   },
+   {
+    "h": 3.2878909090474715,
+    "u": 3.273520798201808e-05,
+    "s": 0.002140622702958626
+   },
+   {
+    "h": 1.5926063930963685,
+    "u": 1.4813033179253922e-05,
+    "s": 0.0011488587146509428
+   },
+   {
+    "h": 0.9516215245615636,
+    "u": 2.917842303164978e-06,
+    "s": 0.00041519227109527805
+   }
+  ]
+ },
+ "cases": [
+  {
+   "id": "patch",
+   "title": "Patch test: one state of stress in a block turned to no axis",
+   "elements": 114,
+   "seconds": 3,
+   "verdict": "not_proven",
+   "checks": [
+    {
+     "metric": "σ_xx(corner)",
+     "got": 17.906,
+     "want": 17.905973931155266,
+     "tolPct": 0.1,
+     "unit": "MPa",
+     "ref": "uniform stress",
+     "error_pct": 0.00014558741586965433,
+     "pass": true
+    },
+    {
+     "metric": "σ_yy(corner)",
+     "got": 63.6229,
+     "want": 63.622896166880324,
+     "tolPct": 0.1,
+     "unit": "MPa",
+     "ref": "uniform stress",
+     "error_pct": 6.024748806799345e-06,
+     "pass": true
+    },
+    {
+     "metric": "σ_zz(corner)",
+     "got": -1.5289,
+     "want": -1.528870098035565,
+     "tolPct": 0.1,
+     "unit": "MPa",
+     "ref": "uniform stress",
+     "error_pct": -0.0019558211304803465,
+     "pass": true
+    },
+    {
+     "metric": "σ_xy(corner)",
+     "got": 53.9579,
+     "want": 53.95792731926732,
+     "tolPct": 0.1,
+     "unit": "MPa",
+     "ref": "uniform stress",
+     "error_pct": -5.0630683339718376e-05,
+     "pass": true
+    },
+    {
+     "metric": "σ_xz(corner)",
+     "got": 28.6509,
+     "want": 28.650886109422327,
+     "tolPct": 0.1,
+     "unit": "MPa",
+     "ref": "uniform stress",
+     "error_pct": 4.848219220840523e-05,
+     "pass": true
+    },
+    {
+     "metric": "σ_yz(corner)",
+     "got": -27.9688,
+     "want": -27.968762452472223,
+     "tolPct": 0.1,
+     "unit": "MPa",
+     "ref": "uniform stress",
+     "error_pct": -0.0001342480842415511,
+     "pass": true
+    },
+    {
+     "metric": "σ_xx(edge)",
+     "got": 17.906,
+     "want": 17.905973931155266,
+     "tolPct": 0.1,
+     "unit": "MPa",
+     "ref": "uniform stress",
+     "error_pct": 0.00014558741586965433,
+     "pass": true
+    },
+    {
+     "metric": "σ_yy(edge)",
+     "got": 63.6229,
+     "want": 63.622896166880324,
+     "tolPct": 0.1,
+     "unit": "MPa",
+     "ref": "uniform stress",
+     "error_pct": 6.024748806799345e-06,
+     "pass": true
+    },
+    {
+     "metric": "σ_zz(edge)",
+     "got": -1.5289,
+     "want": -1.528870098035565,
+     "tolPct": 0.1,
+     "unit": "MPa",
+     "ref": "uniform stress",
+     "error_pct": -0.0019558211304803465,
+     "pass": true
+    },
+    {
+     "metric": "σ_xy(edge)",
+     "got": 53.9579,
+     "want": 53.95792731926732,
+     "tolPct": 0.1,
+     "unit": "MPa",
+     "ref": "uniform stress",
+     "error_pct": -5.0630683339718376e-05,
+     "pass": true
+    },
+    {
+     "metric": "σ_xz(edge)",
+     "got": 28.6509,
+     "want": 28.650886109422327,
+     "tolPct": 0.1,
+     "unit": "MPa",
+     "ref": "uniform stress",
+     "error_pct": 4.848219220840523e-05,
+     "pass": true
+    },
+    {
+     "metric": "σ_yz(edge)",
+     "got": -27.9688,
+     "want": -27.968762452472223,
+     "tolPct": 0.1,
+     "unit": "MPa",
+     "ref": "uniform stress",
+     "error_pct": -0.0001342480842415511,
+     "pass": true
+    },
+    {
+     "metric": "σ_xx(origin)",
+     "got": 17.906,
+     "want": 17.905973931155266,
+     "tolPct": 0.1,
+     "unit": "MPa",
+     "ref": "uniform stress",
+     "error_pct": 0.00014558741586965433,
+     "pass": true
+    },
+    {
+     "metric": "σ_yy(origin)",
+     "got": 63.6229,
+     "want": 63.622896166880324,
+     "tolPct": 0.1,
+     "unit": "MPa",
+     "ref": "uniform stress",
+     "error_pct": 6.024748806799345e-06,
+     "pass": true
+    },
+    {
+     "metric": "σ_zz(origin)",
+     "got": -1.5289,
+     "want": -1.528870098035565,
+     "tolPct": 0.1,
+     "unit": "MPa",
+     "ref": "uniform stress",
+     "error_pct": -0.0019558211304803465,
+     "pass": true
+    },
+    {
+     "metric": "σ_xy(origin)",
+     "got": 53.9579,
+     "want": 53.95792731926732,
+     "tolPct": 0.1,
+     "unit": "MPa",
+     "ref": "uniform stress",
+     "error_pct": -5.0630683339718376e-05,
+     "pass": true
+    },
+    {
+     "metric": "σ_xz(origin)",
+     "got": 28.6509,
+     "want": 28.650886109422327,
+     "tolPct": 0.1,
+     "unit": "MPa",
+     "ref": "uniform stress",
+     "error_pct": 4.848219220840523e-05,
+     "pass": true
+    },
+    {
+     "metric": "σ_yz(origin)",
+     "got": -27.9688,
+     "want": -27.968762452472223,
+     "tolPct": 0.1,
+     "unit": "MPa",
+     "ref": "uniform stress",
+     "error_pct": -0.0001342480842415511,
+     "pass": true
+    },
+    {
+     "metric": "|u(corner)|",
+     "got": 0.004887253830117687,
+     "want": 0.0048875479537289455,
+     "tolPct": 0.1,
+     "unit": "mm",
+     "ref": "Hooke's law",
+     "error_pct": -0.006017815355335593,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "weight",
+   "title": "Bar hanging under its own weight",
+   "elements": 124,
+   "seconds": 3,
+   "verdict": "not_proven",
+   "checks": [
+    {
+     "metric": "σ_zz(top)",
+     "got": 19.62,
+     "want": 19.62,
+     "tolPct": 0.1,
+     "unit": "MPa",
+     "ref": "ρgL",
+     "error_pct": 0,
+     "pass": true
+    },
+    {
+     "metric": "u_z(end)",
+     "got": -0.009343,
+     "want": -0.009342857142857144,
+     "tolPct": 0.1,
+     "unit": "mm",
+     "ref": "ρgL²/2E",
+     "error_pct": -0.0015290519877611557,
+     "pass": true
+    },
+    {
+     "metric": "reaction",
+     "got": 7848,
+     "want": 7848.000000000001,
+     "tolPct": 0.1,
+     "unit": "N",
+     "ref": "weight",
+     "error_pct": -1.158887234674985e-14,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "bend",
+   "title": "Pure bending by a moment load",
+   "elements": 114,
+   "seconds": 3,
+   "verdict": "not_proven",
+   "checks": [
+    {
+     "metric": "σ_xx(fibre)",
+     "got": -150,
+     "want": -150,
+     "tolPct": 0.1,
+     "unit": "MPa",
+     "ref": "Mc/I",
+     "error_pct": 0,
+     "pass": true
+    },
+    {
+     "metric": "u_z(end)",
+     "got": 0.357143,
+     "want": 0.35714285714285715,
+     "tolPct": 0.1,
+     "unit": "mm",
+     "ref": "ML²/2EI",
+     "error_pct": 3.999999999448889e-05,
+     "pass": true
+    },
+    {
+     "metric": "reaction M",
+     "got": 100000,
+     "want": 100000,
+     "tolPct": 0.1,
+     "unit": "N·mm",
+     "ref": "the applied moment",
+     "error_pct": 0,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "sound",
+   "title": "A sound part, checked to the end, earns \"holds\"",
+   "elements": 3064,
+   "seconds": 4,
+   "verdict": "holds",
+   "checks": [
+    {
+     "metric": "verdict holds",
+     "got": 1,
+     "want": 1,
+     "tolAbs": 0,
+     "unit": "",
+     "ref": "nothing left open",
+     "error_pct": 0,
+     "pass": true
+    },
+    {
+     "metric": "safety factor",
+     "got": 3.333,
+     "want": 3.3333333333333335,
+     "tolPct": 0.1,
+     "unit": "×",
+     "ref": "yield / (Mc/I)",
+     "error_pct": -0.009999999999998899,
+     "pass": true
+    }
+   ],
+   "convergence": {
+    "settled": true,
+    "steps": [
+     {
+      "size_mm": 10,
+      "peak_MPa": 74.99999623792203,
+      "part": "Beam",
+      "elements": 114
+     },
+     {
+      "size_mm": 4,
+      "peak_MPa": 75.0000070698318,
+      "part": "Beam",
+      "elements": 993,
+      "change_pct": 0
+     },
+     {
+      "size_mm": 2,
+      "peak_MPa": 75.00000725127317,
+      "part": "Beam",
+      "elements": 3064,
+      "change_pct": 0,
+      "error_estimate_pct": 0
+     }
+    ]
+   }
+  },
+  {
+   "id": "pinload",
+   "title": "Pin pressing on one side of a hole (bearing load)",
+   "elements": 8037,
+   "seconds": 7,
+   "verdict": "not_proven",
+   "checks": [
+    {
+     "metric": "σ_radial(front)",
+     "got": -99.7407629041021,
+     "want": -99.97889515049945,
+     "tolPct": 2,
+     "unit": "MPa",
+     "ref": "exact series, cosine pressure",
+     "error_pct": 0.2381825144585692,
+     "pass": true
+    },
+    {
+     "metric": "σ_hoop(front)",
+     "got": 19.97066290410211,
+     "want": 19.941923473186787,
+     "tolPct": 2,
+     "unit": "MPa",
+     "ref": "exact series, cosine pressure",
+     "error_pct": 0.14411564137213173,
+     "pass": true
+    },
+    {
+     "metric": "u_radial(front)",
+     "got": 0.01347722738417233,
+     "want": 0.013476793621634254,
+     "tolPct": 2,
+     "unit": "mm",
+     "ref": "exact series, cosine pressure",
+     "error_pct": 0.003218588562347938,
+     "pass": true
+    },
+    {
+     "metric": "σ_hoop(before 90°)",
+     "got": 28.323344863534032,
+     "want": 28.36008423561809,
+     "tolPct": 2,
+     "unit": "MPa",
+     "ref": "exact series, cosine pressure",
+     "error_pct": -0.12954606121343928,
+     "pass": true
+    },
+    {
+     "metric": "σ_hoop(past 90°)",
+     "got": 21.759754143699915,
+     "want": 21.818506233308398,
+     "tolPct": 2,
+     "unit": "MPa",
+     "ref": "exact series, cosine pressure",
+     "error_pct": -0.2692764068274798,
+     "pass": true
+    },
+    {
+     "metric": "σ_radial(middle)",
+     "got": -30.58066961995988,
+     "want": -30.500354307746445,
+     "tolPct": 2,
+     "unit": "MPa",
+     "ref": "exact series, cosine pressure",
+     "error_pct": -0.2633258335397033,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "euler",
+   "title": "Column buckling, found without being asked",
+   "elements": 641,
+   "seconds": 3,
+   "verdict": "below_margin",
+   "checks": [
+    {
+     "metric": "buckling factor",
+     "got": 2.008,
+     "want": 2,
+     "tolPct": 2,
+     "unit": "×",
+     "ref": "Euler's column, π²EI/4L²",
+     "error_pct": 0.40000000000000036,
+     "pass": true
+    },
+    {
+     "metric": "asks for more",
+     "got": 3,
+     "want": 3,
+     "tolAbs": 0,
+     "unit": "×",
+     "ref": "the margin unless told otherwise",
+     "error_pct": 0,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "crushed",
+   "title": "The same column under 100 times too much load",
+   "elements": 641,
+   "seconds": 3,
+   "verdict": "fails",
+   "checks": [
+    {
+     "metric": "buckling factor",
+     "got": 0.01004,
+     "want": 0.01,
+     "tolPct": 2,
+     "unit": "×",
+     "ref": "Euler's column, π²EI/4L²",
+     "error_pct": 0.400000000000001,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "pulled",
+   "title": "The same column pulled: nothing buckles",
+   "elements": 641,
+   "seconds": 5,
+   "verdict": "not_proven",
+   "checks": [
+    {
+     "metric": "no factor",
+     "got": 1,
+     "want": 1,
+     "tolAbs": 0,
+     "unit": "",
+     "ref": "tension",
+     "error_pct": 0,
+     "pass": true
+    },
+    {
+     "metric": "nothing left open",
+     "got": 0,
+     "want": 0,
+     "tolAbs": 0,
+     "unit": "",
+     "ref": "tension",
+     "error_pct": null,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "squeezed",
+   "title": "Constant preload uses up part of the column",
+   "elements": 641,
+   "seconds": 3,
+   "verdict": "below_margin",
+   "checks": [
+    {
+     "metric": "factor on the load",
+     "got": 2.016,
+     "want": 2,
+     "tolPct": 2,
+     "unit": "×",
+     "ref": "(Euler − preload) / load",
+     "error_pct": 0.8000000000000007,
+     "pass": true
+    },
+    {
+     "metric": "factor of preload",
+     "got": 2.008,
+     "want": 2,
+     "tolPct": 2,
+     "unit": "×",
+     "ref": "Euler / preload",
+     "error_pct": 0.40000000000000036,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "collar",
+   "title": "Column with a collar halfway up, on a block",
+   "elements": 4484,
+   "seconds": 9,
+   "verdict": "below_margin",
+   "checks": [
+    {
+     "metric": "buckling factor",
+     "got": 2.083,
+     "want": 2.1377192521478534,
+     "tolPct": 3,
+     "unit": "×",
+     "ref": "stepped column, exact stiffness of each piece",
+     "error_pct": -2.559702453578718,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "panel",
+   "title": "Square plate held at its four edges, pressed from two",
+   "elements": 1915,
+   "seconds": 4,
+   "verdict": "not_proven",
+   "checks": [
+    {
+     "metric": "buckling factor",
+     "got": 3.446,
+     "want": 3.4543615403812753,
+     "tolPct": 2,
+     "unit": "×",
+     "ref": "Bryan 1891, k = 4",
+     "error_pct": -0.24205747671542852,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "fin",
+   "title": "Thin fin on a thick rail, found without being asked",
+   "elements": 7093,
+   "seconds": 12,
+   "verdict": "below_margin",
+   "checks": [
+    {
+     "metric": "buckling factor",
+     "got": 1.828,
+     "want": 1.8385810589931064,
+     "tolPct": 2,
+     "unit": "×",
+     "ref": "Lévy, one edge clamped, one free",
+     "error_pct": -0.5755013596681474,
+     "pass": true
+    },
+    {
+     "metric": "near the free edge",
+     "got": 60,
+     "want": 60,
+     "tolAbs": 3,
+     "unit": "mm",
+     "ref": "mode shape",
+     "error_pct": 0,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "offset",
+   "title": "Pull beside the axis by a remote force",
+   "elements": 114,
+   "seconds": 3,
+   "verdict": "not_proven",
+   "checks": [
+    {
+     "metric": "σ_xx(top)",
+     "got": 220,
+     "want": 220,
+     "tolPct": 0.1,
+     "unit": "MPa",
+     "ref": "F/A + Mc/I",
+     "error_pct": 0,
+     "pass": true
+    },
+    {
+     "metric": "σ_xx(bottom)",
+     "got": -20,
+     "want": -20,
+     "tolPct": 0.1,
+     "unit": "MPa",
+     "ref": "F/A − Mc/I",
+     "error_pct": 0,
+     "pass": true
+    },
+    {
+     "metric": "reaction",
+     "got": -20000,
+     "want": -20000,
+     "tolPct": 0.1,
+     "unit": "N",
+     "ref": "statics",
+     "error_pct": 0,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "twist",
+   "title": "Round shaft under torque",
+   "elements": 1461,
+   "seconds": 3,
+   "verdict": "not_proven",
+   "checks": [
+    {
+     "metric": "τ(surface)",
+     "got": 63.99410004133193,
+     "want": 63.66197723675813,
+     "tolPct": 2,
+     "unit": "MPa",
+     "ref": "Tr/J",
+     "error_pct": 0.5216972814693437,
+     "pass": true
+    },
+    {
+     "metric": "von Mises",
+     "got": 110.841,
+     "want": 110.2657790843584,
+     "tolPct": 2,
+     "unit": "MPa",
+     "ref": "√3·Tr/J",
+     "error_pct": 0.5216676655424743,
+     "pass": true
+    },
+    {
+     "metric": "r·θ(end)",
+     "got": 0.06305600003171784,
+     "want": 0.06305567269164616,
+     "tolPct": 2,
+     "unit": "mm",
+     "ref": "TLr/GJ",
+     "error_pct": 0.0005191286647187453,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "lame",
+   "title": "Thick cylinder under inner pressure (ν = 0.3)",
+   "elements": 1591,
+   "seconds": 4,
+   "verdict": "not_proven",
+   "checks": [
+    {
+     "metric": "u_r(bore)",
+     "got": 4.581959,
+     "want": 4.5825000000000005,
+     "tolPct": 2,
+     "unit": "mm",
+     "ref": "Lamé",
+     "error_pct": -0.011805782869615377,
+     "pass": true
+    },
+    {
+     "metric": "σ_θ(bore)",
+     "got": 124.8746,
+     "want": 125,
+     "tolPct": 2,
+     "unit": "MPa",
+     "ref": "Lamé",
+     "error_pct": -0.10031999999999926,
+     "pass": true
+    },
+    {
+     "metric": "σ_r(bore)",
+     "got": -99.7757,
+     "want": -100,
+     "tolPct": 2,
+     "unit": "MPa",
+     "ref": "Lamé",
+     "error_pct": 0.2242999999999995,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "lame0.49",
+   "title": "Thick cylinder under inner pressure (ν = 0.49, MacNeal-Harder)",
+   "elements": 1591,
+   "seconds": 4,
+   "verdict": "not_proven",
+   "checks": [
+    {
+     "metric": "u_r(bore)",
+     "got": 5.036533,
+     "want": 5.039925,
+     "tolPct": 2,
+     "unit": "mm",
+     "ref": "Lamé",
+     "error_pct": -0.06730258882820359,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "lame0.499",
+   "title": "Thick cylinder under inner pressure (ν = 0.499, MacNeal-Harder)",
+   "elements": 1591,
+   "seconds": 4,
+   "verdict": "not_proven",
+   "checks": [
+    {
+     "metric": "u_r(bore)",
+     "got": 5.051839,
+     "want": 5.06024925,
+     "tolPct": 2,
+     "unit": "mm",
+     "ref": "Lamé",
+     "error_pct": -0.16620228736756082,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "lame0.4999",
+   "title": "Thick cylinder under inner pressure (ν = 0.4999, MacNeal-Harder)",
+   "elements": 1591,
+   "seconds": 4,
+   "verdict": "not_proven",
+   "checks": [
+    {
+     "metric": "u_r(bore)",
+     "got": 5.048529,
+     "want": 5.062274992499999,
+     "tolPct": 2,
+     "unit": "mm",
+     "ref": "Lamé",
+     "error_pct": -0.271537846528766,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "h20",
+   "title": "Mesh study, 20 mm",
+   "elements": 125,
+   "seconds": 3,
+   "verdict": "not_proven",
+   "checks": []
+  },
+  {
+   "id": "h10",
+   "title": "Mesh study, 10 mm",
+   "elements": 327,
+   "seconds": 3,
+   "verdict": "not_proven",
+   "checks": []
+  },
+  {
+   "id": "h5",
+   "title": "Mesh study, 5 mm",
+   "elements": 1591,
+   "seconds": 4,
+   "verdict": "not_proven",
+   "checks": []
+  },
+  {
+   "id": "h2.5",
+   "title": "Mesh study, 2.5 mm",
+   "elements": 13999,
+   "seconds": 27,
+   "verdict": "not_proven",
+   "checks": []
+  },
+  {
+   "id": "h1.8",
+   "title": "Mesh study, 1.8 mm",
+   "elements": 65619,
+   "seconds": 105,
+   "verdict": "not_proven",
+   "checks": []
+  },
+  {
+   "id": "plain",
+   "title": "Thick cylinder, solved by cad and judged by Clanker",
+   "elements": 1591,
+   "seconds": 15,
+   "verdict": "not_proven",
+   "checks": [
+    {
+     "metric": "max von Mises",
+     "got": 195.7474,
+     "want": 194.91985532520795,
+     "tolPct": 2,
+     "unit": "MPa",
+     "ref": "Lamé",
+     "error_pct": 0.42455637647142724,
+     "pass": true
+    },
+    {
+     "metric": "safety factor",
+     "got": 5108.625,
+     "want": 5130.313678571027,
+     "tolPct": 2,
+     "unit": "×",
+     "ref": "yield / stress",
+     "error_pct": -0.422755408925946,
+     "pass": true
+    },
+    {
+     "metric": "max u",
+     "got": 4.584578,
+     "want": 4.5825000000000005,
+     "tolPct": 2,
+     "unit": "mm",
+     "ref": "Lamé",
+     "error_pct": 0.04534642662300351,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "hole",
+   "title": "Plate with a hole in tension",
+   "elements": 3407,
+   "seconds": 10,
+   "verdict": "holds",
+   "checks": [
+    {
+     "metric": "σ_xx(edge)",
+     "got": 303.2651,
+     "want": 303,
+     "tolPct": 2,
+     "unit": "MPa",
+     "ref": "Howland, d/W = 0.1",
+     "error_pct": 0.08749174917492346,
+     "pass": true
+    },
+    {
+     "metric": "settled",
+     "got": 1,
+     "want": 1,
+     "tolAbs": 0,
+     "unit": "",
+     "ref": "--converge finds the peak",
+     "error_pct": 0,
+     "pass": true
+    },
+    {
+     "metric": "max von Mises",
+     "got": 270.19,
+     "want": 269.3122908446623,
+     "tolPct": 2,
+     "unit": "MPa",
+     "ref": "Howland, plane strain",
+     "error_pct": 0.3259075746542719,
+     "pass": true
+    }
+   ],
+   "convergence": {
+    "settled": true,
+    "steps": [
+     {
+      "size_mm": 6,
+      "peak_MPa": 243.92316091920665,
+      "part": "Plate",
+      "elements": 962
+     },
+     {
+      "size_mm": 2.4,
+      "peak_MPa": 250.4966339222832,
+      "part": "Plate",
+      "elements": 1125,
+      "change_pct": 2.69
+     },
+     {
+      "size_mm": 1.2,
+      "peak_MPa": 256.89096917134924,
+      "part": "Plate",
+      "elements": 1432,
+      "change_pct": 2.55,
+      "error_estimate_pct": 45.81
+     },
+     {
+      "size_mm": 0.6,
+      "peak_MPa": 270.3099312060868,
+      "part": "Plate",
+      "elements": 2310,
+      "change_pct": 5.22
+     },
+     {
+      "size_mm": 0.3,
+      "peak_MPa": 270.18984601236605,
+      "part": "Plate",
+      "elements": 3407,
+      "change_pct": 0.04,
+      "error_estimate_pct": 0.01
+     }
+    ]
+   }
+  },
+  {
+   "id": "beam",
+   "title": "MacNeal-Harder straight cantilever",
+   "elements": 979,
+   "seconds": 3,
+   "verdict": "below_margin",
+   "checks": [
+    {
+     "metric": "extension",
+     "got": 0.030071,
+     "want": 0.03,
+     "tolPct": 2,
+     "unit": "mm",
+     "ref": "MacNeal-Harder ×1000",
+     "error_pct": 0.23666666666667208,
+     "pass": true
+    },
+    {
+     "metric": "in plane",
+     "got": 107.8343,
+     "want": 108.1,
+     "tolPct": 2,
+     "unit": "mm",
+     "ref": "MacNeal-Harder ×1000",
+     "error_pct": -0.24579093432006974,
+     "pass": true
+    },
+    {
+     "metric": "out of plane",
+     "got": 429.9583,
+     "want": 432.1,
+     "tolPct": 2,
+     "unit": "mm",
+     "ref": "MacNeal-Harder ×1000",
+     "error_pct": -0.495649155288131,
+     "pass": true
+    },
+    {
+     "metric": "reaction",
+     "got": -99999.74,
+     "want": -100000,
+     "tolPct": 0.1,
+     "unit": "N",
+     "ref": "statics",
+     "error_pct": 0.00025999999999476133,
+     "pass": true
+    },
+    {
+     "metric": "reaction M",
+     "got": 60000002,
+     "want": 60000000,
+     "tolPct": 0.1,
+     "unit": "N·mm",
+     "ref": "statics",
+     "error_pct": 3.3333333333333333e-06,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "curved",
+   "title": "MacNeal-Harder curved cantilever",
+   "elements": 4789,
+   "seconds": 8,
+   "verdict": "below_margin",
+   "checks": [
+    {
+     "metric": "in plane",
+     "got": 88.49389,
+     "want": 87.34,
+     "tolPct": 2,
+     "unit": "mm",
+     "ref": "MacNeal-Harder ×1000",
+     "error_pct": 1.3211472406686395,
+     "pass": true
+    },
+    {
+     "metric": "out of plane",
+     "got": 495.4841,
+     "want": 502.2,
+     "tolPct": 2,
+     "unit": "mm",
+     "ref": "MacNeal-Harder ×1000",
+     "error_pct": -1.3372958980485816,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "twisted",
+   "title": "MacNeal-Harder twisted cantilever",
+   "elements": 966,
+   "seconds": 4,
+   "verdict": "not_proven",
+   "checks": [
+    {
+     "metric": "along root",
+     "got": 1.752182,
+     "want": 1.754,
+     "tolPct": 2,
+     "unit": "mm",
+     "ref": "MacNeal-Harder ×1000",
+     "error_pct": -0.1036488027366076,
+     "pass": true
+    },
+    {
+     "metric": "across root",
+     "got": 5.41351,
+     "want": 5.424,
+     "tolPct": 2,
+     "unit": "mm",
+     "ref": "MacNeal-Harder ×1000",
+     "error_pct": -0.19339970501476356,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "le5",
+   "title": "NAFEMS LE5 Z-section cantilever",
+   "elements": 7116,
+   "seconds": 10,
+   "verdict": "not_proven",
+   "checks": [
+    {
+     "metric": "σ_xx(A)",
+     "got": -109.6774,
+     "want": -108,
+     "tolPct": 2,
+     "unit": "MPa",
+     "ref": "NAFEMS TNSB LE5 (107.9 by Vlasov)",
+     "error_pct": -1.5531481481481535,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "stack",
+   "title": "Contact patch test: even pressure across a joint",
+   "elements": 603,
+   "seconds": 3,
+   "verdict": "not_proven",
+   "checks": [
+    {
+     "metric": "σ_zz(above)",
+     "got": -100.0006,
+     "want": -100,
+     "tolPct": 3,
+     "unit": "MPa",
+     "ref": "uniform stress",
+     "error_pct": -0.0006000000000057071,
+     "pass": true
+    },
+    {
+     "metric": "σ_zz(below)",
+     "got": -100.0001,
+     "want": -100,
+     "tolPct": 3,
+     "unit": "MPa",
+     "ref": "uniform stress",
+     "error_pct": -0.00010000000000331966,
+     "pass": true
+    },
+    {
+     "metric": "peak pressure",
+     "got": 100.05,
+     "want": 100,
+     "tolPct": 5,
+     "unit": "MPa",
+     "ref": "uniform pressure",
+     "error_pct": 0.04999999999999716,
+     "pass": true
+    },
+    {
+     "metric": "force",
+     "got": 40000,
+     "want": 40000,
+     "tolPct": 3,
+     "unit": "N",
+     "ref": "applied force",
+     "error_pct": 0,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "sphere",
+   "title": "Hertz: ball on a plate",
+   "elements": 4555,
+   "seconds": 38,
+   "verdict": "not_proven",
+   "checks": [
+    {
+     "metric": "force",
+     "got": 2500,
+     "want": 2500,
+     "tolPct": 3,
+     "unit": "N",
+     "ref": "applied force",
+     "error_pct": 0,
+     "pass": true
+    },
+    {
+     "metric": "radius",
+     "got": 1.1055812783082735,
+     "want": 1.091392883061106,
+     "tolPct": 5,
+     "unit": "mm",
+     "ref": "Hertz a",
+     "error_pct": 1.3000263669827445,
+     "pass": true
+    },
+    {
+     "metric": "peak pressure",
+     "got": 4035.27,
+     "want": 4008.474742949766,
+     "tolPct": 5,
+     "unit": "MPa",
+     "ref": "Hertz p₀",
+     "error_pct": 0.6684651586582214,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "clutch",
+   "title": "Ring clutch: torque a clamped face holds",
+   "elements": 898,
+   "seconds": 20,
+   "verdict": "not_proven",
+   "checks": [
+    {
+     "metric": "slip factor",
+     "got": 2,
+     "want": 2,
+     "tolPct": 5,
+     "unit": "×",
+     "ref": "µF·⅔(R³−r³)/(R²−r²)",
+     "error_pct": 0,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "loose",
+   "title": "A block that slides from the start must be refused",
+   "elements": 915,
+   "seconds": 6,
+   "verdict": "fails",
+   "checks": [
+    {
+     "metric": "slides at once",
+     "got": 0.2,
+     "want": 0.2,
+     "tolAbs": 0,
+     "unit": "×",
+     "ref": "exact µN/F = 0.1, first step 0.2",
+     "error_pct": 0,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "hidden",
+   "title": "The same block beside a large load on the plate",
+   "elements": 915,
+   "seconds": 7,
+   "verdict": "fails",
+   "checks": [
+    {
+     "metric": "slides at once",
+     "got": 0.2,
+     "want": 0.2,
+     "tolAbs": 0,
+     "unit": "×",
+     "ref": "exact µN/F = 0.1, first step 0.2",
+     "error_pct": 0,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "guided",
+   "title": "Half a block guided by its symmetry plane",
+   "elements": 115,
+   "seconds": 10,
+   "verdict": "not_proven",
+   "checks": [
+    {
+     "metric": "slip factor",
+     "got": 1.99,
+     "want": 2,
+     "tolPct": 5,
+     "unit": "×",
+     "ref": "exact µN/F",
+     "error_pct": -0.5000000000000004,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "tighten",
+   "title": "A part that yields while the bolt is tightened, relieved by the load",
+   "elements": 364,
+   "seconds": 6,
+   "verdict": "fails",
+   "checks": [
+    {
+     "metric": "peak, tightening",
+     "got": 305.6340576918068,
+     "want": 300,
+     "tolPct": 3,
+     "unit": "MPa",
+     "ref": "F/A",
+     "error_pct": 1.8780192306022627,
+     "pass": true
+    },
+    {
+     "metric": "contact force",
+     "got": 59973.9,
+     "want": 60000,
+     "tolPct": 3,
+     "unit": "N",
+     "ref": "statics",
+     "error_pct": -0.043499999999997575,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "corner",
+   "title": "A sharp inside corner must not be called settled",
+   "elements": 31230,
+   "seconds": 67,
+   "verdict": "not_proven",
+   "checks": [
+    {
+     "metric": "settled",
+     "got": 0,
+     "want": 0,
+     "tolAbs": 0,
+     "unit": "",
+     "ref": "the stress there has no limit",
+     "error_pct": null,
+     "pass": true
+    }
+   ],
+   "convergence": {
+    "settled": false,
+    "steps": [
+     {
+      "size_mm": 8,
+      "peak_MPa": 73.36364889119962,
+      "part": "Bracket",
+      "elements": 548
+     },
+     {
+      "size_mm": 3.2,
+      "peak_MPa": 111.17000609782461,
+      "part": "Bracket",
+      "elements": 3429,
+      "change_pct": 51.53
+     },
+     {
+      "size_mm": 1.6,
+      "peak_MPa": 135.14318351213822,
+      "part": "Bracket",
+      "elements": 8154,
+      "change_pct": 21.56,
+      "error_estimate_pct": 15.52
+     },
+     {
+      "size_mm": 0.8,
+      "peak_MPa": 188.5273097816804,
+      "part": "Bracket",
+      "elements": 17857,
+      "change_pct": 39.5
+     },
+     {
+      "size_mm": 0.4,
+      "peak_MPa": 254.89909269029965,
+      "part": "Bracket",
+      "elements": 25461,
+      "change_pct": 35.21,
+      "error_estimate_pct": 288.47
+     },
+     {
+      "size_mm": 0.2,
+      "peak_MPa": 342.293886654843,
+      "part": "Bracket",
+      "elements": 31230,
+      "change_pct": 34.29,
+      "error_estimate_pct": 1278.64
+     }
+    ]
+   }
+  },
+  {
+   "id": "rods",
+   "title": "Hertz: two equal cylinders side by side",
+   "elements": 6755,
+   "seconds": 28,
+   "verdict": "not_proven",
+   "checks": [
+    {
+     "metric": "force",
+     "got": 19999.7,
+     "want": 20000,
+     "tolPct": 3,
+     "unit": "N",
+     "ref": "applied force",
+     "error_pct": -0.001499999999996362,
+     "pass": true
+    },
+    {
+     "metric": "half width",
+     "got": 1.51,
+     "want": 1.4855802045691158,
+     "tolPct": 5,
+     "unit": "mm",
+     "ref": "Hertz b",
+     "error_pct": 1.6437884239287548,
+     "pass": true
+    },
+    {
+     "metric": "peak pressure",
+     "got": 8474.61,
+     "want": 8570.65502636028,
+     "tolPct": 5,
+     "unit": "MPa",
+     "ref": "Hertz p₀",
+     "error_pct": -1.120626440626527,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "le1",
+   "title": "NAFEMS LE1 elliptic membrane",
+   "elements": 2255,
+   "seconds": 4,
+   "verdict": "not_proven",
+   "checks": [
+    {
+     "metric": "σ_yy(D)",
+     "got": 92.9533,
+     "want": 92.7,
+     "tolPct": 2,
+     "unit": "MPa",
+     "ref": "NAFEMS TNSB LE1",
+     "error_pct": 0.2732470334412037,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "le10",
+   "title": "NAFEMS LE10 thick elliptic plate",
+   "elements": 3758,
+   "seconds": 4,
+   "verdict": "not_proven",
+   "checks": [
+    {
+     "metric": "σ_yy(D)",
+     "got": -5.3578,
+     "want": -5.38,
+     "tolPct": 2,
+     "unit": "MPa",
+     "ref": "NAFEMS TNSB LE10",
+     "error_pct": 0.4126394052044568,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "bar",
+   "title": "Slanted roller bar (*TRANSFORM + *CLOAD)",
+   "elements": 251,
+   "seconds": 3,
+   "verdict": "not_proven",
+   "checks": [
+    {
+     "metric": "σ_xx(end)",
+     "got": 75,
+     "want": 75,
+     "tolPct": 0.5,
+     "unit": "MPa",
+     "ref": "exact 100·cos²30°",
+     "error_pct": 0,
+     "pass": true
+    },
+    {
+     "metric": "σ_xy(end)",
+     "got": 43.3013,
+     "want": 43.3013,
+     "tolPct": 0.5,
+     "unit": "MPa",
+     "ref": "exact 100·sin30°cos30°",
+     "error_pct": 0,
+     "pass": true
+    },
+    {
+     "metric": "|u(end)|",
+     "got": 0.028571932591268653,
+     "want": 0.02857142857142857,
+     "tolPct": 0.5,
+     "unit": "mm",
+     "ref": "exact FL/EA",
+     "error_pct": 0.0017640694402899088,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "block",
+   "title": "Flat block Coulomb slip (1 kN, µ=0.2)",
+   "elements": 915,
+   "seconds": 18,
+   "verdict": "not_proven",
+   "checks": [
+    {
+     "metric": "normal_N",
+     "got": 1000,
+     "want": 1000,
+     "tolPct": 1,
+     "unit": "N",
+     "ref": "exact preload",
+     "error_pct": 0,
+     "pass": true
+    },
+    {
+     "metric": "slip_factor",
+     "got": 2,
+     "want": 2,
+     "tolPct": 5,
+     "unit": "×",
+     "ref": "exact µN/F = 2.0",
+     "error_pct": 0,
+     "pass": true
+    }
+   ],
+   "aster": "holds to 2.00 × (expected 1.9 to 2.1)"
+  },
+  {
+   "id": "roller",
+   "title": "NAFEMS Contact 1 cylinder roller (Hertz)",
+   "elements": 4650,
+   "seconds": 12,
+   "verdict": "not_proven",
+   "checks": [
+    {
+     "metric": "normal_N",
+     "got": 34978.3,
+     "want": 35000,
+     "tolPct": 1,
+     "unit": "N",
+     "ref": "applied 35 kN",
+     "error_pct": -0.06199999999999169,
+     "pass": true
+    },
+    {
+     "metric": "area_mm2",
+     "got": 12.04,
+     "want": 12.42,
+     "tolPct": 5,
+     "unit": "mm²",
+     "ref": "Hertz b·t",
+     "error_pct": -3.059581320450892,
+     "pass": true
+    },
+    {
+     "metric": "peak_p",
+     "got": 3665.85,
+     "want": 3585.4,
+     "tolPct": 5,
+     "unit": "MPa",
+     "ref": "Hertz p0",
+     "error_pct": 2.2438221676800305,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "punch0",
+   "title": "NAFEMS Contact 2 rounded punch (µ=0)",
+   "elements": 3151,
+   "seconds": 6,
+   "verdict": "not_proven",
+   "checks": [
+    {
+     "metric": "u_z(M)",
+     "got": -0.133659,
+     "want": -0.132941,
+     "tolPct": 3,
+     "unit": "mm",
+     "ref": "NAFEMS contact 2, SSNA122 B",
+     "error_pct": -0.5400892125078015,
+     "pass": true
+    },
+    {
+     "metric": "σ_zz(M)",
+     "got": -87.2185,
+     "want": -87.28,
+     "tolPct": 3,
+     "unit": "MPa",
+     "ref": "Code_Aster 2D AXIS",
+     "error_pct": 0.07046287809348674,
+     "pass": true
+    },
+    {
+     "metric": "σ_xx(M)",
+     "got": -58.1461,
+     "want": -58.64,
+     "tolPct": 3,
+     "unit": "MPa",
+     "ref": "Code_Aster 2D AXIS",
+     "error_pct": 0.8422578444747674,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "punch0.1",
+   "title": "NAFEMS Contact 2 rounded punch (µ=0.1)",
+   "elements": 3151,
+   "seconds": 45,
+   "verdict": "not_proven",
+   "checks": [
+    {
+     "metric": "u_z(M)",
+     "got": -0.131455,
+     "want": -0.130794,
+     "tolPct": 3,
+     "unit": "mm",
+     "ref": "NAFEMS contact 2, SSNA122 B",
+     "error_pct": -0.505374864290407,
+     "pass": true
+    },
+    {
+     "metric": "σ_zz(M)",
+     "got": -88.6362,
+     "want": -88.71,
+     "tolPct": 3,
+     "unit": "MPa",
+     "ref": "Code_Aster 2D AXIS",
+     "error_pct": 0.08319242475480941,
+     "pass": true
+    },
+    {
+     "metric": "σ_xx(M)",
+     "got": -35.4066,
+     "want": -35.42,
+     "tolPct": 3,
+     "unit": "MPa",
+     "ref": "Code_Aster 2D AXIS",
+     "error_pct": 0.03783173348391953,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "pin0",
+   "title": "NAFEMS Contact 4 loaded pin (µ=0)",
+   "elements": 3471,
+   "seconds": 14,
+   "verdict": "not_proven",
+   "checks": [
+    {
+     "metric": "u_x(front)",
+     "got": 0.379266,
+     "want": 0.3793,
+     "tolPct": 2,
+     "unit": "mm",
+     "ref": "Code_Aster 2D D_PLAN",
+     "error_pct": -0.008963880833122594,
+     "pass": true
+    },
+    {
+     "metric": "σ_xx(front)",
+     "got": -94.6395,
+     "want": -95.59,
+     "tolPct": 3,
+     "unit": "MPa",
+     "ref": "Code_Aster 2D D_PLAN",
+     "error_pct": 0.9943508735223404,
+     "pass": true
+    },
+    {
+     "metric": "σ_yy(back)",
+     "got": -53.2195,
+     "want": -53.64,
+     "tolPct": 3,
+     "unit": "MPa",
+     "ref": "Code_Aster 2D D_PLAN",
+     "error_pct": 0.7839299030574275,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "pin0.1",
+   "title": "NAFEMS Contact 4 loaded pin (µ=0.1)",
+   "elements": 3471,
+   "seconds": 34,
+   "verdict": "not_proven",
+   "checks": [
+    {
+     "metric": "u_x(front)",
+     "got": 0.369463,
+     "want": 0.3693,
+     "tolPct": 2,
+     "unit": "mm",
+     "ref": "Code_Aster 2D D_PLAN",
+     "error_pct": 0.04413755754128587,
+     "pass": true
+    },
+    {
+     "metric": "σ_xx(front)",
+     "got": -79.2261,
+     "want": -78.52,
+     "tolPct": 3,
+     "unit": "MPa",
+     "ref": "Code_Aster 2D D_PLAN",
+     "error_pct": -0.8992613346918065,
+     "pass": true
+    },
+    {
+     "metric": "holds",
+     "got": 1,
+     "want": 1,
+     "tolAbs": 0,
+     "unit": "bool",
+     "ref": "form-fit must not false-slip",
+     "error_pct": 0,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "id": "ball",
+   "title": "Ø50 ball clamp (10 kN, µ=0.15, 50 Nm)",
+   "elements": 2201,
+   "seconds": 50,
+   "verdict": "not_proven",
+   "checks": [
+    {
+     "metric": "slip_factor",
+     "got": 1.75,
+     "want": 1.75,
+     "tolPct": 5,
+     "unit": "×",
+     "ref": "limit torque of the contact pressures",
+     "error_pct": 0,
+     "pass": true
+    }
+   ],
+   "aster": "holds to 1.61 × (expected 1.5 to 1.85)"
+  },
+  {
+   "id": "order",
+   "title": "Error falls with the mesh (thick cylinder, five meshes)",
+   "elements": 65619,
+   "seconds": 0,
+   "verdict": "",
+   "checks": [
+    {
+     "metric": "order of u",
+     "got": 2.577372639545189,
+     "want": 3,
+     "tolAbs": null,
+     "unit": "",
+     "ref": "theory, at least 0.5 below",
+     "error_pct": null,
+     "pass": true
+    },
+    {
+     "metric": "order of σ",
+     "got": 1.6491887232418392,
+     "want": 2,
+     "tolAbs": null,
+     "unit": "",
+     "ref": "theory, at least 0.5 below",
+     "error_pct": null,
+     "pass": true
+    }
+   ]
+  }
+ ]
+}

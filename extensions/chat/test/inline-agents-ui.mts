@@ -262,9 +262,9 @@ try {
     assert.equal(inlineCheck.colTopsHidden, true, `${theme}: shared-topic council cards avoid repeating the identical heading 3x`);
     assert.ok(inlineCheck.colNames.every((n) => !/council-ui/i.test(n)), `${theme}: raw AI slugs replaced with human-readable titles (${JSON.stringify(inlineCheck.colNames)})`);
     assert.equal(inlineCheck.modelRowsInline, true, `${theme}: provider icon and model name sit side-by-side`);
-    assert.equal(inlineCheck.runningSpinnerVisible, true, `${theme}: running card uses standard .pending-orb spinner`);
+    assert.equal(inlineCheck.runningSpinnerVisible, true, `${theme}: running card shows the dot matrix`);
     assert.equal(inlineCheck.runningDotHidden, true, `${theme}: running card hides static running dot`);
-    assert.equal(inlineCheck.runningStatusLabel, 'Reading files', `${theme}: running card shows clean activity label`);
+    assert.equal(inlineCheck.runningStatusLabel, 'Reading', `${theme}: running card shows clean activity label`);
     assert.match(inlineCheck.runningStats, /1 step · \d+s/, `${theme}: running card shows steps and elapsed time (${inlineCheck.runningStats})`);
     assert.match(inlineCheck.runningTime, /\d{1,2}:\d{2}/, `${theme}: running card shows timestamp (${inlineCheck.runningTime})`);
     assert.match(inlineCheck.doneStats, /1 step · \d+s/, `${theme}: finished card shows steps and duration (${inlineCheck.doneStats})`);
@@ -685,7 +685,7 @@ try {
     assert.equal(gemCheck.colCount, 3, `universal-gemini-${theme}: 3 inline Gemini subagent columns`);
     assert.deepEqual(gemCheck.providers, ['gemini', 'gemini', 'gemini']);
     assert.ok(gemCheck.models.every((m) => /Gemini 4 Neon High/i.test(m || '')), `universal-gemini-${theme}: models show Gemini 4 Neon High (${JSON.stringify(gemCheck.models)})`);
-    assert.deepEqual(gemCheck.activities, ['Reading files', 'Searching', 'Running command']);
+    assert.deepEqual(gemCheck.activities, ['Reading', 'Searching', 'Running tests']);
     assert.equal(gemCheck.allSpinning, true, `universal-gemini-${theme}: all 3 live subagents show running spinner`);
 
     const gemTurnBox = await gemPage.locator('#transcript > .turn').boundingBox();

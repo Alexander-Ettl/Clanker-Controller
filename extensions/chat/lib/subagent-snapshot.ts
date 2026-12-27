@@ -141,7 +141,9 @@ function enforceByteBudget(agents: PersistedSubagent[], maxBytes: number): Persi
   let total = 2 + sizes.reduce((sum, n) => sum + n, 0);
   if (total <= maxBytes) return agents;
 
-  // Phase 1: Trim oldest events from whichever agent currently holds the most events.
+  // Phase 1: Trim oldest events from whichever agent currently holds the most events. Each event is measured once:
+  // measuring the whole agent again after every cut took the extension host over a second on a long chat.
+  const eventSizes: Array<number[] | undefined> = [];
   while (total > maxBytes) {
     let bestIdx = -1;
     let bestLen = 0;
@@ -152,12 +154,14 @@ function enforceByteBudget(agents: PersistedSubagent[], maxBytes: number): Persi
       }
     }
     if (bestIdx < 0 || bestLen === 0) break;
-    const item = agents[bestIdx];
+    const events = agents[bestIdx].events;
+    const known = eventSizes[bestIdx] ||= events.map((event) => Buffer.byteLength(JSON.stringify(event), 'utf8'));
     const drop = Math.max(1, Math.min(bestLen, Math.ceil(bestLen * 0.25)));
-    item.events.splice(0, drop);
-    const nextSize = itemSize(item);
-    total += nextSize - sizes[bestIdx];
-    sizes[bestIdx] = nextSize;
+    events.splice(0, drop);
+    // Every dropped event takes its comma along, except the last one of an emptied list.
+    const freed = known.splice(0, drop).reduce((sum, n) => sum + n, 0) + drop - (events.length ? 0 : 1);
+    total -= freed;
+    sizes[bestIdx] -= freed;
   }
 
   // Phase 2: Progressively tighten oversized prompt/output strings if still over budget.

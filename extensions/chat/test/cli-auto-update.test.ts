@@ -385,6 +385,25 @@ test('Grok uses the matching npm/Node prefix for a positively identified POSIX n
   }
 });
 
+test('a Windows npm shim that runs a native program resolves to that program', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { resolveShim } = require('../lib/binary-locator.ts');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-npm-shim-'));
+  const shim = path.join(dir, 'claude.cmd');
+  const relative = 'node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe';
+  const program = path.join(dir, relative);
+  try {
+    // As npm writes it for Claude Code 2.1.358.
+    fs.writeFileSync(shim, '@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n"%dp0%\\' + relative + '"   %*\r\n');
+    assert.equal(resolveShim(shim), null, 'not there yet: npm is still installing');
+    fs.mkdirSync(path.dirname(program), { recursive: true });
+    fs.writeFileSync(program, '');
+    assert.deepEqual(resolveShim(shim), { command: program, args: [] });
+  } finally { fs.rmSync(dir, { force: true, recursive: true }); }
+});
+
 test('Grok Windows npm shim resolves the official extensionless launcher through adjacent Node', () => {
   const fs = require('node:fs');
   const os = require('node:os');

@@ -132,7 +132,11 @@ function resolvePromptFile(promptFile, { baseDir, readFile }) {
   if (resolved !== root && !resolved.startsWith(root + path.sep)) {
     throw new Error(`Prompt file "${promptFile}" escapes the routine folder.`);
   }
-  const reader = typeof readFile === 'function' ? readFile : (p) => fs.readFileSync(p, 'utf8');
+  const reader = typeof readFile === 'function' ? readFile : (p) => {
+    const real = fs.realpathSync(p); // a link must not lead out of the folder either
+    if (!real.startsWith(fs.realpathSync(root) + path.sep)) throw new Error(`Prompt file "${promptFile}" escapes the routine folder.`);
+    return fs.readFileSync(real, 'utf8');
+  };
   return String(reader(resolved) || '').trim();
 }
 

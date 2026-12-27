@@ -47,7 +47,7 @@ try {
     await emit({ type: 'chatLoaded', chat: { id: 'preview-review', modelId: 'auto', messages: [] } });
     async function open(item) {
       await emit({ type: 'attachmentSaved', chatId: 'preview-review', attachment: item });
-      await page.locator('.attachment-chip').last().click();
+      await page.locator('.attachment-chip').last().click({ position: { x: 18, y: 20 } }); // the thumbnail; a click on the name renames
       await page.locator('.image-lightbox.is-open').waitFor();
     }
     const preview = page.locator('.image-lightbox.is-open');
@@ -139,7 +139,7 @@ try {
       } });
     }
     await preview.getByRole('button', { name: 'Add to draft' }).click();
-    assert.match(await page.locator('.reply-quote-chip').last().getAttribute('title') || await page.locator('.reply-quote-chip').last().innerText(), /orbit\.svg|ChangeToMoon/);
+    assert.match(await page.locator('.reply-quote-chip').last().locator('.reply-quote-text').getAttribute('title'), /orbit\.svg|ChangeToMoon/);
     if (!light) {
       await open(model);
       const canvas = preview.locator('.cad-canvas');

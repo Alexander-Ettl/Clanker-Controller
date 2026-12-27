@@ -40,6 +40,7 @@ impl ParentWatch {
 
     /// Blocks for up to `timeout`; returns `true` once the parent has exited.
     pub fn wait_for_exit(&self, timeout: Duration) -> bool {
+        #[cfg(any(target_os = "linux", target_os = "android", windows))]
         let ms = timeout.as_millis().min(i32::MAX as u128) as u32;
         match &self.kind {
             WatchKind::AlreadyGone => true,

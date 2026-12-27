@@ -46,6 +46,20 @@ function write(level, source, ...parts) {
   return append({ level, source: String(source || 'extension'), message: texts.join(' '), stack });
 }
 
+const FALLBACK_REPEAT_MS = 10 * 60 * 1000;
+const fallbacksSaid = new Map<string, number>();
+
+/** Something failed and a second implementation does the job. The user sees no difference, so the log has to say it: once per cause and ten minutes. */
+function fallback(source, what, error) {
+  const cause = error?.message || String(error);
+  const key = `${source}\0${what}\0${cause}`;
+  const now = Date.now();
+  if (now - (fallbacksSaid.get(key) ?? -Infinity) < FALLBACK_REPEAT_MS) return;
+  if (fallbacksSaid.size >= 200) fallbacksSaid.clear();
+  fallbacksSaid.set(key, now);
+  write('warn', source, `${what} (${cause})`);
+}
+
 function append({ level, source, message, stack = '', details = '', origin = 'host', time = Date.now() }) {
   const entry = { id: nextId++, time, level, source: clip(source).slice(0, 80), message: clip(message), stack: clip(stack), details: clip(details), origin };
   entries.push(entry);
@@ -88,6 +102,7 @@ module.exports = {
   warn: (source, ...parts) => write('warn', source, ...parts),
   error: (source, ...parts) => write('error', source, ...parts),
   write,
+  fallback,
   /** Adds a prepared entry: { level, source, message, stack?, details? }. */
   add: (entry) => append({ ...entry, level: LEVELS.includes(entry?.level) ? entry.level : 'info', source: String(entry?.source || 'extension'), message: String(entry?.message ?? '') }),
   fromWebview,

@@ -49,6 +49,15 @@ test('Linux: a chime that cannot be decoded falls through, a missing sound file 
   assert.equal(silent.calls.length, 0);
 });
 
+test('macOS: a reply shows a notification whose text cannot become script, and plays the chime at its volume', async () => {
+  const { spawnImpl, calls } = fakeSpawn();
+  notifyReply({ platform: 'darwin', spawnImpl, existsImpl: () => false, volume: 0.5, toast: { agent: 'claude', text: 'Say "hi" & do shell script now.', chatTitle: 'Mac' } });
+  await settle();
+  const toast = calls.find((call) => call[0] === 'osascript');
+  assert.deepEqual(toast.slice(-2), ['Claude replied · Mac', 'Say "hi" & do shell script now.']);
+  assert.deepEqual(calls.find((call) => call[0] === 'afplay'), ['afplay', '-v', '0.50', '/System/Library/Sounds/Glass.aiff']);
+});
+
 test('Linux: images reach the clipboard through wl-copy on Wayland and xclip on X11, and a missing tool says what to install', async () => {
   const wayland = clipboardImageCommand('/tmp/a.png', { platform: 'linux', env: { WAYLAND_DISPLAY: 'wayland-0' } });
   assert.deepEqual([wayland.command, wayland.args, wayland.stdinFile], ['wl-copy', ['--type', 'image/png'], '/tmp/a.png']);

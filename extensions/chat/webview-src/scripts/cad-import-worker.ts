@@ -18,7 +18,16 @@ interface CadImportWorkerPayload {
   wasmModule?: WebAssembly.Module;
   wantCacheBytes?: boolean;
   useStepLanes?: boolean;
+  /** Largest distance (mm) between a curved STEP/IGES face and its triangles. Unset: fast display quality. */
+  meshTolerance?: number;
 }
+
+/** The kernel hands out linear light; everything after this file treats part colours as sRGB. */
+const srgbByte = (linear: number): number => {
+  const v = Math.max(0, Math.min(1, linear));
+  return Math.round((v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055) * 255);
+};
+const brepColor = (color?: ArrayLike<number> | null): string => (color ? `#${Array.from(color, (c) => srgbByte(c).toString(16).padStart(2, '0')).join('')}` : '');
 
 function buildOcctAssemblyTree(root: ClankerOcctNode | undefined, parts: ClankerCadPart[]): ClankerCadAssemblyNode[] | null {
   if (!root || typeof root !== 'object') return null;
@@ -255,8 +264,7 @@ function finishIndexedStep(result: ClankerOcctReadResult, bytes: Uint8Array, nam
   const parts: ClankerCadPart[] = [];
   for (const mesh of result.meshes) {
     const index = parts.length;
-    const color = mesh.color?.map(channel => Math.round(channel * 255).toString(16).padStart(2, '0')).join('');
-    parts.push({ name: mesh.name || `Part ${index + 1}`, color: color ? `#${color}` : '' });
+    parts.push({ name: mesh.name || `Part ${index + 1}`, color: brepColor(mesh.color) });
   }
   const assemblyTree = buildOcctAssemblyTree(result.root, parts);
   const hints = cadParsers.extractStepProgramHints(bytes);
@@ -264,15 +272,16 @@ function finishIndexedStep(result: ClankerOcctReadResult, bytes: Uint8Array, nam
   return cadParsers.finalizeScene({ mode: '3d', format, parts, indexedMeshes: result.meshes, assemblyTree, sourceProgram });
 }
 
-function importBrep(occt: ClankerOcctModule, bytes: Uint8Array, format: 'STEP' | 'IGES', name = ''): ClankerCadScene | null {
+function importBrep(occt: ClankerOcctModule, bytes: Uint8Array, format: 'STEP' | 'IGES', name = '', meshTolerance = 0): ClankerCadScene | null {
   const read = format === 'IGES' ? occt.ReadIgesFile : occt.ReadStepFile;
-  const result = read(bytes, { linearDeflection: 0.001, angularDeflection: 0.5 });
+  const result = read(bytes, meshTolerance > 0
+    ? { linearDeflectionType: 'absolute_value', linearDeflection: meshTolerance, angularDeflection: 0.5 }
+    : { linearDeflection: 0.001, angularDeflection: 0.5 });
   if (!result.success || !result.meshes.length) return null;
   const parts: ClankerCadPart[] = [];
   for (const mesh of result.meshes) {
     const index = parts.length;
-    const color = mesh.color?.map(channel => Math.round(channel * 255).toString(16).padStart(2, '0')).join('');
-    parts.push({ name: mesh.name || `Part ${index + 1}`, color: color ? `#${color}` : '' });
+    parts.push({ name: mesh.name || `Part ${index + 1}`, color: brepColor(mesh.color) });
   }
   const assemblyTree = buildOcctAssemblyTree(result.root, parts);
   const hints = format === 'IGES' ? cadParsers.extractIgesProgramHints(bytes) : cadParsers.extractStepProgramHints(bytes);
@@ -472,15 +481,15 @@ globalThis.onmessage = async ({ data }: MessageEvent<CadImportWorkerPayload | { 
         try {
           const occt = await loadOcct(wasmModule, wasmBinary, wasmUrl);
           const heap = occt as unknown as StepHeap;
-          usePrepared=Boolean(data.useStepLanes && format==='STEP' && wasmModule && typeof heap.PrepareStepGroups==='function' && bytes.byteLength>=16*1048576 && bytes.byteLength<=64*1048576 && (navigator.hardwareConcurrency||1)>=4);
+          usePrepared=Boolean(data.useStepLanes && !data.meshTolerance && format==='STEP' && wasmModule && typeof heap.PrepareStepGroups==='function' && bytes.byteLength>=16*1048576 && bytes.byteLength<=64*1048576 && (navigator.hardwareConcurrency||1)>=4);
           if(usePrepared){const raw=await readStepGroups(heap,bytes,wasmModule);scene=finishIndexedStep(raw,bytes,name);if(!scene)throw Error('Incomplete grouped STEP import');}
-          else scene=importBrep(occt,bytes,format,name);
+          else scene=importBrep(occt,bytes,format,name,data.meshTolerance);
           viaOcct = Boolean(scene);
         } catch (error) { if(usePrepared)throw error; /* Ordinary stock reads retain the JS preview fallback. */ }
       }
       scene ||= cadParsers.parseCad(bytes, name, formatOverride);
     }
-    scene = await simplifyScene(scene);
+    if (!data.meshTolerance) scene = await simplifyScene(scene); // a measuring mesh stays as imported
     if (!scene.stats.triangles && !scene.stats.edges && !scene.previewImage && !scene.texts.length && !(scene.fills?.length) && !(scene.points?.length) && !scene.cloud && !scene.toolpath && !scene.stats.note) throw new Error('No displayable geometry in this CAD file.');
     // GPU-ready normals/AO/edges here instead of a multi-hundred-ms task on the page's main thread.
     if (scene.mode === '3d' && scene.positions && scene.normals && scene.triParts) {

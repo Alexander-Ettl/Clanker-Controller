@@ -684,22 +684,7 @@ body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .rtn-lane-
   min-width: 0;
   color: var(--text-tertiary);
 }
-.rtn-spinner {
-  flex: none;
-  width: 11px;
-  height: 11px;
-  border-width: 2px;
-  box-shadow: 0 0 3px color-mix(in srgb, var(--agent) 28%, transparent);
-}
-.rtn-spinner::before,
-.rtn-spinner::after { inset: -2px; }
-.rtn-spinner::before {
-  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
-  mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
-}
-.rtn-spinner::after {
-  box-shadow: 0 0 7px color-mix(in srgb, var(--agent) 42%, transparent);
-}
+.rtn-spinner { width: 14px; height: 14px; }
 .rtn-lane-col.is-run .rtn-lane-state { color: var(--text-secondary); }
 .rtn-lane-col.is-err .rtn-lane-state { color: var(--fg-red-strong); }
 .rtn-lane-col.is-warn .rtn-lane-state { color: var(--fg-orange); }
@@ -806,7 +791,6 @@ body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .rtn-lane-
   flex: none;
   background: var(--text-tertiary);
 }
-.rtn-dot.is-run { background: var(--accent); animation: rtn-node-breathe 1.6s ease-in-out infinite; }
 .rtn-dot.is-ok { background: var(--fg-green); }
 .rtn-dot.is-warn { background: var(--warning); }
 .rtn-dot.is-err { background: var(--destructive); }

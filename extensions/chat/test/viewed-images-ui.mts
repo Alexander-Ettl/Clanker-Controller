@@ -46,10 +46,20 @@ const IMG_COURSE = svgUri(`<svg xmlns="http://www.w3.org/2000/svg" width="420" h
   <polygon points="268,44 288,51 268,58" fill="#59c3aa"/>
 </svg>`);
 
+const IMG_OVERVIEW = svgUri(`<svg xmlns="http://www.w3.org/2000/svg" width="380" height="240" viewBox="0 0 380 240">
+  <rect width="380" height="240" fill="#181b22"/>
+  <rect x="24" y="24" width="156" height="90" rx="10" fill="#252a36" stroke="#3b82f6" stroke-width="2"/>
+  <rect x="200" y="24" width="156" height="90" rx="10" fill="#252a36" stroke="#374151" stroke-width="2"/>
+  <rect x="24" y="128" width="332" height="88" rx="10" fill="#202531" stroke="#374151" stroke-width="2"/>
+  <circle cx="102" cy="69" r="22" fill="#3b82f6"/>
+  <circle cx="278" cy="69" r="22" fill="#10b981"/>
+</svg>`);
+
 const FIXTURES: Record<string, { uri?: string; error?: string; mime?: string }> = {
   'renders/cheese.png': { uri: IMG_CHEESE, mime: 'image/png' },
   'renders/mouse.png': { uri: IMG_MOUSE, mime: 'image/png' },
   'renders/course.png': { uri: IMG_COURSE, mime: 'image/png' },
+  'renders/overview.png': { uri: IMG_OVERVIEW, mime: 'image/png' },
   'renders/missing.png': { error: 'File not found' },
 };
 
@@ -83,7 +93,10 @@ async function installPreviewMock(page: any) {
   }, FIXTURES);
 }
 
-const browser = await chromium.launch({ headless: true });
+const browser = await chromium.launch({
+  headless: true,
+  args: ['--disable-dev-shm-usage', '--disable-gpu'],
+});
 try {
   for (const theme of ['dark', 'light'] as const) {
     const { page, problems } = await openChat(browser, { width: 620, height: 700, scale: 2, realTime: true });
@@ -158,11 +171,41 @@ try {
       animations: 'disabled',
     });
 
-    // Clicking a thumbnail opens the lightbox preview.
-    await page.locator('.viewed-images-tile').first().click();
-    await page.locator('.image-lightbox').first().waitFor({ state: 'visible', timeout: 3000 });
+    // Clicking a thumbnail opens a turn-wide gallery lightbox with left/right edge arrows, top counter, and ArrowLeft/ArrowRight navigation.
+    await page.locator('.viewed-images-tile').nth(1).click();
+    const lb = page.locator('.image-lightbox.is-gallery').first();
+    await lb.waitFor({ state: 'visible', timeout: 3000 });
+    assert.equal((await lb.locator('.image-lightbox-count').textContent())?.trim(), '2 / 3');
+    assert.match((await lb.locator('.image-lightbox-caption').textContent()) || '', /mouse\.png/);
+    assert.equal(await lb.locator('.image-lightbox-edge.is-prev').isVisible(), true, 'left edge arrow visible');
+    assert.equal(await lb.locator('.image-lightbox-edge.is-next').isVisible(), true, 'right edge arrow visible');
+    assert.equal(await lb.locator('.image-lightbox-edge.is-prev').getAttribute('aria-disabled'), 'false');
+    assert.equal(await lb.locator('.image-lightbox-edge.is-next').getAttribute('aria-disabled'), 'false');
+
+    await page.waitForTimeout(160);
+    await lb.screenshot({ path: path.join(outDir, `viewed-images-gallery-${theme}.png`), animations: 'disabled' });
+
+    // Right edge arrow -> 3 / 3 (course.png), next disabled at end.
+    await lb.locator('.image-lightbox-edge.is-next').click();
+    assert.equal((await lb.locator('.image-lightbox-count').textContent())?.trim(), '3 / 3');
+    assert.match((await lb.locator('.image-lightbox-caption').textContent()) || '', /course\.png/);
+    assert.equal(await lb.locator('.image-lightbox-edge.is-next').getAttribute('aria-disabled'), 'true');
+
+    // Keyboard ArrowLeft twice -> 2 / 3 -> 1 / 3 (cheese.png), prev disabled at start.
+    await page.keyboard.press('ArrowLeft');
+    assert.equal((await lb.locator('.image-lightbox-count').textContent())?.trim(), '2 / 3');
+    await page.keyboard.press('ArrowLeft');
+    assert.equal((await lb.locator('.image-lightbox-count').textContent())?.trim(), '1 / 3');
+    assert.match((await lb.locator('.image-lightbox-caption').textContent()) || '', /cheese\.png/);
+    assert.equal(await lb.locator('.image-lightbox-edge.is-prev').getAttribute('aria-disabled'), 'true');
+
+    // Keyboard ArrowRight -> 2 / 3.
+    await page.keyboard.press('ArrowRight');
+    assert.equal((await lb.locator('.image-lightbox-count').textContent())?.trim(), '2 / 3');
+
     await page.keyboard.press('Escape');
-    await page.waitForTimeout(80);
+    await page.waitForTimeout(260);
+    assert.equal(await page.locator('.image-lightbox').count(), 0, 'Escape closes gallery lightbox');
 
     // Clicking the summary collapses and re-expands cleanly.
     await group.locator('> summary').click();

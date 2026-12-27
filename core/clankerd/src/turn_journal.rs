@@ -3,7 +3,7 @@
 //! Keeps full streaming assistant state (`text`, `thoughts`, `tools`, `usage`,
 //! `model`, `agent`, `error`, `completed`) independent of the bounded replay ring
 //! buffer, and atomically persists checkpoints + final `TurnComplete` snapshots
-//! to `<session_dir>/<chat_id>.json` whenever no UI client is attached.
+//! to the chat's file in `session_dir` whenever no UI client is attached.
 
 use std::collections::VecDeque;
 use std::fs;
@@ -13,7 +13,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use clanker_core::chat_store::{is_valid_chat_id, write_json_atomic};
+use clanker_core::chat_store::{chat_file, is_valid_chat_id, write_chat_document};
 use clanker_protocol::events::{
     StreamEvent, ToolEndPayload, ToolProgressPayload, ToolStartPayload, ToolStatus,
 };
@@ -57,9 +57,23 @@ pub struct ToolCallSnapshot {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TurnSnapshot {
+    // Internal journal clocks. No change to the client replay protocol.
+    #[serde(skip)]
+    pub dispatch_ms: Option<u64>,
+    #[serde(skip)]
+    pub first_text_ms: Option<u64>,
+    #[serde(skip)]
+    pub finished_ms: Option<u64>,
+    #[serde(skip)]
+    pub retries: u64,
+    #[serde(skip)]
+    pub quota_stop: bool,
     pub text: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub thoughts: Vec<String>,
+    /// Where each thought sits in `text`, in UTF-16 units like the offsets of `tools`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub thought_offsets: Vec<usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<ToolCallSnapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -85,6 +99,8 @@ pub struct TurnSnapshot {
 #[derive(Debug, Clone, Default)]
 pub struct TurnAccumulator {
     snapshot: TurnSnapshot,
+    /// Length of `snapshot.text` in UTF-16 units, which is how the clients count.
+    text_units: usize,
     in_thought: bool,
     has_data: bool,
     dirty: bool,
@@ -93,10 +109,12 @@ pub struct TurnAccumulator {
 impl TurnAccumulator {
     pub fn reset(&mut self, agent: Option<&str>, model: Option<&str>) {
         self.snapshot = TurnSnapshot {
+            dispatch_ms: Some(crate::state::now_unix_ms()),
             agent: agent.map(str::to_owned),
             model: model.map(str::to_owned),
             ..TurnSnapshot::default()
         };
+        self.text_units = 0;
         self.in_thought = false;
         self.has_data = true;
         self.dirty = false;
@@ -114,6 +132,11 @@ impl TurnAccumulator {
         self.dirty = false;
     }
 
+    /// Saving failed, so there is still something to save.
+    pub fn mark_dirty(&mut self) {
+        self.dirty = true;
+    }
+
     pub fn snapshot(&self) -> TurnSnapshot {
         self.snapshot.clone()
     }
@@ -126,11 +149,22 @@ impl TurnAccumulator {
         self.has_data = true;
         match event {
             StreamEvent::Delta {
-                text, model, agent, ..
+                text,
+                model,
+                agent,
+                extra,
+                ..
             } => {
                 self.in_thought = false;
+                if self.snapshot.first_text_ms.is_none()
+                    && !text.trim().is_empty()
+                    && extra.get("fallback") != Some(&Value::Bool(true))
+                {
+                    self.snapshot.first_text_ms = Some(crate::state::now_unix_ms());
+                }
                 if !text.is_empty() {
                     self.snapshot.text.push_str(text);
+                    self.text_units += text.encode_utf16().count();
                     self.dirty = true;
                 }
                 if let Some(m) = model {
@@ -148,11 +182,10 @@ impl TurnAccumulator {
                     if self.in_thought {
                         if let Some(last) = self.snapshot.thoughts.last_mut() {
                             last.push_str(text);
-                        } else {
-                            self.snapshot.thoughts.push(text.clone());
                         }
                     } else {
                         self.snapshot.thoughts.push(text.clone());
+                        self.snapshot.thought_offsets.push(self.text_units);
                         self.in_thought = true;
                     }
                     self.dirty = true;
@@ -249,7 +282,20 @@ impl TurnAccumulator {
                 }
                 self.dirty = true;
             }
-            StreamEvent::UpstreamError { detail, agent, .. } => {
+            StreamEvent::Notice { text, .. }
+                if text.contains("upstream is unavailable. Retrying") =>
+            {
+                self.snapshot.retries = self.snapshot.retries.saturating_add(1);
+            }
+            StreamEvent::UpstreamError {
+                detail,
+                agent,
+                extra,
+                ..
+            } => {
+                if let Some(n) = extra.get("retries").and_then(Value::as_u64) {
+                    self.snapshot.retries = n.max(self.snapshot.retries);
+                }
                 self.in_thought = false;
                 self.snapshot.error = Some(detail.clone());
                 if let Some(a) = agent {
@@ -262,6 +308,13 @@ impl TurnAccumulator {
             StreamEvent::TurnComplete(payload) => {
                 self.in_thought = false;
                 self.snapshot.completed = true;
+                self.snapshot.finished_ms = Some(crate::state::now_unix_ms());
+                self.snapshot.quota_stop = payload.cap_stop == Some(true)
+                    || payload.cap_blocked == Some(true)
+                    || payload
+                        .extra
+                        .get("limitError")
+                        .is_some_and(|v| v.as_bool() == Some(true) || v.is_string());
                 if payload.interrupted.is_some() {
                     self.snapshot.interrupted = payload.interrupted;
                 }
@@ -357,7 +410,7 @@ impl TurnAccumulator {
             error: None,
             exit_code: None,
             status: p.status,
-            offset: Some(self.snapshot.text.len()),
+            offset: Some(self.text_units),
         });
     }
 
@@ -450,7 +503,7 @@ impl TurnAccumulator {
                 error: p.error,
                 exit_code: p.exit_code,
                 status: p.status,
-                offset: Some(self.snapshot.text.len()),
+                offset: Some(self.text_units),
             });
         }
     }
@@ -512,7 +565,7 @@ pub fn write_through_chat_json(
             "session_dir must be absolute",
         ));
     }
-    let path = dir.join(format!("{chat_id}.json"));
+    let path = chat_file(dir, chat_id);
     let raw = match fs::read_to_string(&path) {
         Ok(r) => r,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
@@ -525,6 +578,10 @@ pub fn write_through_chat_json(
         return Ok(false);
     };
     let now = now_iso_utc();
+    let message_count = root
+        .get("messages")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
     let msg_agent: Option<String> = {
         let Some(messages) = root.get_mut("messages").and_then(Value::as_array_mut) else {
             return Ok(false);
@@ -539,9 +596,36 @@ pub fn write_through_chat_json(
             return Ok(false);
         };
 
+        // Keep host timestamps when a foreground run finishes detached. For a
+        // queued daemon start use the accumulator clock, not the disk write time.
+        if let Some(start) = snapshot.dispatch_ms {
+            msg.entry("historyStartedAt").or_insert(json!(start));
+            if let Some(metrics) = msg.get_mut("historyMetrics").and_then(Value::as_object_mut) {
+                let dispatch = metrics
+                    .get("dispatchedAt")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(start);
+                metrics.insert("dispatchedAt".into(), json!(dispatch));
+                if let Some(ready) = metrics.remove("readyAt").and_then(|v| v.as_u64()) {
+                    metrics.insert("queueMs".into(), json!(dispatch.checked_sub(ready)));
+                }
+                if let Some(ms) = snapshot.first_text_ms.and_then(|t| t.checked_sub(dispatch)) {
+                    metrics.entry("firstTextMs").or_insert(json!(ms));
+                }
+                let previous = metrics
+                    .get("engineRetries")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                metrics.insert(
+                    "engineRetries".into(),
+                    json!(snapshot.retries.max(previous)),
+                );
+            }
+        }
         msg.insert("text".to_owned(), Value::String(snapshot.text.clone()));
         if !snapshot.thoughts.is_empty() {
             msg.insert("thoughts".to_owned(), json!(snapshot.thoughts));
+            msg.insert("thoughtOffsets".to_owned(), json!(snapshot.thought_offsets));
         }
         if !snapshot.tools.is_empty() {
             if let Ok(tools_val) = serde_json::to_value(&snapshot.tools) {
@@ -568,7 +652,25 @@ pub fn write_through_chat_json(
         }
         if snapshot.completed {
             msg.insert("inProgress".to_owned(), Value::Bool(false));
-            msg.insert("at".to_owned(), Value::String(now.clone()));
+            let stop = if snapshot.quota_stop {
+                "quota_limit"
+            } else if snapshot.interrupted == Some(true) {
+                "interrupted"
+            } else if snapshot.error.is_some() {
+                "error"
+            } else {
+                "completed"
+            };
+            msg.insert("historyStop".into(), json!(stop));
+            msg.insert(
+                "at".to_owned(),
+                Value::String(
+                    snapshot
+                        .finished_ms
+                        .map(format_iso_utc_ms)
+                        .unwrap_or_else(|| now.clone()),
+                ),
+            );
             if snapshot.interrupted == Some(true) {
                 msg.insert("interrupted".to_owned(), Value::Bool(true));
             }
@@ -604,17 +706,25 @@ pub fn write_through_chat_json(
                     .map(str::to_owned)
             });
         if let Some(agent_key) = agent_key {
-            if !root.get("cliSessions").is_some_and(Value::is_object) {
-                root.insert("cliSessions".to_owned(), json!({}));
+            if !root.get("sessions").is_some_and(Value::is_object) {
+                root.insert("sessions".to_owned(), json!({}));
             }
-            if let Some(cli_sessions) = root.get_mut("cliSessions").and_then(Value::as_object_mut) {
-                cli_sessions.insert(agent_key, Value::String(sid.to_owned()));
+            if let Some(sessions) = root.get_mut("sessions").and_then(Value::as_object_mut) {
+                let entry = sessions.entry(agent_key).or_insert_with(|| json!({}));
+                if !entry.is_object() {
+                    *entry = json!({});
+                }
+                entry["id"] = json!(sid);
+                // The agent has read everything up to its own reply: the next briefing starts after it.
+                if snapshot.completed {
+                    entry["seen"] = json!(message_count);
+                }
             }
         }
     }
 
     root.insert("updatedAt".to_owned(), Value::String(now));
-    write_json_atomic(&path, &doc)?;
+    write_chat_document(&path, &doc)?;
     Ok(true)
 }
 
@@ -647,7 +757,7 @@ pub fn start_detached_turn_chat_json(
             "session_dir must be absolute",
         ));
     }
-    let path = dir.join(format!("{chat_id}.json"));
+    let path = chat_file(dir, chat_id);
     let raw = match fs::read_to_string(&path) {
         Ok(r) => r,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
@@ -660,8 +770,15 @@ pub fn start_detached_turn_chat_json(
         return Ok(false);
     };
 
+    let mut queued = None;
     if let Some(tq) = root.get_mut("turnQueue").and_then(Value::as_object_mut) {
         if let Some(turns) = tq.get_mut("turns").and_then(Value::as_array_mut) {
+            if let Some(pos) = turns
+                .iter()
+                .position(|t| t["id"].as_str() == Some(popped_turn_id))
+            {
+                queued = Some(turns.remove(pos));
+            }
             turns.retain(|entry| entry.get("id").and_then(Value::as_str) != Some(popped_turn_id));
         }
         if let Some(order) = tq.get_mut("order").and_then(Value::as_array_mut) {
@@ -690,10 +807,30 @@ pub fn start_detached_turn_chat_json(
         messages.push(Value::Object(user_msg));
 
         let mut asst_msg = Map::new();
+        let turn = queued.unwrap_or_default();
+        if let Ok(id) = crate::auth::random_hex(16) {
+            asst_msg.insert("historyRunId".into(), json!(id));
+        }
+        asst_msg.insert(
+            "hostVersion".into(),
+            json!(format!("clankerd-{}", env!("CARGO_PKG_VERSION"))),
+        );
+        asst_msg.insert("historyMetrics".into(), json!({
+            "build":crate::state::compute_current_exe_sha256(),
+            "queued":true,"scheduled":turn["scheduled"] == true,"readyAt":turn["historyQueuedAt"].as_u64(),
+            "steers":0,"engineRetries":0,"retryCount":turn["retryCount"].as_u64().unwrap_or(0),
+            "followUpOf":turn["retryOf"].as_str().or(turn["followUpOf"].as_str()),
+            "followUpKind":if turn["retryOf"].is_string(){Some("retry")}else if turn["postTurnMeta"]["mode"]=="command"{Some("autoFix")}else{None}
+        }));
         asst_msg.insert("role".to_owned(), Value::String("assistant".to_owned()));
         asst_msg.insert("text".to_owned(), Value::String(String::new()));
         if let Some(m) = model.map(str::trim).filter(|s| !s.is_empty()) {
             asst_msg.insert("model".to_owned(), Value::String(m.to_owned()));
+            // The queue knows the id the editor uses for the model; `m` is the tool's own name for it.
+            let id = turn["modelId"]
+                .as_str()
+                .filter(|id| !matches!(*id, "" | "auto"));
+            asst_msg.insert("modelId".to_owned(), json!(id.unwrap_or(m)));
         }
         if let Some(a) = agent.map(str::trim).filter(|s| !s.is_empty()) {
             asst_msg.insert("agent".to_owned(), Value::String(a.to_owned()));
@@ -704,7 +841,7 @@ pub fn start_detached_turn_chat_json(
     }
 
     root.insert("updatedAt".to_owned(), Value::String(now));
-    write_json_atomic(&path, &doc)?;
+    write_chat_document(&path, &doc)?;
     Ok(true)
 }
 
@@ -723,7 +860,7 @@ pub fn pause_detached_queue_chat_json(session_dir: &str, chat_id: &str) -> io::R
             "session_dir must be absolute",
         ));
     }
-    let path = dir.join(format!("{chat_id}.json"));
+    let path = chat_file(dir, chat_id);
     let raw = match fs::read_to_string(&path) {
         Ok(r) => r,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
@@ -742,7 +879,7 @@ pub fn pause_detached_queue_chat_json(session_dir: &str, chat_id: &str) -> io::R
         tq.insert("paused".to_owned(), Value::Bool(true));
     }
     root.insert("updatedAt".to_owned(), Value::String(now_iso_utc()));
-    write_json_atomic(&path, &doc)?;
+    write_chat_document(&path, &doc)?;
     Ok(true)
 }
 
@@ -924,7 +1061,9 @@ fn execute_journal_op(op: JournalOp) {
             snapshot,
         } => {
             if let Err(err) = write_through_chat_json(&session_dir, &chat_id, &snapshot) {
-                eprintln!("clankerd: detached write-through failed for {chat_id}: {err}");
+                clanker_core::log_line!(
+                    "clankerd: detached write-through failed for {chat_id}: {err}"
+                );
             }
         }
         JournalOp::StartDetachedTurn {
@@ -947,7 +1086,9 @@ fn execute_journal_op(op: JournalOp) {
                 agent.as_deref(),
                 &remaining_turn_ids,
             ) {
-                eprintln!("clankerd: start detached turn failed for {chat_id}: {err}");
+                clanker_core::log_line!(
+                    "clankerd: start detached turn failed for {chat_id}: {err}"
+                );
             }
         }
         JournalOp::PauseDetachedQueue {
@@ -955,7 +1096,9 @@ fn execute_journal_op(op: JournalOp) {
             chat_id,
         } => {
             if let Err(err) = pause_detached_queue_chat_json(&session_dir, &chat_id) {
-                eprintln!("clankerd: pause detached queue failed for {chat_id}: {err}");
+                clanker_core::log_line!(
+                    "clankerd: pause detached queue failed for {chat_id}: {err}"
+                );
             }
         }
     }
@@ -970,6 +1113,7 @@ impl Drop for TurnJournalWriter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clanker_core::chat_store::write_json_atomic;
     use clanker_protocol::events::{TurnCompletePayload, UsageDetail};
     use std::collections::BTreeMap;
 
@@ -1060,6 +1204,7 @@ mod tests {
         let snap = acc.snapshot();
         assert_eq!(snap.text, "Hello world!");
         assert_eq!(snap.thoughts, vec!["First thought".to_owned()]);
+        assert_eq!(snap.thought_offsets.len(), 1);
         assert_eq!(snap.tools.len(), 1);
         assert_eq!(snap.tools[0].name, "Bash");
         assert!(snap.tools[0].done);
@@ -1071,6 +1216,64 @@ mod tests {
         assert_eq!(snap.cost_usd, Some(0.012));
         assert!(snap.completed);
         assert_eq!(snap.usage.as_ref().unwrap()["output"], 50);
+    }
+
+    #[test]
+    fn offsets_count_the_way_the_clients_do() {
+        let mut acc = TurnAccumulator::default();
+        let event = |v: Value| serde_json::from_value::<StreamEvent>(v).unwrap();
+        acc.reset(Some("claude"), None);
+        acc.apply(&event(json!({ "type": "delta", "text": "Grüße 🚀" })));
+        acc.apply(&event(json!({ "type": "thought", "text": "hm" })));
+        acc.apply(&event(
+            json!({ "type": "tool_start", "toolId": "t1", "name": "Bash" }),
+        ));
+        let snap = acc.snapshot();
+        assert_eq!(snap.thought_offsets, vec![8]);
+        assert_eq!(snap.tools[0].offset, Some(8));
+    }
+
+    #[test]
+    fn detached_queue_clocks_exclude_journal_write_latency() {
+        let dir =
+            std::env::temp_dir().join(format!("clankerd-queue-metrics-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("chat-42.json");
+        write_json_atomic(&file,&json!({"id":"chat-42","turnQueue":{"turns":[{"id":"q","modelId":"catalog-model","historyQueuedAt":100,"retryCount":2}]}})).unwrap();
+        let path = dir.to_str().unwrap();
+        start_detached_turn_chat_json(
+            path,
+            "chat-42",
+            "q",
+            "prompt",
+            &[],
+            Some("model"),
+            Some("agent"),
+            &[],
+        )
+        .unwrap();
+        let snapshot = TurnSnapshot {
+            dispatch_ms: Some(500),
+            first_text_ms: Some(650),
+            finished_ms: Some(850),
+            completed: true,
+            retries: 1,
+            ..TurnSnapshot::default()
+        };
+        write_through_chat_json(path, "chat-42", &snapshot).unwrap();
+        let saved: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+        let reply = &saved["messages"][1];
+        assert_eq!(reply["model"], "model");
+        assert_eq!(reply["modelId"], "catalog-model");
+        assert_eq!(reply["historyStartedAt"], 500);
+        assert_eq!(reply["at"], format_iso_utc_ms(850));
+        assert_eq!(reply["historyMetrics"]["queueMs"], 400);
+        assert_eq!(reply["historyMetrics"]["firstTextMs"], 150);
+        assert_eq!(reply["historyMetrics"]["engineRetries"], 1);
+        assert_eq!(reply["historyMetrics"]["retryCount"], 2);
+        assert_eq!(reply["historyMetrics"]["build"].as_str().unwrap().len(), 64);
+        assert_eq!(reply["historyStop"], "completed");
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

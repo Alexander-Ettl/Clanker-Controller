@@ -265,7 +265,7 @@ while True:
             reply,
             "ACP_STARTED:read=beta|write=True|exit=0|term=TERM_OK_42|rel=True|esc=-32602"
         );
-        assert_eq!(saved["cliSessions"]["acp:mock"], "acp-sess-42");
+        assert_eq!(saved["sessions"]["acp:mock"]["id"], "acp-sess-42");
 
         let mut client2 = daemon.authed();
         let shut = client2.request(&cmd("shut-acp", json!({ "type": "shutdown" })));
@@ -482,7 +482,7 @@ printf '{{"type":"result","subtype":"success","session_id":"%s","is_error":false
         );
         assert_eq!(saved_a["turnQueue"]["turns"].as_array().unwrap().len(), 0);
         assert_eq!(saved_a["turnQueue"]["order"].as_array().unwrap().len(), 0);
-        assert_eq!(saved_a["cliSessions"]["claude"], "sess-initial-777");
+        assert_eq!(saved_a["sessions"]["claude"]["id"], "sess-initial-777");
 
         let mut client2 = daemon.authed();
         let get_a = client2.request(&rpc(

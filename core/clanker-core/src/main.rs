@@ -77,6 +77,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(cmd) = args.first().map(String::as_str) {
         match cmd {
+            "history" => std::process::exit(clanker_core::history::run_cli(&args[1..])),
             "workspace-fingerprint" => {
                 run_workspace_fingerprint(&args[1..]);
                 return;
@@ -85,6 +86,7 @@ fn main() {
                 run_scaffolding_audit(&args[1..]);
                 return;
             }
+            "modules" => std::process::exit(clanker_core::modules::run_cli(&args[1..])),
             _ => {}
         }
     }

@@ -31,6 +31,8 @@
 .ah-card-desc { color: var(--text-secondary); font-size: 12px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 
 .ah-tile { --ah-accent: var(--accent); display: inline-grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 10px; corner-shape: squircle; background: linear-gradient(155deg, color-mix(in srgb, var(--ah-accent) 88%, white) 0%, var(--ah-accent) 60%, color-mix(in srgb, var(--ah-accent) 80%, black) 100%); color: #fff; font: 700 13px/1 var(--font-text); letter-spacing: 0.02em; text-shadow: 0 1px 1px rgb(0 0 0 / 0.25); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.28), 0 1px 3px rgb(0 0 0 / 0.18); }
+.ah-tile.has-picture { background: none; box-shadow: none; overflow: hidden; }
+.ah-tile.has-picture img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .ah-tile.is-large { width: 56px; height: 56px; border-radius: 15px; corner-shape: squircle; font-size: 19px; }
 .ah-tile.has-mark svg { width: 56%; height: 56%; display: block; filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.22)); }
 
@@ -83,6 +85,8 @@ body.vscode-light .ah-on { color: #047857; }
 .ah-row-actions { display: flex; align-items: center; gap: 4px; flex: none; align-self: center; }
 .cs-btn.ah-icon-btn { width: 28px; padding: 0; justify-content: center; }
 .cs-btn.ah-icon-btn svg { flex: none; }
+.ah-pin[aria-pressed='true'] { color: var(--fg-cyan); }
+.ah-pin[aria-pressed='true'] .pin-head { fill: currentColor; fill-opacity: 0.85; }
 .ah-chip { display: inline-flex; align-items: center; gap: 5px; height: 21px; padding: 0 3px 0 8px; border-radius: 999px; background: var(--ah-fill); border: 1px solid var(--ah-line); color: var(--text-secondary); font: 500 11px var(--font-text); white-space: nowrap; }
 .ah-chip::before { content: ''; width: 6px; height: 6px; }
 .ah-chip.is-plain { padding-right: 8px; }

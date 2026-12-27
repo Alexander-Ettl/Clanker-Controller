@@ -212,6 +212,53 @@ test('a sign-in that ends mid-turn re-queues the failed prompt behind the sign-i
   assert.deepEqual(run.queue.map(turn => turn.text), ['Then this']);
 });
 
+test('what somebody else wrote asks first, also when it is sent again or taken out of the queue and put back', async t => {
+  const f = fixture(t, 'connected'), run = f.chat(), host = f.host(run);
+  const modes = () => run.streamEngine.runs.map(entry => entry.permissionMode);
+  await run.startTurn({ text: 'An idea', modelId: MODEL, fromOthers: true, from: 'Sam' });
+  run.streamEngine.complete(); await flush();
+  await run.startTurn({ text: 'continue', modelId: MODEL });
+  run.streamEngine.complete(); await flush();
+  await run.startTurn({ text: 'Mine again', modelId: MODEL });
+  assert.deepEqual(modes(), ['ask', 'ask', 'fullAccess']);
+
+  run.enqueue({ id: 'theirs', text: 'Another idea', modelId: MODEL, queued: true, fromOthers: true, from: 'Sam' });
+  assert.equal(run.buildDaemonQueuePayload().turns[0].dispatch, null, 'not while nobody is here to answer');
+  let steered = false;
+  run.steerWithoutInterrupt = async () => { steered = true; };
+  await host.handleMessage({ type: 'steerQueuedTurn', chatId: run.chat.id, id: 'theirs', mode: 'steer' });
+  assert.deepEqual([steered, run.queue.map(turn => turn.id)], [false, ['theirs']], 'the running turn may do more');
+  const { fromOthers: _gone, from: _name, ...turn } = run.removeQueuedTurn('theirs');
+  run.restoreQueuedTurn({ turn, index: 0 });
+  assert.deepEqual([run.queue[0].fromOthers, run.queue[0].from], [true, 'Sam']);
+  run.streamEngine.complete(); await flush();
+
+  // One that never began, sent again by a button that knows only its text.
+  run.queue = [];
+  const start = run.streamEngine.start;
+  run.streamEngine.start = () => { throw new Error('No connection'); };
+  await run.startTurn({ text: 'A third idea', modelId: MODEL, fromOthers: true }).catch(() => {});
+  run.streamEngine.start = start;
+  run.chat.messages = []; run.turn = null; run.starting = false;
+  await run.startTurn({ text: 'A third idea', modelId: MODEL });
+  assert.equal(modes().at(-1), 'ask');
+
+  // One that came home with its chat, so nothing but the chat says who wrote it.
+  delete run.chat.othersWrote;
+  run.chat.messages = [{ role: 'user', text: 'From the hub', fromOthers: true }]; run.turn = null; run.starting = false;
+  await run.startTurn({ text: 'From the hub', modelId: MODEL });
+  assert.equal(modes().at(-1), 'ask');
+  assert.equal(run.resolveDaemonQueueTurnDispatch({ id: 'c', text: 'continue', modelId: MODEL }, []), null, 'and it does not go on with nobody there');
+
+  // The usage ends: nothing of it is scheduled, where it would run alone with every right.
+  const scheduled = [];
+  run.deps.schedulerQueue = { loaded: true, tasks: [], enqueue: async task => { scheduled.push(task); return { id: 's' }; } };
+  run.enqueue({ id: 'fourth', text: 'A fourth idea', modelId: MODEL, queued: true, fromOthers: true });
+  await run.scheduleQueuedUntilReset('codex', '', { continueTask: true, unrun: { text: 'A third idea', modelId: MODEL } });
+  assert.deepEqual([scheduled, run.queue.map(entry => [entry.text, entry.fromOthers, entry.pauseBefore])], [[], [['A third idea', true, true], ['A fourth idea', true, true]]]);
+  delete run.deps.schedulerQueue;
+});
+
 test('sending to Claude dismisses the Gemini sign-in banner while keeping its retry queued', async t => {
   const f = fixture(t, 'connected'), run = f.chat(), host = f.host(run);
   const gemini = require('./model-fixture.ts').models.find(model => model.agent === 'gemini').id;

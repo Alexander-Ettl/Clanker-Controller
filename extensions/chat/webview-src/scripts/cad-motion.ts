@@ -436,15 +436,17 @@
       if (hidden.some(Boolean)) for (let i = 0; i < ids.length; i++) if (hidden[ids[i]]) parts.add(scene.triParts[i]);
       return A.clearanceMap({ ...scene, positions, normals, _bvh: null, _pickBvh: null, _bodies: bodiesOf(scene) }, { gap, hidden: parts, signal, onProgress: share });
     };
-    const modelled = new Map<string, number>();
+    const modelled = new Map<string, { area: number; depth: number }>(), resting = new Set<string>();
     const base = await A.clearanceMap({ ...scene, _bvh: null, _bodies: bodiesOf(scene) }, { gap, signal });
-    for (const o of base.stats.interference) modelled.set(o.parts, o.area);
+    for (const o of base.stats.interference) modelled.set(o.parts, o);
+    for (const o of base.stats.touching) resting.add(o.parts);
     let tightest = Infinity, tightestAt = 0;
     for (let i = 0; i <= samples; i++) {
       const t = doc.duration * i / samples, result = await at(t, (p) => onProgress?.((i + p) / (samples + 1)));
       // Rotating a pin in its hole changes the overlap a little; only clear growth is a new collision.
-      for (const o of result.stats.interference) if (o.area > (modelled.get(o.parts) || 0) * 1.25 + 0.05) hits.push({ t, parts: o.parts, area: o.area });
+      for (const o of result.stats.interference) if (o.area > (modelled.get(o.parts)?.area || 0) * 1.25 + 0.05 || o.depth > (modelled.get(o.parts)?.depth || 0) * 1.25 + 0.02) hits.push({ t, parts: o.parts, area: o.area });
       for (const g of result.stats.tight) if (g.gap < tightest) { tightest = g.gap; tightestAt = t; }
+      for (const c of result.stats.touching) if (tightest > 0 && !resting.has(c.parts) && !modelled.has(c.parts)) { tightest = 0; tightestAt = t; }
     }
     const ranges: { from: number; to: number; parts: string }[] = [], stepSize = doc.duration / samples;
     for (const h of hits) {

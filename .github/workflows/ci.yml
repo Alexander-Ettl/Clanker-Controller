@@ -14,6 +14,10 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # Every system with a package of its own. The same list is in release.yml.
+  PLATFORMS: linux-x64,win32-x64,win32-arm64,darwin-arm64,darwin-x64
+
 jobs:
   changes:
     name: detect changes
@@ -102,22 +106,22 @@ jobs:
             echo "$FILES" | grep -Eq "$1" && echo "true" || echo "false"
           }
 
-          JS=$(match '^(extensions/|packages/|scripts/|package(-lock)?\.json$|tsconfig\.json$|\.github/workflows/ci\.yml$)')
-          RUST=$(match '^(core/|extensions/chat/lib/routine-reducer\.ts$|extensions/chat/test/routine-differential\.test\.ts$|\.github/workflows/ci\.yml$)')
+          JS=$(match '^(extensions/|packages/|modules/|scripts/|package(-lock)?\.json$|tsconfig\.json$|\.github/workflows/ci\.yml$)')
+          RUST=$(match '^(core/|extensions/chat/lib/(routine-reducer|modules)\.ts$|extensions/chat/test/(routine-differential|modules)\.test\.ts$|\.github/workflows/ci\.yml$)')
           DESKTOP=$(match '^(apps/desktop/|core/clanker-protocol/|core/clanker-client/|\.github/workflows/ci\.yml$)')
           # Everything the VSIX ships: the host and lib/ (bundled into out/), the webview source (built into media/),
           # skills, bundled packages, the native core and the scripts that build or stage them.
-          VSIX=$(match '^(core/|packages/|extensions/chat/(lib|media|webview-src|skills|bin)/|extensions/chat/(package\.json|extension\.(js|ts)|\.vscodeignore|test/vscode-smoke\.mts)$|scripts/(build-rust-core|build-host|build-webview|package-marketplace|bundle-extension|sync-pdfjs|stage-fast-occt|fetch-fast-occt)\.mts$|scripts/patches/|\.github/workflows/ci\.yml$)')
-          PREVIEW=$(match '^(extensions/chat/lib/(clanker-preview|cad-programs)\.(js|ts)$|extensions/chat/(media|webview-src/scripts)/cad-.*\.(js|ts)$|extensions/chat/test/clanker-preview.*|\.github/workflows/ci\.yml$)')
+          VSIX=$(match '^(core/|packages/|modules/|extensions/chat/(lib|media|webview-src|skills|bin)/|extensions/chat/(package\.json|extension\.(js|ts)|\.vscodeignore|test/vscode-smoke\.mts)$|scripts/(build-rust-core|build-host|build-modules|build-webview|package-marketplace|pick-vsix|bundle-extension|sync-pdfjs|stage-fast-occt|fetch-fast-occt)\.mts$|scripts/patches/|\.github/workflows/ci\.yml$)')
+          PREVIEW=$(match '^(modules/|extensions/chat/lib/(clanker-preview|cad-programs|modules|module-run)\.(js|ts)$|extensions/chat/(media|webview-src/scripts)/cad-.*\.(js|ts)$|extensions/chat/test/clanker-preview.*|\.github/workflows/ci\.yml$)')
           ATLAS=$(match '^(apps/atlas/|docs/wiki/|scripts/(atlas-wiki|verify-atlas-wiki)\.mts$|\.github/workflows/ci\.yml$)')
 
-          # Windows JS runs on every `main` JS push and on PRs touching OS/process/shell/path/voice/packaging paths.
+          # Windows and macOS JS run on every `main` JS push and on PRs touching OS/process/shell/path/voice/packaging paths.
           # Pure webview CSS/UI or platform-agnostic PR edits stay fast on Linux only.
           if [ "$JS" = "true" ]; then
             if [ "$EVENT_NAME" = "push" ]; then
               WIN_JS="true"
             else
-              WIN_JS=$(match '^(extensions/chat/extension\.(js|ts)$|extensions/chat/package\.json$|extensions/chat/lib/(acp-bridge|acp-presets|binary-locator|post-turn-checks|rust-engine|stream-engine|voice-.*|keep-awake|oom-guard|paths|clanker-preview|clanker-agent|clankerd-client|remote-gateway|pty-session|headless-runner|runner-service|scheduler-queue|chat-store|chat-recovery|git-.*|desktop-apps|media-pause)\.(js|ts)$|packages/|scripts/|\.github/workflows/ci\.yml$)')
+              WIN_JS=$(match '^(extensions/chat/extension\.(js|ts)$|extensions/chat/package\.json$|extensions/chat/lib/(acp-bridge|acp-presets|binary-locator|post-turn-checks|rust-engine|stream-engine|voice-.*|keep-awake|oom-guard|paths|clanker-preview|modules|module-host|module-run|clanker-agent|clankerd-client|remote-gateway|pty-session|headless-runner|runner-service|scheduler-queue|chat-store|chat-recovery|git-.*|desktop-apps|media-pause)\.(js|ts)$|packages/|scripts/|\.github/workflows/ci\.yml$)')
             fi
           else
             WIN_JS="false"
@@ -151,10 +155,10 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/ts-tools
-          key: ts-tools-${{ runner.os }}-node24-ts5-types22-vscode1.85
+          key: ts-tools-${{ runner.os }}-node24-ts5-types22-vscode1.90
       - name: Provision TS_TOOLS
         if: steps.ts-tools-cache.outputs.cache-hit != 'true'
-        run: npm install --no-audit --no-fund --prefix "${{ runner.temp }}/ts-tools" "typescript@5" "@types/node@22" "@types/vscode@1.85"
+        run: npm install --no-audit --no-fund --prefix "${{ runner.temp }}/ts-tools" "typescript@5" "@types/node@22" "@types/vscode@1.90"
       - run: npm run build:webview
       - run: npm run check
       - run: npm run typecheck
@@ -164,11 +168,17 @@ jobs:
         env:
           SKIP_RUST_DIFF: "1"
 
-  check-windows:
-    name: check (windows-latest)
+  check-windows-mac:
+    name: check (${{ matrix.os }})
     needs: [changes]
     if: needs.changes.outputs.js == 'true' && needs.changes.outputs.win_js == 'true'
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Intel, because GitHub has few Apple silicon runners and cancels a job that gets none within 15 minutes. The jobs that
+        # depend on the chip (build-rust-core, remote, editor-smoke) run on Apple silicon too.
+        os: [windows-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -224,7 +234,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -247,13 +257,17 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+      - run: cargo test --workspace --no-fail-fast
       - name: JS <-> Rust routine_reducer differential tests
         if: runner.os == 'Linux'
         working-directory: .
         run: |
           cargo build --example routine_diff_cli --manifest-path core/Cargo.toml
           CLANKER_ROUTINE_DIFF_CLI="$PWD/core/target/debug/examples/routine_diff_cli" node --test extensions/chat/test/routine-differential.test.ts
+      - name: Module installer, TypeScript and Rust side by side
+        if: runner.os == 'Linux'
+        working-directory: .
+        run: CLANKER_CORE_BIN="$PWD/core/target/debug/clanker-core" node --test extensions/chat/test/modules.test.ts
 
   desktop:
     name: desktop (${{ matrix.os }})
@@ -297,6 +311,15 @@ jobs:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             platform_key: win32-x64
+          - os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            platform_key: win32-arm64
+          - os: macos-26
+            target: aarch64-apple-darwin
+            platform_key: darwin-arm64
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            platform_key: darwin-x64
     runs-on: ${{ matrix.os }}
     env:
       CARGO_TERM_COLOR: always
@@ -321,6 +344,94 @@ jobs:
           path: ${{ runner.temp }}/clanker-bin/${{ matrix.platform_key }}/clanker*
           retention-days: 1
 
+  # A chat on another computer, first with a stand-in for SSH, then through a real one: this runner's own account, whose hub starts
+  # the way a user's does (launchd in the login session on a Mac).
+  remote:
+    name: remote (${{ matrix.os }})
+    needs: [changes, build-rust-core]
+    if: needs.changes.outputs.vsix == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, platform_key: linux-x64 }
+          - { os: macos-26, platform_key: darwin-arm64 }
+          - { os: windows-latest, platform_key: win32-x64, exe: .exe }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      CLANKERD_BIN: ${{ github.workspace }}/clankerd-bin/clankerd${{ matrix.exe }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      - uses: actions/download-artifact@v8
+        with:
+          name: ci-clanker-core-${{ matrix.platform_key }}
+          path: clankerd-bin
+      - run: chmod +x "$CLANKERD_BIN" && "$CLANKERD_BIN" --version
+      - name: Chats on another computer, with a stand-in for SSH
+        if: runner.os != 'Windows'
+        run: node --test extensions/chat/test/remote-chat.test.ts
+      - name: Let this runner reach itself over SSH (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Service sshd -ErrorAction SilentlyContinue)) { Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0 }
+          Start-Service sshd
+          New-Item -ItemType Directory -Force "$HOME\.ssh" | Out-Null
+          ssh-keygen -q -t ed25519 -N '' -f "$HOME\.ssh\id_ed25519"
+          # Administrators have their keys in one file, which only they may write.
+          $keys = "$env:ProgramData\ssh\administrators_authorized_keys"
+          Copy-Item "$HOME\.ssh\id_ed25519.pub" $keys
+          icacls $keys /inheritance:r /grant '*S-1-5-32-544:F' /grant '*S-1-5-18:F'
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new localhost "node --version"
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Let this runner reach itself over SSH
+        if: runner.os != 'Windows' && !cancelled()
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then sudo launchctl load -w /System/Library/LaunchDaemons/ssh.plist; else sudo systemctl start ssh; fi
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519
+          cat ~/.ssh/id_ed25519.pub >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys
+          chmod go-w ~
+          for i in $(seq 1 20); do ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new localhost true && exit 0; sleep 1; done
+          exit 1
+      - name: A chat over real SSH
+        if: ${{ !cancelled() }}
+        env:
+          CLANKER_LIVE_SSH: localhost
+        run: node --test extensions/chat/test/remote-chat.test.ts
+      - name: The hub starts in the login session and comes back after a login
+        if: runner.os == 'macOS' && !cancelled()
+        run: |
+          job="gui/$(id -u)/dev.clanker.hub"
+          clankerd="$HOME/.clanker/bin/clankerd"
+          launchctl print "$job" | grep -E 'state|runs|last exit|path'
+          ssh -o BatchMode=yes localhost .clanker/bin/clankerd hub start
+          launchctl print "$job" | grep -q 'state = running'
+          "$clankerd" hub status
+          "$clankerd" hub autostart on
+          plutil -lint ~/Library/LaunchAgents/dev.clanker.hub.plist
+          "$clankerd" hub stop
+          # What a login does: read the folder.
+          launchctl bootout "$job" 2>/dev/null || true
+          sleep 1
+          launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/dev.clanker.hub.plist
+          for i in $(seq 1 20); do "$clankerd" hub status && break; sleep 0.5; done
+          "$clankerd" hub status
+          "$clankerd" hub autostart off
+          test ! -e ~/Library/LaunchAgents/dev.clanker.hub.plist
+          "$clankerd" hub stop
+
   package-vsix:
     name: package-vsix
     needs: [changes, build-rust-core]
@@ -336,25 +447,24 @@ jobs:
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
       - run: npm run sync:pdfjs -- --check
-      - name: Download linux-x64 clanker-core
+      - name: Download the Rust binaries of every platform
         uses: actions/download-artifact@v8
         with:
-          name: ci-clanker-core-linux-x64
-          path: ${{ runner.temp }}/clanker-bin/linux-x64
-      - name: Download win32-x64 clanker-core
-        uses: actions/download-artifact@v8
-        with:
-          name: ci-clanker-core-win32-x64
-          path: ${{ runner.temp }}/clanker-bin/win32-x64
+          pattern: ci-clanker-core-*
+          path: ${{ runner.temp }}/clanker-bin
+      - name: One folder per platform
+        run: cd "$RUNNER_TEMP/clanker-bin" && for d in ci-clanker-core-*; do mv "$d" "${d#ci-clanker-core-}"; done
       - name: Generate and verify bin/manifest.json
-        run: node scripts/build-rust-core.mts --out-dir "${{ runner.temp }}/clanker-bin" --manifest-only --verify --require-platforms linux-x64,win32-x64
+        run: node scripts/build-rust-core.mts --out-dir "${{ runner.temp }}/clanker-bin" --manifest-only --verify --require-platforms "${{ env.PLATFORMS }}"
       - name: Stage universal ai-chat-panel VSIX
         run: node scripts/package-marketplace.mts --publisher clanker-controller --only chat --bin-dir "${{ runner.temp }}/clanker-bin" --stage "${{ runner.temp }}/clanker-stage"
       - name: Upload staged ai-chat-panel VSIX
         uses: actions/upload-artifact@v7
         with:
           name: ci-ai-chat-panel-vsix
-          path: ${{ runner.temp }}/clanker-stage/out/ai-chat-panel-*.vsix
+          path: |
+            ${{ runner.temp }}/clanker-stage/out/ai-chat-panel-*.vsix
+            ${{ runner.temp }}/clanker-stage/out/clanker-module-*.tgz
           retention-days: 1
 
   vsix-smoke:
@@ -364,7 +474,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        # Not macos-26: editor-smoke and remote start the same binary there.
+        os: [ubuntu-latest, windows-latest, windows-11-arm, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -377,7 +488,7 @@ jobs:
           name: ci-ai-chat-panel-vsix
           path: ${{ runner.temp }}/vsix
       - name: Extract VSIX and verify bin/manifest.json + clanker-core/clankerd --version
-        run: node scripts/build-rust-core.mts --verify-vsix "${{ runner.temp }}/vsix" --require-platforms linux-x64,win32-x64
+        run: node scripts/build-rust-core.mts --verify-vsix "${{ runner.temp }}/vsix" --require-platforms "${{ env.PLATFORMS }}"
 
   # Installs the staged VSIX into a clean real VS Code on each OS and requires the sidebar chat to finish loading.
   # Catches "installs fine, sidebar spins forever", which unit tests and the binary-only vsix-smoke cannot see.
@@ -392,6 +503,11 @@ jobs:
           - { os: windows-latest, vscode: stable }
           - { os: ubuntu-latest, vscode: stable }
           - { os: windows-latest, vscode: 1.100.0 }
+          - { os: windows-11-arm, vscode: stable }
+          - { os: macos-26, vscode: stable }
+          - { os: macos-15-intel, vscode: stable }
+          # The oldest version Playwright can drive. APIs that were still proposals there throw and can end our activation.
+          - { os: ubuntu-latest, vscode: 1.90.0 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -413,7 +529,8 @@ jobs:
         env:
           VSCODE_VERSION: ${{ matrix.vscode }}
         run: |
-          VSIX=$(ls "${{ runner.temp }}"/vsix/ai-chat-panel-*.vsix | head -n 1)
+          # The script picks this runner's own package from the folder and fails when there is none.
+          VSIX="${{ runner.temp }}/vsix"
           if [ "$RUNNER_OS" = "Linux" ]; then
             xvfb-run -a node extensions/chat/test/vscode-smoke.mts --vsix "$VSIX" --out out/vscode-smoke
           else
@@ -429,7 +546,7 @@ jobs:
 
   ci-gate:
     name: CI Gate
-    needs: [changes, check-linux, check-windows, preview-e2e, atlas, rust, desktop, build-rust-core, package-vsix, vsix-smoke, editor-smoke]
+    needs: [changes, check-linux, check-windows-mac, preview-e2e, atlas, rust, desktop, build-rust-core, remote, package-vsix, vsix-smoke, editor-smoke]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -446,12 +563,13 @@ jobs:
             const expected = {
               changes: true,
               "check-linux": flag("js"),
-              "check-windows": flag("js") && flag("win_js"),
+              "check-windows-mac": flag("js") && flag("win_js"),
               "preview-e2e": flag("preview_e2e"),
               atlas: flag("atlas"),
               rust: flag("rust"),
               desktop: flag("desktop"),
               "build-rust-core": flag("vsix"),
+              remote: flag("vsix"),
               "package-vsix": flag("vsix"),
               "vsix-smoke": flag("vsix"),
               "editor-smoke": flag("vsix"),

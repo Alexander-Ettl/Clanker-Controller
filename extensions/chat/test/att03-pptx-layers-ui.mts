@@ -300,6 +300,8 @@ try {
 
     const selectedZ = await page.locator('.pptx-layer.is-selected').getAttribute('data-z-index');
     assert.equal(selectedZ, '1', 'clicking exposed covered layer in Fan out view must select z=1');
+    // The fade is a transition: on a busy machine it can end well after the click, so wait for its end rather than a fixed time.
+    await page.waitForFunction(() => Number(getComputedStyle(document.querySelector('.pptx-layer[data-z-index="2"]')).opacity) < 0.6, null, { timeout: 5000 }).catch(() => {});
     const dimmedOpacity = await page.locator('.pptx-layer[data-z-index="2"]').evaluate((n) => Number(getComputedStyle(n).opacity));
     const activeOpacity = await page.locator('.pptx-layer[data-z-index="1"]').evaluate((n) => Number(getComputedStyle(n).opacity));
     assert.ok(activeOpacity > 0.95 && dimmedOpacity < 0.6, `selected layer should pop (${activeOpacity}) while non-selected dims (${dimmedOpacity})`);

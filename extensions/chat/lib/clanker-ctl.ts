@@ -10,6 +10,7 @@ const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
+const { ctlUsage } = require('./clanker-ops.ts');
 
 const HOME_DIR = () => path.join(os.homedir(), '.clanker');
 
@@ -18,9 +19,11 @@ function sendViaSocket(socketPath, payload, timeoutMs = 600_000): Promise<any> {
     const socket = net.createConnection(socketPath);
     let data = '';
     let settled = false;
+    let sent = false;
     const done = (err, val?: any) => {
       if (settled) return;
       settled = true;
+      if (err) err.sent = sent;
       clearTimeout(timer);
       try { socket.destroy(); } catch {   }
       if (err) reject(err);
@@ -29,7 +32,7 @@ function sendViaSocket(socketPath, payload, timeoutMs = 600_000): Promise<any> {
     const timer = setTimeout(() => done(new Error(`Timed out waiting for clanker-ctl response (${timeoutMs}ms).`)), timeoutMs);
     timer.unref?.();
     socket.setEncoding('utf8');
-    socket.on('connect', () => socket.write(`${JSON.stringify(payload)}\n`));
+    socket.on('connect', () => { sent = true; socket.write(`${JSON.stringify(payload)}\n`); });
     socket.on('data', (chunk) => {
       data += chunk;
       const nl = data.indexOf('\n');
@@ -91,6 +94,8 @@ async function ctlRequest(op, params = {}, { env = process.env, timeoutMs = 600_
     try {
       return await sendViaSocket(socketPath, payload, timeoutMs);
     } catch (err) {
+      // Once the request is out it may have run; sending it again through the mailbox could start the same work twice.
+      if (err.sent) return { ok: false, error: `${err.message} The request may still have run; check before repeating it.` };
       if (!mailboxDir) return { ok: false, error: `Control socket unavailable: ${err.message}` };
     }
   }
@@ -126,6 +131,16 @@ function parseCliArgs(argv) {
   return { pos, flags };
 }
 
+/** Asks for a module and keeps asking while the user decides or it downloads. The host answers each step within seconds. */
+async function waitForModule(params, { env = process.env, seconds }: { env?: Record<string, string | undefined>; seconds: number }) {
+  const until = Date.now() + seconds * 1000;
+  for (;;) {
+    const started = Date.now(), res = await ctlRequest('module.install', params, { env });
+    if (!res.ok || !['waiting', 'installing'].includes(res.result?.status) || Date.now() >= until) return res;
+    if (Date.now() - started < 1000) await new Promise((resolve) => { setTimeout(resolve, 1000); });
+  }
+}
+
 async function runCli(argv, { env = process.env, stdout = process.stdout, stderr = process.stderr } = {}) {
   const { pos, flags } = parseCliArgs(argv);
   const [group = '', sub = '', arg1 = ''] = pos;
@@ -134,27 +149,7 @@ async function runCli(argv, { env = process.env, stdout = process.stdout, stderr
   if (!group || group === 'help' || flags.help) {
     print({
       ok: true,
-      usage: [
-        'clanker-ctl routine start <file.md>',
-        'clanker-ctl routine status [runId]',
-        'clanker-ctl routine wait [runId] [--timeout 600]',
-        'clanker-ctl routine pause|resume|cancel|retry|skip [runId]',
-        'clanker-ctl queue list',
-        'clanker-ctl queue split --lanes-json \'[{"id":"w1","prompt":"..."}]\' [--title "..."] [--no-merge] [--gate "npm test"]',
-        'clanker-ctl wt list | new <name> | status',
-        'clanker-ctl tree',
-        'clanker-ctl agent delegate --to "<model>" --task <name> --prompt "<text>" [--wait] [--timeout 540]',
-        'clanker-ctl preview open <http://127.0.0.1:PORT/...> [--title "Remotion Studio"] [--kind video-studio|web|cad]',
-        'clanker-ctl stage list',
-        'clanker-ctl stage open <cad|web|github|file> <target> [--slot <id>] [--title "..."]',
-        'clanker-ctl stage close <slot>',
-        'clanker-ctl media list | add <path> | inspect <id-or-name>',
-        'clanker-ctl lane inspect [runId] [--lane <id>] [--with-snapshots]',
-        'clanker-ctl lane steer <laneId> --prompt "<instruction>" [--run <runId>] [--interrupt]',
-        'clanker-ctl lane handoff --from <srcLane> --to <dstLane> [--note "<text>"] [--run <runId>]',
-        'clanker-ctl supervisor start|stop|tick|status [runId] [--model <id>] [--interval 45] [--max-ticks 12]',
-        'clanker-ctl people list | read <contact> [--limit 20] [--no-mark-read] | react <contact> <emoji> [--message <id>] [--remove] | send <dot> "<text>"',
-      ],
+      usage: ctlUsage(),
     });
     return 0;
   }
@@ -369,6 +364,16 @@ async function runCli(argv, { env = process.env, stdout = process.stdout, stderr
       stderr.write(`Unknown people verb "${sub}". Use "people list", "people read <contact>", "people react <contact> <emoji>", or "people send <dot> <text>".\n`);
       return 2;
     }
+  } else if (group === 'module' || group === 'modules') {
+    if (sub === 'list' || !sub) op = 'module.list';
+    else if (sub === 'install') {
+      const res = await waitForModule({ id: String(arg1 || flags.id || ''), reason: String(flags.reason || '') }, { env, seconds: Number(flags.timeout) > 0 ? Number(flags.timeout) : 300 });
+      print(res);
+      return res.ok && res.result?.status === 'on' ? 0 : 1;
+    } else {
+      stderr.write(`Unknown module verb "${sub}". Use "module list" or "module install <id> --reason <text>".\n`);
+      return 2;
+    }
   } else {
     stderr.write(`Unknown command "${group}". Run "clanker-ctl help".\n`);
     return 2;
@@ -484,6 +489,7 @@ if (require.main === module || require.main?.filename === __filename) main();
 
 module.exports = {
   ctlRequest,
+  waitForModule,
   runCli,
   parseCliArgs,
   publishLauncher,

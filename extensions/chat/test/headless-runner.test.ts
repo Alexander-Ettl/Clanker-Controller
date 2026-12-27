@@ -73,6 +73,12 @@ test('a due prompt runs with the editor closed and lands in a chat that shows it
   assert.equal(chat.title, 'Scheduled: write the changelog');
   assert.deepEqual(chat.messages.map((m) => m.role), ['user', 'assistant']);
   assert.equal(chat.messages[1].text, 'Done at night.');
+  assert.ok(chat.messages[1].historyRunId);
+  assert.equal(chat.messages[1].historyMetrics.scheduled, true);
+  assert.ok(Number.isInteger(chat.messages[1].historyMetrics.firstTextMs));
+  assert.ok(Number.isInteger(chat.messages[1].historyMetrics.queueMs));
+  assert.equal(chat.messages[1].runTelemetry.stopReason, 'completed');
+  assert.equal(chat.messages[1].runTelemetry.startedAt, chat.messages[1].historyStartedAt);
   assert.equal(chat.messages[1].inProgress, undefined, 'a finished reply is not left looking busy');
   assert.equal(chat.messages[0].scheduled, true);
   assert.equal(chat.sessions.claude.id, 'fake-session-1');
@@ -559,4 +565,53 @@ test('a scheduled Auto prompt uses sign-in and quota at send time with the edito
   const chat = w.chats.load(summary.id);
   assert.equal(chat.messages[0].modelId, 'auto');
   assert.equal(chat.messages[1].agent, 'codex');
+});
+
+test('a prompt whose model is gone, or that a project rule blocks, is not run at night', { skip }, async () => {
+  const w = await world();
+  const notes = [];
+  const gone = await w.schedule({ modelId: 'claude-retired-9' });
+  assert.deepEqual((await w.run()).ran, [{ id: gone.id, status: 'failed' }]);
+  assert.match((await w.fresh().getQueue())[0].error, /claude-retired-9 is unavailable, so this prompt was not run/);
+  await w.fresh().cleanupTask(gone.id);
+
+  fs.mkdirSync(path.join(w.projectDir, '.clanker'));
+  fs.writeFileSync(path.join(w.projectDir, '.clanker', 'hooks.json'), '{ broken');
+  const blocked = await new SchedulerQueue({ workspaceDir: w.projectDir, sessionDir: w.sessionDir }).enqueue({ model: 'claude', prompt: 'continue', dispatchTrigger: 'fixed-time', dispatchTime: w.past(), projectId: w.project.id });
+  assert.deepEqual((await w.run({ notify: (agent, text, title) => notes.push([title, text]) })).ran, [{ id: blocked.id, status: 'failed' }]);
+  assert.equal(notes[0][0], 'Scheduled task not run');
+  assert.match(notes[0][1], /hooks\.json cannot be used/);
+  assert.equal(calls().length, 0, 'the CLI was never started');
+});
+
+test('at night Claude is started with the project\'s command rules', { skip }, async () => {
+  const w = await world();
+  fs.mkdirSync(path.join(w.projectDir, '.clanker'));
+  fs.writeFileSync(path.join(w.projectDir, '.clanker', 'hooks.json'), JSON.stringify({ hooks: [{ name: 'No deploys', event: 'PreToolUse', matcher: 'deploy', action: 'block' }] }));
+  await w.schedule();
+  assert.equal((await w.run()).ran[0].status, 'done');
+  const { args } = calls()[0];
+  assert.ok(args.includes('--dangerously-skip-permissions'));
+  assert.match(fs.readFileSync(args[args.indexOf('--settings') + 1], 'utf8'), /PreToolUse/);
+});
+
+test('the editor keeps renewing its presence file and leaves nothing behind, even when closed during a renewal', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-presence-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const presence = new IdePresence(dir, { beatMs: 5 });
+  presence.start();
+  const first = fs.readFileSync(presence.file, 'utf8');
+  const end = Date.now() + 5000;
+  while (fs.readFileSync(presence.file, 'utf8') === first && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.notEqual(fs.readFileSync(presence.file, 'utf8'), first);
+  const rename = fs.promises.rename;
+  let entered, release;
+  const inRename = new Promise((resolve) => { entered = resolve; }), held = new Promise((resolve) => { release = resolve; });
+  t.mock.method(fs.promises, 'rename', async (...args) => { entered(); await held; return rename(...args); });
+  await inRename;
+  presence.dispose();
+  release();
+  while (fs.readdirSync(dir).length && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 5));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(fs.readdirSync(dir), []);
 });

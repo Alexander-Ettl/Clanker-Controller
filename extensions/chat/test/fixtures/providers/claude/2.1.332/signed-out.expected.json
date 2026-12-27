@@ -29,6 +29,8 @@
   },
   {
     "type": "turn_complete",
-    "agent": "claude"
+    "agent": "claude",
+    "failed": true,
+    "failure": "Not logged in · Please run /login"
   }
 ]

@@ -31,7 +31,13 @@ pub fn unique(prefix: &str) -> String {
 }
 
 pub fn temp_dir(prefix: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(unique(prefix));
+    // The path of a socket holds 103 characters on macOS, and its own temporary folder already takes half of them.
+    let base = if cfg!(target_os = "macos") {
+        PathBuf::from("/private/tmp")
+    } else {
+        std::env::temp_dir()
+    };
+    let dir = base.join(unique(prefix));
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }

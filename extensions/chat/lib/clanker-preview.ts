@@ -6,8 +6,11 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { Modules } = require('./modules.ts');
+const { runModule } = require('./module-run.ts');
 const { extensionRoot, nodeModulesDirs } = require('./paths.ts');
 const { codecArgs } = require('./motion-export.ts');
+const { writeIfChanged, writeNodeWrappers } = require('./node-wrapper.ts');
 
 declare const document: any;
 declare const window: any;
@@ -41,15 +44,6 @@ const LOCK_STALE_MS = 180000;
 const homeDir = () => process.env.CLANKER_HOME || path.join(os.homedir(), '.clanker');
 const extOf = (file) => path.extname(String(file || '')).replace(/^\./, '').toLowerCase();
 const slug = (text) => String(text || 'preview').toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64) || 'preview';
-
-function writeIfChanged(file, content, mode = null) {
-  let same = false;
-  try { same = fs.readFileSync(file, 'utf8') === content; } catch {   }
-  if (!same) fs.writeFileSync(file, content, 'utf8');
-  if (mode != null && process.platform !== 'win32') {
-    try { fs.chmodSync(file, mode); } catch {   }
-  }
-}
 
 function publish({ home = homeDir(), script = STANDALONE_ENTRY_FILE, nodeBin = process.execPath } = {}) {
   fs.mkdirSync(home, { recursive: true });
@@ -90,47 +84,7 @@ function publish({ home = homeDir(), script = STANDALONE_ENTRY_FILE, nodeBin = p
   const file = path.join(home, LAUNCHER);
   writeIfChanged(file, launcher);
 
-  const recordedNode = nodeBin && fs.existsSync(nodeBin) ? fs.realpathSync(nodeBin) : '';
-  const shEsc = (s) => `'${String(s || '').replace(/'/g, "'\\''")}'`;
-  const posixWrapper = [
-    '#!/usr/bin/env bash',
-    '# Written by Clanker Controller; self-resolves Node even in non-login subshells.',
-    'set -euo pipefail',
-    'SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"',
-    'NODE_BIN=""',
-    'if command -v node >/dev/null 2>&1; then',
-    '  NODE_BIN="$(command -v node)"',
-    `elif [ -n ${shEsc(recordedNode)} ] && [ -x ${shEsc(recordedNode)} ]; then`,
-    `  NODE_BIN=${shEsc(recordedNode)}`,
-    'else',
-    '  for candidate in "$HOME"/.nvm/versions/node/*/bin/node "$HOME"/.fnm/node-versions/*/installation/bin/node "$HOME"/.volta/bin/node /usr/local/bin/node /usr/bin/node; do',
-    '    if [ -x "$candidate" ]; then NODE_BIN="$candidate"; fi',
-    '  done',
-    'fi',
-    'if [ -z "$NODE_BIN" ]; then',
-    '  echo "clanker-preview: could not locate a node binary. Install Node.js or add it to PATH." >&2',
-    '  exit 127',
-    'fi',
-    'exec "$NODE_BIN" "$SCRIPT_DIR/clanker-preview.js" "$@"',
-    '',
-  ].join('\n');
-  writeIfChanged(path.join(home, 'clanker-preview'), posixWrapper, 0o755);
-
-  if (process.platform === 'win32') {
-    const winWrapper = [
-      '@echo off',
-      'setlocal',
-      `set "NODE_BIN=${recordedNode}"`,
-      'where node >nul 2>nul && set "NODE_BIN=node"',
-      'if not defined NODE_BIN (',
-      '  echo clanker-preview: could not locate node.exe >&2',
-      '  exit /b 127',
-      ')',
-      '"%NODE_BIN%" "%~dp0clanker-preview.js" %*',
-      '',
-    ].join('\r\n');
-    writeIfChanged(path.join(home, 'clanker-preview.cmd'), winWrapper);
-  }
+  writeNodeWrappers(home, 'clanker-preview', nodeBin);
   return file;
 }
 
@@ -354,6 +308,35 @@ function parseExpectedSize(spec) {
   return nums;
 }
 
+/** `2.7`, `al6061`, `Griff=abs,Gummi=1.2,*=steel` or a .json file with { name part: density }. The first match wins. */
+function parseDensity(text: string): [string, number | string][] {
+  const value = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : String(v).trim().toLowerCase());
+  const rules: [string, number | string][] = /\.json$/i.test(text)
+    ? Object.entries(JSON.parse(fs.readFileSync(path.resolve(text), 'utf8'))).map(([name, v]) => [name.trim(), value(v)])
+    : text.split(',').filter(Boolean).map((item) => { const at = item.lastIndexOf('='); return [at < 0 ? '*' : item.slice(0, at).trim(), value(at < 0 ? item : item.slice(at + 1))]; });
+  for (const [name, v] of rules) if (!name || v === '' || (typeof v === 'number' && !(v > 0 && v < 30))) throw new Error(`Invalid --density "${name}=${v}". Use g/cm³ or a material, e.g. "Griff=abs,Gummi=1.2,*=al6061".`);
+  return rules;
+}
+
+/** What one picture can change against the command line. Everything it leaves out keeps the command-line value. */
+const SHOT_KEYS = new Set(['out', 'view', 'yaw', 'pitch', 'mode', 'section', 'sectionPlane', 'only', 'hide', 'explode', 'size', 'margin', 'zoom', 'fit', 'lineWidth', 'noOverlay', 'cropToContent', 'cuts']);
+function readShots(file: string, opts: Record<string, any>): Record<string, any>[] {
+  const list = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!Array.isArray(list) || !list.length || list.length > 60) throw new Error('--shots needs a JSON list of 1 to 60 pictures.');
+  return list.map((shot, i) => {
+    const where = `--shots picture ${i + 1}`;
+    for (const key of Object.keys(shot || {})) if (!SHOT_KEYS.has(key)) throw new Error(`${where}: unknown "${key}". Use ${[...SHOT_KEYS].join(', ')}.`);
+    if (typeof shot?.out !== 'string' || !/\.png$/i.test(shot.out)) throw new Error(`${where} needs "out" with a .png path.`);
+    if (shot.mode && !RENDER_MODES.has(shot.mode)) throw new Error(`${where}: unknown mode "${shot.mode}".`);
+    const names = (v) => (typeof v === 'string' ? v.split(',').map((n) => n.trim()).filter(Boolean) : v);
+    return {
+      ...opts, ...shot, only: names(shot.only ?? opts.only), hide: names(shot.hide ?? opts.hide),
+      section: typeof shot.section === 'string' ? parseSection(shot.section) : shot.section === false || shot.sectionPlane ? null : opts.section,
+      sectionPlane: typeof shot.sectionPlane === 'string' ? parseSectionPlane(shot.sectionPlane) : shot.section !== undefined ? null : opts.sectionPlane,
+    };
+  });
+}
+
 function oneOf(allowed, value, flag) {
   const v = String(value).toLowerCase();
   if (!allowed.has(v)) throw new Error(`Invalid ${flag} "${value}". Use ${[...allowed].join(', ')}.`);
@@ -376,10 +359,11 @@ function parseArgs(argv) {
     profile: null,
     channel: null,
     check: null,
-    study: null,
-    occurrence: null,
     controls: null,
     limit: null,
+    density: null,
+    meshTolerance: null,
+    shots: null,
     cuts: 1,
     compare: null,
     theme: 'light',
@@ -440,13 +424,19 @@ function parseArgs(argv) {
     }
     if (a === '--channel') { opts.channel = oneOf(CHANNELS, take(i++, a), a); continue; }
     if (a === '--controls') { opts.controls = path.resolve(take(i++, a)); continue; }
-    if (a === '--occurrence') { opts.occurrence = take(i++, a); continue; }
-    if (a === '--study') { opts.study = path.resolve(take(i++, a)); continue; }
     if (a === '--check') { opts.check = oneOf(new Set(Object.keys(CHECK_LIMITS)), take(i++, a), a); continue; }
     if (a === '--limit') {
       const limit = Number(take(i++, a));
       if (!Number.isFinite(limit) || limit <= 0) throw new Error('Invalid --limit. Use a positive number: mm for thickness and clearance, degrees for draft and overhang.');
       opts.limit = limit;
+      continue;
+    }
+    if (a === '--density') { opts.density = [...(opts.density || []), ...parseDensity(take(i++, a))]; continue; }
+    if (a === '--shots') { opts.shots = path.resolve(take(i++, a)); continue; }
+    if (a === '--mesh-tolerance') {
+      const mm = Number(take(i++, a));
+      if (!(mm >= 0.001 && mm <= 10)) throw new Error('Invalid --mesh-tolerance. Use mm from 0.001 to 10.');
+      opts.meshTolerance = mm;
       continue;
     }
     if (a === '--clip') { opts.clip = take(i++, a); continue; }
@@ -515,7 +505,7 @@ function parseArgs(argv) {
     if (a.startsWith('-')) throw new Error(`Unknown option: ${a}. Run with --help to see options.`);
     positional.push(a);
   }
-  const commands = new Set(['fea', 'render', 'sheet', 'animate', 'inspect', 'validate', 'formats']);
+  const commands = new Set(['render', 'sheet', 'animate', 'inspect', 'validate', 'formats']);
   if (positional.length && commands.has(positional[0])) {
     cmd = positional.shift();
   } else if (positional.length) {
@@ -606,7 +596,10 @@ async function withBrowserWatchdog(timeoutMs, fn, sharedBrowser = null) {
     if (timer) clearTimeout(timer);
     if (onDisconnected) browser.off?.('disconnected', onDisconnected);
     if (ownsBrowser) {
-      try { await Promise.race([browser.close(), new Promise((r) => setTimeout(r, 3000))]); } catch {   }
+      // The timer must go once the browser has closed: left running, it kept every finished render alive for 3 more seconds.
+      let patience: ReturnType<typeof setTimeout> | undefined;
+      try { await Promise.race([browser.close(), new Promise((r) => { patience = setTimeout(r, 3000); })]); } catch { /* already gone */ }
+      clearTimeout(patience);
     }
   }
 }
@@ -780,6 +773,10 @@ async function runCadSession(cmd, file, opts) {
   const older = opts.compare ? await convertForViewer(opts.compare) : null;
   const compareBytes = older ? fs.readFileSync(older.servePath) : null;
   const theme = opts.theme === 'dark' ? 'dark' : 'light';
+  // Gaps between curved parts are smaller than the display mesh is accurate, so the clearance check reads the solids finer.
+  const meshTolerance = opts.meshTolerance || (opts.check === 'clearance' && cmd !== 'animate' ? 0.01 : 0);
+  const shots = opts.shots ? readShots(opts.shots, opts)
+    : cmd === 'render' && opts.views?.length ? opts.views.map((view) => ({ ...opts, view, out: (opts.out || defaultOutPath(file, 'view')).replace(/(\.png)?$/i, `-${view}.png`) })) : null;
   const fileName = path.basename(file);
   const fileBytes = fs.readFileSync(servePath);
   const sizeSpec = parseSize(opts.size, pdf ? 2600 : cmd === 'sheet' ? 1400 : 1280, pdf ? 1600 : cmd === 'sheet' ? 920 : 800);
@@ -826,9 +823,9 @@ async function runCadSession(cmd, file, opts) {
         window.CAD_PROGRAM_ORIENTATIONS = programOrientations;
       }, { theme, upAxis, autoOrient: cadSettings.autoOrient, programOrientations: cadSettings.programOrientations }), crashPromise]);
 
-      const report = await Promise.race([page.evaluate(async ({ fileName, formatOverride, size, explicitUpAxis, mode, only, hide, section, sectionPlane, explode, profile, program, channel, check, checkOpts, cuts, previous, controls }) => {
+      const report = await Promise.race([page.evaluate(async ({ fileName, formatOverride, size, explicitUpAxis, mode, only, hide, section, sectionPlane, explode, profile, program, channel, check, checkOpts, cuts, previous, controls, density, meshTolerance }) => {
         const host = document.getElementById('host');
-        const vp = window.cadViewer.createViewport({ uri: '/file', name: fileName, formatOverride, size });
+        const vp = window.cadViewer.createViewport({ uri: '/file', name: fileName, formatOverride, size, meshTolerance });
         host.appendChild(vp.element);
         let scene = await vp.ready;
         if (!scene) {
@@ -846,36 +843,37 @@ async function runCadSession(cmd, file, opts) {
           if (mode) vp.setRenderMode(mode);
           if (channel) vp.setLook({ channel });
         }
+        // One picture's parts, cuts and spread. Also called for every further picture of the same loaded file.
         const matchesFilter = (part, idx, list) => list.some((token) => {
           if (/^\d+$/.test(token)) return Number(token) === idx;
-          return String(part.name || '').toLowerCase().includes(token.toLowerCase());
+          return String(part.name || '').toLowerCase().includes(String(token).toLowerCase());
         });
-        if (Array.isArray(only) && only.length) {
+        const dress = window.__dress = ({ only, hide, section, sectionPlane, cuts }) => {
           vp.state.hiddenParts.clear();
-          scene.parts.forEach((p, idx) => { if (!matchesFilter(p, idx, only)) vp.state.hiddenParts.add(idx); });
-        }
-        if (Array.isArray(hide) && hide.length) {
-          scene.parts.forEach((p, idx) => { if (matchesFilter(p, idx, hide)) vp.state.hiddenParts.add(idx); });
-        }
-        let activeSection = null;
-        if (scene.mode === '3d' && sectionPlane) {
-          vp.setSection(true, { plane: sectionPlane });
-          activeSection = { normal: sectionPlane.n, offset: sectionPlane.d };
-        } else if (scene.mode === '3d' && section) {
-          const axIdx = { x: 0, y: 1, z: 2 }[section.axis];
-          const refBounds = vp.getVisibleBounds() || scene.bounds;
-          const min = refBounds.min[axIdx];
-          const max = refBounds.max[axIdx];
-          const offset = section.absolute != null ? section.absolute : (min + (max - min) * section.frac);
-          vp.setSection(true, { axis: section.axis, offset, sign: section.sign });
-          const n = [0, 0, 0];
-          n[axIdx] = section.sign < 0 ? -1 : 1;
-          activeSection = { axis: section.axis, normal: n, offset, sign: section.sign };
-        }
-        if (scene.mode === '3d' && cuts > 1) {
-          vp.setSection(true, { cuts });
-          activeSection = { ...activeSection, cuts, planes: [vp.state.section, ...(vp.state.section.also || [])].map((s) => ({ axis: s.axis, offset: s.offset, sign: s.sign })) };
-        }
+          scene.parts.forEach((p, idx) => { if ((only?.length && !matchesFilter(p, idx, only)) || (hide?.length && matchesFilter(p, idx, hide))) vp.state.hiddenParts.add(idx); });
+          if (scene.mode !== '3d') return null;
+          let active = null;
+          if (sectionPlane) {
+            vp.setSection(true, { plane: sectionPlane });
+            active = { normal: sectionPlane.n, offset: sectionPlane.d };
+          } else if (section) {
+            const axIdx = { x: 0, y: 1, z: 2 }[section.axis];
+            const refBounds = vp.getVisibleBounds() || scene.bounds;
+            const min = refBounds.min[axIdx];
+            const max = refBounds.max[axIdx];
+            const offset = section.absolute != null ? section.absolute : (min + (max - min) * section.frac);
+            vp.setSection(true, { axis: section.axis, offset, sign: section.sign });
+            const n = [0, 0, 0];
+            n[axIdx] = section.sign < 0 ? -1 : 1;
+            active = { axis: section.axis, normal: n, offset, sign: section.sign };
+          }
+          if (cuts > 1) {
+            vp.setSection(true, { cuts });
+            active = { ...active, cuts, planes: [vp.state.section, ...(vp.state.section.also || [])].map((s) => ({ axis: s.axis, offset: s.offset, sign: s.sign })) };
+          }
+          return active;
+        };
+        const activeSection = dress({ only, hide, section, sectionPlane, cuts });
         let finding = null;
         if (scene.mode === '3d' && previous) {
           const old = window.cadViewer.createViewport({ uri: '/previous', name: previous.name, formatOverride: previous.format, size: previous.size });
@@ -897,127 +895,25 @@ async function runCadSession(cmd, file, opts) {
         const round = (n, d = 3) => (Number.isFinite(n) ? Number(n.toFixed(d)) : null);
         let meshHealth = null;
         if (scene.mode === '3d') {
-          const pos = scene.positions;
-          const triCount = Math.floor(pos.length / 9);
-          const span = Math.max(1e-3, ...scene.bounds.size);
-          const quant = 1e4 / span;
-          // Flat TypedArray open-addressed vertex & edge tables (avoids ~12 string allocs/tri).
-          let vSize = 16;
-          while (vSize < triCount * 4) vSize <<= 1;
-          let vMask = vSize - 1;
-          let vTable = new Int32Array(vSize).fill(-1);
-          let vCap = Math.max(16, triCount);
-          let vxArr = new Int32Array(vCap), vyArr = new Int32Array(vCap), vzArr = new Int32Array(vCap);
-          let vCount = 0;
-          const vId = (x, y, z) => {
-            const qx = Math.round(x * quant) | 0, qy = Math.round(y * quant) | 0, qz = Math.round(z * quant) | 0;
-            if (vCount * 10 >= vSize * 7) {
-              vSize <<= 1; vMask = vSize - 1;
-              vTable = new Int32Array(vSize).fill(-1);
-              for (let i = 0; i < vCount; i++) {
-                let h = (Math.imul(vxArr[i], 73856093) ^ Math.imul(vyArr[i], 19349663) ^ Math.imul(vzArr[i], 83492791)) >>> 0;
-                h = (h ^ (h >>> 15)) & vMask;
-                while (vTable[h] >= 0) h = (h + 1) & vMask;
-                vTable[h] = i;
-              }
-            }
-            let h = (Math.imul(qx, 73856093) ^ Math.imul(qy, 19349663) ^ Math.imul(qz, 83492791)) >>> 0;
-            h = (h ^ (h >>> 15)) & vMask;
-            let slot = vTable[h];
-            while (slot >= 0) {
-              if (vxArr[slot] === qx && vyArr[slot] === qy && vzArr[slot] === qz) return slot;
-              h = (h + 1) & vMask;
-              slot = vTable[h];
-            }
-            if (vCount >= vCap) {
-              vCap <<= 1;
-              const nx = new Int32Array(vCap); nx.set(vxArr); vxArr = nx;
-              const ny = new Int32Array(vCap); ny.set(vyArr); vyArr = ny;
-              const nz = new Int32Array(vCap); nz.set(vzArr); vzArr = nz;
-            }
-            const id = vCount++;
-            vxArr[id] = qx; vyArr[id] = qy; vzArr[id] = qz;
-            vTable[h] = id;
-            return id;
-          };
-          let eSize = 16;
-          while (eSize < triCount * 4) eSize <<= 1;
-          let eMask = eSize - 1;
-          let eTable = new Int32Array(eSize).fill(-1);
-          let eCap = Math.max(16, triCount * 2);
-          let eLo = new Int32Array(eCap), eHi = new Int32Array(eCap), eCnt = new Uint32Array(eCap);
-          let eCount = 0;
-          const addEdge = (u, v) => {
-            const lo = u < v ? u : v, hi = u < v ? v : u;
-            if (eCount * 10 >= eSize * 7) {
-              eSize <<= 1; eMask = eSize - 1;
-              eTable = new Int32Array(eSize).fill(-1);
-              for (let i = 0; i < eCount; i++) {
-                let h = (Math.imul(eLo[i], 2654435761) ^ Math.imul(eHi[i], 1597334677)) >>> 0;
-                h = (h ^ (h >>> 15)) & eMask;
-                while (eTable[h] >= 0) h = (h + 1) & eMask;
-                eTable[h] = i;
-              }
-            }
-            let h = (Math.imul(lo, 2654435761) ^ Math.imul(hi, 1597334677)) >>> 0;
-            h = (h ^ (h >>> 15)) & eMask;
-            let slot = eTable[h];
-            while (slot >= 0) {
-              if (eLo[slot] === lo && eHi[slot] === hi) { eCnt[slot] += 1; return; }
-              h = (h + 1) & eMask;
-              slot = eTable[h];
-            }
-            if (eCount >= eCap) {
-              eCap <<= 1;
-              const nl = new Int32Array(eCap); nl.set(eLo); eLo = nl;
-              const nh = new Int32Array(eCap); nh.set(eHi); eHi = nh;
-              const nc = new Uint32Array(eCap); nc.set(eCnt); eCnt = nc;
-            }
-            const id = eCount++;
-            eLo[id] = lo; eHi[id] = hi; eCnt[id] = 1;
-            eTable[h] = id;
-          };
-          let degenerate = 0;
+          // Counted per body, by the same code as the viewer's panel: two parts that touch share edges without being a defect.
+          const pos = scene.positions, triCount = Math.floor(pos.length / 9), A = window.cadAnalysis;
           let invalidVertices = 0;
-          let areaSum = 0;
-          let signedVol6 = 0;
-          for (let t = 0; t < triCount; t++) {
-            const o = t * 9;
-            const ax = pos[o], ay = pos[o + 1], az = pos[o + 2];
-            const bx = pos[o + 3], by = pos[o + 4], bz = pos[o + 5];
-            const cx = pos[o + 6], cy = pos[o + 7], cz = pos[o + 8];
-            if (!Number.isFinite(ax + ay + az + bx + by + bz + cx + cy + cz)) { invalidVertices++; continue; }
-            const ux = bx - ax, uy = by - ay, uz = bz - az;
-            const vx = cx - ax, vy = cy - ay, vz = cz - az;
-            const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-            const dblArea = Math.sqrt(nx * nx + ny * ny + nz * nz);
-            if (dblArea < 1e-10) { degenerate++; continue; }
-            areaSum += 0.5 * dblArea;
-            signedVol6 += ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx);
-            const ka = vId(ax, ay, az), kb = vId(bx, by, bz), kc = vId(cx, cy, cz);
-            if (ka === kb || kb === kc || kc === ka) { degenerate++; continue; }
-            addEdge(ka, kb);
-            addEdge(kb, kc);
-            addEdge(kc, ka);
-          }
-          let openBoundaryEdges = 0;
-          let nonManifoldEdges = 0;
-          for (let i = 0; i < eCount; i++) {
-            const count = eCnt[i];
-            if (count === 1) openBoundaryEdges++;
-            else if (count > 2) nonManifoldEdges++;
-          }
-          const watertight = triCount > 0 && invalidVertices === 0 && openBoundaryEdges === 0 && nonManifoldEdges === 0;
+          for (let t = 0; t < triCount; t++) { let sum = 0; for (let j = 0; j < 9; j++) sum += pos[t * 9 + j]; if (!Number.isFinite(sum)) invalidVertices++; }
+          const health = A.meshHealth(scene), mass = A.massProperties(scene).total, k = A.unitToMm(scene.unit);
+          const watertight = triCount > 0 && !invalidVertices && health.watertight;
+          const broken = health.parts.filter((p) => p.open || p.nonManifold);
           meshHealth = {
             triangles: triCount,
-            uniqueEdges: eCount,
-            openBoundaryEdges,
-            nonManifoldEdges,
-            degenerateTriangles: degenerate,
+            uniqueEdges: health.edges,
+            openBoundaryEdges: health.total.open,
+            nonManifoldEdges: health.total.nonManifold,
+            degenerateTriangles: health.total.degenerate,
             invalidVertices,
             watertight,
-            surfaceArea: round(areaSum, scene.unit === 'm' ? 8 : 2),
-            volume: watertight ? round(Math.abs(signedVol6) / 6, scene.unit === 'm' ? 11 : 2) : null,
+            bodies: health.parts.length,
+            ...(broken.length ? { brokenBodies: broken.slice(0, 20).map((p) => ({ name: p.name, open: p.open, nonManifold: p.nonManifold })) } : {}),
+            surfaceArea: round(mass.area / (k * k), scene.unit === 'm' ? 8 : 2),
+            volume: watertight ? round(mass.volume / (k * k * k), scene.unit === 'm' ? 11 : 2) : null,
           };
         }
 
@@ -1063,7 +959,7 @@ async function runCadSession(cmd, file, opts) {
           } : {}),
           ...(activeSection ? { section: activeSection } : {}),
           ...(scene.mode === '3d' ? { profile: vp.state.profile, renderMode: vp.state.renderMode } : {}),
-          ...(scene.mode === '3d' && (scene.triParts.length || scene.toolpath) ? { summary: vp.report() } : {}),
+          ...(scene.mode === '3d' && (scene.triParts.length || scene.toolpath) ? { summary: vp.report(density) } : {}),
           ...(finding ? { [previous ? 'compare' : 'check']: { kind: finding.kind, ...finding.stats, legend: finding.legend.map(([, label]) => label) } } : {}),
           stats: scene.stats || {},
           meshHealth,
@@ -1084,6 +980,8 @@ async function runCadSession(cmd, file, opts) {
         program: opts.program || null,
         profile: opts.profile,
         channel: opts.channel,
+        density: opts.density,
+        meshTolerance,
         check: opts.check,
         checkOpts: opts.check && opts.limit ? { [CHECK_LIMITS[opts.check]]: opts.limit } : {},
         cuts: opts.cuts || 1,
@@ -1272,6 +1170,25 @@ async function runCadSession(cmd, file, opts) {
       let renderedViews = [];
       let outputSize = null;
       let resolvedAngle = null;
+      const pictures = [];
+      for (const shot of shots || []) {
+        const custom = Number.isFinite(shot.yaw) || Number.isFinite(shot.pitch);
+        const view = custom ? { yaw: ((shot.yaw || 0) * Math.PI) / 180, pitch: ((shot.pitch || 0) * Math.PI) / 180 } : shot.view;
+        if (typeof view === 'string' && !PRESET_VIEWS.has(view)) throw new Error(`Unknown view "${view}". Valid views: ${[...PRESET_VIEWS].join(', ')}.`);
+        const size = parseSize(shot.size, 1280, 800);
+        if (size.warning) warnings.push(size.warning);
+        await Promise.race([page.evaluate(({ look, mode, explode }) => {
+          const vp = window.__vp;
+          if (window.__scene.mode === '3d') { vp.setSection(false); vp.setExplode(false); if (mode) vp.setRenderMode(mode); }
+          window.__dress(look);
+          if (window.__scene.mode === '3d' && explode > 0) vp.setExplode(true, { amount: explode, instant: true, recomputeAxis: true });
+        }, { look: { only: shot.only, hide: shot.hide, section: shot.section, sectionPlane: shot.sectionPlane, cuts: shot.cuts || 1 }, mode: shot.mode || report.renderMode, explode: Number(shot.explode) || 0 }), crashPromise]);
+        const image = await captureSingle(view, size.w, size.h, { fit: shot.fit || 'selection', margin: shot.margin ?? 0.08, zoom: shot.zoom, noOverlay: Boolean(shot.noOverlay), lineWidth: shot.lineWidth, cropToContent: Boolean(shot.cropToContent) });
+        const target = path.resolve(shot.out);
+        writeDataUrl(image.dataUrl, target);
+        pictures.push({ output: target, view: custom ? `y${Math.round(shot.yaw || 0)}-p${Math.round(shot.pitch || 0)}` : shot.view, width: image.width, height: image.height });
+      }
+      if (pictures.length) return { report, outPath: pictures[0].output, pictures, views: pictures.map((p) => p.view), outputSize: null, resolvedAngle: null, warnings };
       if (cmd === 'render' || opts.screenshot) {
         const hasCustomAngle = Number.isFinite(opts.yaw) || Number.isFinite(opts.pitch);
         const viewSpec = hasCustomAngle
@@ -1329,6 +1246,19 @@ async function runCadSession(cmd, file, opts) {
   }
 }
 
+/** The clearance result as text: every overlap, gap and contact by name, with the limits they were judged against. */
+function clearanceLines(c): string[] {
+  const mm = (v) => `${Number(v.toFixed(3))} mm`;
+  const rows = (list, text) => [...list.slice(0, 40).map((r) => `  ${r.parts}: ${text(r)}`), ...(list.length > 40 ? [`  … +${list.length - 40} more (--json lists all)`] : [])];
+  return [
+    `clearance: ${c.interference.length} overlapping · ${c.touching.length} touching · ${c.tight.length} gaps under ${mm(c.limit)}`,
+    `  up to ${mm(c.touchLimit)} counts as touching · curved faces are accurate to ±${mm(c.accuracy)}`,
+    ...rows(c.interference, (r) => `overlap ${mm(r.depth)} deep`),
+    ...rows(c.tight, (r) => `gap ${mm(r.gap)}${r.uncertain ? ` (within ±${mm(r.accuracy)}, may touch: use --mesh-tolerance)` : ''}`),
+    ...rows(c.touching, (r) => (r.uncertain ? `touching, or up to ${mm(r.apparentDepth)} overlap (within ±${mm(r.accuracy)})` : 'touching')),
+  ];
+}
+
 function runValidation(report, opts) {
   const failures = [];
   const warnings = [];
@@ -1364,12 +1294,36 @@ function runValidation(report, opts) {
   return { ok: failures.length === 0, failures, warnings };
 }
 
+/** Commands that come from optional modules, and which ones could be added. */
+function moduleHelp(): string[] {
+  const all = new Modules().list(), on = all.filter((m) => m.status === 'on'), more = all.filter((m) => m.status === 'off' || m.status === 'available');
+  return [
+    ...on.flatMap((m) => [`${m.title} (optional module, installed):`, ...Object.entries(m.commands).map(([name, about]) => `  ~/.clanker/clanker-preview ${name} --help`.padEnd(54) + about), '']),
+    ...(more.length ? ['Optional modules, not installed (ask with: ~/.clanker/clanker-ctl module install <id> --reason "..."):', ...more.map((m) => `  ${m.id.padEnd(12)} ${m.summary}`), ''] : []),
+  ];
+}
+
+/** Puts HTML pages on paper for a module, which has no browser of its own: { pdf?: { html, out }, png?: [{ html, out, width, height }] }. */
+async function printPages(jobFile: string): Promise<void> {
+  const job = JSON.parse(fs.readFileSync(jobFile, 'utf8')), browser = await launchBrowser();
+  const load = async (html: string, options = {}) => {
+    // The pages bring everything with them, so nothing they contain may reach the network.
+    const page = await browser.newPage({ ...options, javaScriptEnabled: false, offline: true });
+    await page.setContent(html, { waitUntil: 'load' });
+    await page.waitForTimeout(100); // embedded fonts are ready one frame after load
+    return page;
+  };
+  try {
+    if (job.pdf) await (await load(job.pdf.html)).pdf({ path: job.pdf.out, preferCSSPageSize: true, printBackground: true });
+    for (const { html, out, width, height } of job.png || []) await (await load(html, { viewport: { width, height }, deviceScaleFactor: 2 })).screenshot({ path: out });
+  } finally { await browser.close(); }
+}
+
 function printHelp() {
   console.log([
     'clanker-preview — Render & validate 2D/3D CAD, PCB, and SVG files using Clanker Controller\'s built-in engine.',
     '',
     'Usage:',
-    '  ~/.clanker/clanker-preview fea <part.step> [--occurrence name] [--study study.json --out folder]  List faces or run cad solve (JSON)',
     '  ~/.clanker/clanker-preview render <file> [options]     Render a single crisp PNG screenshot (self-resolves node)',
     '  ~/.clanker/clanker-preview sheet  <file> [options]     Render a labeled 2x2 multi-angle contact sheet (use --out sheet.pdf for A4)',
     '  ~/.clanker/clanker-preview animate <file> --out x.mp4  Film a clip, motion or turntable (mp4, webm, gif), or write .glb',
@@ -1379,10 +1333,13 @@ function printHelp() {
     '',
     'Shorthand: `~/.clanker/clanker-preview <file>` (or `node ~/.clanker/clanker-preview.js <file>`) runs `render`.',
     '',
+    ...moduleHelp(),
     'Render / Sheet options:',
     '  --out <path.png>                  Output PNG path (default: _work/clanker/previews/<name>-<view>.png)',
     '  --view auto|iso|front|back|top|bottom|right|left   Camera preset (3D; `auto` picks a readable iso angle)',
-    '  --views iso,front,top,right       Comma-separated views for `sheet`',
+    '  --views iso,front,top,right       Views for `sheet`; with `render` one PNG per view (<out>-<view>.png) from a single load',
+    '  --shots <file.json>               Many pictures from a single load: [{"out":"a.png","view":"front","section":"y:0.5","only":"Lid"}, …]',
+    '                                    Each may set view, yaw, pitch, mode, section, sectionPlane, cuts, only, hide, explode, size, zoom, margin',
     '  --yaw <deg> --pitch <deg>         Custom 3D camera angles in degrees',
     '  --profile engineering|lookdev|print|spatial  Viewer profile (default: detected from the file; sets the look)',
     '  --mode studio|clay|xray|wireframe|hairline|cartoon|technical|pbr|matcap  3D shading mode (default: from the profile; CAD and print files use studio)',
@@ -1393,6 +1350,9 @@ function printHelp() {
     '  --channel lit|albedo|roughness|metallic|normals|uv  Show one material channel (implies --mode pbr)',
     '  --check thickness|draft|clearance|overhang|stress|displacement  Colour the model by a design or print check and report the numbers',
     '  --limit <num>                     Limit for --check (mm for thickness/clearance, degrees for draft/overhang)',
+    '  --mesh-tolerance <mm>             How closely STEP/IGES curves are meshed (default: display quality; 0.01 for --check clearance)',
+    '  --density <rules>                 Weigh the parts: g/cm³ or a material by name, e.g. "Griff=abs,Gummi=1.2,*=al6061", or a .json file',
+    '                                    Reports mass and centre of mass. Without it only the volume centroid is known',
     '  --compare <old file>              Colour what changed since an older version: new green, removed red',
     '  --line-width <num>                Hairline stroke weight; scales automatically with output resolution',
     '  --theme light|dark                Background theme (default: light)',
@@ -1444,6 +1404,9 @@ async function main(argv) {
     const { runVideoCli } = require('./video-cli.ts');
     return runVideoCli(argv.slice(1));
   }
+  if (argv[0] === 'print') { await printPages(argv[1]); return 0; }
+  const owner = argv[0] && new Modules().forCommand(argv[0]);
+  if (owner) return runModule(owner, argv, STANDALONE_ENTRY_FILE);
   const { cmd, file, opts } = parseArgs(argv);
   if (cmd === 'help') { printHelp(); return 0; }
   if (cmd === 'formats') {
@@ -1453,19 +1416,6 @@ async function main(argv) {
   if (cmd === 'animate' && file && extOf(file) === 'svg') throw new Error('animate needs a 3D model.');
   if (!file) throw new Error(`Missing <file> argument for "${cmd}". Run with --help for examples.`);
   if (!fs.existsSync(file)) throw new Error(`File not found: ${file}`);
-  if (cmd === 'fea') {
-    if (opts.controls) throw new Error('FEA uses source geometry. Rebuild the STEP model before solving.');
-    if (!/\.(?:stp|step|xbf)$/i.test(file)) throw new Error('fea needs a STEP or XBF file.');
-    if (Boolean(opts.study) !== Boolean(opts.out)) throw new Error('List faces without options or supply both --study study.json and --out folder.');
-    const args = ['step', 'solve', file, '--json'];
-    if (opts.occurrence) args.push('--occurrence', opts.occurrence);
-    if (opts.study) args.push('--study', opts.study, '--out', path.resolve(opts.out));
-    // Preserve solver findings and non-zero status even if a failed check wrote a usable result.glb.
-    const result = spawnSync('cad', args, { stdio: 'inherit', windowsHide: true });
-    if (result.error) throw new Error('Install text-to-cad and run cad server start. ' + result.error.message);
-    return result.status ?? 1;
-  }
-  if (opts.study || opts.occurrence) throw new Error('--study and --occurrence require the fea command.');
   if (/\.pdf$/i.test(opts.out || opts.sheet || '') && (extOf(file) === 'svg' || (cmd !== 'sheet' && !opts.sheet)))
     throw new Error('For an A4 PDF, use sheet with a CAD model or drawing.');
   if (opts.check === 'stress' || opts.check === 'displacement') {
@@ -1480,7 +1430,7 @@ async function main(argv) {
   const result = ext === 'svg'
     ? await runSvgAction(cmd, file, opts)
     : await runCadSession(cmd, file, opts);
-  const { report, outPath, views, outputSize = null, resolvedAngle = null, warnings = [] } = result;
+  const { report, outPath, pictures = null, views, outputSize = null, resolvedAngle = null, warnings = [] } = result as any;
   const validation = cmd === 'validate' ? runValidation(report, opts) : null;
 
   if (opts.json) {
@@ -1489,6 +1439,7 @@ async function main(argv) {
       command: cmd,
       file,
       output: outPath,
+      ...(pictures ? { pictures } : {}),
       ...(outputSize ? { outputSize } : {}),
       ...(resolvedAngle ? { resolvedAngle } : {}),
       ...(warnings.length ? { warnings } : {}),
@@ -1500,7 +1451,8 @@ async function main(argv) {
     const dim = report.mode === '2d'
       ? `${report.bounds.size[0]} × ${report.bounds.size[1]} ${report.unit}`
       : `${report.bounds.size[0]} × ${report.bounds.size[1]} × ${report.bounds.size[2]} ${report.unit}`;
-    if (outPath) console.log(`${report.motion ? (/\.(glb|json)$/i.test(outPath) ? 'motion file' : 'video') : /\.pdf$/i.test(outPath) ? 'PDF' : 'image'}: ${outPath}${outputSize ? ` (${outputSize.width}×${outputSize.height}${outputSize.cropped ? ', cropped' : ''})` : ''}`);
+    if (pictures) for (const p of pictures) console.log(`image: ${p.output} (${p.width}×${p.height}, ${p.view})`);
+    else if (outPath) console.log(`${report.motion ? (/\.(glb|json)$/i.test(outPath) ? 'motion file' : 'video') : /\.pdf$/i.test(outPath) ? 'PDF' : 'image'}: ${outPath}${outputSize ? ` (${outputSize.width}×${outputSize.height}${outputSize.cropped ? ', cropped' : ''})` : ''}`);
     if (resolvedAngle) console.log(`view: auto (yaw ${resolvedAngle.yawDeg}°, pitch ${resolvedAngle.pitchDeg}°)`);
     console.log(`${report.format} (${report.mode.toUpperCase()}) · ${dim} · ${report.parts.length} ${report.mode === '2d' ? 'layer(s)' : 'part(s)'}`);
     if (report.meshHealth && report.meshHealth.triangles) {
@@ -1509,6 +1461,13 @@ async function main(argv) {
       console.log(`mesh: ${m.triangles} tris · ${status} · area=${m.surfaceArea}${m.volume != null ? ` · volume=${m.volume}` : ''}${m.degenerateTriangles ? ` · degenerate=${m.degenerateTriangles}` : ''}`);
     }
     if (report.motion) console.log(`motion: ${report.motion.clip} · ${report.motion.seconds} s${report.motion.frames ? ` · ${report.motion.frames} frames · ${report.motion.fps} fps` : ''}${report.motion.clips.length > 1 ? ` · clips: ${report.motion.clips.join(', ')}` : ''}`);
+    if (report.meshHealth?.brokenBodies) for (const b of report.meshHealth.brokenBodies.slice(0, 5)) console.log(`  ${b.name}: ${b.open} open, ${b.nonManifold} non-manifold`);
+    if (report.summary?.mass) {
+      const m = report.summary.mass;
+      console.log(`mass: ${(m.grams / 1000).toFixed(3)} kg${m.centerOfMass ? ` · centre of mass ${m.centerOfMass.join(', ')} ${report.unit}` : ''}`);
+      if (m.unweighed) console.log(`  no density for: ${m.unweighed.join(', ')} (left out, so no centre of mass)`);
+      if (m.unusedRules) console.log(`  matched no part: ${m.unusedRules.join(', ')}`);
+    }
     if (report.note) console.log(`note: ${report.note}`);
     if (report.profile) console.log(`profile: ${report.profile} · ${report.renderMode}`);
     if (report.summary?.machine) {
@@ -1520,6 +1479,7 @@ async function main(argv) {
     for (const key of ['check', 'compare']) {
       if (!report[key]) continue;
       const { kind, legend, ...stats } = report[key];
+      if (kind === 'clearance') { for (const line of clearanceLines(stats)) console.log(line); continue; }
       console.log(`${key}: ${kind} · ${Object.entries(stats).filter(([, v]) => v !== undefined && typeof v !== 'object').map(([k, v]) => `${k}=${typeof v === 'number' ? Number(v.toFixed(3)) : v}`).join(' · ')}`);
     }
     if (report.parts.length > 1) {

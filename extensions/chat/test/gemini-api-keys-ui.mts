@@ -46,6 +46,7 @@ try {
     });
     const provider = page.locator('.cs-card.cs-provider[data-agent="gemini"]').first();
     const box = provider.locator('.cs-apikeys');
+    await box.locator('.cs-apikey').nth(3).waitFor(); // the pane draws on the next frame, later on a busy machine
     assert.equal(await box.count(), 1);
     assert.equal(await box.locator('.cs-apikey').count(), 4);
     assert.equal(await box.locator('[data-field="label"]').count(), 0, 'no separate key name field');
@@ -180,6 +181,9 @@ try {
     const trash = box.locator('.cs-apikey').nth(2).locator('.cs-icon-btn.is-danger');
     await trash.click();
     assert.ok(!(await page.evaluate(() => window.sent.some((m) => m.op === 'remove'))), 'first click only arms');
+    // The list is drawn again at any time, for example when "Updated" goes away: the first click still counts.
+    await send({ type: 'geminiApiKeyError', text: '' });
+    assert.equal(await trash.getAttribute('data-armed'), '1', 'a redraw keeps the first click');
     await trash.click();
     assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.op === 'remove')), { type: 'geminiApiKey', op: 'remove', id: 'k3' });
 

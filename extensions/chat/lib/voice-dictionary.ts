@@ -612,7 +612,7 @@ function mentionedTerms<T extends { term: string }>(entries: readonly T[], text:
 
 const MAX_TEXT = 6000;
 /** What you typed or said, without pasted code, links and paths: those show what a file contains, not what you mean. */
-const prose = (text: string): string => stripLinks(String(text || '').replace(/^use skill [^\r\n]+$/gm, '').replace(/```[\s\S]*?(?:```|$)/g, ' ')).slice(0, MAX_TEXT);
+const prose = (text: string): string => stripLinks(String(text || '').replace(/^use (?:skill|MCP|plugin) [^\r\n]+$/gm, '').replace(/```[\s\S]*?(?:```|$)/g, ' ')).slice(0, MAX_TEXT);
 
 /**
  * Notes that the words in `text` were just sent from `projectId`, so they rank higher next time, most of all there.

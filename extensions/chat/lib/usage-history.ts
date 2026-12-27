@@ -116,6 +116,68 @@ function computeCacheSavings(price, cacheRead) {
   return (cacheRead * (fullRate - cachedRate)) / PER_MILLION;
 }
 
+const OVERHEAD_SOURCES = [
+  { id: 'mcpCore', label: 'Clanker MCP tools (core)', kind: 'mcp' },
+  { id: 'generativeUi', label: 'Generative UI & visual cue', kind: 'text' },
+  { id: 'mcpReact', label: 'Emoji reactions (MCP tool)', kind: 'mcp' },
+  { id: 'previewHint', label: '2D/3D Preview CLI hint', kind: 'text' },
+  { id: 'settingsHint', label: 'Settings self-edit hint', kind: 'text' },
+  { id: 'systemPrompt', label: 'Shared system prompt', kind: 'text' },
+  { id: 'reactions', label: 'Emoji reactions context', kind: 'text' },
+];
+
+/** Computes exact cache-aware USD cost for one turn's recorded clankerOverhead payload. */
+function extractTurnOverhead(raw, price, tok) {
+  if (!raw || typeof raw !== 'object') return null;
+  const src = raw.bySource && typeof raw.bySource === 'object' ? raw.bySource : {};
+  const bySource: Record<string, number> = {
+    systemPrompt: num(src.systemPrompt),
+    generativeUi: num(src.generativeUi),
+    settingsHint: num(src.settingsHint),
+    previewHint: num(src.previewHint),
+    reactions: num(src.reactions),
+    mcpCore: num(src.mcpCore),
+    mcpReact: num(src.mcpReact),
+  };
+  const srcTextSum = bySource.systemPrompt + bySource.generativeUi + bySource.settingsHint + bySource.previewHint + bySource.reactions;
+  const srcMcpSum = bySource.mcpCore + bySource.mcpReact;
+  const textTokens = num(raw.textTokens) || srcTextSum;
+  const mcpTokens = num(raw.mcpTokens) || srcMcpSum;
+  const totalTokens = textTokens + mcpTokens;
+  const fresh = raw.fresh === true;
+  const mcpCached = !fresh && tok.cacheRead > 0 && mcpTokens > 0;
+  const inputRate = price ? num(price.input) : 0;
+  const cachedRate = price ? (Number.isFinite(price.cachedInput) ? num(price.cachedInput) : inputRate) : 0;
+  const cacheWriteRate = price ? (Number.isFinite(price.cacheWrite) ? num(price.cacheWrite) : inputRate) : 0;
+  const mcpRate = mcpCached ? cachedRate : (tok.cacheWrite > 0 && cacheWriteRate > 0 ? cacheWriteRate : inputRate);
+  const textUsd = (textTokens * inputRate) / PER_MILLION;
+  const mcpUsd = (mcpTokens * mcpRate) / PER_MILLION;
+  const sourceUsd: Record<string, number> = {
+    systemPrompt: (bySource.systemPrompt * inputRate) / PER_MILLION,
+    generativeUi: (bySource.generativeUi * inputRate) / PER_MILLION,
+    settingsHint: (bySource.settingsHint * inputRate) / PER_MILLION,
+    previewHint: (bySource.previewHint * inputRate) / PER_MILLION,
+    reactions: (bySource.reactions * inputRate) / PER_MILLION,
+    mcpCore: (bySource.mcpCore * mcpRate) / PER_MILLION,
+    mcpReact: (bySource.mcpReact * mcpRate) / PER_MILLION,
+  };
+  return {
+    pure: raw.pure === true,
+    fresh,
+    textTokens,
+    mcpTokens,
+    cachedMcpTokens: mcpCached ? mcpTokens : 0,
+    totalTokens,
+    textChars: num(raw.textChars),
+    mcpChars: num(raw.mcpChars),
+    textUsd,
+    mcpUsd,
+    usd: textUsd + mcpUsd,
+    bySource,
+    sourceUsd,
+  };
+}
+
 /** Extracts normalized per-turn token + cost records from one stored chat snapshot. */
 function extractChatRecords(chat, livePrices = {}, now = Date.now(), { projectMap = null } = {}) {
   const records = [];
@@ -125,7 +187,7 @@ function extractChatRecords(chat, livePrices = {}, now = Date.now(), { projectMa
   let prevClaudeCost = 0;
   const agyRise = agyRiser();
 
-  for (const entry of chat.messages) {
+  for (const [replyIndex, entry] of chat.messages.entries()) {
     if (entry?.role !== 'assistant') continue;
     const provider = String(entry.agent || chat.agent || 'claude').toLowerCase();
     const at = Date.parse(entry.at || chat.updatedAt || chat.createdAt) || now;
@@ -165,9 +227,17 @@ function extractChatRecords(chat, livePrices = {}, now = Date.now(), { projectMa
     const price = priceFor(rawModel || modelId, livePrices);
     const cacheSavingsUsd = computeCacheSavings(price, tok.cacheRead);
     const billing = entry.apiCost?.billing === 'apiKey' ? 'apiKey' : 'subscription';
+    const clankerOverhead = extractTurnOverhead(entry.clankerOverhead, price, tok);
 
+    const t = entry.runTelemetry;
+    const runKey = entry.historyRunId ? `id:${entry.historyRunId}`
+      : Number.isSafeInteger(t?.startedAt) && Number.isSafeInteger(t?.endedAt) && t.endedAt > t.startedAt
+        ? `legacy:${t.startedAt}:${t.endedAt}:${provider}:${t.model || ''}` : null;
     records.push({
       chatId: chat.id || null,
+      forkedFrom: chat.forkedFrom || null,
+      replyIndex,
+      runKey,
       at,
       provider,
       modelId,
@@ -187,6 +257,7 @@ function extractChatRecords(chat, livePrices = {}, now = Date.now(), { projectMa
       cacheSavingsUsd,
       billing,
       estimated: tok.estimated,
+      clankerOverhead,
     });
   }
   return records;
@@ -259,6 +330,24 @@ function summarizeRecords(records, { range = '30d', now = Date.now(), liveAt = n
   const compMap = new Map();
   const projectAggMap = new Map();
   const bucketMap = new Map();
+  const ov = {
+    trackedTurns: 0,
+    untrackedTurns: 0,
+    pureTurns: 0,
+    textTokens: 0,
+    mcpTokens: 0,
+    cachedMcpTokens: 0,
+    totalTokens: 0,
+    textChars: 0,
+    mcpChars: 0,
+    textUsd: 0,
+    mcpUsd: 0,
+    usd: 0,
+    trackedTotalTokens: 0,
+    trackedTotalUsd: 0,
+    bySourceTokens: Object.fromEntries(OVERHEAD_SOURCES.map((s) => [s.id, 0])),
+    bySourceUsd: Object.fromEntries(OVERHEAD_SOURCES.map((s) => [s.id, 0])),
+  };
 
   // Pre-seed continuous daily buckets for 7d / 30d so empty days render cleanly on the timeline axis.
   const useMonthly = normalizedRange === 'all';
@@ -271,7 +360,26 @@ function summarizeRecords(records, { range = '30d', now = Date.now(), liveAt = n
   }
 
   let earliest = Infinity;
+  const seenRuns = new Set();
+  // Match untimed copies only against their direct parent, if still available.
+  const originals = new Map();
   for (const r of filtered) {
+    if (!r.runKey && r.chatId) originals.set(`${r.chatId}:${r.replyIndex}`, r);
+  }
+  let tokenTurns = 0;
+  let peak = null;
+  for (const r of filtered) {
+    if (!r.runKey && r.forkedFrom && r.forkedFrom !== r.chatId) {
+      const p = originals.get(`${r.forkedFrom}:${r.replyIndex}`);
+      if (p?.total > 0 && p.at === r.at && p.provider === r.provider && p.modelId === r.modelId
+        && p.input === r.input && p.output === r.output && p.cacheRead === r.cacheRead && p.cacheWrite === r.cacheWrite) continue;
+    }
+    if (r.runKey && seenRuns.has(r.runKey)) continue;
+    if (r.runKey) seenRuns.add(r.runKey);
+    if (r.total > 0) {
+      tokenTurns++;
+      if (!peak || r.total > peak.total || (r.total === peak.total && r.at > peak.at)) peak = r;
+    }
     if (r.at < earliest) earliest = r.at;
     if (r.chatId) chatSet.add(r.chatId);
     addUsage(totals, r);
@@ -281,6 +389,28 @@ function summarizeRecords(records, { range = '30d', now = Date.now(), liveAt = n
     totals.turns += 1;
     if (r.estimated) totals.estimatedTurns += 1;
     if (r.unpriced) totals.unpricedTurns += 1;
+    if (r.clankerOverhead) {
+      const c = r.clankerOverhead;
+      ov.trackedTurns += 1;
+      if (c.pure) ov.pureTurns += 1;
+      ov.textTokens += c.textTokens;
+      ov.mcpTokens += c.mcpTokens;
+      ov.cachedMcpTokens += c.cachedMcpTokens;
+      ov.totalTokens += c.totalTokens;
+      ov.textChars += c.textChars;
+      ov.mcpChars += c.mcpChars;
+      ov.textUsd += c.textUsd;
+      ov.mcpUsd += c.mcpUsd;
+      ov.usd += c.usd;
+      ov.trackedTotalTokens += r.total;
+      ov.trackedTotalUsd += r.usd;
+      for (const s of OVERHEAD_SOURCES) {
+        ov.bySourceTokens[s.id] += num(c.bySource?.[s.id]);
+        ov.bySourceUsd[s.id] += num(c.sourceUsd?.[s.id]);
+      }
+    } else {
+      ov.untrackedTurns += 1;
+    }
 
     // Provider aggregation
     let prov = providerMap.get(r.provider);
@@ -418,6 +548,44 @@ function summarizeRecords(records, { range = '30d', now = Date.now(), liveAt = n
   };
 
   const series = [...bucketMap.values()].sort((a, b) => a.key.localeCompare(b.key));
+  const ovDenom = Math.max(1, ov.totalTokens);
+  const ovBySource = OVERHEAD_SOURCES
+    .map((s) => {
+      const tokens = ov.bySourceTokens[s.id] || 0;
+      const usd = ov.bySourceUsd[s.id] || 0;
+      return {
+        id: s.id,
+        label: s.label,
+        kind: s.kind,
+        tokens,
+        usd,
+        share: ov.totalTokens > 0 ? tokens / ovDenom : 0,
+        avgPerTurn: ov.trackedTurns > 0 ? tokens / ov.trackedTurns : 0,
+      };
+    })
+    .filter((s) => s.tokens > 0)
+    .sort((a, b) => b.tokens - a.tokens || b.usd - a.usd);
+
+  const clankerOverhead = {
+    trackedTurns: ov.trackedTurns,
+    untrackedTurns: ov.untrackedTurns,
+    pureTurns: ov.pureTurns,
+    textTokens: ov.textTokens,
+    mcpTokens: ov.mcpTokens,
+    cachedMcpTokens: ov.cachedMcpTokens,
+    totalTokens: ov.totalTokens,
+    textChars: ov.textChars,
+    mcpChars: ov.mcpChars,
+    textUsd: ov.textUsd,
+    mcpUsd: ov.mcpUsd,
+    usd: ov.usd,
+    trackedTotalTokens: ov.trackedTotalTokens,
+    trackedTotalUsd: ov.trackedTotalUsd,
+    shareOfTokens: ov.trackedTotalTokens > 0 ? ov.totalTokens / ov.trackedTotalTokens : 0,
+    shareOfUsd: ov.trackedTotalUsd > 0 ? ov.usd / ov.trackedTotalUsd : 0,
+    avgPerTurn: ov.trackedTurns > 0 ? ov.totalTokens / ov.trackedTurns : 0,
+    bySource: ovBySource,
+  };
 
   return {
     range: normalizedRange,
@@ -426,6 +594,16 @@ function summarizeRecords(records, { range = '30d', now = Date.now(), liveAt = n
     generatedAt: new Date(now).toISOString(),
     prices: { verified: VERIFIED, liveAt },
     totals,
+    turnStats: {
+      count: tokenTurns,
+      average: tokenTurns ? totals.total / tokenTurns : null,
+      peak: peak && {
+        chatId: peak.chatId, replyIndex: peak.replyIndex, at: peak.at,
+        modelLabel: peak.modelLabel, projectLabel: peak.projectLabel,
+        total: peak.total, input: peak.input, output: peak.output, cache: peak.cache, estimated: peak.estimated,
+      },
+    },
+    clankerOverhead,
     byProvider,
     byModel,
     byComponent,
@@ -513,8 +691,10 @@ class UsageHistoryAggregator {
           now,
         });
         if (isCancelled()) return null;
-        if (res && typeof res === 'object' && res.totals) return res;
-      } catch { /* fall back to JS aggregator */ }
+        // Older daemons omit whole sections. Count locally rather than displaying a misleading zero.
+        if (res?.totals && res.clankerOverhead && res.turnStats) return res;
+        throw new Error('no usable answer');
+      } catch (error) { require('./log.ts').fallback('usage', 'The Rust usage history failed; the JavaScript one ran instead', error); }
     }
     this._prepareCache(liveAt, livePrices);
     const projectMap = buildProjectNameMap(projects);
@@ -545,7 +725,29 @@ class UsageHistoryAggregator {
   }
 }
 
+// Keep text out of usage RPCs and the per-chat aggregates. Resolve only the winning
+// turn in the local host, after the time range is known.
+async function peakPromptPreview(chatStore, peak) {
+  if (!peak?.chatId || !Number.isSafeInteger(peak.replyIndex) || peak.replyIndex < 1) return null;
+  try {
+    const chat = typeof chatStore.loadAsync === 'function' ? await chatStore.loadAsync(peak.chatId) : chatStore.load(peak.chatId);
+    const reply = chat?.messages?.[peak.replyIndex];
+    if (reply?.role !== 'assistant' || (reply.at && Date.parse(reply.at) !== peak.at)) return null;
+    for (let i = peak.replyIndex - 1; i >= 0; i--) {
+      const m = chat.messages[i];
+      if (m?.role !== 'user') continue;
+      if (m.compact) return 'Conversation compaction';
+      const text = require('./share-redact.ts').redactSecrets(String(m.text || '')).replace(/\s+/g, ' ').trim();
+      if (!text) return m.attachments?.length ? 'Attachment only' : null;
+      const preview = Array.from(text.slice(0, 480)).slice(0, 240).join('');
+      return preview.length < text.length ? preview + '…' : preview;
+    }
+  } catch { /* A deleted or inaccessible chat should not hide usage totals. */ }
+  return null;
+}
+
 module.exports = {
+  peakPromptPreview,
   extractChatRecords,
   summarizeRecords,
   UsageHistoryAggregator,

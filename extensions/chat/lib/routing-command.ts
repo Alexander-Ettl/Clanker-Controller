@@ -1,5 +1,6 @@
 'use strict';
 const net=require('node:net');
+const os=require('node:os');
 const fs=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
@@ -7,7 +8,7 @@ const {benchmark}=require('./routing-benchmark.ts');
 // CLI asks the live extension to run the benchmark. Keys remain in SecretStorage.
 function serve(context,routing,getModels,dir,quotas) {
   const token=crypto.randomBytes(32).toString('hex');
-  const pipe=process.platform==='win32'?`\\\\.\\pipe\\clanker-router-${crypto.randomUUID()}`:path.join(dir,`router-${crypto.randomUUID()}.sock`);
+  const pipe=process.platform==='win32'?`\\\\.\\pipe\\clanker-router-${crypto.randomUUID()}`:path.join(os.tmpdir(),`clanker-router-${process.pid}-${crypto.randomBytes(5).toString('hex')}.sock`); // the storage folder's path is longer than a socket's may be (107 bytes on Linux, 103 on macOS)
   const endpoint=path.join(dir,'router-endpoint.json');
   let busy=false;
   const server=net.createServer(socket=>{
@@ -27,9 +28,9 @@ function serve(context,routing,getModels,dir,quotas) {
       }catch(error){socket.end(JSON.stringify({error:error.message})+'\n');}finally{busy=false;}
     });
   });
-  server.on('error',()=>{});
+  server.on('error',error=>require('./log.ts').warn('routing','The routing command is unavailable:',error.message));
   fs.mkdirSync(dir,{recursive:true});
-  server.listen(pipe,()=>fs.writeFileSync(endpoint,JSON.stringify({pipe,token}),{mode:0o600}));
+  server.listen(pipe,()=>{if(process.platform!=='win32')fs.chmodSync(pipe,0o600);fs.writeFileSync(endpoint,JSON.stringify({pipe,token}),{mode:0o600});});
   return {dispose(){server.close();try{const saved=JSON.parse(fs.readFileSync(endpoint,'utf8'));if(saved.token===token)fs.unlinkSync(endpoint);}catch{}}};
 }
 module.exports={serve};
