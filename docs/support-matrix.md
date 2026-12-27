@@ -1,6 +1,6 @@
 # Support matrix
 
-What has been tested on which system, by which test, and which engine it has to run on. **Untested means untested**, not "should work". Last checked 2026-12-27 (v0.7.1).
+What has been tested on which system, by which test, and which engine it has to run on. **Untested means untested**, not "should work". Last checked 2026-12-27 (v0.7.2).
 
 ## Engine by package
 

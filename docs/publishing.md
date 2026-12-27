@@ -26,6 +26,7 @@ VS Code Marketplace and Open VSX reject prerelease semver suffixes (`-beta`, `-r
 
 **How to use it across your devices without affecting stable users:**
 - On your test machines, open **Clanker Controller** in VS Code or Antigravity IDE Extensions and click **Switch to Pre-Release Version** (or run `code --install-extension clanker-controller.ai-chat-panel --pre-release`). Those devices auto-update through `0.7.0 → 0.7.1 → …` while everyone else stays on `0.6.x`.
+- Raise the version in `extensions/chat/package.json` and `core/Cargo.toml` together (then `cargo update -w --offline` in `core` and `apps/desktop`). `npm run check` fails when they differ: other computers are offered the new background service only when its version is higher.
 - When the pre-release line is ready for all users, bump to the next even minor (`0.8.0`), write `docs/release-notes/v0.8.0.md` + collage, merge, and tag `v0.8.0`.
 - For a local pre-release packaging rehearsal:
 
