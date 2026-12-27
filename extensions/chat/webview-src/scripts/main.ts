@@ -16298,7 +16298,7 @@
   function inlineAgentClock(ms) {
     if (!ms || !Number.isFinite(ms)) return '';
     try {
-      return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      return window.chatTime.clockTime(ms);
     } catch {
       return '';
     }

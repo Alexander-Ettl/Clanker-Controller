@@ -2374,7 +2374,7 @@
         const [a, b] = row.querySelectorAll('.cs-usage-head span'); a.textContent = name; b.textContent = `${Math.round(used).toLocaleString()} of ${cap.toLocaleString()}`; return row;
       };
       const usageCard = el('section', 'cs-card cs-route-usage', `<div class="cs-usage-title"><span class="cs-title">Used today</span><span class="cs-desc"></span></div>`);
-      usageCard.querySelector('.cs-desc').textContent = `Counted on this computer. Resets at ${new Date(snapshot.reset).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+      usageCard.querySelector('.cs-desc').textContent = `Counted on this computer. Resets at ${window.chatTime.clockTime(snapshot.reset)}`;
       const groqRpdCap = usage.groq_rpd_limit > 0 ? Math.min(cfg.groq_rpd, usage.groq_rpd_limit) : cfg.groq_rpd;
       const bars = el('div', 'cs-usage'); bars.append(bar('Cloudflare Neurons', usage.neurons || 0, cfg.cloudflare_neurons), bar('Groq requests', usage.groq_requests || 0, groqRpdCap), bar('Groq tokens', usage.groq_tokens || 0, cfg.groq_tpd));
       usageCard.append(bars);
@@ -3481,7 +3481,7 @@
       const minutes = Math.max(0, Math.round((seconds * 1000 - Date.now()) / 60000));
       if (minutes < 60) return `Resets in ${minutes} min`;
       if (minutes < 24 * 60) return `Resets in ${Math.floor(minutes / 60)} h ${minutes % 60} min`;
-      return `Resets ${new Date(seconds * 1000).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}`;
+      return `Resets ${window.chatTime.clockTime(seconds * 1000, { weekday: 'short' })}`;
     };
     function closeAccountUsage() { usagePop?.close(); }
     function showAccountUsage(agent, account, anchor, isActive) {
@@ -3847,7 +3847,7 @@
     const apiSpendKey = (api) => (api ? `${api.spentUsd}|${api.remainingUsd}|${(api.keys || []).map((k) => `${k.id}:${k.spentUsd}:${k.state}:${k.inflightUsd || 0}`).join(',')}` : '');
     const formatCheckTime = (ts) => {
       if (!ts) return '';
-      try { return new Date(ts).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); }
+      try { return window.chatTime.clockTime(ts); }
       catch { return ''; }
     };
     const settleApiRefresh = ({ checkedAt = Date.now() } = {}) => {
@@ -6043,7 +6043,7 @@
       const on = Boolean(warmup?.enabled);
       $('sessionWarmup').setAttribute('aria-checked', String(on));
       if (!warmup) return;
-      const clock = at => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const clock = at => window.chatTime.clockTime(at);
       const parts = Object.values<any>(warmup.last || {}).filter(item => item?.at && Date.now() - item.at < 12 * 3600000).map(item => item.status === 'running' ? `${item.label}: window already running`
         : item.status === 'failed' ? `${item.label}: failed, ${item.error || 'no answer'}` : `${item.label} ${clock(item.at)}${item.tokens != null ? `, ${item.tokens.toLocaleString()} tokens` : ''}`);
       $('sessionWarmupStatus').textContent = parts.join(' · ');
@@ -11305,7 +11305,7 @@
       const n = Number(ts);
       if (!Number.isFinite(n) || n <= 0) return '';
       const d = new Date(n);
-      return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+      return window.chatTime.clockTime(d, { month: 'short', day: 'numeric' });
     };
 
     const renderSdSecrets = () => {

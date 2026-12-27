@@ -762,6 +762,21 @@ test('chatDayGroup: the headings the list is divided by', () => {
   assert.equal(group('nope'), '');
 });
 
+test('clockTime follows the clock setting, whatever the language would choose', t => {
+  const { clockTime } = require('../webview-src/scripts/chat-time.ts');
+  const page = globalThis as { TIME_PREFS?: { locale?: string; timeFormat?: string } };
+  t.after(() => { delete page.TIME_PREFS; });
+  const evening = at(2026, 9, 1, 18, 5);
+  page.TIME_PREFS = { locale: 'en-US' };
+  assert.equal(clockTime(evening), '18:05', '24h is the default');
+  page.TIME_PREFS.timeFormat = '12h';
+  assert.match(clockTime(evening), /^06:05\sPM$/);
+  page.TIME_PREFS = { locale: 'de-DE', timeFormat: 'auto' };
+  assert.equal(clockTime(evening), '18:05');
+  page.TIME_PREFS = { locale: 'en-US', timeFormat: '24h' };
+  assert.match(clockTime(evening, { month: 'short', day: 'numeric' }), /^Oct 1, 18:05$/);
+});
+
 test('messageTime: the clock today, then Yesterday, then the date', () => {
   const { messageTime } = require('../webview-src/scripts/chat-time.ts');
   assert.equal(messageTime(at(2026, 9, 1, 9, 5), { now, ...opts }), '09:05');

@@ -85,7 +85,7 @@
     if (!ts) return '';
     const d = new Date(ts);
     const now = new Date();
-    if (now.toDateString() === d.toDateString()) return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    if (now.toDateString() === d.toDateString()) return window.chatTime.clockTime(d);
     const days = Math.floor((now.getTime() - d.getTime()) / 86400e3);
     if (days < 7) return d.toLocaleDateString([], { weekday: 'short' });
     return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
@@ -94,12 +94,12 @@
     if (!ts) return '';
     const d = new Date(ts);
     const today = new Date().toDateString() === d.toDateString();
-    const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const time = window.chatTime.clockTime(d);
     return today ? `Today · ${time}` : `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} · ${time}`;
   };
   const when = (ts: number): string => {
     if (!ts) return '';
-    return new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    return window.chatTime.clockTime(ts);
   };
   const fmtBytes = (n: number): string => {
     const b = Math.max(0, Number(n) || 0);
