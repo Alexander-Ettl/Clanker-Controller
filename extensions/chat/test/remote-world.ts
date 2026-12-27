@@ -90,7 +90,8 @@ async function until(check, what, timeoutMs = 15000) {
 /** Starts the two daemons and sets the second computer up. Everything is gone after the test. */
 async function remoteWorld(t, binary) {
   sweep();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-remote-'));
+  // macOS reaches its temporary folder through a link, and Git answers with the real path.
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-remote-')));
   fs.writeFileSync(path.join(dir, 'owner'), String(process.pid));
   // On a throwaway computer (CI) the real `ssh` can go to a real account, whose hub then starts the way a user's does.
   const live = process.env.CLANKER_LIVE_SSH || '';

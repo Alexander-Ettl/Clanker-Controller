@@ -394,7 +394,7 @@ jobs:
           ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new localhost "node --version"
           if ($LASTEXITCODE) { exit 1 }
       - name: Let this runner reach itself over SSH
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && !cancelled()
         run: |
           if [ "$RUNNER_OS" = "macOS" ]; then sudo launchctl load -w /System/Library/LaunchDaemons/ssh.plist; else sudo systemctl start ssh; fi
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
@@ -404,11 +404,12 @@ jobs:
           for i in $(seq 1 20); do ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new localhost true && exit 0; sleep 1; done
           exit 1
       - name: A chat over real SSH
+        if: ${{ !cancelled() }}
         env:
           CLANKER_LIVE_SSH: localhost
         run: node --test extensions/chat/test/remote-chat.test.ts
       - name: The hub starts in the login session and comes back after a login
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && !cancelled()
         run: |
           job="gui/$(id -u)/dev.clanker.hub"
           clankerd="$HOME/.clanker/bin/clankerd"
