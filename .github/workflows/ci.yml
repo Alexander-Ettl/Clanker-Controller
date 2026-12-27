@@ -175,7 +175,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-26]
+        # Intel, because GitHub has few Apple silicon runners and cancels a job that gets none within 15 minutes. The jobs that
+        # depend on the chip (build-rust-core, remote, editor-smoke) run on Apple silicon too.
+        os: [windows-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -232,7 +234,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-26]
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -472,8 +474,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Not macos-26: editor-smoke and remote start the same binary there, and GitHub has few of these runners. A job that
-        # gets none within 15 minutes is cancelled.
+        # Not macos-26: editor-smoke and remote start the same binary there.
         os: [ubuntu-latest, windows-latest, windows-11-arm, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:

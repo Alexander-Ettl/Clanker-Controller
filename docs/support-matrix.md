@@ -63,14 +63,14 @@ Checked with `scripts/verify-release-nodes.mts` and by hand with real agents on 
 |---|---|---|---|---|
 | Notifications and chimes | used on Kubuntu and Ubuntu | unit | unit | `check (…)` |
 | Taskbar badge and progress | used on Kubuntu | unit | none | `check (…)` |
-| Keep the computer awake | used on Kubuntu | unit | `check (macos-26)` asks `pmset` | `check (…)` |
+| Keep the computer awake | used on Kubuntu | unit | `check (macos-15-intel)` asks `pmset` | `check (…)` |
 | Scheduled prompts with the editor closed | systemd timer | Task Scheduler, unit | none | `check (…)` |
 | Global dictation key | only by a desktop shortcut or the portal | yes | none | `check (…)` |
 | Copy images and files | used on Kubuntu (Wayland) | unit | images only, never run | `check (…)` |
 | End a helper when memory is nearly full | yes | none | none | `check (ubuntu-latest)` |
 | 3D and 2D preview | `preview-e2e (ubuntu-latest)` | untested in an editor | untested | `preview-e2e` |
 | Strength studies (optional module) | [benchmarks on Kubuntu](verification/README.md) | untested | untested | `npm run verify:fea` |
-| Rust engine | `rust`, `vsix-smoke (ubuntu-latest)` | `rust`, `vsix-smoke`, x64 and ARM64 | `rust` and `remote` on Apple silicon, `vsix-smoke` on Intel, `editor-smoke` on both | |
+| Rust engine | `rust`, `vsix-smoke (ubuntu-latest)` | `rust`, `vsix-smoke`, x64 and ARM64 | `remote` on Apple silicon, `rust` and `vsix-smoke` on Intel, `editor-smoke` on both | |
 
 ## Keep it true
 
