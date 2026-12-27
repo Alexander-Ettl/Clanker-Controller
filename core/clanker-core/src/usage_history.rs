@@ -1324,7 +1324,7 @@ pub fn summarize_records(
         },
         "turnStats": {
             "count": token_turns,
-            "average": (token_turns > 0).then(|| tot_total / token_turns as f64),
+            "average": (token_turns > 0).then_some(tot_total / token_turns as f64),
             "peak": peak.map(|r| json!({
                 "chatId": r.chat_id, "replyIndex": r.reply_index, "at": r.at,
                 "modelLabel": r.model_label, "projectLabel": r.project_label,
