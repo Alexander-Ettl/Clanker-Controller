@@ -67,7 +67,8 @@ test('a real Mac does not sleep during a hold, and may again after it', { skip: 
   const held = () => require('node:child_process').execFileSync('pmset', ['-g', 'assertions'], { encoding: 'utf8' }).includes('caffeinate');
   const until = async (want: boolean) => { for (let i = 0; i < 50 && held() !== want; i++) await new Promise((resolve) => setTimeout(resolve, 100)); return held(); };
   const hold = keepAwake({ reason: 'test' });
-  try { assert.equal(await until(true), true); assert.equal(hold.active, true); } finally { hold.release(); }
+  // `pmset` blocks this process, so the helper's own word can come a moment after what the system already says.
+  try { assert.equal(await until(true), true); await new Promise((resolve) => setTimeout(resolve, 300)); assert.equal(hold.active, true); } finally { hold.release(); }
   assert.equal(await until(false), false);
 });
 
