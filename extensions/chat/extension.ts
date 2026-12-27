@@ -1938,6 +1938,14 @@ function isFromOthers(chat: AnyRecord, message: AnyRecord): boolean {
 }
 function lastIsFromOthers(chat: AnyRecord): boolean { return chat.messages.findLast((entry) => entry.role === 'user')?.fromOthers === true; }
 function rememberOthers(chat: AnyRecord, text: string): void { chat.othersWrote = [...new Set([...(chat.othersWrote || []), text])].slice(-50); }
+/** What a fork takes along besides the messages: the picked model and agent profile, and which texts somebody else wrote (they still ask first). */
+function forkSettings(source: AnyRecord): AnyRecord {
+  return {
+    ...(source.modelId ? { modelId: source.modelId } : {}),
+    ...(source.customAgent ? { customAgent: source.customAgent } : {}),
+    ...(source.othersWrote?.length ? { othersWrote: [...source.othersWrote] } : {}),
+  };
+}
 
 async function planTurn(run, message, deps) {
   run.requireProject(); // Validate the pinned project; never fall back to the active editor.
@@ -4426,7 +4434,7 @@ class ChatRun {
       return copy;
     });
     const fork = store.save({
-      ...store.create(), projectId: this.chat.projectId, forkedFrom: this.chat.id,
+      ...store.create(), ...forkSettings(this.chat), projectId: this.chat.projectId, forkedFrom: this.chat.id,
       ...(this.chat.worktree ? { worktree: this.chat.worktree } : {}),
       branchOf: { chatId: this.chat.id, userIndex, agent: this.turnAgent || '', modelLabel: parentLabel, at },
       messages,
@@ -6388,7 +6396,7 @@ function handleSharedHistoryAndSettingsMessage(message, ctx) {
       if (!source) return { handled: true };
       const saveAndOpen = async (head = null) => {
         const fork = deps.chatStore.save({
-          ...deps.chatStore.create(), projectId: source.projectId, forkedFrom: source.id,
+          ...deps.chatStore.create(), ...forkSettings(source), projectId: source.projectId, forkedFrom: source.id,
           ...(head?.isGit && head.sha ? { forkedAtCommit: head.sha, gitCommit: head.sha } : {}),
           ...(head?.isGit && head.branch ? { gitBranch: head.branch } : {}),
           messages: (source.messages || []).map((entry) => ({ ...entry })),
@@ -8989,6 +8997,7 @@ class ChatWindowHost {
 
     const forkDraft = {
       ...this.deps.chatStore.create(),
+      ...forkSettings(this.chat),
       projectId: this.chat.projectId,
       ...(this.chat.title ? { title: this.chat.title } : {}),
       ...(this.chat.customTitle ? { customTitle: true } : {}),
@@ -9001,6 +9010,7 @@ class ChatWindowHost {
       ...(movedTurns.length ? { turnQueue: { turns: movedTurns, paused: true, ...(movedOrder.length ? { order: movedOrder } : {}) } } : {}),
       messages: this.chat.messages.slice(0, at).map((entry) => ({ ...entry })),
     };
+    if (message.fromOthers) rememberOthers(forkDraft, text.trim()); // it goes back into the composer: sent again it is still theirs
 
     const fork = this.deps.chatStore.save(forkDraft);
 
@@ -9152,6 +9162,7 @@ class ChatWindowHost {
           }));
           const fork = this.deps.chatStore.save({
             ...this.deps.chatStore.create(),
+            ...forkSettings(this.chat),
             projectId: this.chat.projectId,
             forkedFrom: this.chat.id,
             forkedAtCommit: made.baseCommit,
@@ -9419,6 +9430,7 @@ class ChatWindowHost {
         case 'forkChatAtCommit': {
           const fork = this.deps.chatStore.save({
             ...this.deps.chatStore.create(),
+            ...forkSettings(this.chat),
             projectId: this.chat.projectId,
             forkedFrom: this.chat.id,
             forkedAtCommit: message.sha || head.sha || null,

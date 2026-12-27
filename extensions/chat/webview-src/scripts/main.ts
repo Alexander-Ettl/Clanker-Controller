@@ -10096,7 +10096,6 @@
     }
     appendUserMessage(turn.text, undefined, turn.files, { clientTurnId: turn.id });
     dropLastTurnOffers();
-    clearReplyRedoChips();
     if (connectionRetryTick) { clearInterval(connectionRetryTick); connectionRetryTick = 0; }
     activeConnectionRetry = null;
     if (navigator.onLine === false) {
@@ -18501,10 +18500,11 @@
     transcriptEl.querySelectorAll('.undo-action').forEach((el) => el.remove());
     markDiffReviewsStale();
   }
-  /** Undo and "Approve & build" are for the last turn only, so they go when another one starts, whoever starts it. */
+  /** Undo, redo and "Approve & build" are for the last turn only, so they go when another one starts, whoever starts it. */
   function dropLastTurnOffers() {
     dropUndo();
     transcriptEl.querySelectorAll('.plan-review-bar').forEach((el) => el.remove());
+    clearReplyRedoChips();
   }
   function offerUndo(count: number, diff?: any) {
     dropUndo();

@@ -1572,6 +1572,28 @@ test('revert restores the selected message with independent attachments and pres
   assert.deepEqual(f.deps.chatStore.load(originalId).messages, run.chat.messages);
 });
 
+test('a fork keeps the picked model and agent profile, and still knows what somebody else wrote', async t => {
+  const f = fixture(t), run = f.chat();
+  run.chat.modelId = 'auto';
+  run.chat.customAgent = 'Reviewer';
+  run.chat.messages = [
+    { role: 'user', text: 'Mine' },
+    { role: 'assistant', text: 'Reply', agent: 'claude', modelLabel: 'Claude Sonnet 5.5 High', at: '2026-10-22T00:00:00.000Z' },
+    { role: 'user', text: 'Theirs', fromOthers: true },
+    { role: 'assistant', text: 'Reply', agent: 'claude', modelLabel: 'Claude Sonnet 5.5 High', at: '2026-10-22T00:01:00.000Z' },
+  ];
+  run.save();
+  const host = f.host(run);
+  host.activeModelId = 'auto';
+  await host.handleMessage({ type: 'revertToMessage', index: 1 });
+  assert.equal(host.chat.modelId, 'auto');
+  assert.equal(host.activeModelId, 'auto', 'Auto stays picked instead of the model it last chose');
+  assert.equal(host.chat.customAgent, 'Reviewer');
+  assert.equal(run.chat.othersWrote, undefined, 'the original is left alone');
+  await host.run.startTurn({ text: 'Theirs', modelId: 'claude-sonnet-5-5-high', attachments: [] });
+  assert.equal(host.chat.messages.findLast(entry => entry.role === 'user').fromOthers, true, 'sent again from the composer it is still not yours');
+});
+
 test('revert without attachments restores an empty attachment list', async t => {
   const f = fixture(t), run = f.chat();
   run.chat.messages = [{ role: 'user', text: 'Text only' }];
