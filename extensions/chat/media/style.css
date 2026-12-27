@@ -996,6 +996,7 @@ body.vscode-light .ia-group {
   display: flex;
   min-width: 0;
   padding: 0 0 4px 14px;
+  container: agent-card / inline-size;
 }
 .ia-col[data-agent='claude'] { --lane-color: var(--claude-color); --agent: var(--claude-color); }
 .ia-col[data-agent='codex'] { --lane-color: var(--codex-color); --agent: var(--codex-color); }
@@ -1178,6 +1179,25 @@ body.vscode-light .ia-col-btn {
   --pending-loop: 2.4s;
 }
 .ia-col-status-label[hidden] { display: none; }
+/* What the step works on. The words before it stay whole, this one gives way. */
+.ia-col-detail {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-tertiary);
+}
+.ia-col-detail[hidden] { display: none; }
+.ia-col-meta:has(.ia-col-detail:not([hidden])) .ia-col-status-label { flex-shrink: 0; max-width: 100%; }
+.ia-status-pill .ia-col-detail { max-width: 26ch; }
+/* A narrow card has no room beside the words: the detail gets the line below them. */
+@container agent-card (max-width: 210px) {
+  .ia-col-meta { flex-wrap: wrap; row-gap: 1px; }
+  .ia-col-meta .ia-col-status-label { flex: 1 1 0; }
+  .ia-col-meta:has(.ia-col-detail:not([hidden])) .ia-col-status-label { flex-shrink: 1; }
+  .ia-col-meta .ia-col-detail { flex: 1 0 100%; }
+}
 .ia-col-meta-text {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -8368,6 +8388,7 @@ body[data-detail-level='2'] .transcript:not([data-detail-level]) .turn > :is(.ms
 body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3']) #transcript
   :is(.msg-pending.is-tool:has(> .pending-glyph:is([activity='shell'], [activity='test'])) > .pending-detail,
       .tool-shell.is-running > summary > :is(.tool-name, .tool-label),
+      .ia-col-detail.is-command,
       .tool-shell.is-running > .tool-body .tv-cmd),
 body:is([data-detail-level='1'], [data-detail-level='2']) #transcript
   :is(.tool-shell.is-error:not(.is-running) > summary > :is(.tool-name, .tool-label),

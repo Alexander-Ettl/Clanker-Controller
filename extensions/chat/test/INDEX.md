@@ -29,6 +29,7 @@ Standalone unit tests (e.g. `typing-assist.test.ts`, `turn-queue.test.ts`, `auth
 |---|---|
 | `clanker-mcp.test.ts`, `slice2-present-mcp.test.ts`, `sliceA-reactions.test.ts` | The `clanker` MCP server: tools per agent and worker, argument errors, protocol 2026-07-28 and older, and one operation list shared by the registry, `handleCtlOp`, `clanker-ctl` and Rust. |
 | `pending-line-ui.mts`, `status-words-ui.mts`, `compact-activity-ui.mts` | Status line of a running turn: no capsule, one row, moving dots, words and emoji, wording modes, emoji only at level 1. The dots live in `<dot-matrix>`; `compact-activity.test.ts` fails when another running sign gets an animation of its own. |
+| `agent-activity-ui.mts` | Cards of parallel agents: tool, file or search, and the states between tools; long commands, narrow cards, more than four agents, a single agent |
 | `clanker-ui-chart-stress-ui.mts` | Inline charts with dense, long, negative and all-zero data: no colliding labels, clipped text or hidden values |
 | `decision-cards-ui.mts` | Permission and question cards: exact command always shown, Enter and Escape, several questions, one-row settled state, 340 px layout |
 | `command-guard.test.ts` | `PreToolUse` rules: what the preset refuses, the settings file for Claude, refusing on the card or stopping the turn elsewhere, broken hooks files |

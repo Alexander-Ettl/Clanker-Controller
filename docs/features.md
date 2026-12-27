@@ -70,6 +70,7 @@ Every screenshot in this repository is the real chat renderer fed with fixture d
 | Feature | Status | How it works |
 |---|---|---|
 | **Parallel worktrees** | Shipped | `/worktree new` gives a chat its own git worktree and branch. Queued and scheduled turns follow it. |
+| **Agent cards in the chat** | Shipped | Agents that run side by side each have a card. It says what the agent does right now with the same dot sign as the chat's own status line, and what it works on: *Reading style.css*, *Running tests*, *Web search* with the search. From detail level 4 on it also shows commands; below that they are in the tooltip. |
 | **Agents panel** | Shipped | The top-right **Agents** button lists running subagents, Councils and Routines; narrow panels collapse into an icon rail with live status dots. |
 | **Markdown Routines** | Shipped | Plain `.md` / `.routine.md` workflows with `turn`, `split`, `merge` and `gate` steps across isolated worktrees, retry caps and quota-budget gates. Legacy Loops run through the same runner. [Loops](loops.md) |
 | **Councils and swarms** | Shipped | Ask several vendors the same question; 20+ worker fan-outs collapse into a compact progress grid. |

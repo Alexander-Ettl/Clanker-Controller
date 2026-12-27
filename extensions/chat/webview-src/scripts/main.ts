@@ -15857,6 +15857,7 @@
       if (ev.type === 'tool_start' && ev.toolId && agent.events.some((e) => e.type === 'tool_start' && e.toolId === ev.toolId)) { if (!replayingSubagents) refreshAgents(); return; }
       if (ev.type === 'tool_end' && ev.toolId && agent.events.some((e) => e.type === 'tool_end' && e.toolId === ev.toolId)) { if (!replayingSubagents) refreshAgents(); return; }
       if (at && at > (agent.lastAt || 0)) agent.lastAt = at;
+      if (['tool_end', 'delta', 'thought'].includes(ev.type)) agent.heardAt = replayingSubagents ? at || 0 : Date.now(); // read by agentNow()
       if (ev.type === 'notice' || ev.type === 'provider_notice') {
         const retry = parseReconnectNotice(ev.text, ev.kind);
         if (retry) agent.reconnecting = retry.shortDetail;
@@ -16319,21 +16320,67 @@
       return '';
     }
   }
-  function inlineActivityVerb(tool) {
-    if (!tool) return 'Thinking';
+  /** Commands that say themselves what they are for; the sign beside the words shows the same. */
+  const COMMAND_VERBS = { test: 'Running tests', build: 'Building', install: 'Installing', git: 'Using Git', diff: 'Viewing diff', upload: 'Pushing', deploy: 'Deploying', delete: 'Deleting files' };
+  function inlineActivityVerb(tool, { activity = '', detail = '' } = {}) {
     const raw = String(tool.name || '').trim();
-    const kind = toolKind(raw);
+    const kind = toolKind(raw, tool.kind || '', tool.title || '');
     const clean = raw.toLowerCase().replace(/[-_]/g, '');
     if (kind === 'web') {
       if (/^(readurlcontent|webfetch|openbrowserurl|readbrowserpage|browserpage|browsersubagent)$/.test(clean) || /fetch|url|browser|open/i.test(raw)) return 'Reading web';
       return 'Web search';
     }
-    if (kind === 'shell') return 'Running command';
-    if (kind === 'read') return 'Reading files';
+    if (kind === 'shell') return COMMAND_VERBS[activity] || 'Running command';
+    if (kind === 'read') return detail ? 'Reading' : 'Reading files';
     if (kind === 'search') return 'Searching';
     if (kind === 'edit') return 'Editing';
     if (kind === 'agent') return 'Subagent';
-    return toolDisplayName(raw, kind) || 'Working';
+    // The server's name in front would fill a narrow card.
+    const own = /^mcp__.+?__(.+)$/.exec(raw)?.[1];
+    if (own) return own.replace(/[_-]+/g, ' ').trim().replace(/^\w/, (ch) => ch.toUpperCase());
+    return toolDisplayName(raw, kind, tool.kind || '', tool.title || '') || 'Working';
+  }
+  /** What a step works on, in a few words: the file's name, the page, the search, or what the model says the step is for. */
+  function inlineToolDetail(tool) {
+    const kind = toolKind(tool.name, tool.kind || '', tool.title || '');
+    const said = String(tool.summary || '').trim();
+    const target = String(tool.file || tool.command || '').trim();
+    if (said && (kind === 'shell' || kind === 'other')) return { detail: said, command: false };
+    if (['read', 'edit', 'delete'].includes(kind) && target && !target.includes('\n') && (tool.file || !/\s/.test(target) || /^(?:[a-zA-Z]:)?[\\/]/.test(target))) {
+      return { detail: target.replace(/[\\/]+$/, '').split(/[\\/]/).pop(), command: false };
+    }
+    if (kind === 'web') {
+      const page = /^https?:\/\/(?:www\.)?([^/?#\s]+)/i.exec(target);
+      if (page) return { detail: page[1], command: false };
+    }
+    // A message to another agent starts with that agent's id.
+    const words = kind === 'message' ? target.replace(/^[0-9a-f]{8}-[0-9a-f-]{27}:\s*/i, '') : target;
+    return { detail: words.replace(/\s+/g, ' ').slice(0, 160), command: kind === 'shell' };
+  }
+  const AGENT_WRITING_MS = 3500, AGENT_RESULTS_MS = 3500, AGENT_PLANNING_MS = 12_000; // as in renderPendingClock
+  /** What a working agent does right now, in the words and signs of the composer's status line. */
+  function agentNow(agent) {
+    if (agent.reconnecting) return { activity: 'bridge', label: 'Reconnecting', detail: agent.reconnecting, command: false };
+    const running = activeInlineTool(agent);
+    if (running) {
+      const activity = toolActivity({ name: running.name, command: running.command || '', kind: toolKind(running.name, running.kind || '', running.title || '') });
+      const what = inlineToolDetail(running);
+      return { activity, label: inlineActivityVerb(running, { activity, detail: what.detail }), ...what };
+    }
+    const last = agent.events.findLast((e) => ['tool_end', 'delta', 'thought'].includes(e.type));
+    const since = Date.now() - (agent.heardAt || 0);
+    if (last?.type === 'delta' && since < AGENT_WRITING_MS) {
+      return { activity: 'writing', label: 'Writing', detail: thoughtPreview(String(last.text || '').trim().split(/\n\s*\n/).pop()), command: false };
+    }
+    if (last?.type === 'tool_end' && since < AGENT_PLANNING_MS) {
+      if (since >= AGENT_RESULTS_MS) return { activity: 'plan', label: 'Planning next step', detail: '', command: false };
+      const start = last.toolId && agent.events.findLast((e) => e.type === 'tool_start' && e.toolId === last.toolId);
+      // Some tools name what they looked for only at the end.
+      const what = start ? inlineToolDetail({ ...start, command: start.command || last.command }) : { detail: '', command: false };
+      return { activity: 'read', label: 'Reading results', ...what };
+    }
+    const thought = last?.type === 'thought' ? splitThoughtHeading(last.text) : null;
+    return { activity: 'working', label: 'Thinking', detail: thought ? thought.title || thoughtPreview(thought.body) : '', command: false };
   }
   function inlineAgentActivity(agent) {
     const state = agentState(agent);
@@ -16347,24 +16394,26 @@
         ? formatDuration(Math.max(1000, Date.now() - launchedMs))
         : (state.ago && state.ago !== 'now' ? state.ago : '');
       const statsText = [stepsText, elapsedText].filter(Boolean).join(' · ');
-      if (state.cls === 'is-quiet') {
+      // A long command says nothing for minutes; that is work, not silence.
+      if (state.cls === 'is-quiet' && !activeInlineTool(agent)) {
         const label = 'Quiet';
         const meta = [statsText, timeText].filter(Boolean).join(' · ');
         return { running: false, label, stepsText, elapsedText, timeText, statsText, meta: meta ? `· ${meta}` : '', fullText: [label, statsText, timeText].filter(Boolean).join(' · ') };
       }
-      const tool = activeInlineTool(agent);
-      const label = agent.reconnecting ? 'Reconnecting' : inlineActivityVerb(tool);
+      const { activity, label, detail, command } = agentNow(agent);
       const meta = [stepsText, elapsedText].filter(Boolean).join(' · ');
       return {
         running: true,
-        activity: agent.reconnecting ? 'bridge' : toolActivity(tool),
+        activity,
         label,
+        detail,
+        command,
         stepsText,
         elapsedText,
         timeText,
         statsText,
         meta: meta ? `· ${meta}` : '',
-        fullText: [label, statsText, timeText].filter(Boolean).join(' · '),
+        fullText: [label, detail, statsText, timeText].filter(Boolean).join(' · '),
       };
     }
     const elapsedText = agent.durationMs > 0
@@ -16385,6 +16434,13 @@
       fullText: [label, statsText, timeText].filter(Boolean).join(' · '),
     };
   }
+  function paintInlineDetail(el, { running, detail = '', command = false }: { running: boolean; detail?: string; command?: boolean }) {
+    setAgentText(el, running ? detail : '');
+    el.hidden = !running || !detail;
+    el.classList.toggle('is-command', command);
+  }
+  /** For the tooltip and screen readers: the whole of what the row shortens. */
+  const inlineActivityWords = (activity, plain) => activity.running ? [activity.label, activity.detail].filter(Boolean).join(': ') : plain;
   function inlineAgentPlainStatus(agent) {
     if (agent.reconnecting) return 'Reconnecting';
     if (agent.status === 'background') return 'Working in background';
@@ -16915,7 +16971,7 @@
       if (group.mode !== 'single') {
         group.mode = 'single';
         group.colsById.clear();
-        group.el.innerHTML = `<div class="ia-single"><span class="ia-node-diamond" aria-hidden="true"></span><button type="button" class="ia-single-btn"><span class="ia-agent-identity"></span><span class="ia-single-name"></span><span class="ia-single-model"><span class="ia-mark" aria-hidden="true"></span><span class="ia-single-sub"></span></span><span class="ia-status-pill"><dot-matrix class="ia-spinner" hidden></dot-matrix><span class="ia-dot" aria-hidden="true"></span><span class="ia-col-status-label pending-label" hidden></span><span class="ia-status-text"></span><span class="ia-plain-status"></span></span>${IA_OPEN_SVG}</button></div>`;
+        group.el.innerHTML = `<div class="ia-single"><span class="ia-node-diamond" aria-hidden="true"></span><button type="button" class="ia-single-btn"><span class="ia-agent-identity"></span><span class="ia-single-name"></span><span class="ia-single-model"><span class="ia-mark" aria-hidden="true"></span><span class="ia-single-sub"></span></span><span class="ia-status-pill"><dot-matrix class="ia-spinner" hidden></dot-matrix><span class="ia-dot" aria-hidden="true"></span><span class="ia-col-status-label pending-label" hidden></span><span class="ia-col-detail" hidden></span><span class="ia-status-text"></span><span class="ia-plain-status"></span></span>${IA_OPEN_SVG}</button></div>`;
         const btn = group.el.querySelector('.ia-single-btn');
         btn.addEventListener('click', () => openAgentById(btn.dataset.agentId));
         group.refs = {
@@ -16931,6 +16987,7 @@
           spinner: btn.querySelector('.ia-spinner'),
           dot: btn.querySelector('.ia-dot'),
           statusLabel: btn.querySelector('.ia-col-status-label'),
+          detail: btn.querySelector('.ia-col-detail'),
           statusText: btn.querySelector('.ia-status-text'),
         };
       }
@@ -16943,8 +17000,9 @@
       refs.btn.dataset.agent = agent.provider || 'claude';
       const plain = inlineAgentPlainStatus(agent);
       const identity = providerDisplayName(agent.provider) || 'Agent';
-      refs.btn.setAttribute('aria-label', `Inspect ${identity}: ${name} · ${plain}`);
-      refs.btn.title = 'Inspect agent';
+      const doing = inlineActivityWords(activity, plain);
+      refs.btn.setAttribute('aria-label', `Inspect ${identity}: ${name} · ${doing}`);
+      refs.btn.title = activity.running ? `${doing}\nClick to inspect` : 'Inspect agent';
       setAgentText(refs.identity, identity);
       setAgentText(refs.plainStatus, plain);
       refs.diamond.className = `ia-node-diamond${tone ? ` ${tone}` : ''}`;
@@ -16959,6 +17017,7 @@
       refs.dot.className = `ia-dot${tone ? ` ${tone}` : ''}`;
       refs.statusLabel.hidden = !activity.running;
       setAgentText(refs.statusLabel, activity.label);
+      paintInlineDetail(refs.detail, activity);
       const singleMeta = activity.running ? activity.meta : [activity.label, activity.statsText].filter(Boolean).join(' · ');
       setAgentText(refs.statusText, singleMeta);
       refs.statusText.hidden = !singleMeta;
@@ -17086,7 +17145,7 @@
         const colEl = document.createElement('div');
         colEl.className = 'ia-col';
         colEl.dataset.agentId = agent.id;
-        colEl.innerHTML = `<span class="ia-col-spine" aria-hidden="true"></span><button type="button" class="ia-col-btn"><span class="ia-roster-row"><span class="ia-roster-name"></span><span class="ia-roster-status"></span></span><span class="ia-col-top"><span class="ia-col-swarm-mark" aria-hidden="true"></span><span class="ia-col-name"></span><span class="ia-col-dur"></span><dot-matrix class="ia-spinner ia-top-spinner" hidden></dot-matrix><span class="ia-dot ia-top-dot" aria-hidden="true"></span>${IA_OPEN_SVG}</span><span class="ia-col-model"><span class="ia-mark" aria-hidden="true"></span><span class="ia-col-model-text"></span><span class="ia-col-model-open" aria-hidden="true">${IA_OPEN_SVG}</span></span><span class="ia-col-swarm-sub"></span><span class="ia-col-meta"><dot-matrix class="ia-spinner" hidden></dot-matrix><span class="ia-dot" aria-hidden="true"></span><span class="ia-col-status-label pending-label" hidden></span><span class="ia-col-meta-text"></span></span><span class="ia-col-telemetry"><span class="ia-col-stats"></span><span class="ia-col-time"></span></span></button>`;
+        colEl.innerHTML = `<span class="ia-col-spine" aria-hidden="true"></span><button type="button" class="ia-col-btn"><span class="ia-roster-row"><span class="ia-roster-name"></span><span class="ia-roster-status"></span></span><span class="ia-col-top"><span class="ia-col-swarm-mark" aria-hidden="true"></span><span class="ia-col-name"></span><span class="ia-col-dur"></span><dot-matrix class="ia-spinner ia-top-spinner" hidden></dot-matrix><span class="ia-dot ia-top-dot" aria-hidden="true"></span>${IA_OPEN_SVG}</span><span class="ia-col-model"><span class="ia-mark" aria-hidden="true"></span><span class="ia-col-model-text"></span><span class="ia-col-model-open" aria-hidden="true">${IA_OPEN_SVG}</span></span><span class="ia-col-swarm-sub"></span><span class="ia-col-meta"><dot-matrix class="ia-spinner" hidden></dot-matrix><span class="ia-dot" aria-hidden="true"></span><span class="ia-col-status-label pending-label" hidden></span><span class="ia-col-detail" hidden></span><span class="ia-col-meta-text"></span></span><span class="ia-col-telemetry"><span class="ia-col-stats"></span><span class="ia-col-time"></span></span></button>`;
         const btn = colEl.querySelector('.ia-col-btn');
         btn.addEventListener('click', () => openAgentById(colEl.dataset.agentId || agent.id));
         col = {
@@ -17110,6 +17169,7 @@
           spinner: colEl.querySelector('.ia-col-meta .ia-spinner'),
           dot: colEl.querySelector('.ia-col-meta .ia-dot'),
           statusLabel: colEl.querySelector('.ia-col-status-label'),
+          detail: colEl.querySelector('.ia-col-detail'),
           metaText: colEl.querySelector('.ia-col-meta-text'),
           telemetry: colEl.querySelector('.ia-col-telemetry'),
           stats: colEl.querySelector('.ia-col-stats'),
@@ -17135,8 +17195,9 @@
       const identity = providerDisplayName(agent.provider) || 'Agent';
       setAgentText(col.rosterName, sharedTopic ? identity : `${identity} · ${seatName}`);
       setAgentText(col.rosterStatus, plain);
-      col.btn.setAttribute('aria-label', `Inspect ${identity}: ${seatName} · ${plain}`);
-      col.btn.title = `${seatName}${modelLabel ? ` · ${modelLabel}` : ''} — click to inspect`;
+      const doing = inlineActivityWords(activity, plain);
+      col.btn.setAttribute('aria-label', `Inspect ${identity}: ${seatName} · ${doing}`);
+      col.btn.title = `${seatName}${modelLabel ? ` · ${modelLabel}` : ''}${activity.running ? `\n${doing}` : ''}\nClick to inspect`;
       paintInlineMark(col.mark, agent);
       if (isSwarm) paintInlineMark(col.swarmMark, agent);
       col.top.hidden = compactModelLead;
@@ -17154,7 +17215,7 @@
       col.modelOpen.hidden = !compactModelLead;
       const shortModel = modelLabel.replace(/(?:\s+(?:High|Medium|Low))+$/i, '');
       const swarmState = activity.running
-        ? activity.label
+        ? [activity.label, activity.command ? '' : activity.detail].filter(Boolean).join(' ')
         : agent.status === 'failed'
           ? 'Failed'
           : activity.stepsText;
@@ -17165,6 +17226,7 @@
       col.dot.className = `ia-dot${tone ? ` ${tone}` : ''}`;
       col.statusLabel.hidden = !activity.running;
       setAgentText(col.statusLabel, activity.label);
+      paintInlineDetail(col.detail, activity);
       const settledLabel = activity.running ? '' : activity.label;
       setAgentText(col.metaText, settledLabel);
       col.metaText.hidden = !settledLabel;
@@ -17467,7 +17529,7 @@
         railState.className = `agents-rail-state ${state.cls}`;
         railState.innerHTML = state.cls === 'is-running' || state.cls === 'is-reconnecting' ? '<dot-matrix></dot-matrix>' : '';
       }
-      railState?.firstElementChild?.setAttribute('activity', state.cls === 'is-reconnecting' ? 'bridge' : toolActivity(activeInlineTool(agent)));
+      railState?.firstElementChild?.setAttribute('activity', agentNow(agent).activity);
       setAgentText(tab.querySelector('.agents-tab-name'), name);
       const st = tab.querySelector('.agents-st');
       if (st.className !== `agents-st ${state.cls}`) st.className = `agents-st ${state.cls}`;
@@ -17530,9 +17592,9 @@
     const tool = !reconnecting && activeTool ? toolInfo.get(activeTool) : null;
     const kind = tool?.kind || '';
     pending.classList.toggle('is-tool', Boolean(tool || reconnecting));
-    pending.querySelector('.pending-glyph').setAttribute('activity', reconnecting ? 'bridge' : toolActivity(tool));
+    pending.querySelector('.pending-glyph').setAttribute('activity', tool ? toolActivity(tool) : agentNow(agent).activity);
     const label = reconnecting ? 'Reconnecting'
-      : kind === 'shell' ? 'Running command' : tool ? `Running tool · ${toolDisplayName(tool.name, kind)}` : 'Thinking';
+      : kind === 'shell' ? 'Running command' : tool ? `Running tool · ${toolDisplayName(tool.name, kind)}` : agentNow(agent).label;
     const detail = reconnecting ? agent.reconnecting
       : tool ? pendingToolDetail(activeTool, tool.command) : '';
     const started = tool ? Number(activeTool.dataset.startedAt) : (agent.launchedAt || agent.lastAt || now);
