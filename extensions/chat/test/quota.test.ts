@@ -161,3 +161,15 @@ test('quota bridge: Claude\'s own recorded numbers beat a stale status-bar readi
   assert.equal(shaped.claude.remaining, 23);
   assert.equal(shaped.claude.secondary.remaining, 35);
 });
+
+test('a prompt whose time has come goes out although the usage is unknown; a used-up or undated one waits', () => {
+  const { quotaAvailable } = require('../lib/turn-record.ts');
+  const past = new Date(Date.now() - 1000).toISOString();
+  for (const model of ['claude', 'grok', 'auto']) {
+    assert.equal(quotaAvailable({}, { model, dispatchTrigger: 'fixed-time', dispatchTime: past }, ['claude', 'grok']), true, model);
+    assert.equal(quotaAvailable({}, { model, dispatchTrigger: 'quota-reset', notBefore: past }, ['claude', 'grok']), true, model);
+    assert.equal(quotaAvailable({}, { model, dispatchTrigger: 'quota-reset' }, ['claude', 'grok']), false, `${model}: no number and no date`);
+  }
+  assert.equal(quotaAvailable({ claude: { remaining: 0 } }, { model: 'claude', dispatchTrigger: 'fixed-time', dispatchTime: past }), false);
+  assert.equal(quotaAvailable({ claude: { remaining: 40, secondary: { remaining: 0 } } }, { model: 'claude', dispatchTrigger: 'fixed-time', dispatchTime: past }), false);
+});
