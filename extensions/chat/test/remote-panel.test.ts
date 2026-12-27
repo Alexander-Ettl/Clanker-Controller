@@ -43,6 +43,15 @@ test('adding a computer sets it up in one step, with a download when it runs ano
   assert.deepEqual([row.label, row.host, row.port, row.platform, row.problem, row.busy, row.update], ['me@office', 'me@office', 2222, 'win32-x64', null, '', false]);
 });
 
+test('an update is offered only to a computer that is behind this one', async () => {
+  const nodes = fakeNodes({ check: () => INFO });
+  const { panel } = panelOf(nodes);
+  await panel.act({ action: 'save', node: { label: 'Office', host: 'office' } });
+  await settled(panel);
+  const offered = (mine) => { nodes.version = mine; return panel.view().nodes[0].update; };
+  assert.deepEqual(['0.9.9', '1.0.0-beta.2', '1.0.0', '1.0.1-beta.1', '1.10.0', ''].map(offered), [false, false, false, true, true, false]);
+});
+
 test('a problem stays visible and is never answered by installing something', async () => {
   const nodes = fakeNodes({ check: () => { throw fail('NODE_HOST_KEY', 'Confirm the fingerprint first.\nmore'); } });
   const { panel, terminals } = panelOf(nodes);

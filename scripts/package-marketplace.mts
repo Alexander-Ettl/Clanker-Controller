@@ -348,8 +348,8 @@ for (const ext of EXTENSIONS) {
   delete manifest.private; // vsce refuses to publish a private package
   fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 
-  if (preRelease && !/^\d+\.\d+\.\d+$/.test(String(manifest.version || ''))) {
-    console.error(`Pre-release versions must use numeric major.minor.patch (odd minor, e.g. 0.7.0), got "${manifest.version}".`);
+  if (preRelease && !/^\d+\.\d+\.\d+-beta\.[1-9]\d*$/.test(String(manifest.version || ''))) {
+    console.error(`A beta needs a version like 0.8.0-beta.1, got "${manifest.version}".`);
     process.exit(2);
   }
 

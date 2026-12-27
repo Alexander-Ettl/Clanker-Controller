@@ -77,7 +77,16 @@ log('package', path.basename(vsix), vsixTarget ? `(for ${vsixTarget})` : '(unive
 async function resolveEditor() {
   const given = process.env.VSCODE_EXE || arg('vscode-exe', '');
   const { downloadAndUnzipVSCode, resolveCliArgsFromVSCodeExecutablePath } = await import('@vscode/test-electron');
-  const exe = given || await downloadAndUnzipVSCode({ version: process.env.VSCODE_VERSION || 'stable' });
+  // Microsoft's server sometimes does not answer a runner at all. That says nothing about the extension, so it gets three tries.
+  const download = async (tries = 3): Promise<string> => {
+    try { return await downloadAndUnzipVSCode({ version: process.env.VSCODE_VERSION || 'stable' }); } catch (error) {
+      if (tries <= 1) throw error;
+      console.log(`Downloading VS Code failed (${(error as Error)?.message || error}); trying again.`);
+      await new Promise((resolve) => setTimeout(resolve, 15_000));
+      return download(tries - 1);
+    }
+  };
+  const exe = given || await download();
   const [cli, ...cliArgs] = resolveCliArgsFromVSCodeExecutablePath(exe);
   return { exe, cli, cliArgs };
 }

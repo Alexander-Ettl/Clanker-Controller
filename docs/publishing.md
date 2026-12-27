@@ -10,24 +10,31 @@ This repo ships **Clanker Controller** (`extensions/chat/`) and **Clanker Paper 
 
 ## Releasing from GitHub
 
-Pushing a tag `v<version>` that matches `extensions/chat/package.json` runs `.github/workflows/release.yml`. It checks the code, builds the packages, publishes them to Open VSX and the VS Code Marketplace, and attaches the `.vsix` files to a GitHub release. GitHub Actions uses the Trusted Publishing policy to authenticate to the Marketplace.
+Pushing a tag `v<version>` that matches `extensions/chat/package.json` runs `.github/workflows/release.yml`. It checks the code, builds the packages and attaches the `.vsix` files to a GitHub release. A release also goes to Open VSX and the VS Code Marketplace; [a beta does not](#betas-and-releases). GitHub Actions uses the Trusted Publishing policy to authenticate to the Marketplace.
 
 A tag build checks `OVSX_PAT` before packaging. A retry uses the workflow from the original tagged commit, skips already published packages and updates the existing GitHub release assets. Use a new version tag to pick up workflow changes. A manual run on a branch builds and uploads packages for inspection.
 
-## Pre-release channel (VS Code Marketplace, Open VSX, GitHub)
+## Betas and releases
 
-VS Code Marketplace and Open VSX reject prerelease semver suffixes (`-beta`, `-rc`) and instead separate channels by minor-version parity on strict `major.minor.patch` versions:
+A version has the same name everywhere: in `package.json`, as the tag, on GitHub and in the editor.
 
-- **Even minor (`0.6.x`, `0.8.x`, …)** — **Stable** channel. Every default user auto-updates to this line. Requires `docs/release-notes/v<version>.md` with a hosted visual collage (or `<!-- no-visual-changes -->`) and publishes both chat and theme packages.
-- **Odd minor (`0.7.x`, `0.9.x`, …)** — **Pre-release** channel. Pushing a tag like `v0.7.0` matching `extensions/chat/package.json` automatically:
-  1. Packages the six `ai-chat-panel` VSIXs (`linux-x64`, `win32-x64`, `win32-arm64`, `darwin-arm64`, `darwin-x64`, universal) with `vsce package --pre-release` (leaving the stable `clanker-theme` package untouched).
-  2. Creates the GitHub Release flagged as **Pre-release** (`--prerelease`), attaching the `.vsix` files and optional `clanker-module-*.tgz` archives. If `docs/release-notes/v<version>.md` exists it is used (still blocking local image paths); otherwise GitHub generates release notes automatically so dogfood builds stay fast.
-  3. Publishes to **Open VSX** (`ovsx publish --pre-release`) and **VS Code Marketplace** (`vsce publish --pre-release`).
+- **Release**, like `0.8.0`: GitHub, Open VSX and the VS Code Marketplace. Every user gets it. It needs `docs/release-notes/v<version>.md` with a hosted visual collage (or `<!-- no-visual-changes -->`) and publishes both chat and theme packages.
+- **Beta**, like `0.8.0-beta.1`, `0.8.0-beta.2`, …: the way to that release, only on GitHub and marked **Pre-release** there. The dot before the counter matters: with it, `beta.10` sorts after `beta.9` ([Semantic Versioning, rule 11](https://semver.org/#spec-item-11)).
 
-**How to use it across your devices without affecting stable users:**
-- On your test machines, open **Clanker Controller** in VS Code or Antigravity IDE Extensions and click **Switch to Pre-Release Version** (or run `code --install-extension clanker-controller.ai-chat-panel --pre-release`). Those devices auto-update through `0.7.0 → 0.7.1 → …` while everyone else stays on `0.6.x`.
-- When the pre-release line is ready for all users, bump to the next even minor (`0.8.0`), write `docs/release-notes/v0.8.0.md` + collage, merge, and tag `v0.8.0`.
-- For a local pre-release packaging rehearsal:
+Betas stay out of the stores because the Marketplace [takes only three plain numbers](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#prerelease-extensions) and never the same ones twice. A beta there would need a second name, and would use up a number. That happened with `0.7.0` and `0.7.1`: both are pre-releases in the stores, so there is no release 0.7.0. The next one is `0.8.0`. Keep the tags `v0.7.0` and `v0.7.1`, because those packages download the background service from them.
+
+**Getting betas on your devices**
+
+1. Download the `.vsix` for the computer from the [releases page](https://github.com/Alexander-Ettl/Clanker-Controller/releases): `win32-x64` for most Windows PCs, `darwin-arm64` for a Mac with Apple silicon, `linux-x64` for Linux.
+2. In the Extensions view, open the **⋯** menu and choose **Install from VSIX…**, or run `code --install-extension <file>`.
+
+After that, Clanker brings the next betas and then the release itself. **Settings → Accounts → Automatic Updates → Get beta versions** shows it and turns it off. A copy from the store can switch it on there without step 1, from 0.8.0 on. The code is `extensions/chat/lib/beta-updates.ts`: it checks GitHub every four hours, compares the file with the SHA-256 that GitHub lists, and gives it to the editor.
+
+**Publishing one**
+
+- Raise the version in `extensions/chat/package.json` and `core/Cargo.toml` together (then `cargo update -w --offline` in `core` and `apps/desktop`). `npm run check` fails when they differ: other computers are offered the new background service only when its version is higher.
+- Write `docs/release-notes/v<version>.md`, merge, and tag the green commit. Without that file GitHub writes the notes for a beta.
+- For a local rehearsal of a beta package:
 
   ```bash
   node scripts/package-marketplace.mts --publisher clanker-controller --only chat --no-bin --pre-release

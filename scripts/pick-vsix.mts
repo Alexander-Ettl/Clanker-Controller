@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const NAME = /^ai-chat-panel-(\d+\.\d+\.\d+)(?:-((?:linux|win32|darwin|alpine)-\w+))?\.vsix$/;
+const NAME = /^ai-chat-panel-(\d+\.\d+\.\d+(?:-beta\.\d+)?)(?:-((?:linux|win32|darwin|alpine)-\w+))?\.vsix$/;
 
 export interface PickedVsix { file: string; target: string | null }
 

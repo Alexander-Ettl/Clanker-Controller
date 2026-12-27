@@ -89,4 +89,13 @@ for (const rel of checkNoNewJsPolicy()) {
   console.error(`${rel}: violates Rust-first / TypeScript-only policy (migrate to Rust or .ts/.mts/.cts)`);
 }
 
+// Another computer is offered an update when this computer's service has a higher version, so a release has to raise both.
+const textOf = (file: string): string => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '');
+const extensionVersion = JSON.parse(textOf(path.join(root, 'package.json')) || '{}').version;
+const coreVersion = /^version = "([^"]+)"/m.exec(textOf(path.join(repoRoot, 'core', 'Cargo.toml')))?.[1];
+if (coreVersion !== extensionVersion) {
+  failed += 1;
+  console.error(`core/Cargo.toml: version ${coreVersion} differs from extensions/chat/package.json (${extensionVersion})`);
+}
+
 if (failed) process.exitCode = 1;

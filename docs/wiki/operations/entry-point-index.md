@@ -33,7 +33,7 @@ Use this index to find the workflow behind an extension command or setting. The 
 - [Permissions and verification](../safety/permissions-and-turn-undo.md) owns `aiChatPanel.permissionMode`, `aiChatPanel.verifyCommand`, `aiChatPanel.allowedVscodeCommands`, `aiChatPanel.architectModel` and `aiChatPanel.editorModel`.
 - [CLI connections and usage](../providers/connections-and-usage.md) owns `aiChatPanel.antigravityRing`, `aiChatPanel.resetNotifications`, `aiChatPanel.livePrices`, `aiChatPanel.showStatusBar` and `aiChatPanel.sessionWarmup`.
 - [Scheduled prompts](../scheduling/queued-and-repeating-prompts.md) owns `aiChatPanel.autoContinueOnLimit` and `aiChatPanel.promptTitlePilot`.
-- [Host services](host-and-background-services.md) owns `aiChatPanel.oomGuard`, `aiChatPanel.maxRamPercent`, `aiChatPanel.mediaVolume`, `aiChatPanel.syncWorkspaceFolders`, `aiChatPanel.cliTelemetry`, `aiChatPanel.flagUnrenderedEvents`, `aiChatPanel.autoUpdateClis`, `aiChatPanel.autoUpdateApps`, `aiChatPanel.completionSound`, `aiChatPanel.droidSounds` and `aiChatPanel.taskbarIndicator`.
+- [Host services](host-and-background-services.md) owns `aiChatPanel.oomGuard`, `aiChatPanel.maxRamPercent`, `aiChatPanel.mediaVolume`, `aiChatPanel.syncWorkspaceFolders`, `aiChatPanel.cliTelemetry`, `aiChatPanel.flagUnrenderedEvents`, `aiChatPanel.autoUpdateClis`, `aiChatPanel.autoUpdateApps`, `aiChatPanel.betaUpdates`, `aiChatPanel.completionSound`, `aiChatPanel.droidSounds` and `aiChatPanel.taskbarIndicator`.
 
 ### Voice and investigation settings
 
