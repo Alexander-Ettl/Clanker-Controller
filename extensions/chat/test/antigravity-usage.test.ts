@@ -117,6 +117,20 @@ test('on Linux with only the agy CLI running, the quota comes from a hub Clanker
   assert.equal(found.csrfToken, 'abc-123');
 });
 
+test('a hub whose editor process is gone is recognised by its token; every other hub is left alone', () => {
+  const { ownedToken, orphanHubs } = require('../lib/antigravity-quota.ts');
+  const hub = (pid, token) => ({ ProcessId: pid, CommandLine: `/home/me/.local/bin/agy --hub --hub-port 4000 --csrf_token ${token}` });
+  const procs = [
+    hub(1, ownedToken(4242)),
+    hub(2, ownedToken(process.pid)),
+    hub(3, '0a1bc2d3-1111-4222-8333-444455556666'), // the IDE's own, or one of another program
+    { ProcessId: 4, CommandLine: `C:\\agy.exe --hub --hub-port=4000 --csrf_token=${ownedToken(4243)}` },
+    { ProcessId: 5, CommandLine: null },
+  ];
+  assert.deepEqual(orphanHubs(procs, (pid) => pid === process.pid), [1, 4]);
+  assert.equal(pickLanguageServer([procs[0]]).csrfToken, /csrf_token (\S+)/.exec(procs[0].CommandLine)[1], 'the token still reads as a normal one');
+});
+
 test('on Windows the hub gets a hidden console from Start-Process, and Clanker follows it by PID', async () => {
   const { spawnHub, watchPid } = require('../lib/antigravity-quota.ts');
   const { file, args } = hubCommand("C:\\Users\\O'Neil\\AppData\\Local\\agy\\bin\\agy.exe", 45871, 'abc-123', 'win32');
