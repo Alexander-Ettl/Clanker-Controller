@@ -1462,6 +1462,7 @@ body.lg-lightweight .ia-col-spine.is-run::after { animation: none !important; }
   cursor: pointer;
   transition: background 0.15s var(--eo-ease), color 0.15s var(--eo-ease), transform 0.2s var(--eo-ease);
 }
+.perm-chip[hidden] { display: none; }
 .perm-chip svg { width: 15px; height: 15px; flex-shrink: 0; }
 .perm-chip:hover, .perm-chip[aria-expanded='true'] { background: rgb(var(--ink) / 0.12); color: var(--text-primary); }
 .perm-chip:active { transform: scale(0.96); }
@@ -2080,6 +2081,10 @@ body.vscode-light .agents-wt-branch {
   background:
     radial-gradient(circle at 0 0, transparent calc(var(--menu-fillet) - 0.5px), var(--menu-charcoal) var(--menu-fillet)) left top / var(--menu-fillet) var(--menu-fillet) no-repeat,
     linear-gradient(var(--menu-charcoal), var(--menu-charcoal)) bottom / 100% var(--menu-root) no-repeat;
+}
+
+.model-menu-stage[data-edge='both'] .model-menu-fillets {
+  background: linear-gradient(var(--menu-charcoal), var(--menu-charcoal)) bottom / calc(100% - 2 * var(--menu-fillet)) var(--menu-root) no-repeat;
 }
 
 .model-menu-stage:has(.model-menu.is-open) .model-menu-fillets {
@@ -5648,12 +5653,14 @@ body.vscode-light:not(.vscode-high-contrast-light) .tv-shell > .tv-bar {
 .composer.strip-collapsed .composer-tools { visibility: hidden; }
 .composer.strip-collapsed .composer-tools-end { display: none; }
 
-/* Unpinned controls leave the strip, except while they are live: a recording, a running polish, an armed schedule. */
-.composer-tools [data-pin].is-unpinned:not(.mic-pill, .polish-btn, .schedule-toggle, .plan-chip),
+/* Unpinned controls leave the strip, except while they are live: a recording, a running polish, an armed schedule, a chat
+   that runs somewhere else. */
+.composer-tools [data-pin].is-unpinned:not(.mic-pill, .polish-btn, .schedule-toggle, .plan-chip, .place-btn),
 .composer-tools .mic-pill.is-unpinned:not(.recording, .is-starting, .is-busy),
 .composer:not(.is-polishing) .polish-btn.is-unpinned,
 .composer-tools .schedule-toggle.is-unpinned:not(.is-scheduled),
-.composer-tools .plan-chip.is-unpinned:not(.is-active) { display: none; }
+.composer-tools .plan-chip.is-unpinned:not(.is-active),
+.composer-tools .place-btn.is-unpinned[data-state='here'] { display: none; }
 
 .plan-chip {
   flex-shrink: 0;
@@ -5899,6 +5906,8 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .kind-tile { backgro
    the model's own name visible), 3 clock time, then 4 tighter buttons. Past that the strip scrolls. */
 .composer.fit-perm .perm-chip-label { display: none; }
 .composer.fit-perm .perm-chip { padding: 0 8px; }
+/* The name of another place stays longer than "This computer": it says where the commands run. */
+.composer.fit-perm:not(.fit-tight) .place-btn:not([data-state='here']) .perm-chip-label { display: block; max-width: 92px; }
 
 .composer.fit-model .model-picker-family { display: none; }
 
@@ -13772,13 +13781,12 @@ body.vscode-light:not(.vscode-high-contrast-light) .worktree-popover {
   box-shadow: 0 16px 38px -12px rgb(0 0 0 / 0.18), 0 3px 8px rgb(0 0 0 / 0.06), inset 0 1px 0 rgb(255 255 255 / 0.98);
 }
 
-/* Where a chat runs: the chip and the strip above the composer. The menu itself is place-menu.css, loaded when it opens. */
+/* Where a chat runs: the button in the composer and the strip above it. The menu itself is place-menu.css, loaded when it opens. */
+.place-btn .perm-chip-label { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.place-btn:is([data-state='online'], [data-state='connecting']) { color: var(--text-primary); }
+.place-btn[data-state='offline'] { color: var(--fg-amber); }
 .place-mark { flex: none; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; background: var(--fg-amber); color: var(--popup-surface); }
 .place-mark svg { width: 12px; height: 12px; }
-.place-chip:not([hidden])[data-state='here'] span, .project-anchor-place[data-state='here'] .project-anchor-wt-label { display: none; }
-.project-anchor-place[data-state='here'] { padding: 0 9px; }
-:is(.place-chip, .project-anchor-place):is([data-state='online'], [data-state='connecting']) { color: var(--text-primary); }
-:is(.place-chip, .project-anchor-place)[data-state='offline'] { color: var(--fg-amber); }
 .place-strip { padding: 6px 8px 6px 14px; border-radius: 20px; corner-shape: squircle; container: place-strip / inline-size; }
 .place-strip[hidden] { display: none; }
 .place-row { display: flex; align-items: center; gap: 9px; min-height: 30px; font: 450 12px/1.4 var(--font-text); color: var(--text-secondary); }

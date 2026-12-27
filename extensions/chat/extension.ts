@@ -12218,6 +12218,7 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
           <svg class="model-picker-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.5 10 8 6.5l3.5 3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
         <button class="perm-chip" id="permBtn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="permMenu" data-mode="fullAccess"></button>
+        <button class="perm-chip place-btn" id="placeBtn" type="button" hidden aria-haspopup="dialog" aria-expanded="false" aria-controls="placeMenu" data-state="here"></button>
         <button class="plan-chip" id="planBtn" type="button" aria-pressed="false" title="Plan Mode (Alt+Shift+P): read-only planning before edits">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.1a4.2 4.2 0 0 0-2.55 7.55c.45.35.75.85.8 1.45h3.5c.05-.6.35-1.1.8-1.45A4.2 4.2 0 0 0 8 2.1Z"/><path d="M6.4 13.1h3.2M7.1 14.5h1.8"/></svg>
           <span class="plan-chip-label">Plan</span>

@@ -76,7 +76,7 @@
   function wire(container: HTMLElement): void {
     if (wired.has(container)) return;
     wired.add(container);
-    const button = (target: EventTarget | null): HTMLButtonElement | null => (container.dataset.kind === 'place' ? (target as Element | null)?.closest?.<HTMLButtonElement>('button[data-place], button[data-act]') || null : null);
+    const button = (target: EventTarget | null): HTMLButtonElement | null => (target as Element | null)?.closest?.<HTMLButtonElement>('button[data-place], button[data-act]') || null;
     container.addEventListener('click', (event) => {
       const chosen = button(event.target);
       if (!chosen || !callbacks) return;

@@ -1378,7 +1378,7 @@
         { role: 'assistant', agent: 'claude', text: 'Yes. Give the API a 45-second retry hint and assert the worker waits 30 seconds.' },
       ], quote(1, 'Apply that to the replay tool as well.'));
       post({ type: 'composerLayout', layout: {
-        pins: ['model', 'skill:ship-check'], pinsRight: ['schedule', 'mic'],
+        pins: ['model', 'place', 'skill:ship-check'], pinsRight: ['schedule', 'mic'],
       } });
       const canvas = document.createElement('canvas');
       canvas.width = 240; canvas.height = 140;

@@ -1,4 +1,4 @@
-// Where a chat runs, as the person sees it: the chip with its list of computers, the strip above the composer, and
+// Where a chat runs, as the person sees it: the button in the composer with its list of computers, the strip above the composer, and
 // Settings > Remote > Computers. node extensions/chat/test/remote-place-ui.mts
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -53,18 +53,19 @@ async function scene(theme: 'dark' | 'light', width: number, sidebar: boolean) {
   const name = `${sidebar ? 'sidebar' : 'editor'}-${theme}`;
   await send({ type: 'chatLoaded', chat: { id: 'chat-1', title: 'Header links', messages: [{ role: 'user', text: 'Fix the header links' }, { role: 'assistant', agent: 'claude', text: 'Done. Both links point to the new pages.' }, { role: 'user', from: 'Kim', text: 'Could the menu also close with Escape?' }, { role: 'assistant', agent: 'claude', text: 'It does now.' }] } });
   await page.clock.runFor(200);
-  const chip = page.locator('.place-chip:visible, .project-anchor-place:visible').first();
+  const chip = page.locator('.composer #placeBtn');
   const strip = page.locator('.place-strip');
 
   await send({ type: 'chatPlace', chatId: 'chat-1', place: null, others: 0 });
-  assert.equal(await page.locator('.place-chip:visible, .project-anchor-place:visible').count(), 0, 'no chip without a second computer');
+  assert.equal(await chip.isVisible(), false, 'no button without a second computer');
   assert.equal(await strip.isVisible(), false);
 
   await send({ type: 'project', project: { id: 'p', name: 'Website', root: '/work/website' }, projects: [{ id: 'p', name: 'Website', root: '/work/website' }] });
   await send({ type: 'chatPlace', chatId: 'another', place, others: 2 });
-  assert.equal(await page.locator('.place-chip:visible, .project-anchor-place:visible').count(), 0, 'another chat’s place changes nothing here');
+  assert.equal(await chip.isVisible(), false, 'another chat’s place changes nothing here');
   await send({ type: 'chatPlace', chatId: 'chat-1', place: null, others: 0, cloud: true });
-  assert.ok(await page.locator('.place-chip:visible, .project-anchor-place:visible').count(), 'a project can go to the cloud without a second computer');
+  assert.ok(await chip.isVisible(), 'a project can go to the cloud without a second computer');
+  assert.equal(await page.locator('.project-toolbar .place-btn, .project-anchor .place-btn, .place-chip').count(), 0, 'it is in the composer only');
   await send({ type: 'chatPlace', chatId: 'chat-1', place: null, others: 2 });
   await page.clock.runFor(100);
   await chip.click();
@@ -72,9 +73,9 @@ async function scene(theme: 'dark' | 'light', width: number, sidebar: boolean) {
   const elsewhere = [elsewhereRow('n1', 'Home server', 2)];
   const nodes = computers.nodes.map((node) => ({ id: node.id, label: node.label, host: node.host, platform: node.platform, state: node.state, busy: '', problem: node.problem?.text || '', code: node.problem?.code || '' }));
   await send({ type: 'placePopover', chatId: 'chat-1', current: null, available: true, error: '', busy: false, nodes, elsewhere, cloud: cloudRow(false), clouds });
-  assert.equal(await page.locator('#worktreePopover [data-place="cloud"]').isDisabled(), true, 'without GitHub the row says why');
+  assert.equal(await page.locator('#placeMenu [data-place="cloud"]').isDisabled(), true, 'without GitHub the row says why');
   await send({ type: 'placePopover', refresh: true, chatId: 'chat-1', current: null, available: true, error: '', busy: false, nodes, elsewhere, cloud: cloudRow(true), clouds });
-  const popover = page.locator('#worktreePopover');
+  const popover = page.locator('#placeMenu');
   await popover.waitFor({ state: 'visible' });
   await shoot(page, `popover-${name}`, [popover, chip]);
   const kim = page.locator('.msg-group-user[data-from="Kim"]');
@@ -108,16 +109,41 @@ async function scene(theme: 'dark' | 'light', width: number, sidebar: boolean) {
   await shoot(page, `popover-empty-${name}`, [popover]);
   await popover.getByRole('button', { name: /Add a computer/ }).click();
   assert.equal((await last('placeAction'))?.action, 'settings');
-  await send({ type: 'worktreePopover', current: null, worktrees: [] });
-  assert.equal(await popover.locator('.wt-pop-head').count(), 1, 'switching to worktrees clears the place menu');
+  await popover.waitFor({ state: 'hidden' }); // an action closes the menu
+  // It is one of the composer's menus: opening another closes it, Escape gives the keyboard back to the button.
+  const settled = () => page.evaluate(() => Promise.all(document.getAnimations().filter((entry) => entry.effect?.getTiming().iterations !== Infinity).map((entry) => entry.finished.catch(() => null))));
+  const openMenu = async () => {
+    await chip.click();
+    await send({ type: 'placePopover', chatId: 'chat-1', current: null, available: true, error: '', busy: false, nodes, elsewhere, cloud: cloudRow(true), clouds });
+    await popover.waitFor({ state: 'visible' });
+    await settled();
+  };
+  await openMenu();
+  const [menuBox, composerBox] = [await popover.boundingBox(), await page.locator('.composer').boundingBox()];
+  assert.ok(Math.abs(menuBox!.y + menuBox!.height - composerBox!.y) < 14, 'the menu stands on the composer');
+  assert.ok(menuBox!.x >= composerBox!.x - 1.5 && menuBox!.x + menuBox!.width <= composerBox!.x + composerBox!.width + 1.5, 'and is never wider than it');
   await page.keyboard.press('Escape');
-  await chip.click();
-  await send({ type: 'placePopover', chatId: 'chat-1', current: null, available: true, error: '', busy: false, nodes, elsewhere, cloud: cloudRow(true), clouds });
-  assert.equal(await popover.locator('.place-head').count(), 1, 'switching back to places clears the worktree menu');
-  assert.equal(await popover.locator('.wt-pop-head').count(), 0);
+  await popover.waitFor({ state: 'hidden' });
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'placeBtn');
+  await openMenu();
+  await page.locator('#modelPill').click();
+  await popover.waitFor({ state: 'hidden' }); // two menus are never open
+  await page.keyboard.press('Escape');
+  await page.clock.runFor(500);
+  // Unpinned it leaves the bar, but a chat that runs somewhere else still says so; the + menu always has it.
+  await send({ type: 'composerLayout', layout: { pins: ['model'], pinsRight: ['mic'] } });
+  assert.equal(await chip.isVisible(), false);
+  await send({ type: 'chatPlace', chatId: 'chat-1', place, others: 2 });
+  assert.ok(await chip.isVisible(), 'the other computer stays visible');
+  await send({ type: 'chatPlace', chatId: 'chat-1', place: null, others: 2 });
+  await page.locator('#attachBtn').click();
+  await page.locator('#plusMenu [data-plus-control="place"]').click();
+  assert.equal((await last('placeMenu'))?.type, 'placeMenu');
+  await send({ type: 'composerLayout', layout: { pins: ['model', 'place'], pinsRight: ['mic'] } });
+  await openMenu();
   await popover.locator('[data-place="n1"]').click();
   assert.equal((await last('setPlace'))?.nodeId, 'n1');
-  assert.equal(await popover.isVisible(), false, 'choosing closes the list');
+  await popover.waitFor({ state: 'hidden' }); // choosing closes the list
 
   await send({ type: 'placeBusy', chatId: 'chat-1', text: 'Moving the chat…' });
   assert.match(await strip.innerText(), /Moving the chat/);
@@ -211,6 +237,7 @@ try {
     await card.waitFor({ state: 'visible' });
     await send({ type: 'remoteNodes', ...computers });
     await page.waitForFunction(() => Boolean(document.querySelector<HTMLLinkElement>('link[data-lazy-key="placeMenuCss"]')?.sheet));
+    await page.evaluate(() => Promise.all(document.getAnimations().filter((entry) => entry.effect?.getTiming().iterations !== Infinity).map((entry) => entry.finished.catch(() => null)))); // the sheet grows while it opens
     const tileBox = await card.locator('.place-tile').first().boundingBox();
     assert.ok(tileBox && Math.round(tileBox.width) === 30 && Math.round(tileBox.height) === 30, `Settings computer tile styled without opening popover first (got ${JSON.stringify(tileBox)})`);
     assert.deepEqual(problems, []);

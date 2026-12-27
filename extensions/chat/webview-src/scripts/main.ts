@@ -280,23 +280,12 @@
   });
   projectBar.append(worktreeChip);
 
-  // Where this chat runs. Hidden while there is nothing to choose: no project and no second computer.
+  // Where this chat runs: a pinned tool in the composer. Hidden while there is nothing to choose: no project and no second computer.
   const places = (window as any).ClankerPlaces; // place-menu.ts
-  const COMPUTER_SVG = places.icon('here');
+  const placeBtn = document.getElementById('placeBtn');
   let chatPlace = null;
   let placeBusy = '';
   let placeDismissed = '';
-  const placeChip = document.createElement('button');
-  placeChip.type = 'button'; placeChip.className = 'worktree-chip place-chip'; placeChip.hidden = true;
-  placeChip.innerHTML = `${COMPUTER_SVG}<span></span>`;
-  function openPlaceMenu(anchor) {
-    if (isWorktreePopoverOpen() && worktreePopoverAnchor === anchor) { closeWorktreePopover({ returnFocus: false }); return; }
-    worktreePopoverAnchor = anchor;
-    void lazyFallback.loadStylesheetOnce('placeMenuCss').catch(() => {});
-    vscode.postMessage({ type: 'placeMenu' });
-  }
-  placeChip.addEventListener('click', (e) => { e.stopPropagation(); openPlaceMenu(placeChip); });
-  projectBar.append(placeChip);
 
   // In-webview Liquid Glass Worktree Popover (native Popover API + CSS Anchor Positioning).
   const worktreePopover = document.createElement('div');
@@ -371,8 +360,6 @@
 
   function renderWorktreePopover(payload) {
     if (!payload || !window.ClankerUi?.worktreePopover?.mount) return;
-    worktreePopover.setAttribute('aria-label', 'Git worktrees');
-    if (worktreePopover.dataset.kind === 'place') worktreePopover.replaceChildren();
     window.ClankerUi.worktreePopover.mount(worktreePopover, payload, {
       close: () => closeWorktreePopover(),
       postMessage: (msg) => vscode.postMessage(msg),
@@ -381,20 +368,7 @@
     showAnchoredPopover();
   }
 
-  /** The list of computers, in the same popover. `refresh`: newer states for one that is already open. */
-  function renderPlacePopover(payload) {
-    if (payload.refresh && !(isWorktreePopoverOpen() && worktreePopover.dataset.kind === 'place')) return;
-    void lazyFallback.loadStylesheetOnce('placeMenuCss').then(() => {
-      if (!HAS_CSS_ANCHOR && isWorktreePopoverOpen() && worktreePopover.dataset.kind === 'place') positionWorktreePopover();
-    }).catch(() => {});
-    worktreePopover.setAttribute('aria-label', 'Run this chat on');
-    if (worktreePopover.dataset.kind !== 'place') window.ClankerUi?.worktreePopover?.unmount(); // the other menu's own nodes leave first
-    places.menu(worktreePopover, payload, { close: () => closeWorktreePopover(), postMessage: (msg) => vscode.postMessage(msg) });
-    if (!payload.refresh) showAnchoredPopover('place');
-  }
-
-  function showAnchoredPopover(kind = 'worktree') {
-    worktreePopover.dataset.kind = kind;
+  function showAnchoredPopover() {
     positionWorktreePopover();
     if (HAS_NATIVE_POPOVER) {
       if (!worktreePopover.matches(':popover-open')) {
@@ -403,7 +377,7 @@
     } else {
       worktreePopover.hidden = false;
     }
-    const firstFocusable = (kind === 'place' && worktreePopover.querySelector<HTMLElement>('[aria-current]')) || worktreePopover.querySelector<HTMLElement>('input, button:not(:disabled)');
+    const firstFocusable = worktreePopover.querySelector<HTMLElement>('input, button:not(:disabled)');
     firstFocusable?.focus({ preventScroll: true });
   }
 
@@ -596,7 +570,7 @@
   projectAnchor.id = 'projectAnchor';
   projectAnchor.className = 'project-anchor';
   projectAnchor.hidden = true;
-  projectAnchor.innerHTML = `<button type="button" class="project-anchor-pill" id="projectAnchorBtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="projectAnchorMenu"><span class="project-anchor-mark" aria-hidden="true"></span><span class="project-anchor-name">Choose project</span><span class="project-anchor-chev" aria-hidden="true">${CHEVRON_DOWN_SVG}</span></button><button type="button" class="project-anchor-wt" id="projectAnchorWt" hidden>${WORKTREE_BRANCH_SVG}<span class="project-anchor-wt-label"></span></button><button type="button" class="project-anchor-wt project-anchor-place" id="projectAnchorPlace" hidden>${COMPUTER_SVG}<span class="project-anchor-wt-label"></span></button>`;
+  projectAnchor.innerHTML = `<button type="button" class="project-anchor-pill" id="projectAnchorBtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="projectAnchorMenu"><span class="project-anchor-mark" aria-hidden="true"></span><span class="project-anchor-name">Choose project</span><span class="project-anchor-chev" aria-hidden="true">${CHEVRON_DOWN_SVG}</span></button><button type="button" class="project-anchor-wt" id="projectAnchorWt" hidden>${WORKTREE_BRANCH_SVG}<span class="project-anchor-wt-label"></span></button>`;
   const projectAnchorBtn = projectAnchor.querySelector<HTMLButtonElement>('#projectAnchorBtn');
   const projectAnchorMark = projectAnchor.querySelector<HTMLElement>('.project-anchor-mark');
   const projectAnchorName = projectAnchor.querySelector<HTMLElement>('.project-anchor-name');
@@ -790,26 +764,6 @@
     e.stopPropagation();
     openProjectAnchorMenu();
   });
-  const projectAnchorPlace = projectAnchor.querySelector<HTMLButtonElement>('.project-anchor-place');
-  projectAnchorPlace.addEventListener('click', (e) => { e.stopPropagation(); closeProjectAnchorMenu(); openPlaceMenu(projectAnchorPlace); });
-  /** The chip and the strip above the composer, from what the host last said about this chat's computer. */
-  function renderChatPlace() {
-    const { place, others, cloud } = chatPlace || {};
-    const state = place ? (place.state === 'online' ? 'online' : place.state === 'connecting' ? 'connecting' : 'offline') : 'here';
-    const title = !place ? 'This chat runs on this computer. Click to run it in the cloud or on another computer.'
-      : `This chat runs ${place.cloud ? 'in the cloud' : `on ${place.label}`}${state === 'online' ? '' : state === 'connecting' ? ' (connecting…)' : ' (not connected)'}`;
-    for (const chip of [placeChip, projectAnchorPlace]) {
-      chip.hidden = !place && !others && !cloud;
-      chip.dataset.state = state;
-      const icon = places.iconName(place);
-      if (icon !== (chip.dataset.icon || 'here')) chip.querySelector('svg').outerHTML = places.icon(icon);
-      chip.dataset.icon = icon;
-      chip.title = title;
-      chip.setAttribute('aria-label', title);
-      chip.querySelector('span').textContent = place?.label || '';
-    }
-    window.ClankerUi?.place?.strip(placeStrip, { place: place || null, busy: placeBusy, dismissed: placeDismissed }, { postMessage: (msg) => vscode.postMessage({ ...msg, chatId: currentChatId }) }, (commit) => { placeDismissed = commit; renderChatPlace(); });
-  }
   projectAnchorWt.addEventListener('click', (e) => {
     e.stopPropagation();
     closeProjectAnchorMenu();
@@ -5195,7 +5149,7 @@
         menu: scheduleMenu,
         placeMenu: (centerX) => placeIslandMenu(scheduleMenu, centerX, 248, { align: 'right' }),
         setMenuOpen: (open) => {
-          if (open) { closeMentionMenu(); closeSlashMenu(); closeModelMenu(); closePermMenu(); closePlusMenu(); }
+          if (open) { closeMentionMenu(); closeSlashMenu(); closeModelMenu(); closePermMenu(); closePlaceMenu(); closePlusMenu(); }
           setIslandMenuOpen(scheduleMenu, open);
         },
         preferred,
@@ -7328,7 +7282,9 @@
       if (left - minLeft < snap) left = minLeft;
       else if (maxLeft - left < snap) left = maxLeft;
     }
-    stage.dataset.edge = Math.abs(left - composer.left) < 1.5 ? 'left' : Math.abs(left + menuWidth - composer.right) < 1.5 ? 'right' : 'center';
+    const atLeft = Math.abs(left - composer.left) < 1.5;
+    const atRight = Math.abs(left + menuWidth - composer.right) < 1.5;
+    stage.dataset.edge = atLeft && atRight ? 'both' : atLeft ? 'left' : atRight ? 'right' : 'center';
     stage.style.left = `${left - fillet}px`;
     stage.style.right = 'auto';
     stage.style.setProperty('--bud-x', `${centerX - left}px`);
@@ -8235,7 +8191,7 @@
   };
   const menuOpen = () => islandMenuOpen(modelMenu);
   function openModelMenu() {
-    closeMentionMenu(); closeSlashMenu(); closePermMenu(); closePlusMenu(); setIslandMenuOpen(scheduleMenu, false);
+    closeMentionMenu(); closeSlashMenu(); closePermMenu(); closePlaceMenu(); closePlusMenu(); setIslandMenuOpen(scheduleMenu, false);
     renderModelMenu();
     placeModelMenu();
     setIslandMenuOpen(modelMenu, true);
@@ -8417,7 +8373,6 @@
     { id: 'extensions', label: 'Apps & MCP…', icon: PLUS_ICONS.plugin, run: () => openAppsHub(),
       sub: () => { const ext: { mcps?: any[]; plugins?: any[] } = plusCatalog.extensions || {}; return (ext.mcps?.length || ext.plugins?.length) ? `${ext.mcps?.length || 0} MCP · ${ext.plugins?.length || 0} plugins` : ''; } },
     { id: 'worktree', label: 'Git worktree…', icon: PLUS_ICONS.branch, run: () => vscode.postMessage({ type: 'worktreeMenu' }) },
-    { id: 'place', label: 'Run somewhere else…', icon: COMPUTER_SVG, run: () => openPlaceMenu([projectAnchorPlace, placeChip].find((chip) => chip.isConnected && !chip.hidden && chip.offsetParent) || attachBtn) },
     { id: 'parallelSplit', label: 'Parallel split / Routine…', icon: PLUS_ICONS.branch, run: () => routineUI?.openSplitPopover(attachBtn, promptInput.value.trim() ? [promptInput.value.trim()] : []) },
     { id: 'manageSkills', label: 'Manage skills & icons…', icon: PLUS_ICONS.sliders, run: openSkillSettings, sub: () => (plusCatalog.skills?.length ? String(plusCatalog.skills.length) : '') },
   ];
@@ -8644,7 +8599,7 @@
     }
   });
   function openPlusMenu() {
-    closeMentionMenu(); closeSlashMenu(); closeModelMenu(); closePermMenu(); setIslandMenuOpen(scheduleMenu, false);
+    closeMentionMenu(); closeSlashMenu(); closeModelMenu(); closePermMenu(); closePlaceMenu(); setIslandMenuOpen(scheduleMenu, false);
     renderPlusMenu();
     placePlusMenu();
     setIslandMenuOpen(plusMenu, true);
@@ -8673,9 +8628,10 @@
     const t = event.target as Node | null;
     if (menuOpen() && !modelMenu.contains(t) && !modelPickerBtn.contains(t)) closeModelMenu();
     if (islandMenuOpen(permMenu) && !permMenu.contains(t) && !permBtn.contains(t)) closePermMenu();
+    if (islandMenuOpen(placeMenu) && !placeMenu.contains(t) && !placeBtn.contains(t)) closePlaceMenu();
     if (plusMenuOpen() && !plusMenu.contains(t) && !attachBtn.contains(t)) closePlusMenu();
   });
-  window.addEventListener('resize', () => { closeModelMenu(); closePermMenu(); closePlusMenu(); });
+  window.addEventListener('resize', () => { closeModelMenu(); closePermMenu(); closePlaceMenu(); closePlusMenu(); });
 
   // ---------- Permission chip: what the model may do on this PC, switchable from the bar ----------
   // The mode a turn runs with is the model's own override (Settings > Models) when it has one, else the general setting.
@@ -8788,7 +8744,7 @@
     renderPermission();
   }
   function openPermMenu() {
-    closeMentionMenu(); closeSlashMenu(); closeModelMenu(); closePlusMenu(); setIslandMenuOpen(scheduleMenu, false);
+    closeMentionMenu(); closeSlashMenu(); closeModelMenu(); closePlaceMenu(); closePlusMenu(); setIslandMenuOpen(scheduleMenu, false);
     renderPermMenu();
     const rect = barAnchor(permBtn).getBoundingClientRect();
     placeIslandMenu(permMenu, rect.left + rect.width / 2, Math.min(300, window.innerWidth - 20));
@@ -8804,6 +8760,66 @@
   }
   permBtn.addEventListener('click', () => (islandMenuOpen(permMenu) ? closePermMenu() : openPermMenu()));
   menuKeys(permMenu, closePermMenu);
+
+  // ---------- Place: this computer, another computer of yours, or the cloud ----------
+  // The button is drawn from what the host last said about this chat; its menu (place-menu.ts) is drawn from a fresh answer.
+  const placeMenu = createIslandMenu('place-menu', 'Run this chat on');
+  placeMenu.id = 'placeMenu';
+  placeMenu.setAttribute('role', 'dialog');
+  let placeOpening = null; // the newest answer while the menu's stylesheet still loads
+  function renderChatPlace() {
+    const { place, others, cloud } = chatPlace || {};
+    const state = place ? (place.state === 'online' ? 'online' : place.state === 'connecting' ? 'connecting' : 'offline') : 'here';
+    const title = !place ? 'This chat runs on this computer. Click to run it in the cloud or on another computer.'
+      : `This chat runs ${place.cloud ? 'in the cloud' : `on ${place.label}`}${state === 'online' ? '' : state === 'connecting' ? ' (connecting…)' : ' (not connected)'}`;
+    const icon = places.iconName(place);
+    if (icon !== placeBtn.dataset.icon) placeBtn.innerHTML = `${places.icon(icon)}<span class="perm-chip-label"></span>`;
+    placeBtn.dataset.icon = icon;
+    placeBtn.hidden = !place && !others && !cloud;
+    placeBtn.dataset.state = state;
+    placeBtn.title = title;
+    placeBtn.setAttribute('aria-label', title);
+    placeBtn.querySelector('.perm-chip-label').textContent = place?.label || 'This computer';
+    window.ClankerUi?.place?.strip(placeStrip, { place: place || null, busy: placeBusy, dismissed: placeDismissed }, { postMessage: (msg) => vscode.postMessage({ ...msg, chatId: currentChatId }) }, (commit) => { placeDismissed = commit; renderChatPlace(); });
+  }
+  function openPlaceMenu() {
+    void lazyFallback.loadStylesheetOnce('placeMenuCss').catch(() => {});
+    vscode.postMessage({ type: 'placeMenu' });
+  }
+  const drawPlaceMenu = (payload) => {
+    placeMenu.dataset.chatId = payload.chatId;
+    places.menu(placeMenu, payload, { close: () => closePlaceMenu(), postMessage: (msg) => vscode.postMessage({ ...msg, chatId: payload.chatId }) });
+  };
+  /** The host's answer. `refresh`: newer states for a menu that is already open. */
+  async function receivePlaceMenu(payload) {
+    if (islandMenuOpen(placeMenu)) { drawPlaceMenu(payload); return; }
+    if (payload.refresh) { if (placeOpening) placeOpening = payload; return; }
+    placeOpening = payload;
+    await lazyFallback.loadStylesheetOnce('placeMenuCss').catch(() => {});
+    const newest = placeOpening;
+    placeOpening = null;
+    if (newest?.chatId !== currentChatId || islandMenuOpen(placeMenu)) return;
+    closeMentionMenu(); closeSlashMenu(); closeModelMenu(); closePermMenu(); closePlusMenu(); setIslandMenuOpen(scheduleMenu, false);
+    drawPlaceMenu(newest);
+    const rect = barAnchor(placeBtn).getBoundingClientRect();
+    const composerRect = (composerEl || document.querySelector('.composer')).getBoundingClientRect();
+    // Never wider than the composer it grows out of: a sidebar's is narrower than the menu would like.
+    placeIslandMenu(placeMenu, rect.left + rect.width / 2, Math.min(332, composerRect.width), { composerRect });
+    setIslandMenuOpen(placeMenu, true);
+    placeBtn.setAttribute('aria-expanded', 'true');
+    (placeMenu.querySelector<HTMLElement>('[aria-current]') || placeMenu.querySelector<HTMLElement>('button:not(:disabled)'))?.focus({ preventScroll: true });
+  }
+  function closePlaceMenu({ refocus = false } = {}) {
+    placeOpening = null;
+    if (!islandMenuOpen(placeMenu)) return;
+    setIslandMenuOpen(placeMenu, false);
+    placeBtn.setAttribute('aria-expanded', 'false');
+    if (refocus) barAnchor(placeBtn).focus();
+  }
+  placeBtn.addEventListener('click', () => (islandMenuOpen(placeMenu) ? closePlaceMenu() : openPlaceMenu()));
+  placeMenu.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.preventDefault(); closePlaceMenu({ refocus: true }); } });
+  placeMenu.addEventListener('focusout', (event) => { if (event.relatedTarget && !placeMenu.contains(event.relatedTarget as Node)) closePlaceMenu(); });
+
   /** The host's state: the general mode and/or the per-model overrides; a missing part keeps what it was. */
   function receivePermission({ mode, models }: { mode?: string; models?: Record<string, any> } = {}) {
     if (validPermission(mode)) generalPermission = mode;
@@ -8955,14 +8971,14 @@
   const composerTools = composerEl.querySelector('.composer-tools:not(.composer-tools-end)');
   const composerToolsEnd = composerEl.querySelector('.composer-tools-end');
   const STRIPS = [composerTools, composerToolsEnd];
-  const LEGACY_LAYOUT = { pins: ['model', 'perm'], pinsRight: ['schedule', 'polish', 'mic'] };
+  const LEGACY_LAYOUT = { pins: ['model', 'perm', 'place'], pinsRight: ['schedule', 'polish', 'mic'] };
   const normalizeLayout = (raw) => {
     const list = (value) => (Array.isArray(value) ? [...new Set(value.filter((id) => typeof id === 'string' && id && id !== 'agents'))] : null);
     const pinsRight = list(raw?.pinsRight) ?? (raw ? [] : LEGACY_LAYOUT.pinsRight.slice());
     return { pins: (list(raw?.pins) ?? LEGACY_LAYOUT.pins.slice()).filter((id) => !pinsRight.includes(id)), pinsRight, showSkillNames: raw?.showSkillNames !== false };
   };
   let composerLayout = normalizeLayout(window.COMPOSER_LAYOUT);
-  const BAR_CONTROLS = { model: modelPickerBtn, perm: permBtn, plan: planBtn, schedule: scheduleBtn, polish: polishBtn, mic: micBtn };
+  const BAR_CONTROLS = { model: modelPickerBtn, perm: permBtn, place: placeBtn, plan: planBtn, schedule: scheduleBtn, polish: polishBtn, mic: micBtn };
   const isPinned = (id) => composerLayout.pins.includes(id) || composerLayout.pinsRight.includes(id);
   const svgOf = (el) => el?.querySelector('svg')?.outerHTML || '';
   // A menu that belongs to a control opens over it; with the control unpinned or scrolled away, over the + button.
@@ -8976,6 +8992,7 @@
     return [
       { id: 'model', label: 'Model', sub: () => optionFor(activeModelId)?.label || '', icon: () => modelPickerBtn.querySelector('.model-picker-icon').innerHTML, run: openModelMenu },
       { id: 'perm', label: 'Permissions', sub: () => permEntry?.label || '', icon: () => PERM_SVG[effectivePermission()], run: openPermMenu },
+      { id: 'place', label: 'Run this chat on…', sub: () => chatPlace?.place?.label || 'This computer', icon: () => places.icon(places.iconName(chatPlace?.place)), run: openPlaceMenu },
       { id: 'plan', label: 'Plan mode', sub: () => (planMode ? 'On · Alt+Shift+P' : 'Alt+Shift+P'), icon: () => svgOf(planBtn), run: () => { setPlanMode(!planMode); promptInput.focus(); } },
       { id: 'schedule', label: 'Schedule send', sub: () => (scheduleArmed ? scheduleTimer.describe() || 'On' : ''), icon: () => svgOf(scheduleBtn), run: () => scheduleBtn.click(), title: () => scheduleTitle },
       { id: 'polish', label: 'Format with LLM', sub: () => (polishing ? 'Formatting…' : ''), icon: () => svgOf(polishBtn), run: () => { if (polishing) return; if (!promptInput.value.trim()) { promptInput.focus(); showToast('Type a prompt first.'); return; } polishBtn.click(); }, title: () => polishBtn.title },
@@ -28248,11 +28265,12 @@
       case 'placePopover': {
         if (message.chatId !== currentChatId) break;
         closeProjectAnchorMenu();
-        renderPlacePopover(message);
+        void receivePlaceMenu(message);
         break;
       }
       case 'chatPlace':
         if (message.chatId !== currentChatId) break;
+        if (placeMenu.dataset.chatId !== currentChatId) closePlaceMenu(); // it was opened for the chat that was here before
         chatPlace = message;
         renderChatPlace();
         break;

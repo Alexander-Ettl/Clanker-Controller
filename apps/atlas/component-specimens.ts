@@ -103,7 +103,7 @@ export const COMPONENT_GROUPS: ComponentGroup[] = [
       ['ctrl+f', 'cmd+f', 'search bar', 'find bar', 'in-chat search', 'highlight matches', 'next match', 'filter replies', 'search transcript']),
     item('Echo 6', 'voice-listening', 'Voice recording', 'The microphone reports active input with reduced effects.', 'voice-reduced', '.voice-status[data-signal]',
       ['dictation', 'speech to text', 'whisper', 'groq voice', 'mic waveform', 'listening indicator', 'audio recording', 'voice input', 'reduced motion']),
-    item('Echo 7', 'place-popover', 'Run this chat on', 'Choose This computer, provider Cloud, or an SSH machine with OS tiles and status.', 'remote-place', '#worktreePopover[data-kind="place"]',
+    item('Echo 7', 'place-popover', 'Run this chat on', 'Choose This computer, provider Cloud, or an SSH machine with OS tiles and status.', 'remote-place', '#placeMenu.is-open',
       ['run on', 'place picker', 'remote computer', 'cloud runner', 'ssh host', 'this computer', 'os tiles', 'popover', 'switch machine'], { width: 420 }),
     item('Echo 8', 'place-strip', 'Remote chat strip', 'Above-composer bar for remote changes, offline retry, cloud notices and guest suggestions.', 'remote-place', '.place-strip:not([hidden])',
       ['place strip', 'bring here', 'remote diff', 'cloud notice', 'guest suggestion', 'offline retry', 'island bud'], { width: 520 }),

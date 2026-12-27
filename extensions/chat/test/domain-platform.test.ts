@@ -287,18 +287,26 @@ const { normalizeComposerLayout, togglePin, pinnedSkills, reconcileSkillPins, DE
 const { discoverSkills } = require('../lib/skills-catalog.ts');
 
 test('a first layout is the default bar plus the old + menu favorites', () => {
-  assert.deepEqual(normalizeComposerLayout(null, { favorites: ['ponytail'] }), { pins: [...DEFAULT_PINS, 'skill:ponytail'], pinsRight: ['mic'], showSkillNames: true });
+  assert.deepEqual(normalizeComposerLayout(null, { favorites: ['ponytail'] }), { pins: [...DEFAULT_PINS, 'skill:ponytail'], pinsRight: ['mic'], showSkillNames: true, v: 2 });
 });
 
 test('a stored layout keeps its order, drops unknown ids and duplicates, and ignores favorites', () => {
   const layout = normalizeComposerLayout({ pins: ['mic', 'bogus', 'skill:a', 'mic', 'skill:has space', 'perm'], showSkillNames: true }, { favorites: ['b'] });
-  assert.deepEqual(layout, { pins: ['skill:a', 'perm'], pinsRight: ['mic'], showSkillNames: true }, 'an old layout moves dictate next to send');
-  assert.deepEqual(normalizeComposerLayout({ pins: ['mic', 'model'], pinsRight: ['model', 'perm'] }), { pins: ['mic'], pinsRight: ['model', 'perm'], showSkillNames: true }, 'two ends, no item on both');
+  assert.deepEqual(layout, { pins: ['skill:a', 'perm', 'place'], pinsRight: ['mic'], showSkillNames: true, v: 2 }, 'an old layout moves dictate next to send');
+  assert.deepEqual(normalizeComposerLayout({ pins: ['mic', 'model'], pinsRight: ['model', 'perm'] }), { pins: ['mic', 'place'], pinsRight: ['model', 'perm'], showSkillNames: true, v: 2 }, 'two ends, no item on both');
   assert.deepEqual(normalizeComposerLayout({ pins: [] }).pins, [], 'an empty bar is a valid choice');
 });
 
+test('where a chat runs joins an older bar once, and stays away after it is unpinned', () => {
+  const old = normalizeComposerLayout({ pins: ['model', 'perm', 'skill:a'], pinsRight: ['mic'] });
+  assert.deepEqual(old.pins, ['model', 'perm', 'place', 'skill:a']);
+  assert.deepEqual(normalizeComposerLayout(old), old);
+  assert.deepEqual(normalizeComposerLayout(togglePin(old, 'place')).pins, ['model', 'perm', 'skill:a']);
+  assert.deepEqual(normalizeComposerLayout({ pins: [], pinsRight: ['place'] }).pinsRight, ['place'], 'never twice');
+});
+
 test('togglePin appends, removes, honours an explicit state and refuses unknown ids', () => {
-  let layout = normalizeComposerLayout({ pins: ['model'], pinsRight: ['mic'] });
+  let layout = normalizeComposerLayout({ pins: ['model'], pinsRight: ['mic'], v: 2 });
   assert.deepEqual(togglePin(layout, 'mic', true), layout, 'pinning a pinned item keeps its end');
   assert.deepEqual(togglePin(layout, 'mic').pinsRight, []);
   layout = togglePin(layout, 'skill:x');
@@ -314,6 +322,7 @@ test('reconcileSkillPins drops deleted/unknown skills from both ends of the bar'
     pins: ['model', 'skill:ship-check', 'skill:web-frontend-design', 'skill:council'],
     pinsRight: ['skill:gone-skill', 'mic'],
     showSkillNames: false,
+    v: 2,
   });
   const skills = [
     { name: 'ship-check', file: '/tmp/skills/ship-check/SKILL.md', origin: 'user' },
@@ -325,6 +334,7 @@ test('reconcileSkillPins drops deleted/unknown skills from both ends of the bar'
     pins: ['model', 'skill:ship-check', 'skill:council'],
     pinsRight: ['mic'],
     showSkillNames: false,
+    v: 2,
   });
   assert.deepEqual(res.renames, {});
 });
@@ -345,7 +355,7 @@ test('reconcileSkillPins follows a real folder rename (mv) through symlinks and 
     fs.symlinkSync(path.join(source, 'ship-check'), path.join(agentsDir, 'ship-check'), 'dir');
 
     const initialCatalog = discoverSkills({ home, env: {}, bundledDir: empty });
-    const initialLayout = normalizeComposerLayout({ pins: ['model', 'skill:web-frontend-design', 'skill:ship-check'], pinsRight: ['mic'] });
+    const initialLayout = normalizeComposerLayout({ pins: ['model', 'skill:web-frontend-design', 'skill:ship-check'], pinsRight: ['mic'], v: 2 });
     const initialPrefs = { favorites: [], icons: { 'web-frontend-design': { kind: 'preset', id: 'design' } } };
     const snap = reconcileSkillPins({ layout: initialLayout, skills: initialCatalog.skills, pinMeta: {}, skillPrefs: initialPrefs });
     assert.equal(snap.layoutChanged, false);
@@ -378,6 +388,7 @@ test('reconcileSkillPins matches in-place frontmatter rename, explicit replaces,
   const layout = normalizeComposerLayout({
     pins: ['model', 'skill:old-path', 'skill:old-alias', 'skill:old-origin', 'skill:stale-dup', 'skill:already-pinned'],
     pinsRight: ['mic'],
+    v: 2,
   });
   const pinMeta = {
     'old-path': { file: '/s/folder/SKILL.md', realFile: '/s/folder/SKILL.md', realDir: '/s/folder', dirId: '', fileId: '', authorUrl: '', origin: 'user', workspaceDir: '' },
@@ -401,7 +412,7 @@ test('reconcileSkillPins matches in-place frontmatter rename, explicit replaces,
 });
 
 test('reconcileSkillPins keeps a workspace skill when viewing another workspace if its file still exists', () => {
-  const layout = normalizeComposerLayout({ pins: ['model', 'skill:proj-a-skill', 'skill:deleted-ws-skill'], pinsRight: ['mic'] });
+  const layout = normalizeComposerLayout({ pins: ['model', 'skill:proj-a-skill', 'skill:deleted-ws-skill'], pinsRight: ['mic'], v: 2 });
   const pinMeta = {
     'proj-a-skill': { file: '/work/a/.agents/skills/proj-a-skill/SKILL.md', origin: 'workspace', workspaceDir: '/work/a' },
     'deleted-ws-skill': { file: '/work/a/.agents/skills/deleted-ws-skill/SKILL.md', origin: 'workspace', workspaceDir: '/work/a' },

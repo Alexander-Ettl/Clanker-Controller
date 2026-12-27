@@ -6,9 +6,12 @@ const path = require('node:path');
 // The composer is a taskbar: the + menu lists everything, and the pins say what sits in the bar and in which order.
 // Like a desktop taskbar it has two ends: `pins` run from + rightwards, `pinsRight` sit against send (dictate by default).
 // Built-in ids name a composer control or a + menu action; a skill is `skill:<name>`. Plus and Send are always there.
-const BUILTIN_IDS = ['model', 'plan', 'perm', 'schedule', 'polish', 'mic', 'files', 'addMcp', 'extensions', 'worktree', 'manageSkills'];
-const DEFAULT_PINS = ['model'];
+const BUILTIN_IDS = ['model', 'plan', 'perm', 'place', 'schedule', 'polish', 'mic', 'files', 'sketch', 'addMcp', 'extensions', 'worktree', 'parallelSplit', 'manageSkills'];
+const DEFAULT_PINS = ['model', 'place'];
 const DEFAULT_PINS_RIGHT = ['mic'];
+
+/** 2: where a chat runs moved into the bar. An older layout gets it once, after the model and its permissions; unpinning it then sticks. */
+const LAYOUT_VERSION = 2;
 
 const isPinId = (id) => BUILTIN_IDS.includes(id) || /^skill:\S{1,120}$/.test(id);
 
@@ -20,11 +23,15 @@ function normalizeComposerLayout(raw, { favorites = [] } = {}) {
   let right = stored ? clean(raw.pinsRight) : DEFAULT_PINS_RIGHT.slice();
   // A layout saved before the bar had two ends keeps dictate where it always was: next to send.
   if (stored && !Array.isArray(raw.pinsRight) && left.includes('mic')) { left = left.filter((id) => id !== 'mic'); right = ['mic']; }
+  if (stored && !(raw.v >= LAYOUT_VERSION) && left.length + right.length && ![...left, ...right].includes('place')) {
+    left.splice(Math.max(left.indexOf('model'), left.indexOf('perm')) + 1, 0, 'place');
+  }
   const pinsRight = [...new Set(right)];
   return {
     pins: [...new Set(left)].filter((id) => !pinsRight.includes(id)),
     pinsRight,
     showSkillNames: raw?.showSkillNames !== false,
+    v: LAYOUT_VERSION,
   };
 }
 
@@ -202,6 +209,7 @@ function reconcileSkillPins({
     pins: mapList(current.pins),
     pinsRight: mapList(current.pinsRight),
     showSkillNames: current.showSkillNames,
+    v: current.v,
   });
 
   const layoutChanged = JSON.stringify(current) !== JSON.stringify(nextLayout);
