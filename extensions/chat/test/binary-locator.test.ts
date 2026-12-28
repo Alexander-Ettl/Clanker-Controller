@@ -10,7 +10,7 @@ const os = require('node:os');
 test('P16-I: binary-locator finds the newest bundled CLI across IDE extension dirs and reports every path checked', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'locator-'));
   const win = process.platform === 'win32';
-  const native = (rel) => (win ? rel : rel.replace(/\.exe$/, '').replace('windows-x86_64', `linux-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}`));
+  const native = (rel) => (win ? rel : rel.replace(/\.exe$/, '').replace('windows-x86_64', `${process.platform === 'darwin' ? 'macos' : 'linux'}-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}`));
   const make = (rel) => { const file = path.join(home, native(rel)); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, '', { mode: 0o755 }); return file; };
   make('.antigravity/extensions/anthropic.claude-code-2.1.99-win32-x64/resources/native-binary/claude.exe');
   const newest = make('.antigravity-ide/extensions/anthropic.claude-code-2.1.280-win32-x64/resources/native-binary/claude.exe');
@@ -54,7 +54,7 @@ test('codex installed by npm on Linux/macOS is flagged so `codex update` knows i
 
 test('an npm Codex in nvm beats the IDE-bundled binary when the IDE PATH lacks nvm', { skip: process.platform === 'win32' }, () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'locator-npm-'));
-  const ide = path.join(home, '.vscode/extensions/openai.chatgpt-26.7.1-linux-x64/bin', `linux-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}`, 'codex');
+  const ide = path.join(home, '.vscode/extensions/openai.chatgpt-26.7.1-linux-x64/bin', `${process.platform === 'darwin' ? 'macos' : 'linux'}-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}`, 'codex');
   const pkg = path.join(home, '.nvm/versions/node/v24.0.0/lib/node_modules/@openai/codex/bin/codex.js');
   const shim = path.join(home, '.nvm/versions/node/v24.0.0/bin/codex');
   for (const file of [ide, pkg]) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, '', { mode: 0o755 }); }
