@@ -45,6 +45,7 @@ test('bundleStagedChatExtension deduplicates lib modules into a shared bundle, b
     'clanker-preview.js',
     'clanker-secret.js',
     'loop-workspace.js',
+    'parakeet-worker.js',
     'reaction-mcp.js',
     'run-due-cli.js',
     'spell-worker.js',

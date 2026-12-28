@@ -36,7 +36,11 @@ interface Computer {
   update: boolean;
 }
 
+interface Chats { through: string; left: number; chats: number; at: number; problem: string; code: string }
+
 export interface ComputersPayload {
+  /** The same chats on every computer, through one of them. */
+  chats?: Chats | null;
   available: boolean;
   loaded: boolean;
   error: string;
@@ -240,8 +244,33 @@ function ComputerRow({ node }: { node: Computer }) {
   );
 }
 
+/** One choice: the computer that keeps the chats for all others. */
+function SameChats({ chats, nodes }: { chats: Chats; nodes: Computer[] }) {
+  const { through, problem, code, left, at } = chats;
+  const title = 'Same chats on all my computers';
+  const label = through === 'local' ? 'this computer' : nodes.find((node) => node.id === through)?.label || 'a computer that is no longer in the list';
+  const kept = `${chats.chats} ${chats.chats === 1 ? 'chat is' : 'chats are'}`;
+  const state = left ? `Sharing, ${left} ${left === 1 ? 'chat' : 'chats'} to go…` : at ? through === 'local' ? `${kept} kept here. On your other computers, pick this one.` : `${kept} shared through ${label}.` : `Connecting to ${label}…`;
+  return (
+    <div class="cs-row cs-row-wrap" data-role="sameChats">
+      <span class="cs-info">
+        <span class="cs-title">{title}</span>
+        <span class="cs-desc">Close one computer and go on at another. Everywhere, pick the one that is always on; on that one, pick “This computer”. It keeps what you and the agents write, except in private projects. Files, images and the agents’ steps stay where they are.</span>
+        {through && (at || !problem) ? <span class="cs-desc" role="status">{state}</span> : null}
+        {through && problem ? <span class="cs-desc is-error" role="alert">{problem}</span> : null}
+      </span>
+      {code === 'SHELF_OLD_HUB' && through !== 'local' ? <button class="cs-btn is-small" type="button" onClick={() => send('update', { nodeId: through })}>Update {label}</button> : null}
+      <span class="cs-phone-reach" role="group" aria-label={title}>
+        {[['', 'Off'], ...nodes.map((node) => [node.id, node.label]), ['local', 'This computer']].map(([id, name]) => (
+          <button key={id} type="button" class={`mode-pill${through === id ? ' active' : ''}`} aria-pressed={through === id} onClick={() => send('chatsThrough', { nodeId: id })}>{name}</button>
+        ))}
+      </span>
+    </div>
+  );
+}
+
 function ComputersCard() {
-  const { nodes, error, sshHosts, loaded } = payloadSignal.value;
+  const { nodes, error, sshHosts, loaded, chats } = payloadSignal.value;
   const draft = draftSignal.value;
   return (
     <>
@@ -249,6 +278,7 @@ function ComputersCard() {
         <span class="cs-grp-title">Computers</span>
       </div>
       <section class="cs-card" data-role="computersCard">
+        {chats && loaded ? <SameChats chats={chats} nodes={nodes} /> : null}
         {nodes.map((node) => <ComputerRow key={node.id} node={node} />)}
         {!nodes.length && !draft ? (
           <div class="cs-row">

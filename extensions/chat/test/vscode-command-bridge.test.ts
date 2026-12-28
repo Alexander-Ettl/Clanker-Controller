@@ -118,6 +118,7 @@ test('VSCMD-01: args validation, permissionMode prompts, session pattern caching
 
 test('VSCMD-01: allowedVscodeCommands is protected in settings-file, application-scoped, and hard-denies task/debug/terminal bypasses', () => {
   assert.ok(settingsFile.PROTECTED.has('aiChatPanel.allowedVscodeCommands'));
+  assert.ok(settingsFile.PROTECTED.has('aiChatPanel.syncChatsThrough'), 'no agent decides where the chats go');
   assert.ok(TOOLS.find((t) => t.name === 'clanker_inspect').inputSchema.properties.target.enum.includes('vscode.commands'));
   assert.ok(TOOLS.some((t) => t.name === 'clanker_vscode_command'));
   const pkg = require('../package.json');

@@ -185,7 +185,7 @@ test('hosted dictation and titles share router budgets and saved credentials wit
     assert.equal(calls.at(-2).body.reasoning_effort, 'low', 'forwards reasoning_effort=low to Groq gpt-oss');
     assert.equal(calls.at(-2).body.max_tokens, 1024);
     assert.ok(calls.at(-1).url.includes('cloudflare'), 'spills to Cloudflare when Groq returns empty content');
-    assert.equal(calls.at(-1).body.reasoning_effort, undefined, 'does not send Groq-only reasoning_effort to Cloudflare');
+    assert.equal(calls.at(-1).body.reasoning_effort, 'low', 'forwards low reasoning_effort to Cloudflare gpt-oss');
   } finally {
     setChatSpill({ callChat: null });
     global.fetch = previousFetch;

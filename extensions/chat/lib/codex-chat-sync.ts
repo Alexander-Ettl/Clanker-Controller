@@ -85,14 +85,17 @@ function mergeTurns(chat, turns, anchor) {
       const record = { role: item.type === 'userMessage' ? 'user' : 'assistant', text, agent: 'codex',
         ...(item.type === 'agentMessage' ? { modelLabel: 'ChatGPT / Codex', interrupted: turn.status === 'interrupted' } : {}),
         at: Number.isFinite(item.startedAtMs) ? new Date(item.startedAtMs).toISOString() : iso(turn.startedAt),
+        ...(item.type === 'agentMessage' && turn.status === 'inProgress' ? { growing: true } : {}),
         codexThreadId: threadId, codexTurnId: turn.id, codexItemId: item.id };
       repairImportedPrompts({ messages: [record] });
       records.push(record);
     }
     for (const record of records) {
       const existing = chat.messages.find(message => message.codexThreadId === threadId && message.codexItemId === record.codexItemId);
-      if (!existing) { chat.messages.push(record); changed = true; }
-      else if (JSON.stringify(existing) !== JSON.stringify(record)) { Object.assign(existing, record); changed = true; }
+      if (!existing) { chat.messages.push(record); changed = true; continue; }
+      if (existing.at) record.at = existing.at; // its name on other computers
+      if (existing.growing && !record.growing) { delete existing.growing; changed = true; }
+      if (JSON.stringify(existing) !== JSON.stringify(record)) { Object.assign(existing, record); changed = true; }
     }
   }
   // Only advance over completed external turns. Keep the anchor while a partial answer is growing.

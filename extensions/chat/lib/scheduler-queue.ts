@@ -77,6 +77,8 @@ interface ScheduledTask {
   dispatchTime?: string;
   notBefore?: string;
   fromLimit?: boolean;
+  /** The limit stopped this prompt before any work, so it is tried again by itself. The user did not queue it. */
+  unrun?: boolean;
   manual?: boolean;
   pauseBefore?: boolean;
   recurrence?: TaskRecurrence;
@@ -108,6 +110,7 @@ interface EnqueueTaskInput {
   dispatchTime?: string;
   notBefore?: string;
   fromLimit?: boolean;
+  unrun?: boolean;
   manual?: boolean;
   pauseBefore?: boolean;
   recurrence?: TaskRecurrenceInput | null;
@@ -336,7 +339,7 @@ class SchedulerQueue {
         // "When the usage resets" is not "as soon as there is usage": the reset moment the model's quota reported when this
         // was scheduled, so the task waits for it even while quota is left. Unknown reset: it goes by quota alone.
         ...(dispatchTrigger === 'quota-reset' && task.notBefore && Number.isFinite(Date.parse(task.notBefore)) ? { notBefore: new Date(task.notBefore).toISOString() } : {}),
-        ...(dispatchTrigger === 'quota-reset' && task.fromLimit === true ? { fromLimit: true } : {}),
+        ...(dispatchTrigger === 'quota-reset' && task.fromLimit === true ? { fromLimit: true, ...(task.unrun === true ? { unrun: true } : {}) } : {}),
         ...(dispatchTrigger === 'quota-reset' && task.manual === true ? { manual: true } : {}),
         ...(task.pauseBefore === true ? { pauseBefore: true } : {}),
         ...(recurrence ? { recurrence } : {}),

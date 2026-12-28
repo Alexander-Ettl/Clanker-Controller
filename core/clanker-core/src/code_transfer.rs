@@ -369,6 +369,27 @@ pub fn head_commit(root: &Path) -> Option<String> {
         .filter(|s| is_commit_id(s))
 }
 
+/// How a folder stands, for somebody who goes on with the same project on another computer.
+pub fn folder_state(dir: &Path) -> Option<serde_json::Value> {
+    let root = repo_root(dir).ok()?;
+    let commit = head_commit(&root);
+    let changed = git(
+        &root,
+        &["status", "--porcelain", "--untracked-files=normal"],
+    )
+    .ok()?;
+    Some(serde_json::json!({
+        "branch": git(&root, &["branch", "--show-current"]).ok().filter(|b| !b.is_empty()),
+        "changed": changed.lines().count(),
+        "commit": commit,
+    }))
+}
+
+/// Whether this folder knows the commit, on whatever branch.
+pub fn has_commit(dir: &Path, commit: &str) -> bool {
+    is_commit_id(commit) && git_ok(dir, &["cat-file", "-e", &format!("{commit}^{{commit}}")])
+}
+
 /// The same project on two computers has the same first commit, whatever its folder is called.
 pub fn project_key(root: &Path) -> Result<String> {
     project_key_for_head(root, head_commit(root).as_deref())

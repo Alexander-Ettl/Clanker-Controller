@@ -85,6 +85,10 @@ impl HubHome {
     pub fn attachments(&self) -> PathBuf {
         self.0.join("attachments")
     }
+    /// Chats that run on other computers of the same person, see `hub_shelf`.
+    pub fn shelf(&self) -> PathBuf {
+        self.0.join("shelf")
+    }
     pub fn web_file(&self) -> PathBuf {
         self.0.join("web.json")
     }

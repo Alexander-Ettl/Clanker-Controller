@@ -32,6 +32,25 @@ What happens with your code:
 
 **Use my skills and instructions there** copies your personal skills, `CLAUDE.md` and `AGENTS.md` and keeps them current. It never overwrites a file that was written or changed over there, and switching it off removes only what it placed. Settings of Clanker itself travel with VS Code's Settings Sync.
 
+## The same chats on all your computers
+
+Close the laptop, open the desktop, go on in the same chat, and the other way round.
+
+1. Add the computer that is always on, such as a home server, on each of your computers ([above](#another-computer)).
+2. On each of them, **Settings → Remote → Same chats on all my computers**: choose that computer. On a desktop that keeps the chats itself, choose **This computer** there and the desktop's name on the laptop.
+
+From then on chats are up to date a few seconds after a turn ends or the window comes to the front. Before a message goes out in a chat, Clanker looks for news for at most 2.5 seconds.
+
+- **What travels:** your messages, the agents' answers and the chat's title, over SSH to your own computer only. The agents' steps, command output, files and images stay on the computer they were made on; the chat says how many steps there were and what the files are called. Sign-ins, waiting and scheduled messages, unfinished drafts, worktrees and an agent's own session stay too, so an agent goes on from the messages. Messages from very old chats that have no time stay as well. Chats that are marked private, belong to a private project or to one Clanker no longer knows, or match `never_send` in the routing rules never leave the computer. Chats that [run on another computer](#another-computer) are opened from the place menu as before.
+- **Your code doesn't travel.** The project is recognised by its Git history. When the other computer had changes that aren't here, the chat says so, and the agent hears it with your next message. Commit and push there, pull here.
+- **Closed in the middle of an answer:** the other computer shows your question and says that the answer isn't finished. An agent stops when its laptop sleeps. For long tasks, let the chat [run on another computer](#another-computer).
+- **Written on both sides:** everything stays in the one chat, in the order it was asked. If something new arrives while your message is on its way, the message goes back into the input field so you can read the news first.
+- **Very long messages:** of a message over 1 MB, only the first megabyte is on the other computers. A note marks where it was cut.
+- **Turns that start by themselves:** Continue after a restart or a usage limit does not run when the chat went on on another computer. This also holds for scheduled prompts that run while the editor is closed.
+- **Deleting** a chat puts it into Recently Deleted on the others too, unless something new was written there, messages wait there or the chat is open there.
+- **Without a connection** everything works as usual and catches up later. When the disk of the computer in the middle is full, new chats still arrive from it, and the settings say that yours are not shared.
+- The shared chats are in `~/.clanker/hub/shelf/` on the computer you chose, one readable text file per chat, and part of `clankerd hub backup`. Switching the setting off, or making a project private later, leaves them there. Deleting a chat while the setting is on removes it there too.
+
 ## Phone and browser
 
 Turn on **Phone and browser** in the same settings card, then **Add a phone or browser** and scan the code. It works once and runs out after ten minutes. Every device has its own key and can be removed alone.
@@ -132,6 +151,7 @@ These follow the published terms as read in December 2026 and are not legal advi
 
 | You see | Do this |
 |---|---|
+| "Clanker on that computer is too old to keep your chats" | Press **Update** next to it |
 | The computer can't be reached | Run `ssh name` in a terminal. On Windows the "OpenSSH Server" service must run and start by itself |
 | A tool "is not signed in" on Windows or a Mac although it is | Its sign-in belongs to the desktop session. Log in at that computer once, then connect again |
 | "This name is not set as the address of this page" | Enter that name as the address for your devices |

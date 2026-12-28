@@ -293,9 +293,10 @@ try {
   }, { file: staticFile, uri: renderDataUri });
   const imageCard = page.getByLabel('Rendered image', { exact: true });
   await imageCard.locator('.live-cad-render-img').waitFor({ state: 'visible' });
-  assert.equal(await imageCard.locator('.live-cad-title').textContent(), 'release-collage.png');
-  assert.equal(await imageCard.locator('.live-cad-badge').textContent(), 'PNG');
-  assert.equal(await imageCard.locator('.live-cad-rev').isVisible(), false);
+  assert.equal(await imageCard.locator('.live-cad-head').count(), 0, 'a finished picture has no header');
+  assert.equal(await imageCard.locator('.live-cad-render-btn').getAttribute('title'), 'release-collage.png');
+  assert.equal(await card.first().locator('.live-cad-head').isVisible(), true, 'the 3D model keeps its header');
+  await imageCard.screenshot({ path: path.join(outDir, 'static-image-dark.png') });
   assert.equal(await imageCard.locator('.live-cad-canvas').isVisible(), false);
   assert.equal(await imageCard.locator('.live-cad-pill').isVisible(), false);
   assert.equal(await page.getByLabel('Live 3D and CAD preview', { exact: true }).locator('.cad-canvas').isVisible(), true);

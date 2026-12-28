@@ -17,6 +17,7 @@ const place = { nodeId: 'n1', platform: 'linux-x64', label: 'Home server', state
 const files = [{ path: 'src/header.ts', status: 'modified', added: 18, removed: 4 }, { path: 'src/nav.ts', status: 'added', added: 40, removed: 0 }];
 const computers = {
   available: true, loaded: true, error: '', sshHosts: ['home-server', 'office-pc'],
+  chats: { through: 'n1', busy: false, at: 1, left: 0, chats: 114, problem: '', code: '' },
   nodes: [
     { id: 'n1', label: 'Home server', host: 'home-server', port: null, identityFile: '', platform: 'linux-x64', busy: '', checkedAt: 1, state: 'online', problem: null, version: '0.5.7', update: true,
       personal: { on: true, busy: false, error: '', there: 214, kept: ['.codex/AGENTS.md', '.claude/skills/plot/SKILL.md'] },
@@ -187,6 +188,20 @@ async function scene(theme: 'dark' | 'light', width: number, sidebar: boolean) {
   await shoot(page, `settings-${name}`, [card]);
   await card.locator('[data-tool="codex"] button').click();
   assert.deepEqual(await last('remoteNodeAction'), { type: 'remoteNodeAction', action: 'signIn', nodeId: 'n1', agent: 'codex' });
+  // The same chats on every computer, through one of them.
+  const same = card.locator('[data-role="sameChats"]');
+  assert.match(await same.innerText(), /114 chats are shared through Home server\./);
+  assert.equal(await same.locator('[aria-pressed="true"]').innerText(), 'Home server');
+  await shoot(page, `same-chats-${name}`, [same]);
+  await same.getByRole('button', { name: 'Off', exact: true }).click();
+  assert.deepEqual(await last('remoteNodeAction'), { type: 'remoteNodeAction', action: 'chatsThrough', nodeId: '' });
+  await send({ type: 'remoteNodes', ...computers, chats: { ...computers.chats, problem: 'Clanker on that computer is too old to keep your chats.', code: 'SHELF_OLD_HUB' } });
+  await shoot(page, `same-chats-old-${name}`, [same]);
+  await same.getByRole('button', { name: 'Update Home server' }).click();
+  assert.deepEqual(await last('remoteNodeAction'), { type: 'remoteNodeAction', action: 'update', nodeId: 'n1' });
+  await send({ type: 'remoteNodes', ...computers, chats: { ...computers.chats, through: '', at: 0 } });
+  assert.equal(await same.locator('[role="status"]').count(), 0);
+  await send({ type: 'remoteNodes', ...computers });
   const personal = card.locator('[data-role="personal"]');
   assert.match(await personal.innerText(), /214 files are there[^]*2 files are different there and were left alone, such as \.codex\/AGENTS\.md/);
   await personal.getByRole('switch').click();
@@ -243,6 +258,29 @@ try {
     assert.deepEqual(problems, []);
     await page.close();
   };
-  await Promise.all([scene('dark', 980, false), scene('light', 980, false), scene('dark', 380, true), settingsFirst()]);
+  // What was said on another computer: its steps and files are named, not shown.
+  const wordsFromElsewhere = async (theme: 'dark' | 'light') => {
+    const { page, problems } = await openChat(browser, { width: 760, height: 760, scale: 2 });
+    if (theme === 'light') await lightTheme(page);
+    const at = (minute: number) => new Date(Date.UTC(2026, 11, 1, 10, minute)).toISOString();
+    const from = (more: any) => ({ elsewhere: { device: 'Laptop', computer: 'c', ...more } });
+    const messages = [
+      { role: 'user', text: 'Check the parts list in this plan', at: at(1), ...from({ files: ['plan.pdf'] }) },
+      { role: 'assistant', agent: 'claude', text: 'Two screws are missing from the list.', at: at(2), ...from({ steps: 12 }) },
+      { role: 'user', text: 'Add them, please', at: at(3), ...from({}) },
+    ];
+    await page.evaluate((all: any) => window.dispatchEvent(new MessageEvent('message', { data: { type: 'chatLoaded', chat: { id: 'chat-2', title: 'Plan', messages: all } } })), messages);
+    await page.clock.runFor(300);
+    const notes = page.locator('.elsewhere-note');
+    // Turns further up are laid out a moment later (content-visibility), and have no visible text until then.
+    await page.waitForFunction(() => [...document.querySelectorAll<HTMLElement>('.elsewhere-note')].every((note) => note.innerText));
+    assert.deepEqual(await notes.allInnerTexts(), ['Answered on Laptop · 12 steps there', 'Asked on Laptop. The answer appears here when it is finished.']);
+    assert.equal(await page.locator('.msg-group-user').first().getAttribute('data-elsewhere'), 'plan.pdf is on Laptop');
+    assert.equal(await page.getByText(/No completed reply|without a reply/i).count(), 0);
+    await shoot(page, `elsewhere-${theme}`, [page.locator('.msg-group-user').first(), notes.last(), notes.first()]);
+    assert.deepEqual(problems, []);
+    await page.close();
+  };
+  await Promise.all([scene('dark', 980, false), scene('light', 980, false), scene('dark', 380, true), settingsFirst(), wordsFromElsewhere('dark'), wordsFromElsewhere('light')]);
   console.log('remote-place-ui.mts PASS');
 } finally { await browser.close(); }

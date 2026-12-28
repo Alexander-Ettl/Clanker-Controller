@@ -28,7 +28,7 @@ function onPath(name) {
 }
 
 /** Providers list Windows paths; off Windows `foo.exe` is just `foo`, and npm `.cmd` shims don't exist. */
-const forPlatform = (file) => (WIN ? [file] : /\.cmd$/i.test(file) ? [] : [file.replace(/\.exe$/i, '').replace(/windows-x86_64/, `linux-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}`)]);
+const forPlatform = (file) => (WIN ? [file] : /\.cmd$/i.test(file) ? [] : [file.replace(/\.exe$/i, '').replace(/windows-x86_64/, `${process.platform === 'darwin' ? 'macos' : 'linux'}-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}`)]);
 
 /** Newest-first `<extensions>/<prefix>*<rel>` across every IDE's extension dir. */
 function inExtensions(prefix, rel) {

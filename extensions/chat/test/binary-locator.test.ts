@@ -83,3 +83,17 @@ test('headlessEnv puts the npm CLI folder on PATH so its `env node` shebang work
     assert.equal(headlessEnv('/usr/bin/tool').PATH, undefined);
   } finally { process.env.PATH = saved; fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('codex provider locate includes macOS ChatGPT.app and Codex.app bundled binaries', () => {
+  const codex = require('../lib/providers/codex.ts');
+  const candidates = codex.locate({
+    onPath: () => [],
+    inExtensions: () => [],
+    join: path.posix.join,
+    home: '/Users/tester',
+    npmGlobal: '/Users/tester/.npm',
+  });
+  assert.ok(candidates.includes('/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'));
+  assert.ok(candidates.includes('/Users/tester/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'));
+  assert.ok(candidates.includes('/Applications/Codex.app/Contents/Resources/codex'));
+});

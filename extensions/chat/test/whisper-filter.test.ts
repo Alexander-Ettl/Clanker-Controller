@@ -74,6 +74,19 @@ test('filterVerboseWhisperResult drops high compression_ratio, low avg_logprob, 
   assert.equal(evaluateWhisperSegment({ text: 'Silence ghost', no_speech_prob: 0.9, avg_logprob: -0.3, compression_ratio: 1.1 }).keep, false);
 });
 
+test('a spoken sentence that lists tools is kept', () => {
+  const vocabularyPrompt = 'Clanker Controller, Antigravity, SimTalk, Playwright';
+  for (const said of [
+    'I want you to look at Claude Code, Codex, Antigravity, Gemini, Grok, and so on and so forth, and I want you to figure out how to improve this, make it prettier, and easier to navigate.',
+    'I use Claude, Codex, Gemini, Grok, Cursor, and Antigravity.',
+    'Ich möchte, dass du dir Claude, Codex, Gemini, Antigravity, Grok und so weiter ansiehst, und dann sagst du mir, was wir davon nehmen.',
+  ]) {
+    assert.equal(scrubWhisperText(said, { vocabularyPrompt }).text, said);
+    assert.equal(filterVerboseWhisperResult({ segments: [{ text: said, no_speech_prob: 0, avg_logprob: -0.13, compression_ratio: 1.5 }] }, { vocabularyPrompt }).text, said);
+  }
+  assert.equal(scrubWhisperText('Clanker Controller, Antigravity, SimTalk, Playwright, Codex, Gemini.', { vocabularyPrompt }).text, '', 'the vocabulary itself is still an echo');
+});
+
 test('whisperPrompt stays compact, omits Project: label, and excludes AI model names', () => {
   const terms = [
     'Claude Opus 4.6',

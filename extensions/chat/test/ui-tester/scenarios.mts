@@ -2521,8 +2521,10 @@ export const scenarios = [
           { id: 'base.en', label: 'Base · Fast', group: 'english', language: 'en', sizeMb: 60, ramGb: 0.3, description: 'Quick English transcription with low memory use.', installed: false, bytes: 0 },
           { id: 'small.en', label: 'Small · Balanced', group: 'english', language: 'en', sizeMb: 190, ramGb: 0.5, description: 'Recommended English default: accurate and light on RAM.', installed: false, bytes: 0 },
           { id: 'medium.en', label: 'Medium · Accurate', group: 'english', language: 'en', sizeMb: 539, ramGb: 1.5, description: 'Higher English accuracy; needs ~1.5 GB free RAM.', installed: false, bytes: 0 },
+          { id: 'parakeet-unified-en-0.6b', label: 'NVIDIA Parakeet Unified', group: 'english', language: 'en', engine: 'sherpa', sizeMb: 663, ramGb: 1.3, description: 'NVIDIA’s English model with punctuation. Your dictionary only helps with Format with LLM.', installed: false, bytes: 0 },
           { id: 'small', label: 'Small · Fast', group: 'multilingual', language: 'auto', sizeMb: 190, ramGb: 0.5, description: 'Multilingual (auto-detects 90+ languages) with modest RAM use.', installed: false, bytes: 0 },
           { id: 'large-v3-turbo', label: 'Large v3 Turbo · Best', group: 'multilingual', language: 'auto', sizeMb: 574, ramGb: 1.6, description: 'Best local multilingual quality; needs ~1.6 GB free RAM.', installed: false, bytes: 0 },
+          { id: 'parakeet-tdt-0.6b-v3', label: 'NVIDIA Parakeet TDT v3', group: 'multilingual', language: 'auto', engine: 'sherpa', sizeMb: 672, ramGb: 1.3, description: 'Detects 25 European languages, with punctuation. Your dictionary only helps with Format with LLM.', installed: false, bytes: 0 },
         ],
       },
       groq: { source: '', masked: '', today: { calls: 0 }, limits: {} },
@@ -2532,6 +2534,8 @@ export const scenarios = [
     assert.deepEqual(groups, ['English only', 'Multilingual']);
     await page.locator('[data-role=voiceLocalInstall]').click();
     assert.ok(await page.evaluate(() => window.sent.some(m => m.type === 'installLocalStt' && m.model === 'small.en')));
+    await page.locator('[data-role=voiceLocalModel]').selectOption('parakeet-tdt-0.6b-v3');
+    assert.ok(await page.evaluate(() => window.sent.some(m => m.type === 'setVoiceLocalModel' && m.model === 'parakeet-tdt-0.6b-v3')));
   } },
   { id: 'mail-and-calendar-links', focus: '.image-context-menu', setup: async page => {
     const text = 'Contact [team@example.org](team@example.org) or open [Team review.ics](<out/Team review.ics>).';
@@ -2952,6 +2956,18 @@ export const scenarios = [
     await page.waitForTimeout(450);
     assert.deepEqual(await page.locator('.thought-fold').evaluateAll(els => els.map(el => el.open)), [false, false, true]);
     assert.deepEqual(await page.locator('.work-summary.is-thought-steps > summary .work-label').allTextContents(), ['3 steps', '2 steps']);
+    await send({ type: 'detailLevel', level: 2 });
+    await page.mouse.move(1, 1);
+    const [stepColor, quietColor] = await page.locator('.work-summary.is-thought-steps > summary').first().evaluate(el => {
+      getComputedStyle(el).color;
+      el.getAnimations().forEach(fade => fade.finish());
+      const probe = el.parentElement.appendChild(Object.assign(document.createElement('i'), { style: 'color:var(--text-secondary)' }));
+      const colors = [getComputedStyle(el).color, getComputedStyle(probe).color];
+      probe.remove();
+      return colors;
+    });
+    assert.equal(stepColor, quietColor, 'L2 keeps the step count as quiet as the status line');
+    await send({ type: 'detailLevel', level: 3 });
   } },
   { id: 'gemini-update-steps', height: 780, focus: '.transcript', setup: async page => {
     const send = data => page.evaluate(msg => window.dispatchEvent(new MessageEvent('message', { data: msg })), data);

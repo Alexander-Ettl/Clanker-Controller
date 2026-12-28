@@ -356,3 +356,28 @@ test('unitOf names the systemd unit of a cgroup', () => {
   assert.equal(unitOf(`${USER}/app.slice/app-org.kde.konsole@1.service/tab.scope`), 'tab.scope');
   assert.equal(unitOf('/'), '');
 });
+
+test('memoryStats on macOS counts vm_stat reclaimable pages instead of raw os.freemem()', () => {
+  const { memoryStats, parseDarwinVmStat } = require('../lib/oom-guard.ts');
+  const sample = [
+    'Mach Virtual Memory Statistics: (page size of 16384 bytes)',
+    'Pages free:                                     4241.',
+    'Pages active:                                  77165.',
+    'Pages inactive:                                76014.',
+    'Pages speculative:                               563.',
+    'Pages wired down:                             123811.',
+    'Pages purgeable:                                   4.',
+  ].join('\n');
+  const totalBytes = 8 * 1024 * 1024 * 1024;
+  const parsed = parseDarwinVmStat(sample, totalBytes);
+  assert.equal(parsed.pageSize, 16384);
+  assert.equal(parsed.availableBytes, (4241 + 76014 + 563 + 4) * 16384);
+  const stats = memoryStats(undefined, {
+    platform: 'darwin',
+    totalMem: () => totalBytes,
+    freeMem: () => 4241 * 16384, // raw os.freemem() would wrongly report ~99.2% used
+    vmStat: () => sample,
+  });
+  assert.ok(stats.availableMb > 1200 && stats.availableMb < 1300, `expected ~1263 MB available, got ${stats.availableMb}`);
+  assert.ok(stats.usedPct < 86, `expected <86% used (well below 95% OOM limit), got ${stats.usedPct}`);
+});

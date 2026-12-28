@@ -2454,8 +2454,8 @@
       if (chip && !chip.contains(event.relatedTarget)) scheduleHideGhHover(180);
     });
     root.addEventListener('keydown', (event) => {
-      const link = event.target.closest?.('a[data-external-url]');
-      if (event.key === 'Enter' && !event.repeat && link) {
+      const link = event.target.closest?.('a[data-external-url], .sent-mention[role="button"]');
+      if (link && !event.repeat && (event.key === 'Enter' || (event.key === ' ' && link.matches('.sent-mention')))) {
         event.preventDefault();
         link.click();
       }
@@ -6761,8 +6761,6 @@
       if (/^(?:open|merged|closed|draft)$/.test(state)) chip.dataset.state = state;
       else delete chip.dataset.state;
       if (ref.title) chip.title = `${kind === 'issue' ? 'Issue' : 'PR'} #${num} · ${ref.title}`;
-      const svg = chip.querySelector('svg');
-      if (svg) svg.outerHTML = kind === 'issue' ? MENTION_KIND_ICONS.issue : MENTION_KIND_ICONS.pr;
     }
   }
   let worktreeMentionsCache = { worktrees: [], lanes: [] };
@@ -10263,11 +10261,24 @@
     vscode.postMessage({ type: 'send', chatId: currentChatId, clientTurnId: turn.id, modelId: turn.modelId, text: turn.text, promptTitle: turn.promptTitle, attachments: turn.attachments, mentions: turn.mentions || [], shareIntent: turn.shareIntent || null, submit: true, steer, retry: Boolean(turn.retry), verify: Boolean(turn.verify), pipeline: Boolean(turn.pipeline), planMode: Boolean(turn.planMode) });
   }
 
+  /** What stayed on the computer a message was written on. */
+  function appendElsewhere(message: any, isLast: boolean) {
+    const { device, steps = 0, files } = message.elsewhere || {};
+    if (!device) return;
+    const names = (Array.isArray(files) ? files : []).filter((name) => typeof name === 'string');
+    const group = message.role === 'user' ? currentTurnEl?.querySelector(':scope > .msg-group-user') as HTMLElement | null : null;
+    if (group && names.length) group.dataset.elsewhere = `${names.join(', ')} ${names.length === 1 ? 'is' : 'are'} on ${device}`;
+    const text = message.role === 'assistant' ? `Answered on ${device}${steps ? ` · ${steps} ${steps === 1 ? 'step' : 'steps'} there` : ''}`
+      : isLast ? `Asked on ${device}. The answer appears here when it is finished.` : '';
+    if (text) turnHost().appendChild(Object.assign(document.createElement('div'), { className: 'elsewhere-note', textContent: text }));
+  }
+
   function appendInterruptedPill(reason?: any) {
     foldSteps();
     appendNotice(reason === 'recovered_incomplete' ? 'Recovered output · No completed reply was recorded'
       : reason === 'host_shutdown' ? 'Interrupted by IDE restart · Saved output restored'
       : reason === 'api_cap' ? 'Stopped at API key cap'
+      : reason === 'other_computer' ? 'This answer was cut off on your other computer'
       : reason === 'engine_stopped' ? 'Interrupted by a Clanker engine failure · Output so far is saved'
       : 'Interrupted by user', null, { kind: 'interrupted' });
   }
@@ -12353,13 +12364,10 @@
         code.textContent = file.dataset.path + (file.dataset.line ? `:${file.dataset.line}` : '');
         file.replaceWith(code);
       }
-      for (const mention of content.querySelectorAll<HTMLButtonElement>('button.sent-mention')) {
-        const span = document.createElement('span');
-        span.className = mention.className.replace(/\bis-clickable\b/g, '').trim();
-        for (const [k, v] of Object.entries<string>(mention.dataset)) span.dataset[k] = v;
-        if (mention.title) span.title = mention.title;
-        span.append(...mention.childNodes);
-        mention.replaceWith(span);
+      for (const mention of content.querySelectorAll('.sent-mention.is-clickable')) {
+        mention.classList.remove('is-clickable');
+        mention.removeAttribute('role');
+        mention.removeAttribute('tabindex');
       }
       for (const control of content.querySelectorAll('button, input, img, video, audio')) control.remove();
       if (files.length || skills.length || quotes.length) {
@@ -15075,9 +15083,8 @@
           const kind = ref?.kind === 'issue' ? 'issue' : 'pr';
           const state = ref?.isDraft ? 'draft' : String(ref?.state || '').toLowerCase();
           const stateAttr = /^(?:open|merged|closed|draft)$/.test(state) ? ` data-state="${state}"` : '';
-          const icon = kind === 'issue' ? MENTION_KIND_ICONS.issue : MENTION_KIND_ICONS.pr;
           const tip = ref?.title ? `${kind === 'issue' ? 'Issue' : 'PR'} #${num} · ${ref.title}` : `Inspect #${num}`;
-          return pre + hold(`<button type="button" class="sent-mention is-${kind} is-clickable" data-ref-num="${num}"${stateAttr} title="${escapeHtml(tip)}">${icon}<span>${escapeHtml(tok)}</span></button>`);
+          return pre + hold(`<span role="button" tabindex="0" class="sent-mention is-${kind} is-clickable" data-ref-num="${num}"${stateAttr} title="${escapeHtml(tip)}">${QUOTE_KIND_META.github.icon}<span>${escapeHtml(tok)}</span></span>`);
         }
         if (low === '@council') {
           return pre + hold(`<span class="sent-mention is-council">${MENTION_KIND_ICONS.council}<span>${escapeHtml(tok)}</span></span>`);
@@ -20129,7 +20136,7 @@
       const ratio = Number(card.dataset.previewRatio) || (kind === 'video' ? 16 / 9
         : card.hasAttribute('data-preview-slot') ? 1.5 : media?.naturalWidth / media?.naturalHeight);
       const visual = !kind || kind === 'video';
-      const minimum = !kind ? 128 : kind === 'cad' ? 360 : 320;
+      const minimum = !kind ? 128 : kind === 'cad' ? 360 : kind === 'audio' ? 360 : 320;
       const preferred = Math.min(width, Math.max(minimum, visual
         ? Math.min(520, (ratio || 1.5) * (cards.length === 1 ? 290 : 230))
         : kind === 'cad' ? 480 : 400) + 8);
@@ -20919,7 +20926,9 @@
       if (uri) openLightbox(uri, entry.render?.name || 'Live render');
     });
 
-    if (!staticImage) liveCadSessions.set(host, entry);
+    // A finished picture needs no bar: a click opens it large, with its name.
+    if (staticImage) card.querySelector('.live-cad-head').remove();
+    else liveCadSessions.set(host, entry);
     syncLiveCadHeader(entry);
     if (!staticImage) ensureLiveCadTimer();
     scrollTranscriptToEnd();
@@ -21053,6 +21062,7 @@
     void entry.renderImgEl.offsetWidth;
     entry.renderImgEl.src = uri;
     entry.renderImgEl.alt = update.name || 'Live 3D render preview';
+    if (entry.staticImage) entry.renderBtnEl.title = update.name || '';
     entry.renderImgEl.classList.add('is-revealing');
     entry.render = { filePath: update.filePath || '', name: update.name || 'Render', ext: update.ext || 'png', uri, reply };
     if (!entry.userLockedMode || !entry.model) entry.viewMode = 'render';
@@ -26206,6 +26216,7 @@
           if (!message.compact && isStandaloneContinuePrompt(message.text || '', message.files, { background: isBackgroundPrompt(message), importedShare: message.importedShare }) && findContinuableTurn()) {
             hiddenCompactTurn = false;
             appendUserMessage(message.text || '', message.at || null, message.files, { scheduled: message.scheduled, clientTurnId: message.clientTurnId, background: false, contextHandoff: message.contextHandoff, billingSwitch: message.billingSwitch, reaction: message.reaction, autoSkill: message.autoSkill, importedShare: false, from: message.from });
+            appendElsewhere(message, index === messages.length - 1);
             anchor ||= currentTurnEl?.firstElementChild || null;
             endedAt = null;
             return;
@@ -26222,6 +26233,7 @@
             return;
           }
           appendUserMessage(message.text || '', message.at || null, message.files, { scheduled: message.scheduled, clientTurnId: message.clientTurnId, background: isBackgroundPrompt(message), contextHandoff: message.contextHandoff, billingSwitch: message.billingSwitch, reaction: message.reaction, autoSkill: message.autoSkill, importedShare: message.importedShare, from: message.from });
+          appendElsewhere(message, index === messages.length - 1);
           anchor = currentTurnEl.firstElementChild; startedAt = message.at; endedAt = null;
         }
         else if (hiddenCompactTurn) return;
@@ -26250,7 +26262,7 @@
             return;
           }
           if (message.interrupted) appendInterruptedPill(message.interruptionReason);
-          else if (!text.trim() && ['error', 'quota_limit', 'timeout'].includes(message.runTelemetry?.stopReason)) {
+          else if (!message.elsewhere && !text.trim() && ['error', 'quota_limit', 'timeout'].includes(message.runTelemetry?.stopReason)) {
             // The card with the error lived only in the running window; without this the turn would just look empty.
             const { stopLabel, stopReason, stopDetail } = message.runTelemetry;
             appendNotice([stopLabel || RUN_STOP_LABELS[stopReason] || 'Failed', stopDetail].filter(Boolean).join(': '), null, { kind: 'interrupted' });
@@ -26261,6 +26273,7 @@
             if (firstIndex === 0) lastEndedAssistantBubble.dataset.assistantIndex = String(nextAssistantIndex++);
             if (message.userReaction?.emoji) setReplyUserReaction(lastEndedAssistantBubble, message.userReaction, { animate: false });
           }
+          appendElsewhere(message, false);
           if (message.dotsResult?.worktree && lastEndedAssistantBubble) appendDotsResult(lastEndedAssistantBubble, message.dotsResult);
           if (message.combinedOutcome?.items?.length && lastEndedAssistantBubble) appendCombinedOutcomeBar(lastEndedAssistantBubble, message.combinedOutcome);
           if (message.runTelemetry) appendRunTelemetryBar(lastEndedAssistantBubble || currentTurnEl, message.runTelemetry);
@@ -28929,6 +28942,7 @@
         promptInput.focus();
         break;
       case 'prefillPrompt': {
+        if (message.chatId && message.chatId !== currentChatId) break; // it is kept as the draft of its own chat
         if (message.routingConfig || message.closeSettings) closeModal(settingsModal.el);
         if (message.closeLogs) closeModal(logsModal.el);
         if (message.closePeople) closeModal(peopleModal.el);
@@ -28936,7 +28950,8 @@
         if (editingQueue) finishQueueEdit();
         const rawPrefill = message.text || '';
         const prefillParts = extractLeadingQuotes(rawPrefill);
-        promptInput.value = prefillParts.body;
+        const typed = message.keep ? promptInput.value.trim() : ''; // written while the message was on its way
+        promptInput.value = [prefillParts.body, typed].filter(Boolean).join('\n\n');
         selectedSkills = prefillParts.skills;
         replyQuotes = prefillParts.quotes;
         renderReplyQuotes({ syncEdit: false });

@@ -27,11 +27,13 @@ use crate::hub_channels::{HubChannels, METHOD_HUB_CHANNELS};
 use crate::hub_chats::{HubChats, ERR_UNKNOWN_CHAT};
 use crate::hub_code::{parse, to_value, ChatParams, HubCode, PrepareParams};
 use crate::hub_home::HubHome;
+use crate::hub_shelf::METHOD_HUB_SHELF;
 use crate::hub_web::{HubWeb, METHOD_HUB_WEB};
 use crate::node_info::{hub_info, ToolCache};
 use crate::node_setup;
 use crate::nodes::{NodeBroker, NodeRecord};
 use crate::personal::{self, METHOD_HUB_PERSONAL};
+use crate::shelf_sync::{self, ShelfParams};
 
 pub const METHOD_NODES_LIST: &str = "clanker/nodes.list";
 pub const METHOD_NODES_SAVE: &str = "clanker/nodes.save";
@@ -48,6 +50,8 @@ pub const METHOD_NODES_UNDO_CODE: &str = "clanker/nodes.undoCode";
 pub const METHOD_NODES_PROJECTS: &str = "clanker/nodes.projects";
 pub const METHOD_NODES_PERSONAL: &str = "clanker/nodes.personal";
 pub const METHOD_NODES_SEND_FILE: &str = "clanker/nodes.sendFile";
+/// The same chats on every computer, see `shelf_sync`.
+pub const METHOD_NODES_SHELF: &str = "clanker/nodes.shelf";
 pub const METHOD_HUB_INFO: &str = "clanker/hub.info";
 pub const METHOD_HUB_CHATS: &str = "clanker/hub.chats";
 pub const METHOD_HUB_CHAT: &str = "clanker/hub.chat";
@@ -250,6 +254,8 @@ impl RemoteServices {
                         | METHOD_NODES_SEND_FILE
                         | METHOD_NODES_INSTALL
                         | METHOD_NODES_PERSONAL
+                        | METHOD_NODES_SHELF
+                        | METHOD_HUB_SHELF
                 );
             if moves {
                 (&this.transfers, MAX_TRANSFERS)
@@ -351,6 +357,10 @@ impl RemoteServices {
             METHOD_HUB_WEB => web.handle(params),
             METHOD_HUB_CHANNELS => channels.handle(params),
             METHOD_HUB_PERSONAL => personal::handle(code, params),
+            METHOD_HUB_SHELF => code.shelf.handle(params, || {
+                let rules = code.rules.now()?;
+                code.check_known_space(&rules)
+            }),
             METHOD_HUB_CLOUD => chats.cloud(parse(params)?),
             METHOD_HUB_DECIDE => chats.decide(parse(params)?),
             METHOD_CODE_KNOWN => to_value(&code.known(parse(params)?)?),
@@ -436,6 +446,10 @@ impl RemoteServices {
                 to_value(&broker.save(node)?)
             }
             METHOD_NODES_PERSONAL => self.personal(&parse(params)?),
+            METHOD_NODES_SHELF => {
+                let p: ShelfParams = parse(params)?;
+                shelf_sync::handle(&p, |work| broker.with_link(&p.node_id, work))
+            }
             METHOD_NODES_PROJECTS => Ok(code_sync::project_keys(&parse(params)?)),
             METHOD_NODES_SEND_CODE => {
                 let p: SyncParams = parse(params)?;

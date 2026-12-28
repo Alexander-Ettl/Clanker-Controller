@@ -24,6 +24,7 @@ use crate::hub_care::Space;
 use crate::hub_home::HubHome;
 use crate::hub_record::Record;
 use crate::hub_rules::{RuleBook, Rules};
+use crate::hub_shelf::HubShelf;
 use crate::state::now_unix_ms;
 
 pub const ERR_CODE: &str = "CODE_TRANSFER";
@@ -199,6 +200,7 @@ pub struct HubCode {
     home: HubHome,
     pub rules: RuleBook,
     pub record: Record,
+    pub shelf: HubShelf,
     space: Space,
     locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     bare_ready: Mutex<HashSet<PathBuf>>,
@@ -227,6 +229,7 @@ impl HubCode {
         Self {
             rules: RuleBook::new(&home),
             record: Record::new(&home),
+            shelf: HubShelf::new(&home),
             space: Space::default(),
             home,
             locks: Mutex::new(HashMap::new()),

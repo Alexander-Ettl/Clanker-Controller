@@ -88,11 +88,14 @@ class RemotePanel extends EventEmitter {
   connect: () => Promise<unknown>;
   /** The editor's lists and input lines, for setting up Slack and Teams. */
   channelTools: Json | null;
+  /** Keeps the chats of all computers the same through one of them. */
+  chatSync: any;
+  setChatsThrough: (id: string) => PromiseLike<unknown> | void;
   status: Map<string, NodeStatus> = new Map();
   loaded = false;
   error = '';
 
-  constructor({ nodes, fetchDaemon, openTerminal, confirmRemove, connect = async () => null, channelTools = null }: { channelTools?: Json | null; connect?: () => Promise<unknown>; nodes: any; fetchDaemon: (platform: string) => Promise<string>; openTerminal: (name: string, program: string, args: string[]) => void; confirmRemove: (label: string) => Promise<boolean> }) {
+  constructor({ nodes, fetchDaemon, openTerminal, confirmRemove, connect = async () => null, channelTools = null, chatSync = null, setChatsThrough = () => {} }: { chatSync?: any; setChatsThrough?: (id: string) => PromiseLike<unknown> | void; channelTools?: Json | null; connect?: () => Promise<unknown>; nodes: any; fetchDaemon: (platform: string) => Promise<string>; openTerminal: (name: string, program: string, args: string[]) => void; confirmRemove: (label: string) => Promise<boolean> }) {
     super();
     this.nodes = nodes;
     this.fetchDaemon = fetchDaemon;
@@ -100,6 +103,8 @@ class RemotePanel extends EventEmitter {
     this.confirmRemove = confirmRemove;
     this.connect = connect;
     this.channelTools = channelTools;
+    this.chatSync = chatSync;
+    this.setChatsThrough = setChatsThrough;
     this.setMaxListeners(0);
     nodes.on('state', (id: string, state: string) => {
       if (state === 'online' && this.nodes.get(id)?.personal && Date.now() - this.statusOf(id).personal.at > PERSONAL_FRESH_MS) void this.personal(id);
@@ -125,6 +130,7 @@ class RemotePanel extends EventEmitter {
       loaded: this.loaded,
       error: this.error,
       sshHosts: sshHosts(),
+      chats: this.chatSync?.view() || null,
       nodes: this.nodes.known.map((node: Json) => {
         const { busy, problem, info, checkedAt, phone, personal } = this.statusOf(node.id);
         const link = this.nodes.links.get(node.id);
@@ -172,6 +178,7 @@ class RemotePanel extends EventEmitter {
       }
       this.set(id, { busy: '', info, checkedAt: Date.now() });
       const link = this.nodes.links.get(id);
+      if (this.chatSync?.through() === id) this.chatSync.focused(); // it may have waited for this computer
       if (link) { link.info = info; if (link.state === 'offline') link.retryNow().catch(() => {}); }
     } catch (error) { this.set(id, { busy: '', problem: { code: codeOf(error), text: textOf(error) } }); }
   }
@@ -192,6 +199,7 @@ class RemotePanel extends EventEmitter {
     if (this.statusOf(id).busy) return;
     try { await this.put(id); } catch (error) { this.set(id, { busy: '', problem: { code: codeOf(error), text: textOf(error) } }); return; }
     this.set(id, { busy: '' });
+    if (this.chatSync?.through() === id) this.chatSync.restart();
     await this.check(id);
   }
 
@@ -199,6 +207,7 @@ class RemotePanel extends EventEmitter {
     const node = this.nodes.get(id);
     if (!node || !await this.confirmRemove(node.label)) return;
     await this.nodes.remove(id);
+    if (this.chatSync?.through() === id) await this.setChatsThrough('');
     this.status.delete(id);
     this.emit('changed');
   }
@@ -311,6 +320,7 @@ class RemotePanel extends EventEmitter {
         case 'check': await this.check(id, { install: true }); break;
         case 'update': await this.update(id); break;
         case 'remove': await this.remove(id); break;
+        case 'chatsThrough': if (!id || this.nodes.get(id)) await this.setChatsThrough(id); break;
         case 'phone': await this.loadPhone(id); break;
         case 'phoneSet': await this.setPhone(id, message.change || {}); break;
         case 'phoneInvite': await this.invite(id, { role: message.role === 'viewer' ? 'viewer' : 'owner' }); break;

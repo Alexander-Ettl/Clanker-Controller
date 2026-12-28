@@ -25,6 +25,10 @@ const BOILERPLATE_EDGE_RE = /(?:^|(?<=[.!?]\s+))(?:thank(?:s|\s+you)(?:\s+so\s+m
 
 const MODEL_ECHO_TOKEN_RE = /^(?:c[lr]?[aeo]*u?d[aeo]*|k?laude?|opus|o[pbm]us|sonnet|soneller|sondrini|haiku|aiku|huma|gemini|codex|grok|gpt|chatgpt|whisper|llama|qwen|mistral|deepseek)$/i;
 
+// Spoken sentences are full of these, invented ones are not (normalized: "für" is "fur").
+const ORDINARY_WORDS = new Set(('a an and are at be but can do for from have how i if in is it just like not of on or so that the then there they this to us use want was we what when which with you your '
+  + 'aber als auch auf aus bei das dass dem den der die doch du ein eine einen er es fur hat haben ich im ist kann man mit nicht noch nur oder sich sie sind so um und von war was wenn wie wir zu zum').split(' '));
+
 function normalizeWord(w) {
   return String(w || '')
     .toLowerCase()
@@ -129,6 +133,8 @@ function isEchoOrGibberishRun(clauses, promptWordSet) {
   const leadCounts = new Map();
   let modelOrPromptHits = 0;
   let shortClauses = 0;
+  let allWords = 0;
+  let markerWords = 0;
 
   for (const clause of clauses) {
     const words = clause.trim().split(/\s+/).map(normalizeWord).filter(Boolean);
@@ -138,8 +144,12 @@ function isEchoOrGibberishRun(clauses, promptWordSet) {
     if (lead.length >= 3) {
       leadCounts.set(lead, (leadCounts.get(lead) || 0) + 1);
     }
-    const hasMarker = words.some((w) => MODEL_ECHO_TOKEN_RE.test(w) || (promptWordSet.size > 0 && w.length >= 4 && promptWordSet.has(w)));
-    if (hasMarker) modelOrPromptHits += 1;
+    const markers = words.filter((w) => MODEL_ECHO_TOKEN_RE.test(w) || (promptWordSet.size > 0 && w.length >= 4 && promptWordSet.has(w))).length;
+    // Somebody who lists tools also says what to do with them. An echo has no such clause, and it must not be lost.
+    if (words.length >= 6 && markers / words.length < 0.4 && words.filter((w) => ORDINARY_WORDS.has(w)).length >= 2) return false;
+    if (markers) modelOrPromptHits += 1;
+    allWords += words.length;
+    markerWords += markers;
   }
 
   const maxLeadRepeat = Math.max(0, ...leadCounts.values());
@@ -150,7 +160,8 @@ function isEchoOrGibberishRun(clauses, promptWordSet) {
   // lead token (e.g. "Claude ...") OR >=65% hit model/prompt tokens.
   if (shortRatio >= 0.7 && maxLeadRepeat >= 3 && maxLeadRepeat / clauses.length >= 0.5) return true;
   if (shortRatio >= 0.7 && clauses.length >= 4 && markerRatio >= 0.65 && maxLeadRepeat >= 2) return true;
-  if (clauses.length >= 6 && markerRatio >= 0.6) return true;
+  // The vocabulary itself, term after term. "I use Claude, Codex, Gemini, Grok and so on" has other words between them.
+  if (clauses.length >= 6 && markerRatio >= 0.6 && markerWords / allWords >= 0.75) return true;
   return false;
 }
 

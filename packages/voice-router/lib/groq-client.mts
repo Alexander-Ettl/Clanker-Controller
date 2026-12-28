@@ -95,7 +95,9 @@ const cloudflareReady = () => Boolean(process.env.CLOUDFLARE_ACCOUNT_ID && proce
 
 async function cloudflareFetch(init) {
   const body = JSON.parse(init.body);
-  delete body.reasoning_effort;
+  if (body.reasoning_effort !== 'low' || !CLOUDFLARE_CHAT_MODEL.startsWith('@cf/openai/gpt-oss-')) {
+    delete body.reasoning_effort;
+  }
   const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${process.env.CLOUDFLARE_ACCOUNT_ID}/ai/v1/chat/completions`, {
     ...init,
     headers: { ...init.headers, Authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}` },
@@ -126,9 +128,9 @@ async function customChatFetch(init) {
   });
 }
 
-async function chatFetch(url, init, { timeoutMs, groqOnly = false, onModel } = {}) {
+async function chatFetch(url, init, { timeoutMs, groqOnly = false, onModel, reserveOutputTokens } = {}) {
   if (chatSpill.callChat && process.env.CHAT_PROVIDER !== 'custom') {
-    const content = await chatSpill.callChat(JSON.parse(init.body), { timeoutMs, ...(groqOnly && { groqOnly }), ...(init.signal && { signal: init.signal }), ...(onModel && { onModel }) });
+    const content = await chatSpill.callChat(JSON.parse(init.body), { timeoutMs, ...(groqOnly && { groqOnly }), ...(init.signal && { signal: init.signal }), ...(onModel && { onModel }), ...(reserveOutputTokens && { reserveOutputTokens }) });
     return { ok: true, json: async () => ({ choices: [{ message: { content } }] }) };
   }
   const attemptInit = () => (timeoutMs ? { ...init, signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs) } : init);
@@ -306,10 +308,14 @@ export async function cleanDictationWithTitle(rawTranscript, context = {}) {
 
 async function cleanPart(rawTranscript, context, responseFormat) {
   const apiKey = requireChatKey();
+  const rawBytes = Buffer.byteLength(rawTranscript, 'utf8');
   const timeoutMs = Math.min(90000, 20000 + rawTranscript.length * 10); // fresh timeout per provider attempt in chatFetch
 
   const model = process.env.GROQ_MODEL || DEFAULT_CHAT_MODEL;
   const effort = fastReasoningEffort(model);
+  const maxTokens = Math.min(16384, Math.max(2048, Math.ceil(rawBytes / 2) + 1024));
+  // Expected completion tokens (cleaned text + low reasoning) for Groq TPM reservation without shrinking wire max_tokens.
+  const reserveOutputTokens = Math.min(maxTokens, Math.max(384, Math.ceil(rawBytes / 3) + 320));
   const request = {
     model,
     temperature: 0,
@@ -317,7 +323,7 @@ async function cleanPart(rawTranscript, context, responseFormat) {
     ...(responseFormat ? { response_format: responseFormat } : {}),
     // Leave room for the entire transcript, formatting and model reasoning.
     // The host otherwise defaults to 512 tokens, cutting off long dictations.
-    max_tokens: Math.min(16384, Math.max(2048, Math.ceil(Buffer.byteLength(rawTranscript, 'utf8') / 2) + 1024)),
+    max_tokens: maxTokens,
     messages: [
       { role: 'system', content: resolveFormattingPrompt(context.customPrompt, { written: Boolean(context.written) })
         + (responseFormat ? '\nOutput JSON: cleanedText (full cleaned text) and title (2–5 word title in input language, or empty if uncertain).' : '') },
@@ -329,7 +335,11 @@ async function cleanPart(rawTranscript, context, responseFormat) {
     method: 'POST', signal: context.signal,
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
     body: JSON.stringify(request),
-  }, { timeoutMs, onModel: context.recordCleanup && (model => { usedModel = model; }) });
+  }, {
+    timeoutMs,
+    reserveOutputTokens,
+    onModel: (context.recordCleanup || context.onModel) ? (modelName => { usedModel = modelName; context.onModel?.(modelName); }) : undefined,
+  });
 
   if (!response.ok) {
     const body = await response.text().catch(() => '');

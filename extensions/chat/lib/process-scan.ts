@@ -80,4 +80,53 @@ async function discoverLinux({ exec = defaultExec, home = os.homedir(), ...io } 
   return { procs, ports: [...new Set(procs.flatMap((proc) => proc.Ports))] };
 }
 
-module.exports = { discoverLinux, parseSsListeners, readProcs };
+/** `lsof -nP -iTCP -sTCP:LISTEN -F pn` lines -> { pid: [port] }. */
+function parseLsofListeners(text) {
+  const byPid = new Map();
+  let pid = null;
+  for (const raw of String(text || '').split('\n')) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (line.startsWith('p')) {
+      const n = Number(line.slice(1));
+      pid = Number.isFinite(n) && n > 0 ? n : null;
+    } else if (line.startsWith('n') && pid !== null) {
+      const port = Number(line.slice(1).split(':').pop());
+      if (Number.isFinite(port) && port > 0) {
+        const list = byPid.get(pid) || [];
+        if (!list.includes(port)) byPid.set(pid, [...list, port]);
+      }
+    }
+  }
+  return byPid;
+}
+
+/** `ps -eo pid=,command=` lines -> matching Antigravity language servers / agy hubs carrying a CSRF token. */
+function parsePsCommands(text) {
+  const procs = [];
+  for (const raw of String(text || '').split('\n')) {
+    const m = /^\s*(\d+)\s+(.+)$/.exec(raw);
+    if (!m) continue;
+    const pid = Number(m[1]);
+    const commandLine = m[2].trim();
+    const first = commandLine.split(/\s+/)[0] || '';
+    const base = first.split('/').pop() || '';
+    if (!SERVER_NAME.test(base) || !/csrf_token/.test(commandLine)) continue;
+    procs.push({ ProcessId: pid, CommandLine: commandLine });
+  }
+  return procs;
+}
+
+async function readProcsDarwin({ exec = defaultExec } = {}) {
+  return parsePsCommands(await exec('/bin/ps', ['-eo', 'pid=,command=']));
+}
+
+async function discoverDarwin({ exec = defaultExec } = {}) {
+  const procs = await readProcsDarwin({ exec });
+  if (!procs.length) return { procs, ports: [] };
+  const owned = parseLsofListeners(await exec('/usr/sbin/lsof', ['-nP', '-iTCP', '-sTCP:LISTEN', '-F', 'pn']));
+  for (const proc of procs) proc.Ports = owned.get(proc.ProcessId) || [];
+  return { procs, ports: [...new Set(procs.flatMap((proc) => proc.Ports))] };
+}
+
+module.exports = { discoverLinux, discoverDarwin, parseSsListeners, parseLsofListeners, parsePsCommands, readProcs, readProcsDarwin };

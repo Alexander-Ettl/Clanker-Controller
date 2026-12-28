@@ -8,6 +8,7 @@
 const { spawn } = require('node:child_process');
 
 const LINK_RE = /https:\/\/accounts\.google\.com\/\S+/;
+const COMPLETE_LINK_RE = /(https:\/\/accounts\.google\.com\/\S+)\s/;
 const FAILURE_RE = /^(?:couldn't log in|login (?:cancelled|failed)|error)[:\s].*$/im;
 
 /**
@@ -41,7 +42,8 @@ function pasteLogin({ file, args, env = process.env, cwd, openUrl, askCode, link
     const read = async (chunk) => {
       output += String(chunk);
       if (link) return;
-      const found = LINK_RE.exec(output)?.[0];
+      // Wait for whitespace after the URL so a long OAuth URL split across stdout chunks is never truncated.
+      const found = COMPLETE_LINK_RE.exec(output)?.[1];
       if (!found) return;
       link = found;
       clearTimeout(linkTimer);

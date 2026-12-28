@@ -56,6 +56,30 @@ function publishLauncher({ home = homeDir(), script = STANDALONE_ENTRY_FILE } = 
   return file;
 }
 
+/** Whether a shared chat has more on another computer. Sends and changes nothing. Fails when nobody can say. */
+async function askHub({ chatsThrough: nodeId, sessionDir }, chatId, { waitMs = 30_000 } = {}) {
+  const { ensureLocalDaemon, getSharedDaemonClient, disconnectLocalDaemon } = require('./clankerd-client.ts');
+  const { RemoteNodes } = require('./remote-nodes.ts');
+  const until = Date.now() + waitMs;
+  let timer;
+  const late = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('no answer')), waitMs); });
+  const ask = async () => {
+    const service = await ensureLocalDaemon();
+    if (!service) throw new Error('no background service');
+    const client = getSharedDaemonClient({ endpoint: service.endpoint, token: service.token, ownsDaemon: false });
+    if (!client.isReady) await client.connect();
+    const nodes = new RemoteNodes({ localClient: () => client });
+    for (;;) {
+      const answer = await nodes.call('clanker/nodes.shelf', { nodeId, sessionDir, ask: chatId });
+      if (typeof answer.news === 'boolean') return answer.news;
+      // The last round of an editor that just closed is still under way.
+      if (!answer.busy || Date.now() > until) throw new Error('no answer');
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+  };
+  try { return await Promise.race([ask(), late]); } finally { clearTimeout(timer); await disconnectLocalDaemon(); }
+}
+
 async function main(argv = [], { out = (text) => console.log(text), err = (text) => console.error(text) } = {}) {
   if (argv.includes('--help') || argv.includes('-h')) { out('Usage: clanker-run-due.js [--max N] [--quiet]\nRuns scheduled Clanker prompts that are due while the editor is closed.'); return 0; }
   const settings = readSettings();
@@ -78,8 +102,9 @@ async function main(argv = [], { out = (text) => console.log(text), err = (text)
   const abort = new AbortController();
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => abort.abort());
   const refreshUsage = async (cwd) => { if (claudeUsageAge() > 15 * 60 * 1000) recordClaudeUsage(await probeClaudeUsage(cwd).catch(() => null)); };
+  const wentOnElsewhere = settings.chatsThrough ? (chatId) => askHub(settings, chatId) : null;
   const result = await runDue({
-    settings, readQuotas, refreshUsage, maxTasks, signal: abort.signal,
+    settings, readQuotas, refreshUsage, wentOnElsewhere, maxTasks, signal: abort.signal,
     checkAutoAgents: agents => accounts.checkAutoAgents(agents),
     notify: (agent, text) => notifyReply({ toast: { agent, text, chatTitle: 'Scheduled task finished' }, appName: 'Clanker Controller', chime: false }),
     log: quiet ? () => {} : (line) => out(line),
@@ -92,4 +117,4 @@ if (require.main === module || require.main?.filename === __filename) {
   main(process.argv.slice(2)).then((code) => { process.exitCode = code; }, (err) => { console.error(err?.message || String(err)); process.exitCode = 1; });
 }
 
-module.exports = { main, publishLauncher, publishSettings, LAUNCHER };
+module.exports = { main, askHub, publishLauncher, publishSettings, LAUNCHER };

@@ -252,3 +252,31 @@ test('explicit turn account on recordAntigravityLimit and recordUsageLimit never
   assert.equal(onDisk['agyLimit:gemini'], undefined, 'default active account has no agyLimit stamped');
   assert.equal(onDisk['agyLimit:gemini@old-acct']?.remaining, 0, 'the old turn account received the limit');
 });
+
+test('macOS agy hubCommand uses BSD script syntax and discoverDarwin parses ps + lsof', async () => {
+  const { discoverDarwin, parseLsofListeners, parsePsCommands } = require('../lib/process-scan.ts');
+  const cmd = hubCommand('/Users/u/.local/bin/agy', 47991, 'tok-123', 'darwin');
+  assert.equal(cmd.file, '/usr/bin/script');
+  assert.deepEqual(cmd.args, ['-q', '/dev/null', '/Users/u/.local/bin/agy', '--hub', '--hub-port', '47991', '--csrf_token', 'tok-123']);
+
+  const psOut = [
+    '  631 /usr/sbin/cupsd -l',
+    '33498 /Users/u/.local/bin/agy --hub --hub-port 47991 --csrf_token abcdef-1234',
+    '34100 /Applications/Antigravity.app/language_server_macos_arm --enable_lsp --csrf_token 9999-aaaa',
+  ].join('\n');
+  const lsofOut = [
+    'p631', 'f12', 'n*:631',
+    'p33498', 'f10', 'n127.0.0.1:47991',
+    'p34100', 'f9', 'n127.0.0.1:51234', 'f10', 'n[::1]:51235',
+  ].join('\n');
+  assert.equal(parsePsCommands(psOut).length, 2);
+  assert.deepEqual(parseLsofListeners(lsofOut).get(34100), [51234, 51235]);
+
+  const found = await discoverDarwin({
+    exec: async (bin) => (bin.endsWith('ps') ? psOut : lsofOut),
+  });
+  assert.equal(found.procs.length, 2);
+  assert.deepEqual(found.procs[0].Ports, [47991]);
+  assert.deepEqual(found.procs[1].Ports, [51234, 51235]);
+  assert.deepEqual(found.ports, [47991, 51234, 51235]);
+});

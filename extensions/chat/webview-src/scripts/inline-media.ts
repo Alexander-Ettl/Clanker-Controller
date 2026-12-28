@@ -593,14 +593,12 @@
     const playBtn = iconBtn('media-play', 'Play', ICONS.play);
     const main = el('div', 'media-audio-main');
     const top = el('div', 'media-audio-top');
-    const noteIco = el('span', 'media-audio-note');
-    noteIco.innerHTML = ICONS.music;
     const title = el('span', 'chat-media-name', name);
     title.title = name;
     const timeEl = el('span', 'media-time', '0:00');
     const speedBtn = el('button', 'media-pill media-speed', '1×');
     speedBtn.type = 'button'; speedBtn.title = 'Playback speed'; speedBtn.setAttribute('aria-label', 'Playback speed');
-    top.append(noteIco, title, timeEl, speedBtn);
+    top.append(title, timeEl, speedBtn);
 
     const actions = el('div', 'media-actions');
     const loopBtn = iconBtn('media-icon-btn media-loop', 'Loop', ICONS.loop);

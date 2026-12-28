@@ -164,6 +164,11 @@ try {
     await send({ type: 'delta', text: 'Added **Silly** and **Unhinged** opt-in wording modes for #17.' });
 
     const chip = page.locator('.sent-mention[data-ref-num="17"]').first();
+    const look = await chip.evaluate((el) => {
+      const own = getComputedStyle(el), text = getComputedStyle(el.parentElement);
+      return { border: own.borderTopWidth, background: own.backgroundColor, sameSize: own.fontSize === text.fontSize, colored: own.color !== text.color, icon: getComputedStyle(el.querySelector('svg')).color === own.color };
+    });
+    assert.deepEqual(look, { border: '0px', background: 'rgba(0, 0, 0, 0)', sameSize: true, colored: true, icon: true }, 'a PR or issue is colored text in the sentence, not a button');
     await chip.hover();
     const hoverCard = page.locator('.gh-hover-card');
     await hoverCard.waitFor({ state: 'visible' });
@@ -180,7 +185,8 @@ try {
       clip: { x: Math.max(0, hBox.x - 14), y: Math.max(0, hBox.y - 14), width: Math.min(860, hBox.width + 28), height: hBox.height + 56 },
     });
 
-    await hoverCard.locator('[data-gh-act="inspect"]').click();
+    await chip.focus();
+    await page.keyboard.press('Space');
     const modalSheet = page.locator('#refInspectModal .fs-modal-sheet');
     await modalSheet.waitFor({ state: 'visible' });
     await page.waitForTimeout(100);
