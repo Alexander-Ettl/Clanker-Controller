@@ -103,6 +103,28 @@ test('a prompt for a chat resumes that chat\'s own session and adds to it', { sk
   assert.equal(w.chats.list().length, 1, 'no second chat was made');
 });
 
+test('what a limit stopped is not picked up when the chat went on on another computer', { skip }, async () => {
+  const w = await world();
+  const chat = w.chats.save({ ...w.chats.create(), projectId: w.project.id, title: 'Shared', messages: [{ role: 'user', text: 'work', agent: 'claude' }, { role: 'assistant', text: 'Hit the limit.', agent: 'claude' }] });
+  const late = { chatId: chat.id, dispatchTrigger: 'quota-reset', dispatchTime: undefined, fromLimit: true };
+  await w.schedule({ ...late, prompt: 'continue' });
+  await w.schedule({ ...late, prompt: 'work', unrun: true });
+  await w.schedule({ ...late, prompt: 'and then this' });
+  const asked = [];
+  const result = await w.run({ wentOnElsewhere: async (id) => { asked.push(id); return true; } });
+  assert.deepEqual(result.ran.map(({ status }) => status), ['failed', 'failed', 'done'], 'what the user queued still runs');
+  assert.deepEqual(asked, [chat.id, chat.id]);
+  assert.equal(calls().length, 1);
+  assert.match((await w.fresh().getQueue()).find((task) => task.prompt === 'work').error, /went on on another computer/);
+  // The news may be here already, so the other computer has nothing new to say.
+  const known = w.chats.save({ ...w.chats.create(), projectId: w.project.id, title: 'Known', messages: [{ role: 'user', text: 'work', agent: 'claude' }, { role: 'assistant', text: 'Done there.', agent: 'claude', elsewhere: { device: 'Desktop' } }] });
+  await w.fresh().enqueue({ model: 'claude', projectId: w.project.id, ...late, chatId: known.id, prompt: 'continue' });
+  assert.equal((await w.run({ wentOnElsewhere: async () => false })).ran[0].status, 'failed');
+  // Without an answer it goes ahead.
+  await w.fresh().enqueue({ model: 'claude', projectId: w.project.id, ...late, prompt: 'continue' });
+  assert.equal((await w.run({ wentOnElsewhere: async () => { throw new Error('offline'); } })).ran[0].status, 'done');
+});
+
 test('a chat with a worktree runs its scheduled turn in the worktree, not the project folder', { skip }, async () => {
   const w = await world();
   const tree = fs.mkdtempSync(path.join(root, 'tree-'));

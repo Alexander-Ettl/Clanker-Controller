@@ -26,6 +26,7 @@ const BUNDLED_STANDALONES = [
   'clanker-secret.ts',
   'command-guard.ts',
   'loop-workspace.ts',
+  'parakeet-worker.ts',
   'reaction-mcp.ts',
   'run-due-cli.ts',
   'spell-worker.ts',

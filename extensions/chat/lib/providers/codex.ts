@@ -44,11 +44,18 @@ module.exports = {
   company: 'OpenAI',
   color: '#8b5cf6',
   cli: 'codex',
-  locate: ({ onPath, inExtensions, join, npmGlobal }) => [
+  locate: ({ onPath, inExtensions, join, home, npmGlobal }) => [
     ...onPath('codex'),
     ...inExtensions('openai.chatgpt-', join('bin', 'windows-x86_64', 'codex.exe')),
     ...inExtensions('openai.chatgpt-', join('bin', 'windows', 'codex.exe')),
     join(npmGlobal, 'codex.cmd'),
+    // macOS ChatGPT.app / Codex.app ship a signed Codex CLI bundle alongside `~/.codex/auth.json`.
+    '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex',
+    join(home, 'Applications', 'ChatGPT.app', 'Contents', 'Resources', 'codex-cli', 'CodexCLI.app', 'Contents', 'MacOS', 'codex'),
+    '/Applications/Codex.app/Contents/Resources/codex',
+    join(home, 'Applications', 'Codex.app', 'Contents', 'Resources', 'codex'),
+    '/Applications/Codex.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex',
+    join(home, 'Applications', 'Codex.app', 'Contents', 'Resources', 'codex-cli', 'CodexCLI.app', 'Contents', 'MacOS', 'codex'),
   ],
   npmPackage: '@openai/codex',
   login: ['login'],

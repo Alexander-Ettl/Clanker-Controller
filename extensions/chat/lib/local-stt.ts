@@ -1,18 +1,20 @@
 'use strict';
 
-// Optional on-device speech-to-text manager powered by whisper.cpp (`whisper-cli`).
-// Nothing is bundled with Clanker Controller: runtime binaries and GGML model weights are downloaded
+// Optional on-device speech-to-text manager. Whisper models run in whisper.cpp (`whisper-cli`), NVIDIA's Parakeet
+// models in sherpa-onnx (`parakeet.ts`). Nothing is bundled with Clanker Controller: programs and model weights are downloaded
 // on demand into a non-synced local cache folder (outside the repo and outside Nextcloud/OneDrive).
 //
-// Supports both English-only (.en) and Multilingual quantized GGML models from Hugging Face
-// (`ggerganov/whisper.cpp`), plus Whisper's `--prompt` flag so the personal voice dictionary still
-// biases local decoding offline.
+// Whisper takes the personal voice dictionary through `--prompt`. Parakeet has no such input; there the
+// dictionary only helps in the cleanup that follows a formatted dictation.
 
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { createHash } = require('node:crypto');
 const { pipeline } = require('node:stream/promises');
+const { Parakeet } = require('./parakeet.ts');
+const { extractTarGz } = require('./vendor-asset-cache.ts') as { extractTarGz: (packed: Buffer, dir: string, options: { stripPrefix: string }) => string[] };
 
 const HF_MODEL_BASE = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main';
 const WHISPER_RELEASE_API = 'https://api.github.com/repos/ggml-org/whisper.cpp/releases/latest';
@@ -21,6 +23,25 @@ const VAD_MODEL = 'ggml-silero-v6.2.0.bin';
 const VAD_MODEL_URL = `https://huggingface.co/ggml-org/whisper-vad/resolve/main/${VAD_MODEL}`;
 const DEFAULT_LOCAL_MODEL = 'small.en';
 const TRANSCRIBE_TIMEOUT_MS = 5 * 60 * 1000;
+
+const SHERPA_VERSION = '2.0.4';
+// The library with its Node.js interface, as published on npm: ready to use, so nothing has to be compiled.
+const SHERPA_RUNTIMES: Record<string, [string, string]> = {
+  'linux-x64': ['linux-x64', 'sha512-jN2ZD8zg7WNLJtE9+qBytyQ6okyppEEfnjOZYE2dRQL1fLlfCwpA94y2W1RoF99dI6KxYHanvWILIqs0jsRSBQ=='],
+  'linux-arm64': ['linux-arm64', 'sha512-iou2bxfwlEhQ+mx5D44dBL3RtpkZGdPmpFUrNEy2wORZRVJHZKSI4o+GyafWw/IkCpRF9eCGGZtFM0K1Nx6eMA=='],
+  'win32-x64': ['win-x64', 'sha512-Lf1A2KpglbuiGpGDZYmZmsCmo52VzpKJD/3UU2ZGbva1vx2SdrOy6regSTJEJ5+qLS+eyJTYZ6O78gwWNFPR3g=='],
+  'win32-arm64': ['win-arm64', 'sha512-kYLuNMj2Gl+smZhqwrxeVa1t+TyM4Q/flcQ05aAWgt9xZp82augzRZCOozrROZ+Ez/z4teI1d92KmNp5tB/lww=='],
+  'darwin-x64': ['darwin-x64', 'sha512-5xy7EAeHETMxumpvH9XVNCu6ObK9SuSdqgYUoU73Ov3POAh7VM0axUGjPrfenRrdfkoomcs2jaTg48NvHama1Q=='],
+  'darwin-arm64': ['darwin-arm64', 'sha512-s4NckU2HXB+cdWVELMnSGcTEzPUXB4lHGipESIuCWnUdsLWE68YmGuxczykgaWqci5uHFp2Szd19YRcjsSAv4Q=='],
+};
+const SHERPA_VAD = {
+  name: 'silero_vad.onnx',
+  url: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx',
+  bytes: 643854,
+  sha256: '9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6',
+};
+const hfFiles = (repo, revision, files) => files.map(([name, bytes, sha256]) => (
+  { name, bytes, sha256, url: `https://huggingface.co/${repo}/resolve/${revision}/${name}` }));
 
 const LOCAL_STT_MODELS = Object.freeze([
   {
@@ -54,6 +75,24 @@ const LOCAL_STT_MODELS = Object.freeze([
     description: 'Higher English accuracy; needs ~1.5 GB free RAM.',
   },
   {
+    id: 'parakeet-unified-en-0.6b',
+    label: 'NVIDIA Parakeet Unified',
+    group: 'english',
+    language: 'en',
+    engine: 'sherpa',
+    files: hfFiles('csukuangfj2/sherpa-onnx-nemo-parakeet-unified-en-0.6b-int8-non-streaming', '8a99bd99ad2c56dae89215b4523bfa090521a173', [
+      ['encoder.int8.onnx', 42573649, '8bc29bba33af21aabbfb181a1e256bf70af9e0865294653b6beb2623bb711e4c'],
+      ['encoder.int8.weights', 611491584, 'f1cf4caab697aaa20988a590f8c85f9ad9f45858f5f80a5715e1aed758198523'],
+      ['decoder.int8.onnx', 7257753, 'a5e223392c90e75f8144cdb5eb95af7625db389e39edef2bd1a9c872b3298fe6'],
+      ['joiner.int8.onnx', 1735860, '869f43f7d24595c55581ad3bf249a935fb8a71389fbdaa7504b9f46f93140f8a'],
+      ['tokens.txt', 8952, 'dc0b4584ab2e4ddbf888425c076c61b736e7356a015250db7d307e6f1a8188ff'],
+      ['ort.config', 43, '50e7833bd35c72db4196a611dfa432ad0446a7c2fa06dbaa93b6d4ae2c864b14'],
+    ]),
+    sizeMb: 663,
+    ramGb: 1.3,
+    description: 'NVIDIA’s English model with punctuation. Your dictionary only helps with Format with LLM.',
+  },
+  {
     id: 'small',
     label: 'Small · Fast',
     group: 'multilingual',
@@ -73,14 +112,50 @@ const LOCAL_STT_MODELS = Object.freeze([
     ramGb: 1.6,
     description: 'Best local multilingual quality; needs ~1.6 GB free RAM.',
   },
+  {
+    id: 'parakeet-tdt-0.6b-v3',
+    label: 'NVIDIA Parakeet TDT v3',
+    group: 'multilingual',
+    language: 'auto',
+    engine: 'sherpa',
+    files: hfFiles('csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8', '1b9656b62082e659d631466eedad15e7fa75b2e0', [
+      ['encoder.int8.onnx', 653312901, '75746d7d8c3c386eb12e4a853f97bc821c577f2635aba078777ed3466c5dfd2f'],
+      ['decoder.int8.onnx', 11845274, '0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5'],
+      ['joiner.int8.onnx', 6355277, 'cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98'],
+      ['tokens.txt', 93939, 'd58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d'],
+    ]),
+    sizeMb: 672,
+    ramGb: 1.3,
+    description: 'Detects 25 European languages, with punctuation. Your dictionary only helps with Format with LLM.',
+  },
 ]);
 
 function modelById(id) {
   return LOCAL_STT_MODELS.find((entry) => entry.id === id) || LOCAL_STT_MODELS.find((entry) => entry.id === DEFAULT_LOCAL_MODEL);
 }
 
+/** Whether a model stays loaded between two pieces of speech, so that text can follow the voice closely. */
+function staysLoaded(modelId) {
+  return modelById(modelId).engine === 'sherpa';
+}
+
+/** What a model is made of. Whisper models are one file without a known size. */
+function modelFiles(model) {
+  return model.files || [{ name: model.file, url: modelDownloadUrl(model) }];
+}
+
 function modelDownloadUrl(model) {
   return `${HF_MODEL_BASE}/${model.file}`;
+}
+
+/** `expected`: SHA-256 as hex, or npm's `sha512-<base64>`. */
+function matchesChecksum(file, expected): Promise<boolean> {
+  const npm = expected.startsWith('sha512-');
+  return new Promise((resolve, reject) => {
+    const hash = createHash(npm ? 'sha512' : 'sha256');
+    fs.createReadStream(file).on('error', reject).on('data', (chunk) => hash.update(chunk))
+      .on('end', () => resolve(npm ? hash.digest('base64') === expected.slice(7) : hash.digest('hex') === expected));
+  });
 }
 
 /**
@@ -207,6 +282,7 @@ class LocalSttManager {
   lastError: string;
   activeInstall: any;
   installingVad: boolean;
+  parakeet: any;
 
   constructor({
     rootDir,
@@ -216,7 +292,9 @@ class LocalSttManager {
     fetchImpl = globalThis.fetch,
     spawnImpl = spawn,
     onChange,
+    parakeet = new Parakeet(),
   }: Record<string, any> = {}) {
+    this.parakeet = parakeet;
     this.env = env;
     this.platform = platform;
     this.arch = arch;
@@ -232,12 +310,37 @@ class LocalSttManager {
     this.activeInstall = null;
   }
 
+  /** The file of a Whisper model, or the folder of a Parakeet model. */
   modelPath(modelId) {
     const model = modelById(modelId);
-    return path.join(this.modelsDir, model.file);
+    return path.join(this.modelsDir, model.file || model.id);
   }
 
-  findRuntime() {
+  /** Every file of a model with its place on disk and whether it is complete. */
+  modelParts(model) {
+    return modelFiles(model).map((part) => {
+      const file = model.files ? path.join(this.modelPath(model.id), part.name) : this.modelPath(model.id);
+      let bytes = 0;
+      try { bytes = fs.statSync(file).size; } catch { /* not there */ }
+      return { ...part, file, have: bytes, complete: part.bytes ? bytes === part.bytes : bytes > 0 };
+    });
+  }
+
+  sherpaDir() {
+    return path.join(this.rootDir, `sherpa-onnx-${SHERPA_VERSION}`);
+  }
+
+  sherpaAddon() {
+    return path.join(this.sherpaDir(), 'sherpa-onnx.node');
+  }
+
+  /** The program that runs `modelId`. Without one: whisper.cpp. */
+  findRuntime(modelId = '') {
+    if (modelId && modelById(modelId).engine === 'sherpa') {
+      // The folder appears in one step, once everything in it is there.
+      const addon = this.sherpaAddon();
+      return fs.existsSync(addon) ? { path: addon, source: 'managed', name: 'sherpa-onnx' } : null;
+    }
     if (this.env.CLANKER_WHISPER_CLI && fs.existsSync(this.env.CLANKER_WHISPER_CLI)) {
       return { path: this.env.CLANKER_WHISPER_CLI, source: 'env' };
     }
@@ -276,31 +379,24 @@ class LocalSttManager {
   }
 
   isModelInstalled(modelId) {
-    const file = this.modelPath(modelId);
-    try {
-      return fs.statSync(file).size > 0;
-    } catch {
-      return false;
-    }
+    return this.modelParts(modelById(modelId)).every((part) => part.complete);
   }
 
   snapshot(selectedModelId = DEFAULT_LOCAL_MODEL) {
-    const runtime = this.findRuntime();
     const selected = modelById(selectedModelId).id;
-    const models = LOCAL_STT_MODELS.map((entry) => {
-      const file = path.join(this.modelsDir, entry.file);
-      let bytes = 0;
-      try { bytes = fs.statSync(file).size; } catch { bytes = 0; }
+    const runtime = this.findRuntime(selected);
+    const models: Record<string, any>[] = LOCAL_STT_MODELS.map(({ files, ...entry }: Record<string, any>) => {
+      const parts = this.modelParts({ files, ...entry });
       return {
         ...entry,
-        installed: bytes > 0,
-        bytes,
+        installed: parts.every((part) => part.complete),
+        bytes: parts.reduce((sum, part) => sum + part.have, 0),
       };
     });
     const selectedInfo = models.find((entry) => entry.id === selected);
     return {
       dir: this.rootDir,
-      runtime: runtime ? { installed: true, path: runtime.path, source: runtime.source } : { installed: false, path: '', source: '' },
+      runtime: runtime ? { installed: true, path: runtime.path, source: runtime.source, name: runtime.name || 'whisper-cli' } : { installed: false, path: '', source: '' },
       models,
       selectedModel: selected,
       ready: Boolean(runtime && selectedInfo?.installed),
@@ -315,7 +411,7 @@ class LocalSttManager {
     this.onChange?.();
   }
 
-  async downloadFile(url, destPath, { label = 'file', onProgress }: Record<string, any> = {}) {
+  async downloadFile(url, destPath, { label = 'file', checksum = '', onProgress }: Record<string, any> = {}) {
     if (typeof this.fetchImpl !== 'function') throw new Error('HTTP download is unavailable in this runtime.');
     fs.mkdirSync(path.dirname(destPath), { recursive: true });
     const response = await this.fetchImpl(url, {
@@ -377,6 +473,9 @@ class LocalSttManager {
       if (!fs.existsSync(tmpPath) || fs.statSync(tmpPath).size === 0) {
         throw new Error(`Downloaded ${label} was empty.`);
       }
+      if (checksum && !await matchesChecksum(tmpPath, checksum)) {
+        throw new Error(`The download of ${label} is damaged. Try again.`);
+      }
       fs.renameSync(tmpPath, destPath);
       report(true);
     } catch (error) {
@@ -434,6 +533,35 @@ class LocalSttManager {
       }
     } finally {
       fs.rmSync(zipPath, { force: true });
+      fs.rmSync(stageDir, { recursive: true, force: true });
+    }
+  }
+
+  /** The same on every system: one archive with a fixed checksum. */
+  async installRuntimeSherpa() {
+    const found = SHERPA_RUNTIMES[`${this.platform}-${this.arch}`];
+    if (!found) throw new Error(`Parakeet is not available for this computer (${this.platform}-${this.arch}). Choose a Whisper model.`);
+    const [name, checksum] = found;
+    const stageDir = path.join(this.rootDir, 'sherpa-stage');
+    const archive = path.join(this.rootDir, 'sherpa-runtime.tgz');
+    fs.rmSync(stageDir, { recursive: true, force: true });
+    try {
+      await this.downloadFile(`https://registry.npmjs.org/sherpa-onnx-${name}/-/sherpa-onnx-${name}-${SHERPA_VERSION}.tgz`, archive, {
+        label: 'the Parakeet runtime',
+        checksum,
+        onProgress: ({ percent, downloadedMb, totalMb }) => {
+          this.emitProgress({ stage: 'runtime', percent, message: `Downloading Parakeet runtime (${totalMb ? `${downloadedMb} / ${totalMb} MB` : `${downloadedMb} MB`})…` });
+        },
+      });
+      extractTarGz(fs.readFileSync(archive), stageDir, { stripPrefix: 'package/' });
+      if (!fs.existsSync(path.join(stageDir, path.basename(this.sherpaAddon())))) throw new Error('The Parakeet runtime is incomplete.');
+      await this.downloadFile(SHERPA_VAD.url, path.join(stageDir, SHERPA_VAD.name), { label: SHERPA_VAD.name, checksum: SHERPA_VAD.sha256 });
+      for (const entry of fs.readdirSync(this.rootDir)) {
+        if (entry.startsWith('sherpa-onnx-')) fs.rmSync(path.join(this.rootDir, entry), { recursive: true, force: true });
+      }
+      fs.renameSync(stageDir, this.sherpaDir());
+    } finally {
+      fs.rmSync(archive, { force: true });
       fs.rmSync(stageDir, { recursive: true, force: true });
     }
   }
@@ -508,20 +636,35 @@ class LocalSttManager {
 
     const job = (async () => {
       try {
-        if (vadOnly ? !this.findVadRuntime() : !this.findRuntime()) {
-          if (this.platform === 'win32') await this.installRuntimeWindows();
+        if (vadOnly ? !this.findVadRuntime() : !this.findRuntime(model.id)) {
+          if (!vadOnly && model.engine === 'sherpa') await this.installRuntimeSherpa();
+          else if (this.platform === 'win32') await this.installRuntimeWindows();
           else await this.installRuntimeUnix(vadOnly);
         }
         if (vadOnly && !this.findVadRuntime()) throw new Error('Speech detection binary is unavailable. Put whisper-vad-speech-segments on PATH and retry.');
-        const dest = vadOnly ? path.join(this.modelsDir, VAD_MODEL) : this.modelPath(model.id);
-        if (vadOnly ? !fs.existsSync(dest) : !this.isModelInstalled(model.id)) {
-          await this.downloadFile(vadOnly ? VAD_MODEL_URL : modelDownloadUrl(model), dest, {
-            label: vadOnly ? VAD_MODEL : model.file,
-            onProgress: ({ percent, downloadedMb, totalMb }) => {
-              const detail = totalMb ? `${downloadedMb} / ${totalMb} MB` : `${downloadedMb} MB`;
-              this.emitProgress({ stage: 'model', percent, message: `Downloading ${model.label} (${detail})…` });
-            },
-          });
+        const vadFile = path.join(this.modelsDir, VAD_MODEL);
+        const parts = vadOnly
+          ? [{ name: VAD_MODEL, url: VAD_MODEL_URL, file: vadFile, have: 0, complete: fs.existsSync(vadFile) }]
+          : this.modelParts(model);
+        const all = parts.reduce((sum, part) => sum + (part.bytes || 0), 0) / (1024 * 1024);
+        let before = 0;
+        for (const part of parts) {
+          if (!part.complete) {
+            await this.downloadFile(part.url, part.file, {
+              label: part.name,
+              checksum: part.sha256,
+              onProgress: ({ percent, downloadedMb, totalMb }) => {
+                const done = all ? Math.round(before + downloadedMb) : downloadedMb;
+                const total = all ? Math.round(all) : totalMb;
+                this.emitProgress({
+                  stage: 'model',
+                  percent: all ? Math.min(100, Math.round((done / total) * 100)) : percent,
+                  message: `Downloading ${model.label} (${total ? `${done} / ${total} MB` : `${done} MB`})…`,
+                });
+              },
+            });
+          }
+          before += (part.bytes || 0) / (1024 * 1024);
         }
         this.busy = false;
         this.progress = null;
@@ -546,7 +689,8 @@ class LocalSttManager {
   removeModel(modelId) {
     const model = modelById(modelId);
     const file = this.modelPath(model.id);
-    fs.rmSync(file, { force: true });
+    if (this.parakeet.key === file) this.stop(); // Windows does not delete a file that is open
+    fs.rmSync(file, { recursive: true, force: true });
     this.lastError = '';
     this.onChange?.();
     return { ok: true, model: model.id };
@@ -563,15 +707,40 @@ class LocalSttManager {
     return { file: out, temp: true };
   }
 
-  async transcribe(audioPath, { modelId = DEFAULT_LOCAL_MODEL, vocabularyPrompt = '', language = '', ffmpeg = 'ffmpeg', signal }: Record<string, any> = {}) {
-    const runtime = this.findRuntime();
-    if (!runtime) {
-      throw new Error('Local transcription runtime (whisper-cli) is not installed. Open Chat Settings > Voice and click Install & download.');
-    }
+  sherpaModel(model) {
+    return { addon: this.sherpaAddon(), vad: path.join(this.sherpaDir(), SHERPA_VAD.name), modelDir: this.modelPath(model.id) };
+  }
+
+  /** Loads the model ahead of the first words. Does nothing for a model that is not there or cannot stay loaded. */
+  warm(modelId) {
     const model = modelById(modelId);
+    if (staysLoaded(model.id) && this.findRuntime(model.id) && this.isModelInstalled(model.id)) this.parakeet.warm(this.sherpaModel(model));
+  }
+
+  stop() {
+    this.parakeet.stop();
+  }
+
+  /** `audioPath`: a file, or for a model that stays loaded also the bytes of a WAV. */
+  async transcribe(audioPath, { modelId = DEFAULT_LOCAL_MODEL, vocabularyPrompt = '', language = '', ffmpeg = 'ffmpeg', signal }: Record<string, any> = {}) {
+    const model = modelById(modelId);
+    const runtime = this.findRuntime(model.id);
+    if (!runtime) {
+      throw new Error(`Local transcription runtime (${model.engine === 'sherpa' ? 'sherpa-onnx' : 'whisper-cli'}) is not installed. Open Chat Settings > Voice and click Install & download.`);
+    }
     const modelFile = this.modelPath(model.id);
     if (!this.isModelInstalled(model.id)) {
       throw new Error(`Local model "${model.label}" is not downloaded yet. Open Chat Settings > Voice and click Download model.`);
+    }
+
+    if (model.engine === 'sherpa') {
+      if (Buffer.isBuffer(audioPath)) return this.parakeet.transcribe(this.sherpaModel(model), audioPath, signal);
+      const { file, temp } = await this.ensureWavInput(audioPath, ffmpeg);
+      try {
+        return await this.parakeet.transcribe(this.sherpaModel(model), await fs.promises.readFile(file), signal);
+      } finally {
+        if (temp) fs.rm(file, { force: true }, () => {});
+      }
     }
 
     const input = await this.ensureWavInput(audioPath, ffmpeg);
@@ -605,6 +774,7 @@ class LocalSttManager {
       throw new Error('Local transcription runtime (whisper-cli) is not installed. Open Chat Settings > Voice and click Install & download.');
     }
     const model = modelById(modelId);
+    if (model.engine === 'sherpa') throw new Error('Word times need a local Whisper model.');
     const modelFile = this.modelPath(model.id);
     if (!this.isModelInstalled(model.id)) {
       throw new Error(`Local model "${model.label}" is not downloaded yet. Open Chat Settings > Voice and click Download model.`);
@@ -664,6 +834,8 @@ module.exports = {
   cleanWhisperTranscript,
   modelById,
   modelDownloadUrl,
+  modelFiles,
   pickWindowsReleaseAsset,
   resolveLocalSttDir,
+  staysLoaded,
 };

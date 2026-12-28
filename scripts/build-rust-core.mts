@@ -538,6 +538,18 @@ function buildTarget(spec, outDir) {
   if (spec.isMusl) {
     verifyLinuxMuslStatic(builtDaemon);
   }
+  if (process.platform === 'darwin' && spec.cargoTarget?.endsWith('-apple-darwin')) {
+    const expectedArch = spec.cargoTarget.startsWith('aarch64-') ? 'arm64' : 'x86_64';
+    const lipo = spawnSync('lipo', ['-archs', builtDaemon], { encoding: 'utf8' });
+    if (lipo.error || lipo.status !== 0) {
+      throw new Error(`Mach-O arch check failed (lipo -archs ${builtDaemon}): ${lipo.stderr || lipo.error?.message || lipo.status}`);
+    }
+    const archs = String(lipo.stdout || '').trim().split(/\s+/).filter(Boolean);
+    if (!archs.includes(expectedArch)) {
+      throw new Error(`Mach-O arch mismatch for ${spec.cargoTarget}: expected "${expectedArch}", got "${archs.join(' ')}"`);
+    }
+    console.log(`[macho-check] lipo -archs OK (${archs.join(' ')})`);
+  }
 
   const absOut = path.resolve(outDir);
   const destDir = path.join(absOut, spec.platformKey);
@@ -641,8 +653,14 @@ function main() {
   buildTarget(spec, opts.outDir);
 
   if (opts.verify) {
-    const result = verifyManifestDir(opts.outDir, { requirePlatforms: opts.requirePlatforms });
-    console.log(`[build-rust-core] Verified ${result.verified.length} binary checksum(s) + handshake protocolVersion=${result.handshake.protocolVersion}`);
+    const hostKey = `${process.platform}-${process.arch}`;
+    const verifyHostBinary = spec.platformKey === hostKey;
+    const result = verifyManifestDir(opts.outDir, { requirePlatforms: opts.requirePlatforms, verifyHostBinary });
+    if (result.handshake) {
+      console.log(`[build-rust-core] Verified ${result.verified.length} binary checksum(s) + handshake protocolVersion=${result.handshake.protocolVersion}`);
+    } else {
+      console.log(`[build-rust-core] Verified ${result.verified.length} cross-compiled binary checksum(s) for ${spec.platformKey} on ${hostKey}`);
+    }
   }
 }
 

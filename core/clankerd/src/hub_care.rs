@@ -192,6 +192,12 @@ pub fn health(chats: &HubChats, hub_code: &HubCode, since: Instant) -> Value {
     if unsaved > 0 {
         problems.push(format!("{unsaved} chats could not be saved yet."));
     }
+    let lost = hub_code.shelf.damaged().len();
+    if lost > 0 {
+        problems.push(format!(
+            "{lost} shared chats had damaged lines. A computer that still has those messages sends them again.",
+        ));
+    }
     if !damaged.is_empty() {
         problems.push(format!(
             "Damaged files were put aside: {}",
@@ -516,14 +522,22 @@ fn clear_up(hub_code: &HubCode) {
         }
     }
     hub_code.pack_projects();
+    hub_code.shelf.clear_up();
 }
 
 // --- A copy to go on from --------------------------------------------------------------------------
 
 /// Folders of a hub that a copy contains as they are. Chats and places are copied one by one.
-const COPIED: [&str; 5] = ["attachments", "kept", "gone", "record", "work/loose"];
+const COPIED: [&str; 6] = [
+    "attachments",
+    "kept",
+    "gone",
+    "record",
+    "work/loose",
+    "shelf/chats",
+];
 /// What a restored hub consists of.
-const RESTORED: [&str; 9] = [
+const RESTORED: [&str; 10] = [
     "chats",
     "running",
     "places",
@@ -533,6 +547,7 @@ const RESTORED: [&str; 9] = [
     "kept",
     "gone",
     "uploads",
+    "shelf",
 ];
 /// Files of the agents' folders that no result contains, by chat.
 const WORK_FILES: &str = "files";

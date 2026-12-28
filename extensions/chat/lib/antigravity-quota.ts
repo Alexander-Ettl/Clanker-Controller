@@ -6,7 +6,7 @@ const { EventEmitter } = require('node:events');
 const crypto = require('node:crypto');
 const net = require('node:net');
 const http = require('node:http');
-const { discoverLinux, readProcs } = require('./process-scan.ts');
+const { discoverLinux, discoverDarwin, readProcs, readProcsDarwin } = require('./process-scan.ts');
 const { DEFAULT: DEFAULT_ACCOUNT, accountEnv, accountId } = require('./gemini-accounts.ts');
 
 const QUOTA_RPC = '/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary';
@@ -69,7 +69,7 @@ function rankLanguageServers(procs) {
 const pickLanguageServer = (procs) => rankLanguageServers(procs)[0] || null;
 
 async function discoverLanguageServers() {
-  if (process.platform !== 'win32' && process.platform !== 'linux') return null;
+  if (process.platform !== 'win32' && process.platform !== 'linux' && process.platform !== 'darwin') return null;
   try {
     const psScript = [
       '$procs = @(Get-CimInstance Win32_Process -Filter "name like \'language_server%\' or name = \'agy.exe\'" | Where-Object { $_.CommandLine -match \'csrf_token\' } | Select-Object ProcessId, CommandLine)',
@@ -84,7 +84,11 @@ async function discoverLanguageServers() {
       'ConvertTo-Json @{ procs = $procs; ports = $ports }',
     ].join('\n');
     const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
-    const stdout = process.platform === 'linux' ? JSON.stringify(await discoverLinux()) : await new Promise<string>((resolve) => {
+    const stdout = process.platform === 'linux'
+      ? JSON.stringify(await discoverLinux())
+      : process.platform === 'darwin'
+        ? JSON.stringify(await discoverDarwin())
+        : await new Promise<string>((resolve) => {
       execFile(
         'powershell.exe',
         ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
@@ -189,16 +193,19 @@ const shellQuote = (text) => `'${String(text).replace(/'/g, `'\\''`)}'`;
 const psQuote = (text) => `'${String(text).replace(/'/g, "''")}'`;
 // The agy CLI keeps its CSRF token to itself, so with only the CLI installed (no Antigravity IDE running) Clanker
 // starts its own `agy --hub` on a port and token it chooses. Platforms where that hub can run:
-const HUB_PLATFORMS = new Set(['linux', 'win32']);
+const HUB_PLATFORMS = new Set(['linux', 'win32', 'darwin']);
 
 /**
- * agy --hub insists on a terminal. Linux: `script` supplies a pty. Windows: Start-Process gives it a hidden console of
- * its own (a piped or NUL stdio is no terminal) and prints the hub's PID, since PowerShell itself exits at once.
+ * agy --hub insists on a terminal. Linux: util-linux `script -qfc`. macOS: BSD `script -q /dev/null <cmd> <args...>`.
+ * Windows: Start-Process gives it a hidden console of its own and prints the hub's PID.
  */
 function hubCommand(agyPath, port, csrfToken, platform = process.platform) {
   if (platform === 'win32') {
     const args = ['--hub', '--hub-port', String(port), '--csrf_token', csrfToken].map(psQuote).join(',');
     return { file: 'powershell.exe', args: ['-NoProfile', '-NonInteractive', '-Command', `(Start-Process -FilePath ${psQuote(agyPath)} -ArgumentList ${args} -WindowStyle Hidden -PassThru).Id`] };
+  }
+  if (platform === 'darwin') {
+    return { file: '/usr/bin/script', args: ['-q', '/dev/null', agyPath, '--hub', '--hub-port', String(port), '--csrf_token', csrfToken] };
   }
   return { file: 'script', args: ['-qfc', `${shellQuote(agyPath)} --hub --hub-port ${port} --csrf_token ${csrfToken}`, '/dev/null'] };
 }
@@ -232,6 +239,7 @@ function orphanHubs(procs, alive = processAlive) {
 
 async function listAgyProcesses() {
   if (process.platform === 'linux') return readProcs();
+  if (process.platform === 'darwin') return readProcsDarwin();
   if (process.platform !== 'win32') return [];
   const script = 'ConvertTo-Json @(Get-CimInstance Win32_Process -Filter "name = \'agy.exe\'" | Select-Object ProcessId, CommandLine)';
   const out = await new Promise<string>((resolve) => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', windowsHide: true, timeout: 12000 }, (err, text) => resolve(err ? '' : String(text || ''))));

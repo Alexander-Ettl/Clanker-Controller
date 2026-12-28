@@ -1556,7 +1556,7 @@
               <span class="cs-progress-line" data-role="voiceLocalProgressLine"></span>
             </div>
             <p class="cs-status" data-role="voiceLocalStatus" role="status"></p>
-            <p class="cs-provider-note" data-role="voiceLocalNote">Downloads whisper.cpp and weights outside this workspace. Configure Ollama in Accounts to format dictation locally too.</p>
+            <p class="cs-provider-note" data-role="voiceLocalNote">Downloads the speech engine and the model outside this workspace. Configure Ollama in Accounts to format dictation locally too.</p>
           </div>
         </section>
       </div>
@@ -2721,7 +2721,7 @@
       <div class="cs-actions cs-auxiliary-actions">
         <button class="cs-btn is-small" type="button" data-role="applyLocalText">Apply</button>
         <button class="cs-btn is-small is-primary" type="button" data-role="applyLocalAll">Use local text and voice</button>
-        <button class="cs-btn is-small" type="button" data-role="setupWhisper" hidden>Install Whisper</button>
+        <button class="cs-btn is-small" type="button" data-role="setupWhisper" hidden>Install speech model</button>
       </div>
       <p class="cs-status cs-status-flush" role="status" data-role="localTextStatus"></p>`);
     const hostedModel = el('div', 'cs-row cs-row-wrap cs-api-hosted-row', `
@@ -6154,14 +6154,16 @@
       groq: 'Fast cloud transcription via Groq (spills to Cloudflare or Custom if rate-limited).',
       cloudflare: 'Cloud transcription via Cloudflare Workers AI (Whisper Turbo or Deepgram Nova-3), reusing your Cloudflare credentials.',
       custom: 'Any OpenAI-compatible transcription & cleanup endpoint (OpenAI, Mistral, Together, local server).',
-      local: 'Private on-device transcription via whisper.cpp. Nothing is bundled until installed.',
+      local: 'Private on-device transcription with Whisper or NVIDIA Parakeet. With Parakeet, text appears while you speak, unless you choose Format with LLM.',
     };
     const FALLBACK_LOCAL_MODELS = [
       { id: 'base.en', label: 'Base · Fast', group: 'english', sizeMb: 60, ramGb: 0.3, description: 'Quick English transcription with low memory use.' },
       { id: 'small.en', label: 'Small · Balanced', group: 'english', sizeMb: 190, ramGb: 0.5, description: 'Recommended English default: accurate and light on RAM.' },
       { id: 'medium.en', label: 'Medium · Accurate', group: 'english', sizeMb: 539, ramGb: 1.5, description: 'Higher English accuracy; needs ~1.5 GB free RAM.' },
+      { id: 'parakeet-unified-en-0.6b', label: 'NVIDIA Parakeet Unified', group: 'english', sizeMb: 663, ramGb: 1.3, description: 'NVIDIA’s English model with punctuation. Your dictionary only helps with Format with LLM.' },
       { id: 'small', label: 'Small · Fast', group: 'multilingual', sizeMb: 190, ramGb: 0.5, description: 'Multilingual (auto-detects 90+ languages) with modest RAM use.' },
       { id: 'large-v3-turbo', label: 'Large v3 Turbo · Best', group: 'multilingual', sizeMb: 574, ramGb: 1.6, description: 'Best local multilingual quality; needs ~1.6 GB free RAM.' },
+      { id: 'parakeet-tdt-0.6b-v3', label: 'NVIDIA Parakeet TDT v3', group: 'multilingual', sizeMb: 672, ramGb: 1.3, description: 'Detects 25 European languages, with punctuation. Your dictionary only helps with Format with LLM.' },
     ];
     const HOTKEY_HINT = 'Press the keys. Esc cancels, Backspace clears.';
     const GROQ_INTRO = 'Paste an API key to connect your account.';
@@ -6520,7 +6522,7 @@
         status.textContent = local.error;
       } else if (ready && !busy) {
         status.className = 'cs-status is-ok';
-        status.textContent = `Ready on this computer (${local.runtime.source === 'path' ? 'system whisper-cli' : 'managed whisper-cli'}).`;
+        status.textContent = `Ready on this computer (${local.runtime.source === 'path' ? 'system' : 'managed'} ${local.runtime.name || 'whisper-cli'}).`;
       } else {
         status.className = 'cs-status';
         status.textContent = '';
@@ -7038,7 +7040,7 @@
       whisperInstall.hidden = !localVoiceActive || stt?.ready === true;
       whisperInstall.disabled = Boolean(stt?.busy);
       whisperInstall.classList.toggle('is-primary', activeLocalModel !== '');
-      whisperInstall.textContent = stt?.busy ? 'Installing Whisper…' : stt?.error ? 'Retry Whisper install' : 'Install Whisper';
+      whisperInstall.textContent = stt?.busy ? 'Installing speech model…' : stt?.error ? 'Retry speech model install' : 'Install speech model';
       whisperInstall.title = stt?.error || '';
       renderLocalActions();
     }

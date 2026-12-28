@@ -14,9 +14,14 @@ const {
   cleanWhisperTranscript,
   modelById,
   modelDownloadUrl,
+  modelFiles,
   pickWindowsReleaseAsset,
   resolveLocalSttDir,
+  staysLoaded,
 } = require('../lib/local-stt.ts');
+const { Parakeet } = require('../lib/parakeet.ts');
+const { pieces, samplesOf } = require('../lib/parakeet-worker.ts');
+const { pcmToWav } = require('../lib/voice-live.ts');
 const { DictationPipeline, newRecordingDir, trimSilence, withSilenceTrim } = require('../lib/voice-archive.ts');
 
 const mkTempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-local-stt-'));
@@ -45,7 +50,7 @@ test('model catalog offers distinct English-only and Multilingual models with Hu
   assert.ok(english.every((m) => m.language === 'en'));
   assert.ok(multilingual.every((m) => m.language === 'auto'));
   assert.equal(modelById('unknown-model').id, DEFAULT_LOCAL_MODEL);
-  for (const model of LOCAL_STT_MODELS) {
+  for (const model of LOCAL_STT_MODELS.filter((entry) => !entry.engine)) {
     assert.match(modelDownloadUrl(model), /^https:\/\/huggingface\.co\/ggerganov\/whisper\.cpp\/resolve\/main\/ggml-.*\.bin$/);
   }
 });
@@ -222,6 +227,140 @@ test('local dictation pipeline runs completely offline without GROQ_API_KEY and 
     fs.rmSync(trimmed.file, { force: true });
   } finally {
     if (prevGroq !== undefined) process.env.GROQ_API_KEY = prevGroq;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('settings offer every on-device model', () => {
+  const properties = Object.assign({}, ...[require('../package.json').contributes.configuration].flat().map((entry) => entry.properties));
+  assert.deepEqual([...properties['aiChatPanel.voiceLocalModel'].enum].sort(), LOCAL_STT_MODELS.map((model) => model.id).sort());
+});
+
+test('Parakeet models come from fixed revisions with a size and checksum for every file', () => {
+  const parakeet = LOCAL_STT_MODELS.filter((model) => model.engine === 'sherpa');
+  assert.deepEqual(parakeet.map((model) => [model.id, model.group]), [['parakeet-unified-en-0.6b', 'english'], ['parakeet-tdt-0.6b-v3', 'multilingual']]);
+  for (const part of parakeet.flatMap(modelFiles)) {
+    assert.match(part.url, /^https:\/\/huggingface\.co\/[^/]+\/[^/]+\/resolve\/[0-9a-f]{40}\//);
+    assert.match(part.sha256, /^[0-9a-f]{64}$/);
+    assert.ok(part.bytes > 0);
+  }
+});
+
+test('Parakeet cuts long recordings at pauses and keeps the pauses inside a piece', () => {
+  const second = 16000, pad = 3200;
+  assert.deepEqual(pieces([[second, 5 * second], [6 * second, 20 * second], [21 * second, 30 * second]], 31 * second),
+    [[second - pad, 20 * second + pad], [21 * second - pad, 30 * second + pad]]);
+  assert.deepEqual(pieces([[0, second]], second), [[0, second]], 'never reaches past the recording');
+  assert.deepEqual(pieces([], second), []);
+});
+
+test('Parakeet reads what the recorder writes and refuses other sound files', () => {
+  const pcm = Buffer.alloc(4); pcm.writeInt16LE(16384, 0); pcm.writeInt16LE(-32768, 2);
+  assert.deepEqual([...samplesOf(pcmToWav(pcm))], [0.5, -1]);
+  assert.throws(() => samplesOf(pcmToWav(pcm, 48000)), /16 kHz mono/);
+  assert.throws(() => samplesOf(Buffer.from('no sound')), /16 kHz mono/);
+  const open = pcmToWav(pcm); open.writeUInt32LE(0xffffffff, 40); // the size a recorder writes when it is cut off
+  assert.equal(samplesOf(open).length, 2);
+});
+
+function fakeFork(log) {
+  return (file, args, options) => {
+    const child = new EventEmitter();
+    Object.assign(child, { options, sent: [], killed: false, ref() {}, unref() {}, channel: { ref() {}, unref() {} }, send(message) { child.sent.push(message); }, kill() { child.killed = true; } });
+    log.push(child);
+    return child;
+  };
+}
+
+test('Parakeet stays loaded between recordings, drops cancelled ones and lets go after a while', async () => {
+  const children = [];
+  const parakeet = new Parakeet({ forkImpl: fakeFork(children), idleMs: 30 });
+  const model = { addon: '/stt/sherpa/sherpa-onnx.node', vad: '/stt/sherpa/silero_vad.onnx', modelDir: '/stt/models/a' };
+  parakeet.warm(model);
+  const first = parakeet.transcribe(model, Buffer.from('1'));
+  const stop = new AbortController();
+  const dropped = parakeet.transcribe(model, Buffer.from('2'), stop.signal);
+  stop.abort();
+  await assert.rejects(dropped, { name: 'AbortError' });
+  assert.equal(children.length, 1, 'one process for all of them');
+  const [child] = children;
+  assert.equal(child.options.cwd, model.modelDir);
+  assert.equal(child.sent[0].load.vad, path.join('..', '..', 'sherpa', 'silero_vad.onnx'));
+  assert.deepEqual(child.sent.at(-1), { cancel: 2 });
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(child.killed, false, 'not while something is still being transcribed');
+  child.emit('message', { id: 1, text: 'Hello.' });
+  assert.equal(await first, 'Hello.');
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(child.killed, true);
+
+  const failing = parakeet.transcribe(model, Buffer.from('3'));
+  assert.equal(children.length, 2, 'starts again when it is needed');
+  children[1].emit('message', { id: 3, error: 'Parakeet could not start: x' });
+  await assert.rejects(failing, /could not start/);
+  const lost = parakeet.transcribe(model, Buffer.from('4'));
+  children[1].emit('exit', 1);
+  await assert.rejects(lost, /stopped unexpectedly/);
+  const switched = parakeet.transcribe({ ...model, modelDir: '/stt/models/b' }, Buffer.from('5'));
+  assert.equal(children.length, 3);
+  parakeet.stop();
+  await assert.rejects(switched, /was stopped/);
+});
+
+test('Parakeet needs its own runtime and every file of the model', async () => {
+  const root = mkTempDir();
+  const calls = [];
+  const parakeet = { key: '', warm: (model) => calls.push(['warm', model]), stop: () => calls.push(['stop']), transcribe: async (model, wav) => { calls.push(['transcribe', model, wav]); return 'Thank you.'; } };
+  try {
+    const manager = new LocalSttManager({ rootDir: root, platform: 'linux', arch: 'x64', parakeet });
+    const id = 'parakeet-tdt-0.6b-v3';
+    manager.warm(id);
+    await assert.rejects(() => manager.transcribe('a.wav', { modelId: id }), /sherpa-onnx\) is not installed/);
+    fs.mkdirSync(manager.sherpaDir(), { recursive: true });
+    fs.writeFileSync(manager.sherpaAddon(), '');
+    await assert.rejects(() => manager.transcribe('a.wav', { modelId: id }), /not downloaded yet/);
+    for (const part of manager.modelParts(modelById(id))) {
+      fs.mkdirSync(path.dirname(part.file), { recursive: true });
+      fs.closeSync(fs.openSync(part.file, 'w'));
+      assert.equal(manager.isModelInstalled(id), false);
+      fs.truncateSync(part.file, part.bytes); // sparse, takes no space
+    }
+    assert.equal(manager.snapshot(id).ready, true);
+    assert.equal(manager.snapshot(id).runtime.name, 'sherpa-onnx');
+    assert.equal(manager.snapshot('small.en').ready, false, 'whisper.cpp is a separate install');
+    assert.deepEqual([staysLoaded(id), staysLoaded('small.en'), staysLoaded('')], [true, false, false]);
+    assert.deepEqual(calls, []);
+    manager.warm('small.en');
+    manager.warm(id);
+    assert.deepEqual(calls.map(([name, model]) => [name, model.modelDir]), [['warm', manager.modelPath(id)]]);
+
+    const wav = path.join(root, 'take.wav');
+    fs.writeFileSync(wav, 'from a file');
+    assert.equal(await manager.transcribe(wav, { modelId: id, vocabularyPrompt: 'Clanker' }), 'Thank you.');
+    assert.equal(await manager.transcribe(Buffer.from('from memory'), { modelId: id }), 'Thank you.');
+    assert.deepEqual(calls.slice(1).map((call) => String(call[2])), ['from a file', 'from memory']);
+
+    parakeet.key = manager.modelPath(id);
+    manager.removeModel(id);
+    assert.equal(calls.at(-1)[0], 'stop');
+    assert.equal(fs.existsSync(manager.modelPath(id)), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a damaged Parakeet download is refused and leaves nothing behind', async () => {
+  const root = mkTempDir();
+  try {
+    const fetchImpl = async () => ({ ok: true, status: 200, headers: { get: () => null }, arrayBuffer: async () => Buffer.from('not the file') });
+    const manager = new LocalSttManager({ rootDir: root, platform: 'linux', arch: 'x64', fetchImpl });
+    const result = await manager.install('parakeet-tdt-0.6b-v3');
+    assert.equal(result.ok, false);
+    assert.match(result.error, /damaged/);
+    assert.deepEqual(fs.readdirSync(root), []);
+    const other = await new LocalSttManager({ rootDir: root, platform: 'linux', arch: 'arm', fetchImpl }).install('parakeet-tdt-0.6b-v3');
+    assert.match(other.error, /not available for this computer/);
+  } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

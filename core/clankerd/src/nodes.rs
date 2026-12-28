@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use clanker_core::chat_store::write_atomic;
 use clanker_core::process::locate;
@@ -38,6 +38,8 @@ pub const SSH_ENV: &str = "CLANKER_SSH";
 const HELLO_TIMEOUT: Duration = Duration::from_secs(40);
 const AUTH_TIMEOUT: Duration = Duration::from_secs(5);
 const POOL_IDLE_TTL: Duration = Duration::from_secs(180);
+/// If the clock on the wall is further than this, the computer slept.
+const SLEPT: Duration = Duration::from_secs(5);
 const MAX_POOLED_PER_NODE: usize = 2;
 static SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -190,6 +192,8 @@ impl NodeRecord {
             "ForwardX11=no",
             "-o",
             "ClearAllForwardings=yes",
+            "-o",
+            "Compression=yes",
         ]);
         if let Some(port) = self.port {
             cmd.arg("-p").arg(port.to_string());
@@ -805,6 +809,17 @@ struct PooledEntry {
     node: NodeRecord,
     link: NodeLink,
     idle_since: Instant,
+    /// The same moment by the clock on the wall, which goes on while the computer sleeps.
+    rests_since: SystemTime,
+}
+
+impl PooledEntry {
+    /// After a sleep the other side has often given the connection up, and nobody here was told.
+    fn is_fresh(&self) -> bool {
+        let idle = self.idle_since.elapsed();
+        let rested = self.rests_since.elapsed().unwrap_or(idle);
+        idle < POOL_IDLE_TTL && rested < idle + SLEPT && self.link.is_alive()
+    }
 }
 
 pub struct NodeBroker {
@@ -1021,7 +1036,7 @@ impl NodeBroker {
             let mut pool = lock(&self.pool);
             // Sweep expired entries across all nodes opportunistically.
             for entries in pool.values_mut() {
-                entries.retain(|e| e.idle_since.elapsed() < POOL_IDLE_TTL && e.link.is_alive());
+                entries.retain(PooledEntry::is_fresh);
             }
             pool.get_mut(id).and_then(|entries| {
                 let pos = entries.iter().rposition(|e| e.node == node)?;
@@ -1060,6 +1075,7 @@ impl NodeBroker {
                         node,
                         link,
                         idle_since: Instant::now(),
+                        rests_since: SystemTime::now(),
                     });
                 }
             }

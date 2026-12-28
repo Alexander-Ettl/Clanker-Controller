@@ -250,10 +250,11 @@ fn read_head_and_tail_lines(path: &Path) -> std::io::Result<(Vec<String>, Vec<St
     Ok((head_lines, tail_lines, size, mtime_ms))
 }
 
-fn parse_iso_to_ms(raw: &str) -> Option<u64> {
+/// Whole seconds, in milliseconds.
+pub fn parse_iso_to_ms(raw: &str) -> Option<u64> {
     // Minimal RFC3339 parser (YYYY-MM-DDTHH:MM:SS[.sss]Z) without external crates.
     let s = raw.trim();
-    if s.len() < 19 {
+    if s.len() < 19 || !s.is_ascii() {
         return None;
     }
     let b = s.as_bytes();

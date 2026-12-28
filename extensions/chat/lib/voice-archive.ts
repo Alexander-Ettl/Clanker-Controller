@@ -235,6 +235,7 @@ class DictationPipeline {
   gaveUp: boolean;
   polling: boolean;
   hasUncleanedStable: boolean;
+  getCleanModel?: () => string;
 
   constructor(dir, { transcribe, clean, split, delays = DEFAULT_RETRY_DELAYS_MS, cleanDelays = CLEAN_DELAYS_MS, segmentSeconds = SEGMENT_SECONDS, pollMs = 3000, now = Date.now }: Record<string, any> = {}) {
     Object.assign(this, { dir, transcribe, clean, split, delays, cleanDelays, segmentSeconds, pollMs, now });
@@ -316,17 +317,43 @@ class DictationPipeline {
   }
 
   /** Stops polling, finishes the transcription and the cleaning. */
-  async finish() {
+  async finish({ preTranscribedText, hiddenChunks = 0, transcribeMs: preTranscribeMs }: { preTranscribedText?: string; hiddenChunks?: number; transcribeMs?: number } = {}) {
     this.stopped = true;
     clearInterval(this.timer);
     await this.queue;
     const startedAt = this.now();
-    const result = await transcribeRecording(this.dir, this.transcribe, { delays: this.delays, segmentSeconds: this.segmentSeconds, signal: this.controller.signal });
+    let result: any;
+    let transcribeMs: number;
+    if (typeof preTranscribedText === 'string') {
+      const files = segmentFiles(this.dir);
+      const text = preTranscribedText.trim();
+      try { writeAtomic(path.join(this.dir, 'transcript.raw.txt'), text); } catch { /* see updateMeta */ }
+      if (files.length === 1) {
+        try { writeAtomic(files[0].replace(/\.wav$/, '.txt'), text); } catch { /* best effort for recovery */ }
+      }
+      updateMeta(this.dir, { status: 'transcribed', segments: files.length, failedSegments: [], lastError: '' });
+      result = { text, failed: [], total: files.length, lastError: '' };
+      transcribeMs = Number.isFinite(preTranscribeMs) ? Math.max(0, Math.round(preTranscribeMs!)) : 0;
+    } else {
+      const sttStart = this.now();
+      result = await transcribeRecording(this.dir, this.transcribe, { delays: this.delays, segmentSeconds: this.segmentSeconds, signal: this.controller.signal });
+      transcribeMs = this.now() - sttStart;
+    }
+    const cleanStart = this.now();
     const chunks = result.text.trim() ? await this.cleanChunks(result.text, true) : [];
+    const cleanMs = result.text.trim() ? this.now() - cleanStart : 0;
     this.controller.signal.throwIfAborted();
     const failedChunks = chunks.filter((chunk) => !this.cleaned.has(chunk)).length;
     const cleaned = chunks.map((chunk) => this.cleaned.get(chunk) ?? chunk).join('\n\n');
-    updateMeta(this.dir, { finishMs: this.now() - startedAt, chunks: chunks.length, cleanFailedChunks: failedChunks, lastCleanError: failedChunks ? this.lastCleanError : '' });
+    updateMeta(this.dir, {
+      finishMs: this.now() - startedAt + (Number.isFinite(preTranscribeMs) ? Math.max(0, Math.round(preTranscribeMs!)) : 0),
+      transcribeMs,
+      cleanMs,
+      ...(hiddenChunks > 0 ? { hiddenChunks } : {}),
+      chunks: chunks.length,
+      cleanFailedChunks: failedChunks,
+      lastCleanError: failedChunks ? this.lastCleanError : '',
+    });
     return { ...result, cleaned, ...(chunks.length === 1 && this.title?.chunk === chunks[0] ? { title: this.title.text } : {}), chunks: chunks.length, cleanFailed: failedChunks, lastCleanError: this.lastCleanError };
   }
 

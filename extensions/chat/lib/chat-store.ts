@@ -4,7 +4,9 @@ import type { Chat, ChatMessage, ChatSummary } from '../types/chat';
 
 interface ChatRecovery {
   list(): string[];
+  file(file: string): string;
   deleted(file: string): boolean;
+  inspectAsync(bytes: Buffer): Promise<{ bytes: Buffer; sealed: boolean }>;
   read<T>(file: string, validate: (bytes: Buffer) => T): T;
   readAsync<T>(file: string, validate: (bytes: Buffer) => T): Promise<T>;
   restore<T>(file: string, validate: (bytes: Buffer) => T): T | null;
@@ -543,6 +545,26 @@ function matchPackedMessages(packed: { flat: string; meta: string[]; lower?: str
   const texts = packed.flat.split(SEARCH_TEXT_SEP);
   const unpacked = texts.map((text, idx) => ({ ...decodePackedMeta(packed.meta[idx] || 'u'), text }));
   return matchMessages(unpacked, needle);
+}
+
+/** Exact JSON closing-bracket finder starting just after `[` (respects strings and escapes). */
+function findJsonArrayEnd(buf: Buffer, start: number): number {
+  let depth = 1;
+  let inStr = false;
+  for (let i = start; i < buf.length; i++) {
+    const b = buf[i];
+    if (inStr) {
+      if (b === 0x5c /* '\\' */) { i++; continue; }
+      if (b === 0x22 /* '"' */) inStr = false;
+    } else if (b === 0x22 /* '"' */) {
+      inStr = true;
+    } else if (b === 0x5b /* '[' */) {
+      depth++;
+    } else if (b === 0x5d /* ']' */) {
+      if (--depth === 0) return i;
+    }
+  }
+  return -1;
 }
 
 class ChatStore {
@@ -1443,6 +1465,235 @@ class ChatStore {
     this.outputs.release(chat);
     this.cacheSummary(file, chat);
     return chat;
+  }
+
+  /** Whether nothing was written here since a file of this size and time. Both 0: whether there is no file. */
+  isStill(id: string, file: string, made: { size: number; mtimeMs: number }): boolean {
+    if (this.checkpoints.has(id) || this.writes.has(id)) return false;
+    // As whole numbers: as a fraction the time can be rounded up to the next millisecond.
+    const now = fs.existsSync(file) ? fs.statSync(file, { bigint: true }) : null;
+    // It may be there under another name, brought back from Recently Deleted.
+    if (!made.size && fs.existsSync(this.fileFor(id))) return false;
+    return Number(now?.size || 0) === made.size && Number((now?.mtimeNs || 0n) / 1_000_000n) === made.mtimeMs;
+  }
+
+  /**
+   * Zero-parse raw-buffer append for large chats when synced messages are purely appended at the end.
+   * Avoids JSON.parse + ToolOutputStore.decode/encode + JSON.stringify of 100+ MB chats on the extension host thread.
+   */
+  async fastAppendWords(
+    id: string,
+    file: string,
+    made: { size: number; mtimeMs: number; baseCount?: number; msgStart?: number; msgEnd?: number; insert?: any[]; title?: any; project?: any; cameFrom?: any },
+    mayCommit: () => boolean,
+  ): Promise<boolean | null> {
+    const inserted = made.insert;
+    if (!Array.isArray(inserted) || !inserted.length || !Number.isInteger(made.baseCount)) return null;
+    const beforeStamp = snapshotStamp(file);
+    let raw: Buffer;
+    try {
+      raw = await fs.promises.readFile(file);
+    } catch { return null; }
+    let body = raw;
+    if (this.recovery) {
+      try {
+        const inspected = await this.recovery.inspectAsync(raw);
+        if (!inspected.sealed) return null; // unsealed/legacy file: let normal recovery path handle it
+        // Strip the trailing `,"_clankerSeal":"<64 hex>"}` in-place (zero-copy) and restore `}`
+        const sealLen = 17 + 64 + 2;
+        if (raw.length <= sealLen) return null;
+        raw[raw.length - sealLen] = 0x7d /* '}' */;
+        body = raw.subarray(0, raw.length - sealLen + 1);
+      } catch { return null; }
+    }
+    const needle = Buffer.from('"messages":[');
+    let msgStart = -1;
+    let msgEnd = -1;
+    if (
+      Number.isInteger(made.msgStart) &&
+      Number.isInteger(made.msgEnd) &&
+      (made.msgStart as number) >= needle.length &&
+      (made.msgEnd as number) >= (made.msgStart as number) &&
+      (made.msgEnd as number) < body.length &&
+      body.subarray((made.msgStart as number) - needle.length, made.msgStart as number).equals(needle) &&
+      body[made.msgEnd as number] === 0x5d /* ']' */
+    ) {
+      msgStart = made.msgStart as number;
+      msgEnd = made.msgEnd as number;
+    } else {
+      const headPos = body.subarray(0, Math.min(body.length, 4096)).indexOf(needle);
+      if (headPos < 0) return null;
+      msgStart = headPos + needle.length;
+      msgEnd = findJsonArrayEnd(body, msgStart);
+    }
+    if (msgStart < 0 || msgEnd < msgStart) return null;
+    let shell: any = null;
+    try {
+      const cand = JSON.parse(Buffer.concat([body.subarray(0, msgStart), Buffer.from(']'), body.subarray(msgEnd + 1)]).toString('utf8'));
+      if (cand && cand.id === safeId(id)) shell = cand;
+    } catch { return null; }
+    if (!shell) return null;
+    const existingMsgs = body.subarray(msgStart, msgEnd);
+    // Guard: if any existing message is in progress, fall back to full path.
+    if (existingMsgs.includes('"inProgress":true') || existingMsgs.includes('"inProgress": true')) return null;
+    // Guard: if an existing agent session might need the `answer without preceding user` check, fall back cleanly.
+    const baseCount = made.baseCount as number;
+    const firstInsertedRole = inserted[0]?.message?.role;
+    if (shell.sessions && typeof shell.sessions === 'object') {
+      for (const [agent, session] of Object.entries<any>(shell.sessions)) {
+        const seen = session?.seen || 0;
+        if (seen > baseCount) {
+          delete shell.sessions[agent];
+        } else if (firstInsertedRole === 'assistant') {
+          return null;
+        }
+      }
+    }
+    delete shell.externalSource;
+    if (made.cameFrom) shell.cameFrom = made.cameFrom;
+    const guests = inserted
+      .map(({ message }) => message)
+      .filter((m) => m?.role === 'user' && m.fromOthers)
+      .map((m) => String(m.text || '').trim());
+    if (guests.length) shell.othersWrote = [...new Set([...(shell.othersWrote || []), ...guests])].slice(-50);
+    if (made.title) {
+      if (made.title.title) shell.title = made.title.title; else delete shell.title;
+      if (made.title.customTitle) shell.customTitle = true; else delete shell.customTitle;
+    }
+    if (made.project && !shell.projectId) {
+      shell.projectId = made.project.id;
+      shell.projectRoot = made.project.root;
+    }
+    const latestAt = inserted.map(({ message }) => String(message?.at || '')).sort().at(-1) || '';
+    if (latestAt > String(shell.updatedAt || '')) shell.updatedAt = latestAt;
+    delete shell._clankerSeal;
+
+    const shellText = JSON.stringify({ ...shell, messages: MESSAGES_TOKEN });
+    const tokAt = shellText.indexOf(`"${MESSAGES_TOKEN}"`);
+    if (tokAt < 0) return null;
+    const hasExisting = existingMsgs.some((b) => b !== 0x20 && b !== 0x09 && b !== 0x0a && b !== 0x0d);
+    const appendedText = inserted.map(({ message }) => JSON.stringify(message)).join(',');
+    const parts = [
+      Buffer.from(`${shellText.slice(0, tokAt)}[`, 'utf8'),
+      existingMsgs,
+      Buffer.from(`${hasExisting ? ',' : ''}${appendedText}]${shellText.slice(tokAt + MESSAGES_TOKEN.length + 2)}`, 'utf8'),
+    ];
+    if (!await writeChatAsync(file, parts, mayCommit, { recovery: this.recovery, trusted: beforeStamp })) return false;
+    this.paths.set(id, file);
+    this.stamps.delete(file);
+    this.heads.delete(id);
+    const nextStamp = snapshotStamp(file);
+    this.scheduleStates.set(id, { stamp: nextStamp, ...extractScheduleState({ ...shell, messages: [] }) });
+    // If recovery already has an archive copy for this file, skip re-parsing 100+ MB just to check assets
+    // (newly appended remote messages carry no local attachments or tool-output blobs).
+    const hasArchive = this.recovery && fs.existsSync(this.recovery.file(file));
+    this.recovery?.enqueue(file, validateChat(file), hasArchive ? { chat: { id: shell.id, messages: [] } } : {});
+    // Update summary cache incrementally without walking tens of thousands of untouched messages.
+    const prevCached = this.summaries.get(file);
+    const titleCleared = Boolean(made.title && !made.title.title);
+    if (prevCached && prevCached.stamp === beforeStamp && !titleCleared) {
+      const prev = prevCached.summary;
+      const modelSet = new Set(prev.models || []);
+      let latestAgent = prev.latestAgent || null;
+      let messageCount = prev.messageCount || 0;
+      let lastMessage = prev.lastMessage;
+      let newestAt = String(prev.updatedAt || '');
+      for (const { message: m } of inserted) {
+        if (!m) continue;
+        if (m.role !== 'thought' && m.agent && providers.has(m.agent)) modelSet.add(m.agent);
+        if (m.role === 'user' || m.role === 'assistant') {
+          messageCount++;
+          if (typeof m.at === 'string' && m.at > newestAt) newestAt = m.at;
+          if (typeof m.text === 'string' && m.text.trim()) {
+            lastMessage = {
+              role: m.role,
+              agent: m.agent || null,
+              modelLabel: m.modelLabel || null,
+              text: m.text.trim().slice(0, 400),
+              at: m.at || null,
+            };
+          }
+          if (m.role === 'assistant' && !m.compact && m.agent && providers.has(m.agent)) latestAgent = m.agent;
+        }
+      }
+      const nextTitle = shell.title || prev.title;
+      const updatedSummary: ChatSummary = {
+        ...prev,
+        projectId: shell.projectId || null,
+        title: nextTitle,
+        customTitle: Boolean(shell.customTitle),
+        preview: nextTitle,
+        lastMessage,
+        updatedAt: newestAt > String(shell.updatedAt || '') ? newestAt : (shell.updatedAt || prev.updatedAt),
+        models: [...modelSet],
+        latestAgent,
+        messageCount,
+        empty: false,
+      };
+      this.summaries.set(file, { stamp: nextStamp, summary: updatedSummary, files: prevCached.files });
+      this.searchCache.delete(file);
+      this.searchTexts.delete(file);
+      this.indexDirty = true;
+      this.scheduleIndex();
+    } else {
+      this.summaries.delete(file);
+      this.searchCache.delete(file);
+      this.searchTexts.delete(file);
+    }
+    return true;
+  }
+
+  /**
+   * Adds what was said on another computer to a chat, or makes the chat. `made`: size and time of the file it was worked out
+   * for (0 when there was none). If something was written here since, or the chat is not `free` when it would be saved, it is
+   * refused and has to be worked out again. An open chat notices it as it notices what another window saves.
+   */
+  async addWords(id: string, made: { size: number; mtimeMs: number; append?: boolean; baseCount?: number; msgStart?: number; msgEnd?: number; insert?: any[]; change?: any[]; title?: any; project?: any; cameFrom?: any; created?: { createdAt?: string; modelId?: string } | null }, add: (chat: Chat) => Chat, free: () => boolean = () => true): Promise<boolean> {
+    let file = this.fileFor(id);
+    if (!this.isStill(id, file, made)) return false;
+    const mayCommit = () => {
+      if (!free() || !this.isStill(id, file, made)) return false;
+      this.recovery?.undelete(file);
+      return true;
+    };
+    // Zero-parse raw-buffer append for large chats when purely appending at the end of `messages`.
+    if (made.size >= 128 * 1024 && made.append && (!made.change || made.change.length === 0) && made.insert?.length) {
+      const fast = await this.fastAppendWords(id, file, made, mayCommit);
+      if (fast !== null) return fast;
+    }
+    let chat: Chat | null;
+    if (made.size) {
+      // Read asynchronously without decoding/re-encoding untouched tool-output blobs.
+      const loaded = await this.readSnapshotAsync(file);
+      chat = loaded?.chat || null;
+    } else {
+      const { createdAt = '', modelId } = made.created || {};
+      const created = Date.parse(createdAt) || Date.now();
+      chat = { ...this.create(), id: safeId(id), createdAt: new Date(created).toISOString(), updatedAt: new Date(created).toISOString(), ...(modelId ? { modelId } : {}) } as Chat;
+      if (!this.recovery?.deleted(file) && !fs.existsSync(`${file}.bak`) && !this.recovery?.list().includes(path.basename(file))) file = path.join(this.dir, `${Math.max(0, created)}_${safeId(id)}.json`);
+    }
+    if (!chat || chat.messages.some((message) => message.inProgress)) return false;
+    chat = add(chat);
+    const payload = made.size ? chat : this.outputs.encode(chat);
+    if (!await writeChatAsync(file, payload, mayCommit, { recovery: this.recovery, trusted: made.size ? snapshotStamp(file) : null })) return false;
+    this.paths.set(id, file);
+    this.stamps.delete(file);
+    this.heads.delete(id);
+    this.recovery?.enqueue(file, validateChat(file), { chat });
+    // Many can arrive at once. The list would read all of them in one go otherwise, and the editor would stand still.
+    this.cacheSummary(file, chat, snapshotStamp(file), { indexSearch: false });
+    this.indexDirty = true;
+    this.scheduleIndex();
+    return true;
+  }
+
+  /** Deletes a chat that was deleted on another computer, unless something was written here since. It stays in Recently Deleted. */
+  dropUnchanged(id: string, made: { size: number; mtimeMs: number }, remove: () => unknown = () => this.delete(id)): boolean {
+    const file = this.fileFor(id);
+    if (!fs.existsSync(file)) return true;
+    if (!this.isStill(id, file, made)) return false;
+    remove();
+    return true;
   }
 
   trashMetaFile(id: string): string { return path.join(this.trashDir, `${safeId(id)}.meta.json`); }

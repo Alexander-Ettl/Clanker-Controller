@@ -700,7 +700,7 @@ test('Groq lower server RPD header does not inflate groq_requests or force prema
   assert.equal(router.groqNearLimit(), true);
   await router.call('groq', { messages: [{ role: 'user', content: 'fourth' }], reasoning_effort: 'low', max_tokens: 2048 });
   assert.ok(calls.at(-1).url.includes('cloudflare'), 'spills to Cloudflare at 80% of the real server RPD');
-  assert.equal(calls.at(-1).body.reasoning_effort, undefined, 'never sends reasoning_effort to Cloudflare');
+  assert.equal(calls.at(-1).body.reasoning_effort, 'low', 'forwards low reasoning_effort to Cloudflare gpt-oss');
 
   // Self-heal: previously inflated persisted count (e.g. 908 requests with 1,735 tokens) resets on load.
   const today = new Date().toISOString().slice(0, 10);
@@ -725,4 +725,79 @@ test('Groq lower server RPD header does not inflate groq_requests or force prema
   });
   await qwenRouter.callTier('groq', { messages: [{ role: 'user', content: 'clean' }], reasoning_effort: 'low', max_tokens: 512 });
   assert.equal(qwenCalls[0].reasoning_effort, 'none');
+});
+
+test('parseGroqResetMs parses retry-after and x-ratelimit-reset-tokens headers and Groq uses compact TPM reservation', async () => {
+  const { Router, parseGroqResetMs } = require('../lib/routing.ts');
+  assert.equal(parseGroqResetMs(new Headers({ 'retry-after': '4' })), 4000);
+  assert.equal(parseGroqResetMs(new Headers({ 'x-ratelimit-reset-tokens': '3.2s' })), 3200);
+  assert.equal(parseGroqResetMs(new Headers({ 'x-ratelimit-reset-tokens': '1m2s' })), 60000);
+  assert.equal(parseGroqResetMs(new Headers({ 'x-ratelimit-reset-tokens': '250ms' })), 1000);
+  assert.equal(parseGroqResetMs(new Headers()), 60000);
+
+  // Reserve realistic output tokens without shrinking wire max_tokens, and respect short 429 retry-after.
+  let clock = 100000;
+  let nextStatus = 200;
+  const calls = [];
+  const router = new Router({
+    now: () => clock,
+    getConfig: () => ({ groq_tpm: 8000, groq_spill: 0.8 }),
+    secrets: { get: async (k) => ({ groqApiKey: 'g', routingCloudflareAccount: 'a'.repeat(32), routingCloudflareToken: 'c' })[k] || '' },
+    store: { get: () => ({}), set: () => {} },
+    log: () => {},
+    fetchImpl: async (url, init) => {
+      calls.push({ url, body: JSON.parse(init.body) });
+      if (url.includes('groq.com')) {
+        if (nextStatus === 429) {
+          return { ok: false, status: 429, headers: new Headers({ 'retry-after': '5' }), json: async () => ({ error: { message: 'rate limit' } }) };
+        }
+        return {
+          ok: true, status: 200,
+          headers: new Headers({ 'x-ratelimit-limit-tokens': '8000', 'x-ratelimit-remaining-tokens': '5000' }),
+          json: async () => ({ choices: [{ message: { content: 'Groq OK.' } }], usage: { total_tokens: 600 } }),
+        };
+      }
+      return { ok: true, status: 200, headers: new Headers(), json: async () => ({ choices: [{ message: { content: 'CF OK.' } }], usage: { prompt_tokens: 200, completion_tokens: 100 } }) };
+    },
+  });
+
+  // Seed 6,200 tokens in current minute: max_tokens=2048 would exceed 8,000 TPM if reserved in full,
+  // but reserve_output_tokens=400 keeps the call on fast Groq while sending max_tokens=2048 on the wire.
+  router.usage().minutes.push({ at: clock, tokens: 6200 });
+  const out = await router.call('groq', {
+    messages: [{ role: 'user', content: 'short dictation' }],
+    max_tokens: 2048,
+    reserve_output_tokens: 400,
+    reasoning_effort: 'low',
+  });
+  assert.equal(out, 'Groq OK.');
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0].url.includes('groq.com'));
+  assert.equal(calls[0].body.max_tokens, 2048);
+  assert.equal(router.usage().groq_tpm_limit, 8000);
+
+  // 429 with retry-after: 5 blocks Groq for 5 s, not 60 s.
+  router.usage().minutes = [];
+  nextStatus = 429;
+  const fallback = await router.call('groq', {
+    messages: [{ role: 'user', content: 'after limit' }],
+    max_tokens: 2048,
+    reserve_output_tokens: 400,
+    reasoning_effort: 'low',
+  });
+  assert.equal(fallback, 'CF OK.');
+  assert.equal(router.usage().groq_blocked_until, clock + 5000);
+  assert.equal(calls.at(-1).body.reasoning_effort, 'low');
+
+  // 6 s later Groq is unblocked again.
+  clock += 6000;
+  nextStatus = 200;
+  const recovered = await router.call('groq', {
+    messages: [{ role: 'user', content: 'recovered' }],
+    max_tokens: 2048,
+    reserve_output_tokens: 400,
+    reasoning_effort: 'low',
+  });
+  assert.equal(recovered, 'Groq OK.');
+  assert.ok(calls.at(-1).url.includes('groq.com'));
 });

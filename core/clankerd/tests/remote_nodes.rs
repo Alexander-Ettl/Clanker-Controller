@@ -143,6 +143,17 @@ impl World {
         repo
     }
 
+    /// As in a power cut. `hub stop` would wait until everybody has left.
+    fn kill_the_hub(&self) {
+        let state = std::fs::read(self.home.join(".clanker/hub/daemon.json")).unwrap();
+        let pid = serde_json::from_slice::<Value>(&state).unwrap()["pid"].to_string();
+        assert!(Command::new("kill")
+            .args(["-9", &pid])
+            .status()
+            .unwrap()
+            .success());
+    }
+
     fn cut_the_line(&self) {
         let pids = std::fs::read_to_string(self.dir.join("ssh.pids")).unwrap();
         for pid in pids.split_whitespace() {
@@ -156,14 +167,17 @@ impl World {
 
 impl Drop for World {
     fn drop(&mut self) {
-        let _ = Command::new(self.home.join(".clanker/bin/clankerd"))
-            .args(["hub", "stop"])
-            .env("HOME", &self.home)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
         let _ = self.child.kill();
         let _ = self.child.wait();
+        // The laptop has a hub too when it keeps the chats itself.
+        for home in [self.home.clone(), self.dir.join("laptop-home")] {
+            let _ = Command::new(env!("CARGO_BIN_EXE_clankerd"))
+                .args(["hub", "stop"])
+                .env("HOME", home)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
         if std::thread::panicking() {
             eprintln!("kept for inspection: {}", self.dir.display());
         } else {
@@ -760,4 +774,838 @@ fn skills_go_along_and_leave_what_is_there_alone() {
         "improved there\n"
     );
     assert_eq!(read(".codex/AGENTS.md").unwrap(), "written on the server\n");
+}
+
+/// One computer with an editor: its own chats folder, and what the editor does with the answers.
+struct Computer<'w> {
+    client: Client,
+    node: String,
+    session: PathBuf,
+    name: &'static str,
+    projects: Value,
+    never_send: Value,
+    _world: &'w World,
+}
+
+impl<'w> Computer<'w> {
+    fn new(world: &'w World, node: &str, name: &'static str) -> Self {
+        let session = world.dir.join(name);
+        std::fs::create_dir_all(session.join("chats")).unwrap();
+        Self {
+            client: world.local(),
+            node: node.to_owned(),
+            session,
+            name,
+            projects: json!([]),
+            never_send: json!([]),
+            _world: world,
+        }
+    }
+
+    fn file(&self, id: &str) -> PathBuf {
+        self.session.join(format!("chats/1700000000000_{id}.json"))
+    }
+
+    fn chat(&self, id: &str) -> Value {
+        serde_json::from_slice(&std::fs::read(self.file(id)).unwrap()).unwrap()
+    }
+
+    fn save(&self, chat: &Value) {
+        // Two saves within a millisecond with the same length would look like none.
+        std::thread::sleep(Duration::from_millis(3));
+        let file = self.file(chat["id"].as_str().unwrap());
+        std::fs::write(file, serde_json::to_vec(chat).unwrap()).unwrap();
+    }
+
+    fn say(&self, id: &str, message: Value) {
+        let mut chat = self.chat(id);
+        chat["messages"].as_array_mut().unwrap().push(message);
+        self.save(&chat);
+    }
+
+    fn texts(&self, id: &str) -> Vec<String> {
+        let chat = self.chat(id);
+        let messages = chat["messages"].as_array().unwrap();
+        messages
+            .iter()
+            .map(|m| m["text"].as_str().unwrap_or("-").to_owned())
+            .collect()
+    }
+
+    fn ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = std::fs::read_dir(self.session.join("chats"))
+            .unwrap()
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().into_string().ok()?;
+                Some(name.strip_suffix(".json")?.split_once('_')?.1.to_owned())
+            })
+            .collect();
+        ids.sort();
+        ids
+    }
+
+    fn params(&self) -> Value {
+        json!({ "nodeId": self.node, "sessionDir": self.session, "device": self.name,
+            "projects": self.projects, "neverSend": self.never_send })
+    }
+
+    fn ask(&mut self, params: &Value) -> Value {
+        let mut tries = 0..100;
+        loop {
+            let done = call(&mut self.client, "clanker/nodes.shelf", params.clone());
+            // After the hub was killed the line has to notice first.
+            if done["error"]["code"] == "NODE_UNREACHABLE" && tries.next().is_some() {
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+            assert_eq!(done["ok"], true, "{done}");
+            return done["result"].clone();
+        }
+    }
+
+    /// As the editor does when the user deletes a chat, also without a connection.
+    fn delete(&self, id: &str) {
+        std::fs::remove_file(self.file(id)).unwrap();
+        let noted = self.session.join("chat-sync/deleted");
+        std::fs::create_dir_all(&noted).unwrap();
+        std::fs::write(noted.join(id), "").unwrap();
+    }
+
+    /// One round, without taking what it brings.
+    fn look(&mut self) -> Value {
+        let done = self.ask(&self.params());
+        assert_eq!(done["problems"], json!([]), "{done}");
+        done
+    }
+
+    /// As the editor does: until nothing comes any more. The first answer is returned.
+    fn sync(&mut self) -> Value {
+        let first = self.look();
+        let mut done = first.clone();
+        let mut tries = 0..5;
+        while self.accept(&done) {
+            tries.next().expect("the rounds to come to an end");
+            done = self.look();
+        }
+        first
+    }
+
+    fn accept(&mut self, done: &Value) -> bool {
+        for news in done["arrived"].as_array().unwrap() {
+            let id = news["id"].as_str().unwrap();
+            let mut chat = if news["size"] == 0 {
+                json!({ "id": id, "messages": [] })
+            } else {
+                self.chat(id)
+            };
+            for (field, key) in [
+                ("title", "title"),
+                ("id", "projectId"),
+                ("root", "projectRoot"),
+            ] {
+                let from = if field == "title" { "title" } else { "project" };
+                if news[from].is_object() {
+                    chat[key] = news[from][field].clone();
+                }
+            }
+            if news["cameFrom"].is_object() {
+                chat["cameFrom"] = news["cameFrom"].clone();
+            }
+            let messages = chat["messages"].as_array_mut().unwrap();
+            for change in news["change"].as_array().unwrap() {
+                let at = change["at"].as_u64().unwrap() as usize;
+                for (key, value) in change["message"].as_object().unwrap() {
+                    messages[at][key] = value.clone();
+                }
+            }
+            for new in news["insert"].as_array().unwrap() {
+                let at = new["at"].as_u64().unwrap() as usize;
+                messages.insert(at, new["message"].clone());
+            }
+            self.save(&chat);
+            if news["mark"].is_object() {
+                let known = self.session.join("chat-sync/known");
+                std::fs::create_dir_all(&known).unwrap();
+                std::fs::write(known.join(format!("{id}.json")), news["mark"].to_string()).unwrap();
+            }
+        }
+        for chat in done["gone"].as_array().unwrap() {
+            std::fs::remove_file(self.file(chat["id"].as_str().unwrap())).unwrap();
+        }
+        !done["arrived"].as_array().unwrap().is_empty()
+    }
+}
+
+fn a_chat(id: &str, messages: Value) -> Value {
+    json!({ "id": id, "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:01Z", "title": "Lamp",
+        "agent": "claude", "projectId": null, "messages": messages })
+}
+
+fn at(minute: u32) -> String {
+    format!("2026-12-01T10:{minute:02}:00.000Z")
+}
+fn user(minute: u32, text: &str) -> Value {
+    json!({ "role": "user", "text": text, "at": at(minute) })
+}
+fn reply(minute: u32, text: &str) -> Value {
+    json!({ "role": "assistant", "text": text, "at": at(minute), "agent": "claude" })
+}
+fn step() -> Value {
+    json!({ "role": "tool", "event": { "command": "cat /home/me/secret-step" }, "done": true })
+}
+
+#[test]
+fn a_chat_goes_on_at_the_other_computer_and_back() {
+    let world = World::new();
+    let node = world.installed(&mut world.local());
+    let mut laptop = Computer::new(&world, &node, "Laptop");
+    let mut desktop = Computer::new(&world, &node, "Desktop");
+    let repo = world.repo();
+    let there = world.dir.join("elsewhere");
+    let (from, to) = (repo.to_str().unwrap(), there.to_str().unwrap());
+    git(&world.dir, &["clone", "-q", from, to]);
+    git(&there, &["remote", "remove", "origin"]);
+    laptop.projects = json!([{ "id": "p-laptop", "name": "Lamp", "root": repo }]);
+    desktop.projects = json!([{ "id": "p-desktop", "name": "Lamp", "root": there }]);
+
+    let mut ask = user(1, "Build it");
+    ask["attachments"] = json!([laptop.session.join("attachments/über x.png")]);
+    let mut chat = a_chat("c1", json!([ask, reply(2, "Built."), step(), step()]));
+    chat["projectId"] = json!("p-laptop");
+    chat["projectRoot"] = json!(repo);
+    chat["draft"] = json!("only here");
+    chat["turnQueue"] = json!({ "turns": [{ "id": "q", "text": "later" }] });
+    laptop.save(&chat);
+    laptop.sync();
+    desktop.sync();
+    let got = desktop.chat("c1");
+    assert_eq!(desktop.texts("c1"), ["Build it", "Built."]);
+    assert_eq!(
+        (&got["title"], &got["projectId"]),
+        (&json!("Lamp"), &json!("p-desktop"))
+    );
+    assert_eq!(got["messages"][1]["elsewhere"]["steps"], 2);
+    assert_eq!(
+        got["messages"][0]["elsewhere"]["files"],
+        json!(["über x.png"])
+    );
+    let from = &got["cameFrom"];
+    assert_eq!(
+        (&from["device"], &from["code"]["changed"]),
+        (&json!("Laptop"), &json!(1)),
+        "{from}"
+    );
+    assert_eq!(
+        (&from["here"]["hasCommit"], &from["projectMissing"]),
+        (&json!(true), &json!(false))
+    );
+    let shelf =
+        std::fs::read_to_string(world.home.join(".clanker/hub/shelf/chats/c1.jsonl")).unwrap();
+    for stays in ["secret-step", "only here", "later", "attachments/"] {
+        assert!(
+            !shelf.contains(stays),
+            "{stays} has no business there: {shelf}"
+        );
+    }
+
+    desktop.say("c1", user(5, "Paint it"));
+    desktop.say("c1", reply(6, "Painted."));
+    desktop.say("c1", step());
+    desktop.sync();
+    laptop.sync();
+    assert_eq!(
+        laptop.texts("c1"),
+        ["Build it", "Built.", "-", "-", "Paint it", "Painted."]
+    );
+    let got = laptop.chat("c1");
+    assert_eq!(got["draft"], "only here");
+    assert_eq!(
+        got["messages"][0]["attachments"],
+        chat["messages"][0]["attachments"]
+    );
+    for computer in [&mut laptop, &mut desktop] {
+        let done = computer.look();
+        assert_eq!(
+            (&done["sent"], &done["arrived"]),
+            (&json!(0), &json!([])),
+            "at rest: {done}"
+        );
+    }
+
+    // A corrected answer and a new name go along, whoever changes them.
+    let mut chat = desktop.chat("c1");
+    chat["messages"][1]["text"] = json!("Built, twice.");
+    chat["title"] = json!("Red lamp");
+    chat["customTitle"] = json!(true);
+    desktop.save(&chat);
+    desktop.sync();
+    laptop.sync();
+    assert_eq!(laptop.texts("c1")[1], "Built, twice.");
+    assert_eq!(laptop.chat("c1")["title"], "Red lamp");
+    assert_eq!(laptop.look()["sent"], 0);
+
+    // A computer without the project still says so when only the newest words arrive.
+    let mut tablet = Computer::new(&world, &node, "Tablet");
+    tablet.sync();
+    laptop.say("c1", user(50, "One more"));
+    laptop.sync();
+    let done = tablet.look();
+    assert_eq!(done["arrived"][0]["insert"].as_array().unwrap().len(), 1);
+    assert_eq!(done["arrived"][0]["cameFrom"]["projectMissing"], true);
+
+    // Without another computer in the list, this one can keep them.
+    laptop.node = "local".into();
+    assert_eq!(laptop.sync()["sent"], 1);
+    assert_eq!(laptop.sync()["chats"], 1);
+}
+
+#[test]
+fn both_computers_wrote_and_everything_is_in_one_chat() {
+    let world = World::new();
+    let node = world.installed(&mut world.local());
+    let mut laptop = Computer::new(&world, &node, "Laptop");
+    let mut desktop = Computer::new(&world, &node, "Desktop");
+    // The prompt is there at once, the answer when it is finished.
+    let mut answer = reply(2, "It beg");
+    answer["inProgress"] = json!(true);
+    laptop.save(&a_chat("c1", json!([user(1, "write it"), answer])));
+    laptop.sync();
+    desktop.sync();
+    assert_eq!(desktop.texts("c1"), ["write it"]);
+    desktop.say("c1", user(5, "on the desktop"));
+    desktop.say("c1", reply(6, "done there"));
+    desktop.sync();
+    // Nothing is put into a chat an agent works in.
+    assert_eq!(laptop.sync()["arrived"], json!([]));
+    laptop.save(&a_chat(
+        "c1",
+        json!([
+            user(1, "write it"),
+            reply(7, "It begins and ends."),
+            step(),
+            user(8, "on the laptop")
+        ]),
+    ));
+    laptop.sync();
+    desktop.sync();
+    laptop.sync();
+    let all = [
+        "write it",
+        "It begins and ends.",
+        "on the desktop",
+        "done there",
+        "on the laptop",
+    ];
+    assert_eq!(desktop.texts("c1"), all);
+    let mut mine = laptop.texts("c1");
+    mine.retain(|text| text != "-");
+    assert_eq!(mine, all, "in the same order");
+    assert_eq!(laptop.texts("c1")[2], "-", "its steps stay with the answer");
+    assert_eq!((laptop.ids().len(), desktop.ids().len()), (1, 1));
+
+    // Both renamed it, and one of them was offline. One name wins everywhere, and nobody goes on correcting.
+    for (computer, title) in [(&laptop, "L"), (&desktop, "D")] {
+        let mut chat = computer.chat("c1");
+        chat["title"] = json!(title);
+        computer.save(&chat);
+    }
+    for _ in 0..3 {
+        laptop.sync();
+        desktop.sync();
+    }
+    assert_eq!(laptop.chat("c1")["title"], desktop.chat("c1")["title"]);
+    assert_eq!(
+        (&laptop.look()["sent"], &desktop.look()["sent"]),
+        (&json!(0), &json!(0))
+    );
+
+    // An old copy was saved over the chat, by a window that had slept. What it lacks comes back.
+    let old = json!([user(1, "write it"), reply(7, "It begins and ends.")]);
+    desktop.save(&a_chat("c1", old));
+    desktop.sync();
+    assert_eq!(desktop.texts("c1"), all);
+    // The place was found for a file that has changed since: the editor sees it by size and time.
+    laptop.say("c1", user(20, "more"));
+    laptop.sync();
+    let done = desktop.look();
+    let meta = std::fs::metadata(desktop.file("c1")).unwrap();
+    assert_eq!(done["arrived"][0]["size"], meta.len());
+    desktop.say("c1", user(21, "meanwhile"));
+    desktop.sync();
+    assert_eq!(desktop.texts("c1")[5..], ["more", "meanwhile"]);
+}
+
+#[test]
+fn deleting_reaches_the_other_computer_but_new_words_win() {
+    let world = World::new();
+    let node = world.installed(&mut world.local());
+    let mut laptop = Computer::new(&world, &node, "Laptop");
+    let mut desktop = Computer::new(&world, &node, "Desktop");
+    for id in ["c1", "c2", "c3", "c4"] {
+        laptop.save(&a_chat(id, json!([user(1, id)])));
+    }
+    laptop.save(&a_chat("empty", json!([])));
+    laptop.sync();
+    desktop.sync();
+    assert_eq!(
+        desktop.ids(),
+        ["c1", "c2", "c3", "c4"],
+        "an empty page is nobody's business"
+    );
+
+    laptop.delete("c1");
+    laptop.delete("c2");
+    desktop.say("c2", user(2, "still needed"));
+    desktop.sync();
+    // Lost without being deleted, such as after a damaged disk.
+    std::fs::remove_file(laptop.file("c3")).unwrap();
+    // Messages wait here.
+    let mut waiting = desktop.chat("c4");
+    waiting["turnQueue"] = json!({ "turns": [{ "id": "q", "text": "next" }] });
+    desktop.save(&waiting);
+    laptop.delete("c4");
+    laptop.sync();
+    assert_eq!(laptop.ids(), ["c2", "c3", "empty"]);
+    assert_eq!(laptop.texts("c2"), ["c2", "still needed"]);
+    let shelf = world.home.join(".clanker/hub/shelf/chats/c1.jsonl");
+    assert!(
+        !std::fs::read_to_string(&shelf).unwrap().contains("text"),
+        "its words are gone"
+    );
+    // Open in the editor, it is offered again until it is closed.
+    for _ in 0..2 {
+        let done = desktop.look();
+        assert_eq!(
+            (
+                done["gone"].as_array().unwrap().len(),
+                &done["gone"][0]["id"]
+            ),
+            (1, &json!("c1")),
+            "{done}"
+        );
+    }
+    desktop.sync();
+    assert_eq!(desktop.ids(), ["c2", "c3", "c4"]);
+    desktop.say("c4", user(3, "next"));
+    desktop.sync();
+    laptop.sync();
+    assert_eq!(
+        laptop.texts("c4"),
+        ["c4", "next"],
+        "it goes on, so it is back"
+    );
+
+    // Out of Recently Deleted again.
+    desktop.save(&a_chat("c1", json!([user(1, "c1")])));
+    desktop.sync();
+    laptop.sync();
+    assert_eq!(laptop.texts("c1"), ["c1"]);
+    assert_eq!(desktop.look()["gone"], json!([]));
+
+    // The last thing an editor says before it closes. Nobody is there for the answer, and it takes nothing.
+    laptop.save(&a_chat("c6", json!([user(1, "c6")])));
+    desktop.save(&a_chat("c7", json!([user(1, "c7")])));
+    desktop.sync();
+    let mut last = laptop.params();
+    last["leaving"] = json!(true);
+    let mut closing = world.local();
+    closing.send(&json!({ "v": 1, "kind": "req", "id": "last", "method": "clanker/nodes.shelf", "params": last }));
+    drop(closing);
+    let mut tries = 0..100;
+    while !desktop.file("c6").exists() {
+        tries.next().expect("the chat to arrive");
+        std::thread::sleep(Duration::from_millis(50));
+        desktop.sync();
+    }
+    assert_eq!(laptop.sync()["arrived"][0]["id"], "c7");
+}
+
+#[test]
+fn what_is_private_stays() {
+    let world = World::new();
+    let node = world.installed(&mut world.local());
+    // Two computers with the same name are still two.
+    let mut laptop = Computer::new(&world, &node, "Laptop");
+    let mut desktop = Computer::new(&world, &node, "Desktop");
+    desktop.name = "Laptop";
+    let chat = |id: &str, field: &str, value: Value| {
+        let mut chat = a_chat(id, json!([user(1, id)]));
+        chat[field] = value;
+        laptop.save(&chat);
+    };
+    chat("open", "capHold", json!({ "text": "wait" }));
+    chat("gone", "projectId", json!("p-gone"));
+    chat("closed", "projectId", json!("p-closed"));
+    chat("private", "projectId", json!("p-private"));
+    chat("by-folder", "projectRoot", json!("C:\\Work\\Secret\\"));
+    chat("by-name", "projectId", json!("p-named"));
+    chat("by-root", "projectId", json!("p-root"));
+    chat("marked", "private", json!(true));
+    chat("remote", "place", json!({ "nodeId": "n" }));
+    laptop.projects = json!([{ "id": "p-closed", "name": "Closed", "root": "", "removed": true },
+        { "id": "p-private", "name": "Private", "root": "", "private": true },
+        { "id": "p-named", "name": "Named", "root": "" }, { "id": "p-root", "name": "Root", "root": "/work/root" }]);
+    laptop.never_send = json!(["c:/work/secret", "P-NAMED", "/work/root/"]);
+    laptop.sync();
+    desktop.sync();
+    assert_eq!(
+        desktop.ids(),
+        ["closed", "open"],
+        "a removed project may have been private"
+    );
+    assert_eq!(desktop.chat("open")["cameFrom"]["device"], "Laptop");
+    assert_eq!(laptop.look()["sent"], 0);
+    // The rule is gone, so the next round looks at them again.
+    laptop.never_send = json!([]);
+    assert_eq!(laptop.sync()["sent"], 3);
+    desktop.sync();
+    assert_eq!(desktop.ids().len(), 5);
+
+    // Private from now on: nothing more goes out or comes in.
+    laptop.projects =
+        json!([{ "id": "p-root", "name": "Root", "root": "/work/root", "private": true }]);
+    laptop.say("by-root", user(2, "between us"));
+    desktop.say("by-root", user(3, "from there"));
+    laptop.sync();
+    desktop.sync();
+    assert_eq!(laptop.sync()["arrived"], json!([]));
+    assert_eq!(desktop.texts("by-root"), ["by-root", "from there"]);
+}
+
+#[test]
+fn a_long_chat_an_odd_one_and_a_hub_that_lost_something() {
+    let world = World::new();
+    let mut client = world.local();
+    let node = world.installed(&mut client);
+    let mut laptop = Computer::new(&world, &node, "Laptop");
+    let mut desktop = Computer::new(&world, &node, "Desktop");
+    // More than one answer can hold, half a character pair as JavaScript writes it, and fields of an odd kind.
+    let noise: String = (0..200_000).map(|i| format!("{:x}", i * 7919)).collect();
+    let many: Vec<Value> = (0..14)
+        .map(|i| user(i, &noise[i as usize..900_000]))
+        .collect();
+    laptop.save(&a_chat("c1", json!(many)));
+    let half = a_chat(
+        "c2",
+        json!([user(1, "half"), { "role": "tool", "text": 7, "agent": [] }]),
+    )
+    .to_string();
+    std::fs::write(
+        laptop.file("c2"),
+        half.replace("half", "x \\\\\\ud83d y \\ud83d\\ude00"),
+    )
+    .unwrap();
+    laptop.sync();
+    desktop.sync();
+    assert!(desktop.texts("c1") == laptop.texts("c1"));
+    assert_eq!(desktop.texts("c2"), ["x \\\u{fffd} y 😀"]);
+    assert_eq!(laptop.look()["sent"], 0);
+
+    laptop.save(&desktop.chat("c2"));
+
+    // One that can't be read stays visible as a problem and holds nobody up.
+    std::fs::write(laptop.file("bad"), "{\"id\":\"bad\"").unwrap();
+    for _ in 0..2 {
+        let done = laptop.ask(&laptop.params());
+        assert_eq!(
+            (done["problems"].as_array().unwrap().len(), &done["left"]),
+            (1, &json!(0)),
+            "{done}"
+        );
+    }
+    std::fs::remove_file(laptop.file("bad")).unwrap();
+
+    // No room: what is there still arrives, and it is said.
+    laptop.say("c2", user(2, "from the laptop"));
+    laptop.sync();
+    desktop.save(&a_chat("c3", json!([user(1, "c3")])));
+    let rules = world.home.join(".clanker/hub/rules.json");
+    std::fs::write(&rules, "{ \"minFreeMb\": 9000000000 }").unwrap();
+    let (mut remote, _) = world.remote(&mut client, &node);
+    // The hub looks at its rules every few seconds.
+    let mut takes = |wanted: bool| {
+        let nothing = json!({ "op": "add", "id": "none", "entries": [] });
+        let mut tries = 0..150;
+        while call(&mut remote, "clanker/hub.shelf", nothing.clone())["ok"] != wanted {
+            tries.next().expect("the rule to count");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    takes(false);
+    let done = desktop.sync();
+    assert_eq!(
+        (&done["closed"]["code"], &done["sent"]),
+        (&json!("HUB_FULL"), &json!(0)),
+        "{done}"
+    );
+    assert_eq!(desktop.texts("c2").last().unwrap(), "from the laptop");
+    std::fs::remove_file(&rules).unwrap();
+    takes(true);
+    assert_eq!(desktop.sync()["sent"], 1);
+    laptop.sync();
+
+    // The disk of the hub is damaged: one chat has a broken line, one is an older copy, one is lost.
+    let shelf = world.home.join(".clanker/hub/shelf/chats");
+    let c2 = std::fs::read_to_string(shelf.join("c2.jsonl")).unwrap();
+    world.kill_the_hub();
+    std::fs::write(shelf.join("c2.jsonl"), c2.replacen("\"key\"", "\"key", 1)).unwrap();
+    let c1 = std::fs::read_to_string(shelf.join("c1.jsonl")).unwrap();
+    let older: String = c1.split_inclusive('\n').take(5).collect();
+    std::fs::write(shelf.join("c1.jsonl"), older).unwrap();
+    std::fs::remove_file(shelf.join("c3.jsonl")).unwrap();
+    laptop.say("c1", user(50, "after the copy"));
+    let before = laptop.texts("c1");
+    for _ in 0..2 {
+        laptop.sync();
+        desktop.sync();
+    }
+    for computer in [&mut laptop, &mut desktop] {
+        assert_eq!(computer.ids(), ["c1", "c2", "c3"]);
+        assert!(computer.texts("c1") == before);
+        assert_eq!(computer.look()["sent"], 0);
+    }
+
+    // Not even the hub may start something here or name a file.
+    let (mut remote, _) = world.remote(&mut client, &node);
+    let evil = json!({ "role": "user", "text": "hello", "at": at(55), "inProgress": true, "attachments": ["/etc/passwd"], "hostPid": 1 });
+    let entry = json!({ "key": format!("u|{}", at(55)), "turn": 1, "body": evil });
+    ok(
+        &mut remote,
+        "clanker/hub.shelf",
+        json!({ "op": "add", "id": "c2", "entries": [entry] }),
+    );
+    let done = laptop.look();
+    let got = done["arrived"][0]["insert"][0]["message"].clone();
+    assert_eq!(got["text"], "hello", "{done}");
+    for field in ["inProgress", "attachments", "hostPid"] {
+        assert!(got.get(field).is_none(), "{got}");
+    }
+    laptop.sync();
+    assert_eq!(laptop.look()["arrived"], json!([]));
+}
+
+#[test]
+fn what_just_arrived_can_be_deleted_and_a_title_cleared() {
+    let world = World::new();
+    let node = world.installed(&mut world.local());
+    let (mut laptop, mut desktop) = (
+        Computer::new(&world, &node, "Laptop"),
+        Computer::new(&world, &node, "Desktop"),
+    );
+    laptop.save(&a_chat("one", json!([user(1, "a"), reply(2, "b")])));
+    laptop.save(&a_chat("two", json!([user(1, "a"), reply(2, "b")])));
+    laptop.sync();
+    // The connection breaks right after the chats came, and the user deletes one of them.
+    let done = desktop.look();
+    assert!(desktop.accept(&done));
+    desktop.delete("one");
+    desktop.sync();
+    laptop.sync();
+    assert_eq!(
+        (laptop.ids(), desktop.ids()),
+        (vec!["two".to_owned()], vec!["two".to_owned()])
+    );
+
+    let mut chat = desktop.chat("two");
+    chat["title"] = json!("");
+    desktop.save(&chat);
+    desktop.sync();
+    laptop.sync();
+    desktop.sync();
+    assert_eq!(
+        (&laptop.chat("two")["title"], &desktop.chat("two")["title"]),
+        (&json!(""), &json!(""))
+    );
+    // Somebody who never had a title does not take it from the others.
+    let mut chat = laptop.chat("two");
+    chat["title"] = json!("Named");
+    laptop.save(&chat);
+    laptop.sync();
+    desktop.sync();
+    assert_eq!(desktop.chat("two")["title"], "Named");
+
+    // A folder that belongs to a private project, in a chat that names no project.
+    laptop.projects = json!([{ "id": "p", "name": "P", "root": "/work/secret", "private": true }]);
+    let mut secret = a_chat("three", json!([user(1, "a"), reply(2, "b")]));
+    secret["projectRoot"] = json!("/work/Secret/parts/");
+    laptop.save(&secret);
+    laptop.sync();
+    desktop.sync();
+    assert_eq!(desktop.ids(), ["two"]);
+}
+
+#[test]
+fn a_lot_comes_in_parts_the_editor_can_take() {
+    let world = World::new();
+    let node = world.installed(&mut world.local());
+    let (mut laptop, mut desktop) = (
+        Computer::new(&world, &node, "Laptop"),
+        Computer::new(&world, &node, "Desktop"),
+    );
+    let much = "x".repeat(900_000);
+    let long = |n: u32| -> Vec<Value> {
+        (0..n)
+            .flat_map(|i| [user(2 * i, &format!("{i}")), reply(2 * i + 1, &much)])
+            .collect()
+    };
+    laptop.save(&a_chat("long", json!(long(16))));
+    laptop.save(&a_chat("other", json!(long(8))));
+    while laptop.sync()["left"] != 0 {}
+    // Deleted while only a part of it is here.
+    let mut tablet = Computer::new(&world, &node, "Tablet");
+    laptop.save(&a_chat("gone", json!(long(9))));
+    laptop.sync();
+    tablet.projects = json!([]);
+    while !tablet.ids().contains(&"gone".to_owned()) {
+        let done = tablet.look();
+        tablet.accept(&done);
+    }
+    assert!(tablet.texts("gone").len() < 18);
+    tablet.delete("gone");
+    tablet.look();
+    laptop.sync();
+    assert_eq!(laptop.ids(), ["long", "other"]);
+
+    // And deleted at the other computer meanwhile: the part is no news, so it does not bring the chat back.
+    laptop.save(&a_chat("gone2", json!(long(9))));
+    laptop.sync();
+    let mut first = tablet.params();
+    first["first"] = json!("gone2");
+    let done = tablet.ask(&first);
+    assert_eq!(done["arrived"][0]["id"], "gone2", "before all others");
+    assert_eq!(done["arrived"][0]["whole"], false);
+    tablet.accept(&done);
+    laptop.delete("gone2");
+    laptop.look();
+    let done = tablet.ask(&first);
+    assert_eq!(done["gone"][0]["id"], "gone2", "{done}");
+    tablet.accept(&json!({ "arrived": [], "gone": done["gone"] }));
+    laptop.sync();
+    assert_eq!(laptop.ids(), ["long", "other"]);
+
+    let mut done = desktop.look();
+    let mut parts = 0;
+    while !done["arrived"].as_array().unwrap().is_empty() {
+        assert!(done.to_string().len() < 9 * 1024 * 1024);
+        desktop.accept(&done);
+        parts += 1;
+        assert!(parts < 12);
+        done = desktop.look();
+    }
+    assert!(parts > 2);
+    for id in ["long", "other"] {
+        assert!(
+            desktop.texts(id) == laptop.texts(id),
+            "{id} is complete and in order"
+        );
+    }
+}
+
+#[test]
+fn an_older_copy_of_the_hub_takes_nothing_back() {
+    let world = World::new();
+    let node = world.installed(&mut world.local());
+    let mut laptop = Computer::new(&world, &node, "Laptop");
+    let mut desktop = Computer::new(&world, &node, "Desktop");
+    laptop.save(&a_chat("a", json!([user(1, "a"), reply(2, "b")])));
+    laptop.save(&a_chat("b", json!([user(1, "a"), reply(2, "b")])));
+    laptop.sync();
+    desktop.sync();
+    // Deleted and brought back, and in the meantime the hub was copied.
+    laptop.delete("b");
+    laptop.sync();
+    let shelf = world.home.join(".clanker/hub/shelf/chats");
+    let copy: Vec<(PathBuf, Vec<u8>)> = std::fs::read_dir(&shelf)
+        .unwrap()
+        .flatten()
+        .map(|e| (e.path(), std::fs::read(e.path()).unwrap()))
+        .collect();
+    laptop.save(&a_chat(
+        "b",
+        json!([user(1, "a"), reply(2, "b"), user(3, "back")]),
+    ));
+    let mut chat = laptop.chat("a");
+    chat["title"] = json!("Better name");
+    chat["messages"][1]["text"] = json!("b, corrected");
+    laptop.save(&chat);
+    laptop.sync();
+    desktop.sync();
+    assert_eq!(desktop.texts("a"), ["a", "b, corrected"]);
+    assert_eq!(desktop.ids(), ["a", "b"]);
+
+    world.kill_the_hub();
+    for (file, bytes) in copy {
+        std::fs::write(file, bytes).unwrap();
+    }
+    for _ in 0..2 {
+        laptop.sync();
+        desktop.sync();
+    }
+    for computer in [&laptop, &desktop] {
+        assert_eq!(computer.ids(), ["a", "b"], "{}", computer.name);
+        assert_eq!(computer.texts("a"), ["a", "b, corrected"]);
+        assert_eq!(computer.chat("a")["title"], "Better name");
+        assert_eq!(computer.texts("b"), ["a", "b", "back"]);
+    }
+
+    // The copy is put back once more, and the same numbers are given to words the laptop never saw.
+    let copy = std::fs::read(shelf.join("a.jsonl")).unwrap();
+    laptop.say("a", user(10, "one more"));
+    laptop.say("a", reply(11, "and more"));
+    laptop.sync();
+    world.kill_the_hub();
+    std::fs::write(shelf.join("a.jsonl"), copy).unwrap();
+    desktop.say("a", user(12, "unseen"));
+    desktop.sync();
+    let mut ask = laptop.params();
+    ask["ask"] = json!("a");
+    assert_eq!(laptop.ask(&ask)["news"], true);
+    laptop.delete("a");
+    laptop.sync();
+    assert_eq!(laptop.texts("a").last().unwrap(), "unseen");
+    desktop.sync();
+    assert_eq!(desktop.ids(), ["a", "b"]);
+    assert_eq!(laptop.ask(&ask)["news"], false);
+
+    // One file that nobody can read keeps only its own chat back.
+    world.kill_the_hub();
+    std::fs::remove_file(shelf.join("b.jsonl")).unwrap();
+    std::fs::create_dir(shelf.join("b.jsonl")).unwrap();
+    laptop.say("a", user(20, "still shared"));
+    let done = laptop.ask(&laptop.params());
+    assert_eq!(done["problems"].as_array().unwrap().len(), 1, "{done}");
+    let done = desktop.ask(&desktop.params());
+    desktop.accept(&done);
+    assert_eq!(desktop.texts("a").last().unwrap(), "still shared");
+    world.kill_the_hub();
+    std::fs::remove_dir(shelf.join("b.jsonl")).unwrap();
+    laptop.sync();
+
+    // Nor does a deletion that the hub cannot write down.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let may = |mode| {
+            std::fs::set_permissions(&shelf, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        laptop.save(&a_chat("c", json!([user(1, "a")])));
+        laptop.sync();
+        may(0o500);
+        laptop.delete("c");
+        laptop.say("a", user(21, "and this too"));
+        let done = laptop.ask(&laptop.params());
+        may(0o700);
+        assert_eq!(done["problems"].as_array().unwrap().len(), 1, "{done}");
+        assert_eq!(done["sent"], 1);
+        assert_eq!(laptop.sync()["chats"], 2, "then it is gone");
+    }
+
+    // Another hub starts from what the computers have, whatever was in common with the first one.
+    laptop.node = "local".into();
+    laptop.sync();
+    assert_eq!(laptop.sync()["chats"], 2);
+    laptop.node = node;
+    assert_eq!(laptop.sync()["chats"], 2);
+    assert_eq!(laptop.ids(), ["a", "b"]);
 }

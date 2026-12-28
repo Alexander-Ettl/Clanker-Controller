@@ -195,6 +195,7 @@ interface RouterUsage {
   neurons: number;
   groq_requests: number;
   groq_rpd_limit?: number;
+  groq_tpm_limit?: number;
   groq_tokens: number;
   minutes: UsageMinute[];
   clef_retries: number;
@@ -223,6 +224,7 @@ interface CallPayload {
   task?: string;
   model?: string;
   max_tokens?: number;
+  reserve_output_tokens?: number;
   temperature?: number;
   timeout_ms?: number;
   signal?: AbortSignal;
@@ -503,6 +505,33 @@ function parseSystemOneDecision(data: unknown, payload: CallPayload): unknown {
   };
 }
 
+/** Parses Groq `retry-after` (seconds) or `x-ratelimit-reset-tokens` (`3.2s`, `500ms`, `1m2s`) into ms in [1s, 60s]. */
+function parseGroqResetMs(headers: Headers | { get?: (name: string) => string | null | undefined } | null | undefined, fallbackMs = 60000): number {
+  const get = (name: string): string => String(headers?.get?.(name) || '').trim();
+  const retryAfter = get('retry-after');
+  if (retryAfter && /^\d+(?:\.\d+)?$/.test(retryAfter)) {
+    return Math.max(1000, Math.min(60000, Math.ceil(Number(retryAfter) * 1000)));
+  }
+  const resetTokens = get('x-ratelimit-reset-tokens');
+  if (resetTokens) {
+    let totalMs = 0;
+    let matched = false;
+    for (const m of resetTokens.matchAll(/(\d+(?:\.\d+)?)\s*(ms|s|m|h)/gi)) {
+      matched = true;
+      const n = Number(m[1]);
+      const unit = m[2].toLowerCase();
+      if (unit === 'ms') totalMs += n;
+      else if (unit === 's') totalMs += n * 1000;
+      else if (unit === 'm') totalMs += n * 60000;
+      else if (unit === 'h') totalMs += n * 3600000;
+    }
+    if (matched && Number.isFinite(totalMs) && totalMs > 0) {
+      return Math.max(1000, Math.min(60000, Math.ceil(totalMs)));
+    }
+  }
+  return fallbackMs;
+}
+
 class Router {
   getLocalModel: () => string;
   getGroqModel: () => string;
@@ -604,11 +633,18 @@ class Router {
       : c.groq_rpd;
   }
 
+  groqTpmCap(u: RouterUsage, c: RoutingConfig): number {
+    return typeof u.groq_tpm_limit === 'number' && Number.isFinite(u.groq_tpm_limit) && u.groq_tpm_limit > 0
+      ? Math.min(c.groq_tpm, u.groq_tpm_limit)
+      : c.groq_tpm;
+  }
+
   /** Groq's chat work is shared with Cloudflare: past groq_spill of any Groq limit it goes to Cloudflare first, and whenever Groq fails it goes there next. */
   groqNearLimit(c: RoutingConfig = config(this.getConfig())): boolean {
     const u = this.usage(), f = c.groq_spill, minuteTokens = u.minutes.reduce((n, x) => n + x.tokens, 0);
     const rpdCap = this.groqRpdCap(u, c);
-    return (u.groq_blocked_until ?? 0) > this.now() || u.groq_tokens >= f * c.groq_tpd || u.groq_requests >= f * rpdCap || u.minutes.length >= f * c.groq_rpm || minuteTokens >= f * c.groq_tpm;
+    const tpmCap = this.groqTpmCap(u, c);
+    return (u.groq_blocked_until ?? 0) > this.now() || u.groq_tokens >= f * c.groq_tpd || u.groq_requests >= f * rpdCap || u.minutes.length >= f * c.groq_rpm || minuteTokens >= f * tpmCap;
   }
 
   /** Tokens Groq reports for calls made outside the router (dictation cleanup, titles), so the day's count is the account's. */
@@ -683,7 +719,9 @@ class Router {
         if (u.cf_blocked) throw Error('Cloudflare provider quota exhausted');
         reserve = Math.ceil(estimatedTokens(messages) * CF_CHAT.inNeurons + (maxTokens ?? CF_CHAT.maxTokens) * CF_CHAT.outNeurons);
         if (u.neurons + reserve > c.cloudflare_neurons) throw Error('Cloudflare local budget exhausted');
-        url = `https://api.cloudflare.com/client/v4/accounts/${account}/ai/v1/chat/completions`; body = { model: CF_CHAT.model, messages, ...json, max_tokens: maxTokens ?? CF_CHAT.maxTokens }; u.neurons += reserve;
+        url = `https://api.cloudflare.com/client/v4/accounts/${account}/ai/v1/chat/completions`; body = { model: CF_CHAT.model, messages, ...json, max_tokens: maxTokens ?? CF_CHAT.maxTokens };
+        if (payload.reasoning_effort === 'low' && CF_CHAT.model.startsWith('@cf/openai/gpt-oss-')) body.reasoning_effort = 'low';
+        u.neurons += reserve;
       } else {
         key = await this.secrets.get('groqApiKey'); if (!key) throw Error('Groq connection missing');
         if (payload.allow && !payload.allow()) throw Error('This draft cannot use cloud completion');
@@ -695,9 +733,13 @@ class Router {
           if (groqModel.startsWith('openai/gpt-oss-') && payload.reasoning_effort === 'low') body.reasoning_effort = 'low';
           else if (groqModel.startsWith('qwen/qwen3') && (payload.reasoning_effort === 'none' || payload.reasoning_effort === 'low')) body.reasoning_effort = 'none';
         }
-        reserve = estimatedTokens(messages) + groqMaxTokens;
+        const reserveOut = Number.isInteger(payload.reserve_output_tokens) && payload.reserve_output_tokens! > 0
+          ? Math.min(groqMaxTokens, payload.reserve_output_tokens!)
+          : groqMaxTokens;
+        reserve = estimatedTokens(messages) + reserveOut;
         if ((u.groq_blocked_until ?? 0) > this.now()) throw Error('Groq provider rate limit');
-        if (u.groq_requests >= this.groqRpdCap(u, c) || u.groq_tokens + reserve > c.groq_tpd || u.minutes.length >= c.groq_rpm || u.minutes.reduce((n, x) => n + x.tokens, 0) + reserve > c.groq_tpm) throw Error('Groq local budget exhausted');
+        const tpmCap = this.groqTpmCap(u, c);
+        if (u.groq_requests >= this.groqRpdCap(u, c) || u.groq_tokens + reserve > c.groq_tpd || u.minutes.length >= c.groq_rpm || u.minutes.reduce((n, x) => n + x.tokens, 0) + reserve > tpmCap) throw Error('Groq local budget exhausted');
         minute = { at: this.now(), tokens: reserve };
         u.groq_requests++; u.groq_tokens += reserve; u.minutes.push(minute);
       }
@@ -743,7 +785,7 @@ class Router {
     if (!response.ok || data.success === false) {
       refund();
       if ((tier === 'cloudflare' || tier === 'cloudflare-chat') && (response.status === 429 || data.errors?.some(e => e.code === 3036))) u.cf_blocked = true;
-      if (tier === 'groq' && response.status === 429) u.groq_blocked_until = this.now() + 60000;
+      if (tier === 'groq' && response.status === 429) u.groq_blocked_until = this.now() + parseGroqResetMs(response.headers);
       this.store.set(u); throw Error(redact(`${response.status}: ${data.errors?.map(e => `${e.code} ${e.message}`).join('; ') || data.error?.message || 'request failed'}`, [key]));
     }
     if (tier === 'cloudflare-chat') {
@@ -764,18 +806,21 @@ class Router {
       }
       const limitRequestsRaw = response.headers?.get('x-ratelimit-limit-requests');
       const remainingRequestsRaw = response.headers?.get('x-ratelimit-remaining-requests');
+      const limitTokensRaw = response.headers?.get('x-ratelimit-limit-tokens');
       const remainingTokensRaw = response.headers?.get('x-ratelimit-remaining-tokens');
       const parseNum = (v: string | null | undefined): number | null => (v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
       const limitRequests = parseNum(limitRequestsRaw);
       const remainingRequests = parseNum(remainingRequestsRaw);
+      const limitTokens = parseNum(limitTokensRaw);
       const remainingTokens = parseNum(remainingTokensRaw);
       if (limitRequests != null && limitRequests > 0) u.groq_rpd_limit = limitRequests;
+      if (limitTokens != null && limitTokens > 0) u.groq_tpm_limit = limitTokens;
       if (remainingRequests != null) {
         const effectiveLimit = (limitRequests != null && limitRequests > 0) ? limitRequests : this.groqRpdCap(u, c);
         const used = Math.max(0, effectiveLimit - remainingRequests);
         u.groq_requests = (limitRequests != null && limitRequests > 0) ? used : Math.max(u.groq_requests, used);
       }
-      if (remainingTokens != null && remainingTokens <= 0) u.groq_blocked_until = this.now() + 60000;
+      if (remainingTokens != null && remainingTokens <= 0) u.groq_blocked_until = this.now() + parseGroqResetMs(response.headers);
       this.store.set(u);
       if (data.choices?.[0]?.finish_reason === 'length') throw Error('Groq chat reached its output limit');
       const content = data.choices?.[0]?.message?.content;
@@ -1006,4 +1051,4 @@ class Router {
   }
 }
 
-module.exports = { Router, DEFAULTS, GROQ_MODEL, PROMPTS, config, redact, capped, nextUsageAt, windowOf, continuity, complexity, privateProject, splitQuote };
+module.exports = { Router, DEFAULTS, GROQ_MODEL, PROMPTS, config, redact, capped, nextUsageAt, windowOf, continuity, complexity, privateProject, splitQuote, parseGroqResetMs };

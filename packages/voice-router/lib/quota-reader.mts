@@ -10,16 +10,30 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
-// A source checkout has the panel as a sibling (`extensions/chat/lib`); a packaged extension bundles this folder
-// at <extension>/voice-router/lib, next to the panel's own lib (../../lib).
+// A source checkout has the panel as a sibling (`extensions/chat/lib`); a packaged extension bundles quota-sources
+// into `_shared.bundle.js`, so resolve lazily and never crash on module import when only LOW_QUOTA_THRESHOLD is needed.
 const here = path.dirname(fileURLToPath(import.meta.url));
-const quotaSourcesPath = [
-  path.join(here, '..', '..', '..', 'extensions', 'chat', 'lib', 'quota-sources.ts'),
-  path.join(here, '..', '..', 'lib', 'quota-sources.ts'),
-  path.join(here, '..', '..', 'ai-chat-panel', 'lib', 'quota-sources.ts'),
-].find((file) => fs.existsSync(file)) || '../../../extensions/chat/lib/quota-sources.ts';
-const { parseClaudeCache: parseClaudeCacheCanonical, parseClaudeWeeklyState: parseClaudeWeeklyStateCanonical, findLatestCodexRateLimit } =
-  require(quotaSourcesPath);
+let cachedQuotaSources = undefined;
+function loadQuotaSources() {
+  if (cachedQuotaSources !== undefined) return cachedQuotaSources;
+  const candidate = [
+    path.join(here, '..', '..', '..', 'extensions', 'chat', 'lib', 'quota-sources.ts'),
+    path.join(here, '..', '..', 'lib', 'quota-sources.ts'),
+    path.join(here, '..', '..', 'lib', 'quota-sources.js'),
+    path.join(here, '..', '..', 'ai-chat-panel', 'lib', 'quota-sources.ts'),
+    path.join(here, '..', '..', 'ai-chat-panel', 'lib', 'quota-sources.js'),
+  ].find((file) => fs.existsSync(file));
+  if (!candidate) {
+    cachedQuotaSources = null;
+    return null;
+  }
+  try {
+    cachedQuotaSources = require(candidate);
+  } catch {
+    cachedQuotaSources = null;
+  }
+  return cachedQuotaSources;
+}
 
 const CODEX_TAIL_BYTES = 512 * 1024;
 const CODEX_CANDIDATE_FILES = 5;
@@ -29,12 +43,14 @@ function claudeConfigDir() {
 }
 
 function parseClaudeCache(value) {
-  const parsed = parseClaudeCacheCanonical(value);
+  const qs = loadQuotaSources();
+  const parsed = qs?.parseClaudeCache?.(value);
   return parsed ? { used: parsed.used, remaining: parsed.remaining } : null;
 }
 
 function parseClaudeWeeklyState(value) {
-  const parsed = parseClaudeWeeklyStateCanonical(value);
+  const qs = loadQuotaSources();
+  const parsed = qs?.parseClaudeWeeklyState?.(value);
   return parsed ? { used: parsed.used, remaining: parsed.remaining } : null;
 }
 
@@ -121,7 +137,7 @@ function readCodex5hRemaining() {
     for (const file of files) {
       let usage;
       try {
-        usage = findLatestCodexRateLimit(readFileTailSync(file.filePath));
+        usage = loadQuotaSources()?.findLatestCodexRateLimit?.(readFileTailSync(file.filePath));
       } catch {
         continue;
       }

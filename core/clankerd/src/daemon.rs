@@ -174,6 +174,8 @@ impl ConnCtx {
                 "sessionDir": home.chats().to_string_lossy(),
                 "attachmentsDir": home.attachments().to_string_lossy(),
                 "codeInline": true,
+                "shelf": 1,
+                "shelfCaps": crate::hub_shelf::SHELF_CAPS,
             });
         }
         if let Some(sha) = &self.binary_sha256 {

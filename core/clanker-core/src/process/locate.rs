@@ -206,6 +206,15 @@ fn candidates(agent: &str) -> Vec<PathBuf> {
                 "openai.chatgpt-",
                 &["bin", &format!("{os}-{arch}"), exe],
             ));
+            #[cfg(target_os = "macos")]
+            found.extend([
+                PathBuf::from("/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"),
+                home.join("Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"),
+                PathBuf::from("/Applications/Codex.app/Contents/Resources/codex"),
+                home.join("Applications/Codex.app/Contents/Resources/codex"),
+                PathBuf::from("/Applications/Codex.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"),
+                home.join("Applications/Codex.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"),
+            ]);
         }
         "gemini" if cfg!(windows) => found.push(
             home.join(".gemini")

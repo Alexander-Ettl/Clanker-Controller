@@ -2,7 +2,7 @@
     "name": "ai-chat-panel",
     "displayName": "Clanker Controller",
     "description": "One chat for Claude Code, Codex, Gemini, GitHub Copilot, Grok and any ACP agent in VS Code and Antigravity IDE. Usage-aware scheduling, parallel worktrees, Routines, undo, CAD and GitHub Stage, and voice.",
-    "version": "0.7.2",
+    "version": "0.7.3",
     "publisher": "local",
     "license": "MPL-2.0",
     "repository": {
@@ -93,6 +93,7 @@
             { "command": "aiChatPanel.compactContext", "title": "Clanker: Compact Context Now" },
             { "command": "aiChatPanel.jumpToWaitingAgent", "title": "Clanker: Jump to Waiting Agent" },
             { "command": "aiChatPanel.openGithubStage", "title": "Clanker: Open GitHub Stage (PRs, Issues & Releases)" },
+            { "command": "aiChatPanel.openMediaFullscreen", "title": "Open Media in Fullscreen", "category": "Clanker Controller", "icon": "$(screen-full)" },
             { "command": "aiChatPanel.restartDaemon", "title": "Clanker: Restart Background Daemon" },
             { "command": "aiChatPanel.sendFeedback", "title": "Clanker: Report a Bug or Request a Feature" },
             { "command": "aiChatPanel.connectCompare", "title": "Clanker: Connect this chat to Atlas Compare" },
@@ -269,8 +270,20 @@
             ],
             "explorer/context": [
                 {
+                    "command": "aiChatPanel.openMediaFullscreen",
+                    "when": "resourceExtname =~ /\\.(mp4|m4v|webm|mov|ogv|mkv|avi|m2ts|png|jpe?g|webp|gif|bmp|avif|ico|svg)$/i",
+                    "group": "navigation@98"
+                },
+                {
                     "command": "aiChatPanel.addToChat",
                     "group": "navigation@99"
+                }
+            ],
+            "editor/title": [
+                {
+                    "command": "aiChatPanel.openMediaFullscreen",
+                    "when": "resourceExtname =~ /\\.(mp4|m4v|webm|mov|ogv|mkv|avi|m2ts|png|jpe?g|webp|gif|bmp|avif|ico|svg)$/i",
+                    "group": "navigation@1"
                 }
             ],
             "editor/title/context": [
@@ -597,6 +610,12 @@
                     "scope": "application",
                     "markdownDescription": "Shell command or script executed before every prompt when `aiChatPanel.policyHookEnabled` is enabled (for example `./scripts/check-policy.sh` or `python3 /etc/clanker/policy.py`). User-only setting."
                 },
+                "aiChatPanel.syncChatsThrough": {
+                    "type": "string",
+                    "default": "",
+                    "scope": "machine",
+                    "markdownDescription": "Keeps your messages and the agents' answers the same on all your computers through one of them. Set in Chat Settings > Remote on every computer that takes part. Empty: off."
+                },
                 "aiChatPanel.boundedHandoff": {
                     "type": "boolean",
                     "default": false,
@@ -767,7 +786,7 @@
                     "type": "string",
                     "enum": ["groq", "cloudflare", "custom", "local"],
                     "default": "groq",
-                    "markdownDescription": "Speech-to-text backend for dictation. `groq` (default) uses Groq's cloud Whisper API (automatically falling back to Cloudflare Whisper or Custom if configured). `cloudflare` uses Cloudflare Workers AI `@cf/openai/whisper-large-v3-turbo` with your existing Cloudflare credentials. `custom` uses any OpenAI-compatible endpoint (`aiChatPanel.customProviderBaseUrl`). `local` runs whisper.cpp on this machine."
+                    "markdownDescription": "Speech-to-text backend for dictation. `groq` (default) uses Groq's cloud Whisper API (automatically falling back to Cloudflare Whisper or Custom if configured). `cloudflare` uses Cloudflare Workers AI `@cf/openai/whisper-large-v3-turbo` with your existing Cloudflare credentials. `custom` uses any OpenAI-compatible endpoint (`aiChatPanel.customProviderBaseUrl`). `local` runs Whisper or NVIDIA Parakeet on this machine."
                 },
                 "aiChatPanel.customProviderBaseUrl": {
                     "type": "string",
@@ -858,9 +877,9 @@
                 },
                 "aiChatPanel.voiceTranscriptionMode": {
                     "type": "string",
-                    "enum": ["formatted", "live"],
-                    "default": "formatted",
-                    "markdownDescription": "How voice dictation delivers text into the composer. `formatted` records full speech, transcribes, then runs the second LLM cleanup layer; `live` streams words incrementally into the composer as you speak with punctuation settling on short pauses and no post-LLM wait."
+                    "enum": ["auto", "formatted", "live"],
+                    "default": "auto",
+                    "markdownDescription": "How voice dictation delivers text into the composer. `auto` uses `live` with a local Parakeet model and `formatted` otherwise. `formatted` records full speech, transcribes, then runs the second LLM cleanup layer; `live` streams words incrementally into the composer as you speak with punctuation settling on short pauses and no post-LLM wait."
                 },
                 "aiChatPanel.voiceGroqModel": {
                     "type": "string",
@@ -876,9 +895,9 @@
                 },
                 "aiChatPanel.voiceLocalModel": {
                     "type": "string",
-                    "enum": ["base.en", "small.en", "medium.en", "small", "large-v3-turbo"],
+                    "enum": ["base.en", "small.en", "medium.en", "parakeet-unified-en-0.6b", "small", "large-v3-turbo", "parakeet-tdt-0.6b-v3"],
                     "default": "small.en",
-                    "markdownDescription": "On-device whisper.cpp model used when `aiChatPanel.voiceProvider` is `local`. Includes English-only (`*.en`) and Multilingual models; downloaded on demand outside this workspace."
+                    "markdownDescription": "On-device speech model used when `aiChatPanel.voiceProvider` is `local`. English only: Whisper `*.en` and `parakeet-unified-en-0.6b`. Multilingual: Whisper `small` and `large-v3-turbo`, and `parakeet-tdt-0.6b-v3` (25 European languages). Downloaded on demand outside this workspace."
                 },
                 "aiChatPanel.typingAssist": {
                     "type": "object",

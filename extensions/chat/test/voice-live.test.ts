@@ -7,6 +7,7 @@ const {
   pcmToWav,
   mergeLiveText,
   LiveDictationSession,
+  HiddenDictationSession,
 } = require('../lib/voice-live.ts');
 
 function makePcm(ms: number): Buffer {
@@ -131,4 +132,158 @@ test('LiveDictationSession streams natively over WebSocket when Cloudflare Deepg
   assert.equal(res.text, 'Streamed live.');
   assert.ok(updates.some((u) => u.state === 'streaming' && u.interim === 'streamed'));
   assert.ok(updates.some((u) => u.state === 'committed' && u.committed === 'Streamed live.'));
+});
+
+test('LiveDictationSession takes a short breath as the end once an utterance is long, before the limit cuts a word', () => {
+  const commits: number[] = [];
+  const session = new LiveDictationSession({
+    now: () => 0, isLocal: true, interimIntervalMs: 1e9, pauseCommitMs: 650, maxUtteranceMs: 20000, eagerPauseMs: 250,
+    transcribeWav: async (wav: Buffer) => { commits.push(Math.round((wav.length - 44) / BYTES_PER_MS)); return 'x'; },
+  });
+  const say = (ms: number, level: number) => { for (let t = 0; t < ms; t += 50) session.push(makePcm(50), { level }); };
+  say(5000, 0.5); say(300, 0.01); say(6000, 0.5);
+  assert.equal(session.utteranceBytes / BYTES_PER_MS, 11300, 'the early breath did not end it');
+  say(300, 0.01);
+  assert.equal(session.utteranceBytes, 0, 'the breath after ten seconds did');
+  return session.commitQueue.then(() => assert.deepEqual(commits, [11550]));
+});
+
+test('HiddenDictationSession keeps short recordings (<15 s) on the whole-recording path with zero calls', async () => {
+  let calls = 0;
+  const session = new HiddenDictationSession({
+    transcribeWav: async () => { calls++; return 'should not run'; },
+  });
+  for (let t = 0; t < 12000; t += 200) session.push(makePcm(200), { level: 0.4 });
+  const res = await session.finish();
+  assert.equal(res.used, false);
+  assert.equal(res.chunkCount, 0);
+  assert.equal(calls, 0);
+});
+
+test('HiddenDictationSession cuts midway through natural pauses after 15 s, carries context, and force-cuts at 28 s', async () => {
+  const calls: Array<{ ms: number; prompt: string }> = [];
+  const session = new HiddenDictationSession({
+    vocabularyPrompt: 'Clanker Controller',
+    transcribeWav: async (wav: Buffer, { prompt }: { prompt: string }) => {
+      const ms = Math.round((wav.length - 44) / BYTES_PER_MS);
+      calls.push({ ms, prompt });
+      if (calls.length === 1) return 'First long segment ended cleanly.';
+      if (calls.length === 2) return 'Second continuous segment hit the cap.';
+      return 'Final trailing phrase.';
+    },
+  });
+  const feed = (ms: number, level: number) => {
+    for (let t = 0; t < ms; t += 100) session.push(makePcm(100), { level });
+  };
+
+  // 15.2 s speech + 400 ms pause -> cuts midway through pause (leaves ~200 ms quiet for next chunk)
+  feed(15200, 0.5);
+  feed(400, 0.01);
+  assert.equal(session.chunkCount, 1);
+
+  // 28 s continuous speech without pause -> force-cuts at 28 s
+  feed(28000, 0.5);
+  assert.equal(session.chunkCount, 2);
+
+  // 2.2 s speech tail -> transcribed as normal final tail
+  feed(2200, 0.5);
+  const res = await session.finish();
+  assert.equal(res.used, true);
+  assert.equal(res.chunkCount, 2);
+  assert.equal(res.reprocessedTail, false);
+  assert.equal(res.droppedSilentTail, false);
+  assert.equal(calls.length, 3);
+  assert.ok(calls[0].ms >= 15300 && calls[0].ms <= 15500, `cut midway through 400 ms pause, got ${calls[0].ms} ms`);
+  assert.equal(calls[0].prompt, 'Clanker Controller');
+  assert.match(calls[1].prompt, /First long segment ended cleanly\./);
+  assert.match(calls[2].prompt, /Second continuous segment hit the cap\./);
+  assert.equal(res.text, 'First long segment ended cleanly. Second continuous segment hit the cap. Final trailing phrase.');
+});
+
+test('HiddenDictationSession drops silent subsecond tails via VAD to prevent Whisper hallucinations', async () => {
+  const calls: number[] = [];
+  let vadCalls = 0;
+  const session = new HiddenDictationSession({
+    detectSpeechEnd: async () => { vadCalls++; return 0; },
+    transcribeWav: async (wav: Buffer) => {
+      calls.push(Math.round((wav.length - 44) / BYTES_PER_MS));
+      return 'Main dictation body.';
+    },
+  });
+  const feed = (ms: number, level: number) => {
+    for (let t = 0; t < ms; t += 100) session.push(makePcm(100), { level });
+  };
+
+  feed(15000, 0.5);
+  feed(500, 0.01);
+  assert.equal(session.chunkCount, 1);
+  // 0.36 s noisy click/tail that VAD identifies as silence (0)
+  feed(360, 0.25);
+
+  const res = await session.finish();
+  assert.equal(res.used, true);
+  assert.equal(res.droppedSilentTail, true);
+  assert.equal(res.reprocessedTail, false);
+  assert.equal(vadCalls, 1);
+  assert.equal(calls.length, 1, 'silent tail must not trigger a Whisper call');
+  assert.equal(res.text, 'Main dictation body.');
+});
+
+test('HiddenDictationSession reprocesses short uncertain speech endings with the preceding chunk', async () => {
+  const calls: Array<{ ms: number; prompt: string }> = [];
+  const session = new HiddenDictationSession({
+    vocabularyPrompt: 'Vocab',
+    detectSpeechEnd: async () => 0.55,
+    transcribeWav: async (wav: Buffer, { prompt }: { prompt: string }) => {
+      const ms = Math.round((wav.length - 44) / BYTES_PER_MS);
+      calls.push({ ms, prompt });
+      if (calls.length === 1) return 'Check the deployment';
+      return 'Check the deployment please.';
+    },
+  });
+  const feed = (ms: number, level: number) => {
+    for (let t = 0; t < ms; t += 100) session.push(makePcm(100), { level });
+  };
+
+  feed(15000, 0.5);
+  feed(400, 0.01);
+  assert.equal(session.chunkCount, 1);
+  // 600 ms short speech tail ("please.")
+  feed(600, 0.5);
+
+  const res = await session.finish();
+  assert.equal(res.used, true);
+  assert.equal(res.reprocessedTail, true);
+  assert.equal(calls.length, 2);
+  assert.ok(calls[1].ms > calls[0].ms, 'second call combines preceding chunk + short tail');
+  assert.equal(calls[1].prompt, 'Vocab', 'reprocessed chunk reuses the base prompt before that chunk');
+  assert.equal(res.text, 'Check the deployment please.');
+});
+
+test('HiddenDictationSession falls back cleanly when a background chunk fails or session is cancelled', async () => {
+  let aborted = false;
+  const failing = new HiddenDictationSession({
+    transcribeWav: async () => { throw new Error('Groq 429'); },
+  });
+  for (let t = 0; t < 15200; t += 200) failing.push(makePcm(200), { level: 0.5 });
+  for (let t = 0; t < 600; t += 200) failing.push(makePcm(200), { level: 0.01 });
+  const failRes = await failing.finish();
+  assert.equal(failRes.used, false);
+  assert.match(String(failRes.error?.message), /Groq 429/);
+
+  const cancelling = new HiddenDictationSession({
+    transcribeWav: async (_wav: Buffer, { signal }: { signal: AbortSignal }) => new Promise<string>((_resolve, reject) => {
+      signal.addEventListener('abort', () => {
+        aborted = true;
+        reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+      });
+    }),
+  });
+  for (let t = 0; t < 15200; t += 200) cancelling.push(makePcm(200), { level: 0.5 });
+  for (let t = 0; t < 600; t += 200) cancelling.push(makePcm(200), { level: 0.01 });
+  await new Promise((r) => setTimeout(r, 10));
+  cancelling.cancel();
+  assert.equal(aborted, true);
+  const cancelRes = await cancelling.finish();
+  assert.equal(cancelRes.used, false);
 });

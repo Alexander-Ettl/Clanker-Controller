@@ -42,7 +42,7 @@ flowchart TD
 - **One program everywhere.** The hub is the same `clankerd` that runs on a laptop. A "cloud" is a hub that never sleeps: a home server first, a hosted one later. Hosted means a virtual machine per customer, never several customers in one hub.
 - **One owner per chat.** Exactly one hub writes a chat; every other device shows it and sends commands to it. A chat moves to another hub only while it is idle. There is no merging of two diverged copies.
 - **Devices are remote controls.** A new device is paired with a one-time code or QR and gets its own key, which can be revoked on its own. A phone needs no provider login.
-- **What syncs:** skills and instructions, one way and only when switched on; Clanker's settings through VS Code's Settings Sync; the list of projects through the code that was sent. Code travels as Git objects over SSH, what is committed included. Provider logins, permissions and machine-specific paths do not sync.
+- **What syncs:** chats between the user's own computers through one hub, only when switched on (`hub_shelf.rs`, `shelf_sync.rs`, `lib/chat-sync.ts`; one list of messages per chat that only grows, compared by checksum, so what both sides wrote ends up in one chat; steps, files and images stay); skills and instructions, one way and only when switched on; Clanker's settings through VS Code's Settings Sync; the list of projects through the code that was sent. Code travels as Git objects over SSH, what is committed included. Provider logins, permissions and machine-specific paths do not sync.
 - **Network:** Tailscale and SSH to begin with. A built-in peer-to-peer connection can follow in a separate program.
 
 ## Where work runs

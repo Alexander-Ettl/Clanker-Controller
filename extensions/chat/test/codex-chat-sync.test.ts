@@ -82,6 +82,7 @@ test('partial replies grow in place, tool results persist, and the completion ad
   let result = mergeTurns(c, turns, 'local');
   assert.equal(result.active, true);
   assert.equal(c.codexSync.turnId, 'local');
+  assert.equal(c.messages.find((m) => m.text === 'Half').growing, true, 'other computers wait for the whole answer');
   turns[1].items[1].text = 'Whole answer';
   turns[1].items[2].status = 'completed';
   turns[1].items[2].result = { content: [{ type: 'text', text: 'Opened page' }] };
@@ -89,6 +90,7 @@ test('partial replies grow in place, tool results persist, and the completion ad
   result = mergeTurns(c, turns, anchorTurn(c, turns));
   assert.equal(result.active, false);
   assert.equal(c.messages.filter(m => m.role === 'assistant').at(-1).text, 'Whole answer');
+  assert.equal(c.messages.some((m) => m.growing), false);
   assert.equal(c.messages.at(-1).event.output, 'Opened page');
   assert.equal(c.messages.at(-1).done, true);
   assert.equal(c.codexSync.turnId, 'remote');

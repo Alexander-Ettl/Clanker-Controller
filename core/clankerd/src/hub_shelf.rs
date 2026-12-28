@@ -1,0 +1,1300 @@
+//! The chats that all computers of one person share.
+//!
+//! Every chat is a list of messages that only grows: one file, one line for each message, numbered as they arrive. A
+//! computer adds what it said and asks for what came after the last number it saw (`shelf_sync`). The same message sent
+//! twice is there once, and a corrected one is a new line. Nothing here reads, merges or clears up messages; only
+//! deleting a chat takes its words away.
+//!
+//! `sum` is a check over all messages of a chat. Whenever a computer's differs, for whatever reason (a damaged line, a
+//! hub restored from a copy), it asks for the whole list and both sides fill their gaps.
+//!
+//! Performance: each chat keeps an in-memory byte-offset index `(n, offset, len)` plus lightweight metadata (`turn`,
+//! `title`, `created`, `project`, latest preview) and a hub-global monotonic revision (`rev`) + startup `epoch`.
+//! - `list` with `{ since, epoch }` returns ~70 bytes when unchanged, or only the chats modified since `since`.
+//! - `get` / `tail` / `peek` seek straight to the needed byte range instead of re-reading from line 1.
+//! - `addMany` / `getMany` batch many chats into a single RPC, and optional raw-deflate `z` shrinks wire payloads.
+
+use std::collections::{BTreeMap, HashMap};
+use std::fs;
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::thread;
+use std::time::Duration;
+
+use clanker_core::chat_store::{is_valid_chat_id, write_atomic};
+use clanker_protocol::RpcError;
+use flate2::read::DeflateDecoder;
+use flate2::write::DeflateEncoder;
+use flate2::Compression;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+use crate::agent_bridge_events::{b64_decode, b64_encode};
+use crate::hub::lock;
+use crate::hub_home::HubHome;
+
+pub const METHOD_HUB_SHELF: &str = "clanker/hub.shelf";
+pub const ERR_SHELF: &str = "SHELF";
+/// How much one question or answer may carry; a frame holds several times that.
+pub const BATCH: usize = 4 * 1024 * 1024;
+/// Capabilities advertised in `welcome.hub.shelfCaps` for negotiated fast paths.
+pub const SHELF_CAPS: &[&str] = &["delta", "peek", "tail", "batch", "z"];
+const MAX_KEY: usize = 200;
+/// Only compress payloads above this threshold (deflate + base64 hurts tiny payloads).
+const COMPRESS_MIN: usize = 1024;
+/// Guard against zip bombs on incoming compressed batches (4x BATCH = 16 MiB).
+const MAX_DECOMPRESS: usize = 16 * 1024 * 1024;
+/// A copy of a file with damaged lines, for whoever wants to look.
+const DAMAGED: &str = "damaged";
+const DAMAGED_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+const PREVIEW_CHARS: usize = 180;
+
+const KEY_TITLE: &str = "title";
+const KEY_CREATED: &str = "created";
+const KEY_PROJECT: &str = "project";
+
+/// What a message is called and a hash of what it says.
+pub type Known = BTreeMap<String, String>;
+
+fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
+}
+
+fn is_zero_usize(v: &usize) -> bool {
+    *v == 0
+}
+
+fn hex16(digest: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(32);
+    for &b in &digest[..16] {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+struct ShaWriter(Sha256);
+
+impl Write for ShaWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.update(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Zero-allocation SHA-256 (16-byte hex) of canonical JSON serialization of `body`.
+pub fn hash_of(body: &Value) -> String {
+    let mut w = ShaWriter(Sha256::new());
+    let _ = serde_json::to_writer(&mut w, body);
+    hex16(&w.0.finalize())
+}
+
+pub fn short_hash(bytes: &[u8]) -> String {
+    hex16(&Sha256::digest(bytes))
+}
+
+pub fn sum_of(known: &Known) -> String {
+    let mut hasher = Sha256::new();
+    for (key, hash) in known {
+        hasher.update(key.as_bytes());
+        hasher.update(b"\n");
+        hasher.update(hash.as_bytes());
+        hasher.update(b"\n");
+    }
+    hex16(&hasher.finalize())
+}
+
+/// Compresses JSON bytes with deflate (level 5) + base64 if smaller than the raw JSON.
+pub fn compress_json(raw: &[u8]) -> Option<String> {
+    if raw.len() < COMPRESS_MIN {
+        return None;
+    }
+    let mut enc = DeflateEncoder::new(Vec::with_capacity(raw.len() / 4), Compression::new(5));
+    enc.write_all(raw).ok()?;
+    let zipped = enc.finish().ok()?;
+    let encoded = b64_encode(&zipped);
+    (encoded.len() + 16 < raw.len()).then_some(encoded)
+}
+
+/// Decompresses a `compress_json` payload with an upper bound to guard against bombs.
+pub fn decompress_json(encoded: &str) -> Result<Vec<u8>, RpcError> {
+    let zipped = b64_decode(encoded).ok_or_else(|| wrong("invalid compressed payload"))?;
+    let mut dec = DeflateDecoder::new(zipped.as_slice()).take((MAX_DECOMPRESS + 1) as u64);
+    let mut out = Vec::new();
+    dec.read_to_end(&mut out).map_err(failed)?;
+    if out.len() > MAX_DECOMPRESS {
+        return Err(wrong("compressed payload too large"));
+    }
+    Ok(out)
+}
+
+fn encode_entries_field(entries: &[Entry], z: bool) -> Result<(&'static str, Value), RpcError> {
+    if z && !entries.is_empty() {
+        let raw = serde_json::to_vec(entries).map_err(failed)?;
+        if let Some(packed) = compress_json(&raw) {
+            return Ok(("entriesZ", Value::String(packed)));
+        }
+    }
+    Ok(("entries", serde_json::to_value(entries).map_err(failed)?))
+}
+
+/// One message, or something else that is known of a chat, such as its title. The newest line with a key counts.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Entry {
+    #[serde(skip_serializing_if = "is_zero_u64")]
+    pub n: u64,
+    pub key: String,
+    /// Where it belongs: the time of the prompt that it is or answers, never before an earlier one.
+    #[serde(skip_serializing_if = "is_zero_u64")]
+    pub turn: u64,
+    pub body: Value,
+    /// The computer it was said on and what else the others may want to know. Not part of what it says.
+    #[serde(skip_serializing_if = "Value::is_null")]
+    pub from: Value,
+    /// Everything before this line was deleted.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub gone: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Preview {
+    pub role: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub at: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub device: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub interrupted: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Card {
+    pub id: String,
+    pub n: u64,
+    pub sum: String,
+    #[serde(default)]
+    pub gone: bool,
+    /// Latest message turn timestamp (ms), for newest-first ordering without reading chat files.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub turn: u64,
+    /// Approximate file size on the hub, so clients can decide tail-first vs full fetch.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub bytes: u64,
+    /// Number of live keys on the hub.
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub count: usize,
+    /// Latest chat title (omitted when empty/absent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Optional latest spoken message snippet (only included when requested with `preview: true`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<Preview>,
+}
+
+#[derive(Default)]
+struct Chat {
+    n: u64,
+    rev: u64,
+    gone: bool,
+    known: Known,
+    sum: String,
+    /// `(entry.n, byte_offset, line_byte_len)` for every entry line currently in `{id}.jsonl`.
+    offsets: Vec<(u64, u64, usize)>,
+    bytes: u64,
+    turn: u64,
+    title: Option<Entry>,
+    created: Option<Entry>,
+    project: Option<Entry>,
+    preview: Option<Preview>,
+}
+
+fn short_preview(text: &str) -> String {
+    let trimmed = text.trim();
+    if trimmed.chars().count() <= PREVIEW_CHARS {
+        return trimmed.to_owned();
+    }
+    let mut out: String = trimmed.chars().take(PREVIEW_CHARS).collect();
+    out.push('…');
+    out
+}
+
+fn is_spoken_key(key: &str) -> bool {
+    key.starts_with(['u', 'a']) && key[1..].starts_with(['|', '~'])
+}
+
+impl Chat {
+    fn hear(&mut self, entry: &Entry, offset: u64, len: usize) {
+        self.n = self.n.max(entry.n);
+        self.gone = entry.gone;
+        self.offsets.push((entry.n, offset, len));
+        self.bytes = offset + len as u64;
+        if entry.gone {
+            self.known.clear();
+            self.turn = 0;
+            self.title = None;
+            self.created = None;
+            self.project = None;
+            self.preview = None;
+        } else {
+            self.known.insert(entry.key.clone(), hash_of(&entry.body));
+            if entry.turn > self.turn {
+                self.turn = entry.turn;
+            }
+            match entry.key.as_str() {
+                KEY_TITLE => self.title = Some(entry.clone()),
+                KEY_CREATED => self.created = Some(entry.clone()),
+                KEY_PROJECT => self.project = Some(entry.clone()),
+                key if is_spoken_key(key) => {
+                    let role = entry.body["role"].as_str().unwrap_or_default().to_owned();
+                    let at = entry.body["at"].as_str().unwrap_or_default().to_owned();
+                    let text = entry.body["text"]
+                        .as_str()
+                        .map(short_preview)
+                        .unwrap_or_default();
+                    let device = entry.from["device"].as_str().unwrap_or_default().to_owned();
+                    let interrupted = entry.body["interrupted"] == true;
+                    if !role.is_empty() {
+                        self.preview = Some(Preview {
+                            role,
+                            at,
+                            device,
+                            text,
+                            interrupted,
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn meta_entries(&self) -> Vec<Entry> {
+        let mut out = Vec::with_capacity(3);
+        for entry in [&self.created, &self.project, &self.title]
+            .into_iter()
+            .flatten()
+        {
+            out.push(entry.clone());
+        }
+        out
+    }
+
+    fn card(&self, id: &str, with_preview: bool) -> Card {
+        let title = self
+            .title
+            .as_ref()
+            .and_then(|e| e.body["title"].as_str())
+            .filter(|t| !t.is_empty())
+            .map(str::to_owned);
+        Card {
+            id: id.to_owned(),
+            n: self.n,
+            sum: self.sum.clone(),
+            gone: self.gone,
+            turn: self.turn,
+            bytes: self.bytes,
+            count: self.known.len(),
+            title,
+            preview: if with_preview {
+                self.preview.clone()
+            } else {
+                None
+            },
+        }
+    }
+}
+
+struct ShelfState {
+    epoch: String,
+    rev: u64,
+    chats: HashMap<String, Chat>,
+}
+
+impl ShelfState {
+    fn active_count(&self) -> usize {
+        self.chats.values().filter(|c| !c.gone).count()
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AddItem {
+    id: String,
+    #[serde(default)]
+    entries: Vec<Entry>,
+    #[serde(default)]
+    more: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GetItem {
+    id: String,
+    #[serde(default)]
+    after: u64,
+    #[serde(default)]
+    tail: Option<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase")]
+enum Ask {
+    List {
+        #[serde(default)]
+        since: Option<u64>,
+        #[serde(default)]
+        epoch: Option<String>,
+        #[serde(default)]
+        preview: bool,
+    },
+    /// The messages after number `after`, as many as fit into one answer.
+    Get {
+        id: String,
+        after: u64,
+        #[serde(default)]
+        z: bool,
+    },
+    /// Latest `last` messages plus chat metadata, for instant rendering without downloading full history.
+    Tail {
+        id: String,
+        #[serde(default)]
+        last: Option<usize>,
+        #[serde(default)]
+        before: Option<u64>,
+        #[serde(default)]
+        z: bool,
+    },
+    /// Single-chat 1-RTT check & delta/tail fetch.
+    Peek {
+        id: String,
+        #[serde(default)]
+        after: u64,
+        #[serde(default)]
+        sum: Option<String>,
+        #[serde(default)]
+        tail: Option<usize>,
+        #[serde(default)]
+        z: bool,
+    },
+    Add {
+        id: String,
+        #[serde(default)]
+        entries: Vec<Entry>,
+        #[serde(default, rename = "entriesZ")]
+        entries_z: Option<String>,
+        /// These only make sense with what is here already. If it was deleted meanwhile, they are not taken.
+        #[serde(default)]
+        more: bool,
+    },
+    /// Batched add across multiple chats in one RPC.
+    AddMany {
+        #[serde(default)]
+        items: Vec<AddItem>,
+        #[serde(default, rename = "itemsZ")]
+        items_z: Option<String>,
+    },
+    /// Batched get/tail across multiple chats in one RPC.
+    GetMany {
+        #[serde(default)]
+        items: Vec<GetItem>,
+        #[serde(default)]
+        z: bool,
+    },
+    /// `n`: the last number the person who deletes has seen. If the chat went on since, it stays.
+    Delete { id: String, n: u64 },
+}
+
+pub struct HubShelf {
+    dir: PathBuf,
+    state: Mutex<Option<ShelfState>>,
+}
+
+fn wrong(text: &str) -> RpcError {
+    RpcError::new(ERR_SHELF, text)
+}
+
+fn failed(e: impl std::fmt::Display) -> RpcError {
+    wrong(&e.to_string())
+}
+
+/// The editor's own ids have no dot. Windows can't name a file like a device.
+pub fn is_chat_id(id: &str) -> bool {
+    let device = |name: &str| {
+        ["con", "prn", "aux", "nul"].contains(&name)
+            || name.len() == 4 && (name.starts_with("com") || name.starts_with("lpt"))
+    };
+    is_valid_chat_id(id) && !id.contains('.') && !device(&id.to_ascii_lowercase())
+}
+
+type IndexedEntries = (Vec<(Entry, u64, usize)>, bool);
+
+/// Reads all valid entries of a file along with each line's `(byte_offset, byte_len)` and whether every line parsed.
+fn read_indexed(file: &Path) -> io::Result<IndexedEntries> {
+    let raw = match fs::read(file) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((Vec::new(), true)),
+        Err(e) => return Err(e),
+    };
+    let mut whole = raw.is_empty() || raw.ends_with(b"\n");
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    while pos < raw.len() {
+        let end = raw[pos..]
+            .iter()
+            .position(|&b| b == b'\n')
+            .map_or(raw.len(), |rel| pos + rel + 1);
+        let line = &raw[pos..end];
+        let trimmed = line.strip_suffix(b"\n").unwrap_or(line);
+        if !trimmed.is_empty() {
+            match serde_json::from_slice::<Entry>(trimmed) {
+                Ok(entry) => out.push((entry, pos as u64, line.len())),
+                Err(_) => whole = false,
+            }
+        }
+        pos = end;
+    }
+    Ok((out, whole))
+}
+
+/// Seeks straight to `start_offset` and reads `byte_len` bytes, parsing each JSONL entry.
+fn read_slice(file: &Path, start_offset: u64, byte_len: usize) -> io::Result<Vec<Entry>> {
+    if byte_len == 0 {
+        return Ok(Vec::new());
+    }
+    let mut f = fs::File::open(file)?;
+    f.seek(SeekFrom::Start(start_offset))?;
+    let mut buf = vec![0u8; byte_len];
+    let mut filled = 0;
+    while filled < byte_len {
+        let n = f.read(&mut buf[filled..])?;
+        if n == 0 {
+            break;
+        }
+        filled += n;
+    }
+    buf.truncate(filled);
+    let mut entries = Vec::new();
+    for line in buf.split(|&b| b == b'\n').filter(|l| !l.is_empty()) {
+        if let Ok(entry) = serde_json::from_slice::<Entry>(line) {
+            entries.push(entry);
+        }
+    }
+    Ok(entries)
+}
+
+/// Otherwise the next entry would become part of a broken one.
+fn ends_a_line(file: &Path) -> bool {
+    let mut last = *b"\n";
+    let read = fs::File::open(file).and_then(|mut file| {
+        file.seek(SeekFrom::End(-1))?;
+        file.read_exact(&mut last)
+    });
+    read.is_err() || &last == b"\n"
+}
+
+fn lines_with_lens(entries: &[Entry]) -> Result<(Vec<u8>, Vec<usize>), RpcError> {
+    let mut out = Vec::new();
+    let mut lens = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let start = out.len();
+        serde_json::to_writer(&mut out, entry).map_err(failed)?;
+        out.push(b'\n');
+        lens.push(out.len() - start);
+    }
+    Ok((out, lens))
+}
+
+fn validate_entries(entries: &[Entry]) -> Result<(), RpcError> {
+    if entries
+        .iter()
+        .any(|e| e.key.is_empty() || e.key.len() > MAX_KEY || !e.body.is_object())
+    {
+        return Err(wrong("invalid message"));
+    }
+    Ok(())
+}
+
+impl HubShelf {
+    pub fn new(home: &HubHome) -> Self {
+        Self {
+            dir: home.shelf().join("chats"),
+            state: Mutex::new(None),
+        }
+    }
+
+    fn file(&self, id: &str) -> PathBuf {
+        self.dir.join(format!("{id}.jsonl"))
+    }
+
+    fn files(&self, kind: &str) -> io::Result<Vec<(String, PathBuf)>> {
+        let entries = match fs::read_dir(&self.dir) {
+            Ok(entries) => entries.collect::<io::Result<Vec<_>>>()?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(e),
+        };
+        Ok(entries
+            .into_iter()
+            .filter_map(|entry| {
+                let name = entry.file_name().into_string().ok()?;
+                let id = name.strip_suffix(kind)?.strip_suffix('.')?;
+                is_chat_id(id).then(|| (id.to_owned(), entry.path()))
+            })
+            .collect())
+    }
+
+    fn load_one_chat(id: String, file: PathBuf) -> Option<(String, Chat)> {
+        let (indexed, whole) = match read_indexed(&file) {
+            Ok(read) => read,
+            Err(e) => {
+                clanker_core::log_line!("clankerd: a shared chat cannot be read: {id}: {e}");
+                return None;
+            }
+        };
+        let mut chat = Chat::default();
+        if !whole {
+            clanker_core::log_line!("clankerd: a shared chat has a damaged line: {id}");
+            let _ = fs::copy(&file, file.with_extension(DAMAGED));
+            let entries: Vec<Entry> = indexed.into_iter().map(|(e, _, _)| e).collect();
+            if let Ok((bytes, lens)) = lines_with_lens(&entries) {
+                if let Err(e) = write_atomic(&file, &bytes) {
+                    clanker_core::log_line!("clankerd: and cannot be repaired: {e}");
+                }
+                let mut off = 0u64;
+                for (entry, len) in entries.iter().zip(lens) {
+                    chat.hear(entry, off, len);
+                    off += len as u64;
+                }
+            }
+        } else {
+            for (entry, off, len) in &indexed {
+                chat.hear(entry, *off, *len);
+            }
+        }
+        chat.sum = sum_of(&chat.known);
+        chat.rev = 1;
+        Some((id, chat))
+    }
+
+    /// Reads all chats once (in parallel when there are many); after that this is the only one who writes.
+    fn with<T>(
+        &self,
+        work: impl FnOnce(&mut ShelfState) -> Result<T, RpcError>,
+    ) -> Result<T, RpcError> {
+        let mut guard = lock(&self.state);
+        if guard.is_none() {
+            let file_list = self.files("jsonl").map_err(failed)?;
+            let mut chats = HashMap::with_capacity(file_list.len());
+            if file_list.len() > 4 {
+                let workers = thread::available_parallelism()
+                    .map_or(2, usize::from)
+                    .clamp(2, 6);
+                let chunk_size = file_list.len().div_ceil(workers);
+                let results: Vec<Vec<(String, Chat)>> = thread::scope(|scope| {
+                    let handles: Vec<_> = file_list
+                        .chunks(chunk_size)
+                        .map(|chunk| {
+                            scope.spawn(move || {
+                                chunk
+                                    .iter()
+                                    .filter_map(|(id, file)| {
+                                        Self::load_one_chat(id.clone(), file.clone())
+                                    })
+                                    .collect::<Vec<_>>()
+                            })
+                        })
+                        .collect();
+                    handles.into_iter().filter_map(|h| h.join().ok()).collect()
+                });
+                for group in results {
+                    for (id, chat) in group {
+                        chats.insert(id, chat);
+                    }
+                }
+            } else {
+                for (id, file) in file_list {
+                    if let Some((id, chat)) = Self::load_one_chat(id, file) {
+                        chats.insert(id, chat);
+                    }
+                }
+            }
+            let epoch = crate::auth::Token::generate()
+                .map(|t| t.expose()[..12].to_owned())
+                .unwrap_or_else(|_| format!("{:x}", crate::state::now_unix_ms()));
+            *guard = Some(ShelfState {
+                epoch,
+                rev: 1,
+                chats,
+            });
+        }
+        work(guard.as_mut().expect("filled above"))
+    }
+
+    /// Reads entries with `n > after` using the in-memory byte-offset index (O(delta) disk I/O).
+    fn get_entries(
+        &self,
+        chat: &Chat,
+        id: &str,
+        after: u64,
+        budget: usize,
+    ) -> Result<(Vec<Entry>, bool, usize), RpcError> {
+        if chat.n <= after || chat.offsets.is_empty() {
+            return Ok((Vec::new(), false, 0));
+        }
+        let start_idx = chat.offsets.partition_point(|&(n, _, _)| n <= after);
+        if start_idx >= chat.offsets.len() {
+            return Ok((Vec::new(), false, 0));
+        }
+        let first_offset = chat.offsets[start_idx].1;
+        let mut raw_bytes = 0usize;
+        let mut more = false;
+        for (count, &(_, _, len)) in chat.offsets[start_idx..].iter().enumerate() {
+            if raw_bytes + len > budget && count > 0 {
+                more = true;
+                break;
+            }
+            raw_bytes += len;
+        }
+        let entries = read_slice(&self.file(id), first_offset, raw_bytes).map_err(failed)?;
+        Ok((entries, more, raw_bytes))
+    }
+
+    /// Reads the newest `last` entries (before `before`, bounded by `budget`) plus cached chat metadata.
+    fn tail_entries(
+        &self,
+        chat: &Chat,
+        id: &str,
+        last: usize,
+        before: Option<u64>,
+        budget: usize,
+    ) -> Result<(Vec<Entry>, bool, u64, usize), RpcError> {
+        let want = last.clamp(1, 200);
+        let end_idx = match before {
+            Some(bound) => chat.offsets.partition_point(|&(n, _, _)| n < bound),
+            None => chat.offsets.len(),
+        };
+        if end_idx == 0 {
+            let meta = if before.is_none() {
+                chat.meta_entries()
+            } else {
+                Vec::new()
+            };
+            return Ok((meta, false, 0, 0));
+        }
+        // Walk backwards from `end_idx` taking up to `want` entries that fit within `budget`.
+        let mut start_idx = end_idx;
+        let mut raw_bytes = 0usize;
+        let mut taken = 0usize;
+        while start_idx > 0 && taken < want {
+            let (_, _, len) = chat.offsets[start_idx - 1];
+            if raw_bytes + len > budget && taken > 0 {
+                break;
+            }
+            start_idx -= 1;
+            raw_bytes += len;
+            taken += 1;
+        }
+        let first_offset = chat.offsets[start_idx].1;
+        let oldest_n = chat.offsets[start_idx].0;
+        let has_older = start_idx > 0;
+        let tail = read_slice(&self.file(id), first_offset, raw_bytes).map_err(failed)?;
+        let mut entries = Vec::with_capacity(tail.len() + 3);
+        if before.is_none() {
+            for meta in chat.meta_entries() {
+                if !tail.iter().any(|e| e.key == meta.key) {
+                    entries.push(meta);
+                }
+            }
+        }
+        entries.extend(tail);
+        Ok((entries, has_older, oldest_n, raw_bytes))
+    }
+
+    /// `room`: whether the hub may take more. Asked only when something arrives.
+    pub fn handle(
+        &self,
+        params: Value,
+        room: impl Fn() -> Result<(), RpcError>,
+    ) -> Result<Value, RpcError> {
+        let ask = serde_json::from_value::<Ask>(params).map_err(failed)?;
+        match &ask {
+            Ask::Get { id, .. }
+            | Ask::Tail { id, .. }
+            | Ask::Peek { id, .. }
+            | Ask::Add { id, .. }
+            | Ask::Delete { id, .. }
+                if !is_chat_id(id) =>
+            {
+                return Err(wrong("invalid chat id"));
+            }
+            _ => {}
+        }
+        match ask {
+            Ask::List {
+                since,
+                epoch,
+                preview,
+            } => self.with(|state| {
+                let total = state.active_count();
+                if epoch.as_deref() == Some(state.epoch.as_str()) {
+                    if let Some(since_rev) = since {
+                        if since_rev == state.rev {
+                            return Ok(json!({
+                                "rev": state.rev,
+                                "epoch": state.epoch,
+                                "unchanged": true,
+                                "total": total,
+                            }));
+                        }
+                        if since_rev < state.rev {
+                            let cards: Vec<Card> = state
+                                .chats
+                                .iter()
+                                .filter(|(_, chat)| chat.rev > since_rev)
+                                .map(|(id, chat)| chat.card(id, preview))
+                                .collect();
+                            return Ok(json!({
+                                "rev": state.rev,
+                                "epoch": state.epoch,
+                                "delta": true,
+                                "chats": cards,
+                                "total": total,
+                            }));
+                        }
+                    }
+                }
+                let cards: Vec<Card> = state
+                    .chats
+                    .iter()
+                    .map(|(id, chat)| chat.card(id, preview))
+                    .collect();
+                Ok(json!({
+                    "rev": state.rev,
+                    "epoch": state.epoch,
+                    "chats": cards,
+                    "total": total,
+                }))
+            }),
+            Ask::Get { id, after, z } => self.with(|state| {
+                let Some(chat) = state.chats.get(&id) else {
+                    return Ok(json!({ "card": Value::Null, "entries": [], "more": false }));
+                };
+                let card = chat.card(&id, false);
+                if card.n <= after {
+                    return Ok(json!({ "card": card, "entries": [], "more": false }));
+                }
+                let (entries, more, _) = self.get_entries(chat, &id, after, BATCH)?;
+                let (field, val) = encode_entries_field(&entries, z)?;
+                Ok(json!({ "card": card, field: val, "more": more }))
+            }),
+            Ask::Tail {
+                id,
+                last,
+                before,
+                z,
+            } => self.with(|state| {
+                let Some(chat) = state.chats.get(&id) else {
+                    return Ok(json!({ "card": Value::Null, "entries": [], "more": false }));
+                };
+                let card = chat.card(&id, false);
+                if chat.gone {
+                    return Ok(json!({ "card": card, "entries": [], "more": false }));
+                }
+                let (entries, more, oldest_n, _) =
+                    self.tail_entries(chat, &id, last.unwrap_or(24), before, BATCH)?;
+                let (field, val) = encode_entries_field(&entries, z)?;
+                Ok(json!({
+                    "card": card,
+                    field: val,
+                    "more": more,
+                    "oldestN": oldest_n,
+                }))
+            }),
+            Ask::Peek {
+                id,
+                after,
+                sum,
+                tail,
+                z,
+            } => self.with(|state| {
+                let Some(chat) = state.chats.get(&id) else {
+                    return Ok(json!({
+                        "card": Value::Null,
+                        "unchanged": false,
+                        "entries": [],
+                        "more": false,
+                    }));
+                };
+                let card = chat.card(&id, false);
+                if chat.gone {
+                    return Ok(json!({
+                        "card": card,
+                        "unchanged": false,
+                        "entries": [],
+                        "more": false,
+                    }));
+                }
+                if sum.as_deref() == Some(card.sum.as_str()) {
+                    return Ok(json!({
+                        "card": card,
+                        "unchanged": true,
+                        "entries": [],
+                        "more": false,
+                    }));
+                }
+                if after == 0 {
+                    if let Some(last) = tail {
+                        let (entries, more, oldest_n, _) =
+                            self.tail_entries(chat, &id, last, None, BATCH)?;
+                        let (field, val) = encode_entries_field(&entries, z)?;
+                        return Ok(json!({
+                            "card": card,
+                            "unchanged": false,
+                            field: val,
+                            "more": more,
+                            "tail": true,
+                            "oldestN": oldest_n,
+                        }));
+                    }
+                }
+                // If `after < card.n`, send only the delta; otherwise `sum` differed so send from 0.
+                let from = if after > 0 && card.n > after {
+                    after
+                } else {
+                    0
+                };
+                let (entries, more, _) = self.get_entries(chat, &id, from, BATCH)?;
+                let (field, val) = encode_entries_field(&entries, z)?;
+                Ok(json!({
+                    "card": card,
+                    "unchanged": false,
+                    "from": from,
+                    field: val,
+                    "more": more,
+                }))
+            }),
+            Ask::Add {
+                id,
+                mut entries,
+                entries_z,
+                more,
+            } => {
+                room()?;
+                if let Some(packed) = entries_z {
+                    let raw = decompress_json(&packed)?;
+                    entries = serde_json::from_slice(&raw).map_err(failed)?;
+                }
+                validate_entries(&entries)?;
+                self.with(|state| {
+                    if more && state.chats.get(&id).is_none_or(|chat| chat.gone) {
+                        return Ok(json!({ "gone": true }));
+                    }
+                    self.add(state, &id, entries)
+                })
+            }
+            Ask::AddMany { mut items, items_z } => {
+                room()?;
+                if let Some(packed) = items_z {
+                    let raw = decompress_json(&packed)?;
+                    items = serde_json::from_slice(&raw).map_err(failed)?;
+                }
+                for item in &items {
+                    if !is_chat_id(&item.id) {
+                        return Err(wrong("invalid chat id"));
+                    }
+                    validate_entries(&item.entries)?;
+                }
+                self.with(|state| {
+                    let mut results = Vec::with_capacity(items.len());
+                    for item in items {
+                        if item.more && state.chats.get(&item.id).is_none_or(|c| c.gone) {
+                            results.push(json!({ "id": item.id, "gone": true }));
+                            continue;
+                        }
+                        match self.add(state, &item.id, item.entries) {
+                            Ok(mut res) => {
+                                if let Some(obj) = res.as_object_mut() {
+                                    obj.insert("id".into(), Value::String(item.id));
+                                }
+                                results.push(res);
+                            }
+                            Err(e) if e.code == ERR_SHELF => {
+                                results.push(json!({ "id": item.id, "error": e.message }));
+                            }
+                            Err(e) => return Err(e),
+                        }
+                    }
+                    Ok(json!({ "results": results, "rev": state.rev }))
+                })
+            }
+            Ask::GetMany { items, z } => {
+                for item in &items {
+                    if !is_chat_id(&item.id) {
+                        return Err(wrong("invalid chat id"));
+                    }
+                }
+                self.with(|state| {
+                    let mut results = Vec::with_capacity(items.len());
+                    let mut budget = BATCH;
+                    for item in items {
+                        let Some(chat) = state.chats.get(&item.id) else {
+                            results.push(json!({
+                                "id": item.id,
+                                "card": Value::Null,
+                                "entries": [],
+                                "more": false,
+                            }));
+                            continue;
+                        };
+                        let card = chat.card(&item.id, false);
+                        if chat.gone {
+                            results.push(json!({
+                                "id": item.id,
+                                "card": card,
+                                "entries": [],
+                                "more": false,
+                            }));
+                            continue;
+                        }
+                        let fetched = if let Some(last) = item.tail {
+                            self.tail_entries(chat, &item.id, last, None, budget)
+                                .map(|(e, m, _, u)| (e, m, u, true))
+                        } else {
+                            self.get_entries(chat, &item.id, item.after, budget)
+                                .map(|(e, m, u)| (e, m, u, false))
+                        };
+                        let (entries, more, used, is_tail) = match fetched {
+                            Ok(v) => v,
+                            Err(e) if e.code == ERR_SHELF => {
+                                results.push(json!({ "id": item.id, "error": e.message }));
+                                continue;
+                            }
+                            Err(e) => return Err(e),
+                        };
+                        results.push(json!({
+                            "id": item.id,
+                            "card": card,
+                            "entries": entries,
+                            "more": more,
+                            "tail": is_tail,
+                        }));
+                        budget = budget.saturating_sub(used);
+                        if budget == 0 {
+                            break;
+                        }
+                    }
+                    if z && !results.is_empty() {
+                        let raw = serde_json::to_vec(&results).map_err(failed)?;
+                        if let Some(packed) = compress_json(&raw) {
+                            return Ok(json!({ "resultsZ": packed }));
+                        }
+                    }
+                    Ok(json!({ "results": results }))
+                })
+            }
+            Ask::Delete { id, n } => self.with(|state| {
+                let Some(chat) = state.chats.get_mut(&id).filter(|chat| !chat.gone) else {
+                    return Ok(json!({ "gone": true, "rev": state.rev }));
+                };
+                if chat.n > n {
+                    return Ok(json!({ "gone": false, "rev": state.rev }));
+                }
+                let end = Entry {
+                    n: chat.n + 1,
+                    gone: true,
+                    ..Entry::default()
+                };
+                let (bytes, lens) = lines_with_lens(std::slice::from_ref(&end))?;
+                write_atomic(&self.file(&id), &bytes).map_err(failed)?;
+                let _ = fs::remove_file(self.file(&id).with_extension(DAMAGED));
+                chat.offsets.clear();
+                chat.hear(&end, 0, lens[0]);
+                chat.sum = sum_of(&chat.known);
+                state.rev += 1;
+                chat.rev = state.rev;
+                Ok(json!({ "gone": true, "rev": state.rev }))
+            }),
+        }
+    }
+
+    fn add(
+        &self,
+        state: &mut ShelfState,
+        id: &str,
+        entries: Vec<Entry>,
+    ) -> Result<Value, RpcError> {
+        let known = state.chats.get(id);
+        let mut n = known.map_or(0, |chat| chat.n);
+        let new: Vec<Entry> = entries
+            .into_iter()
+            .filter(|e| known.is_none_or(|chat| chat.known.get(&e.key) != Some(&hash_of(&e.body))))
+            .map(|entry| {
+                n += 1;
+                Entry {
+                    n,
+                    gone: false,
+                    ..entry
+                }
+            })
+            .collect();
+        if !new.is_empty() {
+            fs::create_dir_all(&self.dir).map_err(failed)?;
+            let file = self.file(id);
+            let mut open = fs::OpenOptions::new();
+            open.append(true).create(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+            let mut out = open.open(&file).map_err(failed)?;
+            let before = out.metadata().map_err(failed)?.len();
+            let (mut text, lens) = lines_with_lens(&new)?;
+            let mut base_offset = before;
+            if !ends_a_line(&file) {
+                text.insert(0, b'\n');
+                base_offset += 1;
+            }
+            let written = out.write_all(&text).and_then(|()| out.sync_data());
+            if let Err(e) = written {
+                // Half a line would make the next one unreadable too.
+                let _ = out.set_len(before);
+                return Err(failed(e));
+            }
+            let chat = state.chats.entry(id.to_owned()).or_default();
+            let mut off = base_offset;
+            for (entry, len) in new.iter().zip(lens) {
+                chat.hear(entry, off, len);
+                off += len as u64;
+            }
+            chat.sum = sum_of(&chat.known);
+            state.rev += 1;
+            chat.rev = state.rev;
+        }
+        let card = state.chats.get(id).map(|chat| chat.card(id, false));
+        Ok(json!({ "card": card, "rev": state.rev }))
+    }
+
+    /// Chats with lines that could not be read. A computer that still has those messages sends them again.
+    pub fn damaged(&self) -> Vec<String> {
+        let files = self.files(DAMAGED).unwrap_or_default();
+        files.into_iter().map(|(id, _)| id).collect()
+    }
+
+    /// Only the copies of damaged files go, never a chat.
+    pub fn clear_up(&self) {
+        for (_, file) in self.files(DAMAGED).unwrap_or_default() {
+            let age = fs::metadata(&file)
+                .and_then(|meta| meta.modified())
+                .ok()
+                .and_then(|at| at.elapsed().ok());
+            if age.is_some_and(|age| age > DAMAGED_FOR) {
+                let _ = fs::remove_file(file);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn world(name: &str) -> (PathBuf, impl Fn() -> HubShelf) {
+        let dir = std::env::temp_dir().join(format!("clanker-shelf-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let at = dir.clone();
+        (dir, move || HubShelf {
+            dir: at.clone(),
+            state: Mutex::new(None),
+        })
+    }
+
+    fn ask(shelf: &HubShelf, params: Value) -> Value {
+        shelf.handle(params, || Ok(())).unwrap()
+    }
+
+    fn say(key: &str, text: &str) -> Value {
+        json!({ "key": key, "turn": 1, "body": { "text": text } })
+    }
+
+    #[test]
+    fn a_list_only_grows_and_knows_what_it_has() {
+        let (dir, open) = world("grows");
+        let shelf = open();
+        let add = |entries: Value| {
+            ask(
+                &shelf,
+                json!({ "op": "add", "id": "c1", "entries": entries }),
+            )
+        };
+        assert_eq!(add(json!([say("a", "1"), say("b", "2")]))["card"]["n"], 2);
+        assert_eq!(
+            add(json!([say("b", "2")]))["card"]["n"],
+            2,
+            "once is enough"
+        );
+        let card = add(json!([say("b", "two")]))["card"].clone();
+        assert_eq!(card["n"], 3);
+        let after = ask(&shelf, json!({ "op": "get", "id": "c1", "after": 2 }));
+        assert_eq!(after["entries"].as_array().unwrap().len(), 1);
+        assert_eq!(after["entries"][0]["body"]["text"], "two");
+        // The same after a new start.
+        assert_eq!(ask(&open(), json!({ "op": "list" }))["chats"][0], card);
+
+        // Deleted only by somebody who has seen everything, and alive again with the next word.
+        let delete =
+            |n: u64| ask(&shelf, json!({ "op": "delete", "id": "c1", "n": n }))["gone"].clone();
+        assert_eq!(delete(2), false);
+        assert_eq!(delete(3), true);
+        assert!(!fs::read_to_string(shelf.file("c1"))
+            .unwrap()
+            .contains("two"));
+        assert_eq!(
+            ask(&open(), json!({ "op": "list" }))["chats"][0]["gone"],
+            true
+        );
+        // The second half of something that was deleted in between does not bring half of it back.
+        let half = json!({ "op": "add", "id": "c1", "entries": [say("c", "3")], "more": true });
+        assert_eq!(ask(&shelf, half)["gone"], true);
+        let card = add(json!([say("c", "3")]))["card"].clone();
+        assert_eq!((&card["n"], &card["gone"]), (&json!(5), &json!(false)));
+
+        let bad = |params: Value| shelf.handle(params, || Ok(())).is_err();
+        assert!(bad(json!({ "op": "get", "id": "../x", "after": 0 })));
+        assert!(bad(json!({ "op": "get", "id": "NUL", "after": 0 })));
+        assert!(bad(
+            json!({ "op": "add", "id": "c1", "entries": [{ "key": "", "body": {} }] })
+        ));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_line_costs_only_itself() {
+        let (dir, open) = world("damaged");
+        let shelf = open();
+        let all = json!([say("a", "1"), say("b", "2"), say("c", "3")]);
+        let add = json!({ "op": "add", "id": "c1", "entries": all });
+        let whole = ask(&shelf, add.clone())["card"].clone();
+        let file = shelf.file("c1");
+        let text = fs::read_to_string(&file).unwrap();
+        fs::write(
+            &file,
+            text.replacen("\"b\"", "\"b", 1) + "{\"n\":4,\"key\":\"d",
+        )
+        .unwrap();
+        let shelf = open();
+        let card = ask(&shelf, json!({ "op": "list" }))["chats"][0].clone();
+        assert_eq!(card["n"], 3);
+        assert_ne!(
+            card["sum"], whole["sum"],
+            "every computer sees that something is missing"
+        );
+        assert_eq!(shelf.damaged(), ["c1"]);
+        assert_eq!(ask(&shelf, add)["card"]["sum"], whole["sum"]);
+        shelf.clear_up();
+        assert_eq!(shelf.damaged(), ["c1"], "it can be looked at for a while");
+        assert_eq!(
+            ask(&open(), json!({ "op": "list" }))["chats"][0]["sum"],
+            whole["sum"]
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn delta_list_peek_tail_batch_and_compression_work() {
+        let (dir, open) = world("fast");
+        let shelf = open();
+        let long_text = "hello world repeated text ".repeat(100);
+        let entries: Vec<Value> = (0..30)
+            .map(|i| {
+                json!({
+                    "key": format!("u|2026-12-01T10:00:{i:02}.000Z"),
+                    "turn": 1000 + i,
+                    "body": { "role": "user", "text": format!("msg {i} {long_text}"), "at": format!("2026-12-01T10:00:{i:02}.000Z") },
+                    "from": { "device": "Laptop" }
+                })
+            })
+            .collect();
+        let mut all = vec![json!({ "key": "title", "turn": 0, "body": { "title": "Rocket" } })];
+        all.extend(entries);
+        let raw = serde_json::to_vec(&all).unwrap();
+        let z = compress_json(&raw).expect("compressible");
+        assert!(z.len() < raw.len() / 5, "should compress >80%");
+        let added = ask(&shelf, json!({ "op": "add", "id": "c1", "entriesZ": z }));
+        assert_eq!(added["card"]["n"], 31);
+        assert_eq!(added["card"]["title"], "Rocket");
+
+        // Delta list: unchanged returns tiny response; adding c2 returns only c2.
+        let list1 = ask(&shelf, json!({ "op": "list", "preview": true }));
+        let (rev1, epoch) = (
+            list1["rev"].as_u64().unwrap(),
+            list1["epoch"].as_str().unwrap().to_owned(),
+        );
+        assert_eq!(list1["chats"][0]["preview"]["device"], "Laptop");
+        let unchanged = ask(
+            &shelf,
+            json!({ "op": "list", "since": rev1, "epoch": epoch }),
+        );
+        assert_eq!(unchanged["unchanged"], true);
+        assert!(unchanged.get("chats").is_none());
+
+        let batch = ask(
+            &shelf,
+            json!({ "op": "addMany", "items": [
+                { "id": "c2", "entries": [say("u|1", "two")] },
+                { "id": "c3", "entries": [say("u|1", "three")] }
+            ] }),
+        );
+        assert_eq!(batch["results"].as_array().unwrap().len(), 2);
+        let delta = ask(
+            &shelf,
+            json!({ "op": "list", "since": rev1, "epoch": epoch }),
+        );
+        assert_eq!(delta["delta"], true);
+        assert_eq!(delta["chats"].as_array().unwrap().len(), 2);
+
+        // Tail fetches only the last 5 entries + metadata, compressed.
+        let tail = ask(
+            &shelf,
+            json!({ "op": "tail", "id": "c1", "last": 5, "z": true }),
+        );
+        assert_eq!(tail["more"], true);
+        assert!(tail["entriesZ"].is_string());
+        let decoded: Vec<Entry> =
+            serde_json::from_slice(&decompress_json(tail["entriesZ"].as_str().unwrap()).unwrap())
+                .unwrap();
+        assert_eq!(decoded.len(), 6, "title + 5 newest entries");
+        assert_eq!(decoded[0].key, "title");
+        assert_eq!(decoded.last().unwrap().n, 31);
+
+        // Peek unchanged skips disk; peek with after returns only delta.
+        let sum = added["card"]["sum"].as_str().unwrap();
+        let p0 = ask(
+            &shelf,
+            json!({ "op": "peek", "id": "c1", "after": 31, "sum": sum }),
+        );
+        assert_eq!(p0["unchanged"], true);
+        let p1 = ask(
+            &shelf,
+            json!({ "op": "peek", "id": "c1", "after": 29, "sum": "old" }),
+        );
+        assert_eq!(p1["unchanged"], false);
+        assert_eq!(p1["entries"].as_array().unwrap().len(), 2);
+
+        // GetMany fetches multiple chats in one RPC.
+        let gm = ask(
+            &shelf,
+            json!({ "op": "getMany", "items": [{ "id": "c2", "after": 0 }, { "id": "c3", "after": 0 }], "z": false }),
+        );
+        assert_eq!(gm["results"].as_array().unwrap().len(), 2);
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

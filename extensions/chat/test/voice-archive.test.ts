@@ -142,3 +142,26 @@ test('recordings older than seven days are deleted, younger ones and ones still 
 test('sweeping a folder that does not exist yet is harmless', () => {
   assert.deepEqual(archive.sweepVoiceArchive(path.join(os.tmpdir(), 'no-such-voice-archive')), { recordings: 0, bytes: 0 });
 });
+
+test('DictationPipeline.finish uses preTranscribedText without re-transcribing audio and formats once', async () => {
+  const dir = archive.newRecordingDir(tempRoot());
+  addSegments(dir, 1);
+  let transcribeCalls = 0;
+  const cleanCalls = [];
+  const pipeline = new archive.DictationPipeline(dir, {
+    transcribe: async () => { transcribeCalls++; return 'should not run'; },
+    clean: async (text) => { cleanCalls.push(text); return 'Formatted once cleanly.'; },
+    split: (text) => [text],
+  });
+  const res = await pipeline.finish({ preTranscribedText: 'um raw hidden transcript', hiddenChunks: 2, transcribeMs: 410 });
+  assert.equal(transcribeCalls, 0);
+  assert.deepEqual(cleanCalls, ['um raw hidden transcript']);
+  assert.equal(res.text, 'um raw hidden transcript');
+  assert.equal(res.cleaned, 'Formatted once cleanly.');
+  assert.equal(fs.readFileSync(path.join(dir, 'transcript.raw.txt'), 'utf8'), 'um raw hidden transcript');
+  assert.equal(fs.readFileSync(path.join(dir, 'seg-000.txt'), 'utf8'), 'um raw hidden transcript');
+  const meta = archive.readMeta(dir);
+  assert.equal(meta.hiddenChunks, 2);
+  assert.equal(meta.transcribeMs, 410);
+  assert.equal(typeof meta.cleanMs, 'number');
+});

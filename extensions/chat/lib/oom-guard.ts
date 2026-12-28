@@ -29,7 +29,7 @@
 const nodeFs = require('node:fs') as typeof import('node:fs');
 const path = (require('node:path') as typeof import('node:path')).posix;
 const os = require('node:os') as typeof import('node:os');
-const { execFile } = require('node:child_process') as typeof import('node:child_process');
+const { execFile, spawnSync } = require('node:child_process') as typeof import('node:child_process');
 
 interface OomFsLike {
   readFileSync(filePath: string, encoding: 'utf8'): string;
@@ -76,6 +76,7 @@ interface MemoryStatsOptions {
   platform?: NodeJS.Platform | string;
   totalMem?: () => number;
   freeMem?: () => number;
+  vmStat?: () => string | null;
 }
 
 interface MemoryStats {
@@ -262,8 +263,38 @@ function listProcesses(fs: OomFsLike = nodeFs): ProcessInfo[] {
   return out;
 }
 
+/**
+ * Parses macOS `vm_stat` output into reclaimable available bytes.
+ * macOS fills RAM with file caches so `os.freemem()` reports only unallocated pages (~1-2% free even under
+ * zero pressure). Summing free + inactive + speculative + purgeable pages matches Activity Monitor / sysinfo.
+ */
+function parseDarwinVmStat(text: string, totalBytes: number): { availableBytes: number; pageSize: number } | null {
+  if (!text) return null;
+  const pageSize = Number(/page size of (\d+) bytes/i.exec(text)?.[1]) || 16384;
+  const readPages = (label: string): number => {
+    const m = new RegExp(`^Pages ${label}:\\s+(\\d+)`, 'im').exec(text);
+    return m ? Number(m[1]) : 0;
+  };
+  const free = readPages('free');
+  const inactive = readPages('inactive');
+  const speculative = readPages('speculative');
+  const purgeable = readPages('purgeable');
+  const totalPages = free + inactive + speculative + purgeable;
+  if (!Number.isFinite(totalPages) || totalPages <= 0) return null;
+  return { availableBytes: Math.min(totalBytes, totalPages * pageSize), pageSize };
+}
+
+function readDarwinVmStat(): string | null {
+  try {
+    const res = spawnSync('/usr/bin/vm_stat', [], { encoding: 'utf8', timeout: 1000 });
+    return res.status === 0 && typeof res.stdout === 'string' ? res.stdout : null;
+  } catch {
+    return null;
+  }
+}
+
 /** System RAM snapshot: { totalMb, availableMb, usedMb, usedPct, swapTotalMb, swapFreeMb }. */
-function memoryStats(fs: OomFsLike = nodeFs, { platform = process.platform, totalMem = os.totalmem, freeMem = os.freemem }: MemoryStatsOptions = {}): MemoryStats {
+function memoryStats(fs: OomFsLike = nodeFs, { platform = process.platform, totalMem = os.totalmem, freeMem = os.freemem, vmStat }: MemoryStatsOptions = {}): MemoryStats {
   if (platform === 'linux') {
     try {
       const text = String(fs.readFileSync('/proc/meminfo', 'utf8'));
@@ -285,6 +316,17 @@ function memoryStats(fs: OomFsLike = nodeFs, { platform = process.platform, tota
         swapFreeMb: Number.isFinite(swapFreeKb) ? swapFreeKb / 1024 : 0,
       };
     } catch { /* fall through */ }
+  }
+  if (platform === 'darwin') {
+    const totalBytes = totalMem();
+    const parsed = parseDarwinVmStat((vmStat ? vmStat() : readDarwinVmStat()) || '', totalBytes);
+    if (parsed) {
+      const totalMb = totalBytes / 1048576;
+      const availableMb = parsed.availableBytes / 1048576;
+      const usedMb = Math.max(0, totalMb - availableMb);
+      const usedPct = totalMb > 0 ? (usedMb / totalMb) * 100 : 0;
+      return { totalMb, availableMb, usedMb, usedPct, swapTotalMb: 0, swapFreeMb: 0 };
+    }
   }
   const totalMb = totalMem() / 1048576;
   const availableMb = freeMem() / 1048576;
@@ -866,6 +908,7 @@ module.exports = {
   rssMbOf,
   memAvailableMb,
   memoryStats,
+  parseDarwinVmStat,
   clampRamPercent,
   descendantsOf,
   agentTools,

@@ -14,9 +14,12 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use clanker_protocol::{AnswerValue, PermissionMode, RespondApprovalCommand, RpcError};
+use flate2::write::GzEncoder;
+use flate2::Compression;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
+use std::io::Write as _;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{broadcast, oneshot};
@@ -367,8 +370,51 @@ impl Reply {
         Self::json(status, &json!({ "error": { "code": code, "text": text } }))
     }
 
+    fn is_compressible(&self) -> bool {
+        self.status == 200
+            && self.body.len() >= 512
+            && (self.mime.starts_with("application/json")
+                || self.mime.starts_with("text/")
+                || self.mime.starts_with("application/javascript")
+                || self.mime.starts_with("image/svg+xml")
+                || self.mime.starts_with("application/manifest+json"))
+    }
+
+    fn maybe_gzip(mut self, accept_encoding: &str) -> (Self, bool) {
+        if !self.is_compressible()
+            || !accept_encoding.split(',').any(|part| {
+                part.split(';')
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .eq_ignore_ascii_case("gzip")
+            })
+        {
+            return (self, false);
+        }
+        let mut enc = GzEncoder::new(Vec::with_capacity(self.body.len() / 3), Compression::fast());
+        if enc.write_all(&self.body).is_ok() {
+            if let Ok(compressed) = enc.finish() {
+                if compressed.len() + 32 < self.body.len() {
+                    self.body = compressed;
+                    return (self, true);
+                }
+            }
+        }
+        (self, false)
+    }
+
     async fn send(self, stream: &mut (impl AsyncWriteExt + Unpin)) -> std::io::Result<()> {
-        let reason = match self.status {
+        self.send_encoded(stream, "").await
+    }
+
+    async fn send_encoded(
+        self,
+        stream: &mut (impl AsyncWriteExt + Unpin),
+        accept_encoding: &str,
+    ) -> std::io::Result<()> {
+        let (this, gzipped) = self.maybe_gzip(accept_encoding);
+        let reason = match this.status {
             200 => "OK",
             304 => "Not Modified",
             400 => "Bad Request",
@@ -384,29 +430,32 @@ impl Reply {
         };
         let mut head = format!(
             "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\nContent-Length: {}\r\n{SECURITY_HEADERS}",
-            self.status,
-            self.mime,
-            self.body.len()
+            this.status,
+            this.mime,
+            this.body.len()
         );
-        match self.etag {
+        if gzipped {
+            head.push_str("Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n");
+        }
+        match this.etag {
             Some(tag) => {
                 head.push_str(&format!("Cache-Control: no-cache\r\nETag: \"{tag}\"\r\n"));
             }
             None => head.push_str("Cache-Control: no-store\r\n"),
         }
-        if let Some(cookie) = &self.cookie {
+        if let Some(cookie) = &this.cookie {
             head.push_str(&format!("Set-Cookie: {cookie}\r\n"));
         }
         head.push_str("\r\n");
         // Somebody who never reads must not keep one of the few places.
-        let time = if self.body.len() > SMALL {
+        let time = if this.body.len() > SMALL {
             BODY_TIME
         } else {
             HEAD_TIME
         };
         timeout(time, async {
             stream.write_all(head.as_bytes()).await?;
-            stream.write_all(&self.body).await?;
+            stream.write_all(&this.body).await?;
             stream.flush().await?;
             stream.shutdown().await
         })
@@ -594,7 +643,10 @@ async fn handle(
         return reply.send(&mut reader.into_inner()).await;
     }
     if !request.path.starts_with("/api/") {
-        return static_file(&request).send(&mut reader.into_inner()).await;
+        let ae = request.header("accept-encoding").to_owned();
+        return static_file(&request)
+            .send_encoded(&mut reader.into_inner(), &ae)
+            .await;
     }
     let post = request.method == "POST";
     if !post && request.method != "GET" {
@@ -629,6 +681,7 @@ async fn handle(
         Ok(body) => body,
         Err(reply) => return reply.send(&mut reader.into_inner()).await,
     };
+    let ae = request.header("accept-encoding").to_owned();
     let reply = tokio::task::spawn_blocking(move || {
         // The owner may have removed the device, or taken a chat back, while the request came in.
         let device = device.and_then(|device| web.still_there(&device.id));
@@ -641,7 +694,7 @@ async fn handle(
     })
     .await
     .unwrap_or_else(|_| Reply::error(500, "INTERNAL", "Something went wrong on the hub."));
-    reply.send(&mut reader.into_inner()).await
+    reply.send_encoded(&mut reader.into_inner(), &ae).await
 }
 
 fn static_file(request: &Request) -> Reply {
@@ -1678,5 +1731,24 @@ mod tests {
             .headers
             .insert("origin".into(), "http://evil.example".into());
         assert!(!request.is_from_our_page());
+    }
+
+    #[test]
+    fn gzip_shrinks_large_json_responses_when_accepted() {
+        let big = json!({ "messages": (0..40).map(|i| format!("hello world repeated message {i}")).collect::<Vec<_>>() });
+        let raw_len = serde_json::to_vec(&big).unwrap().len();
+        let (uncompressed, flag0) = Reply::json(200, &big).maybe_gzip("");
+        assert!(!flag0);
+        assert_eq!(uncompressed.body.len(), raw_len);
+        let (compressed, flag1) = Reply::json(200, &big).maybe_gzip("br, gzip, deflate");
+        assert!(flag1);
+        assert!(
+            compressed.body.len() * 3 < raw_len,
+            "expected >66% gzip savings"
+        );
+        let mut dec = flate2::read::GzDecoder::new(compressed.body.as_slice());
+        let mut out = Vec::new();
+        std::io::Read::read_to_end(&mut dec, &mut out).unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&out).unwrap(), big);
     }
 }

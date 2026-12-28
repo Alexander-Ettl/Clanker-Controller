@@ -117,7 +117,7 @@ Every screenshot in this repository is the real chat renderer fed with fixture d
 
 | Feature | Status | How it works |
 |---|---|---|
-| **Dictation** | Shipped | Local `whisper.cpp` or Groq Whisper, with a personal dictionary, a live mic test, and recordings kept for 7 days so a failed transcription can be recovered. [Voice wiki](wiki/voice/dictation-and-recovery.md) |
+| **Dictation** | Shipped | Local Whisper or NVIDIA Parakeet, or Groq Whisper, with a personal dictionary, a live mic test, and recordings kept for 7 days so a failed transcription can be recovered. [Voice wiki](wiki/voice/dictation-and-recovery.md) |
 | **Global hotkey** | Shipped (Windows) | System-wide on Windows. On Linux bind a desktop shortcut to `~/.clanker/clanker-dictate`. |
 | **Typing assistance** | Shipped | Local English and German spelling, optional loopback LanguageTool grammar, and ghost-text suggestions with one master toggle. |
 
@@ -126,6 +126,7 @@ Every screenshot in this repository is the real chat renderer fed with fixture d
 | Feature | Status | How it works |
 |---|---|---|
 | **Chats on another computer** | Pre-release (v0.7.0) | **Settings → Remote → Run chats on another computer** sets up a server or PC over SSH. Turns go on there when the laptop sleeps, with that computer's own sign-ins, and changes come back when you apply them. [Guide](remote-and-cloud.md) |
+| **Same chats on all computers** | Pre-release (v0.7.3), opt-in | **Settings → Remote → Same chats on all my computers** keeps chats the same through one computer you reach over SSH. Close the laptop and go on at the desktop. Messages travel; steps, files and code stay where they are. [Guide](remote-and-cloud.md#the-same-chats-on-all-your-computers) |
 | **Provider clouds** | Pre-release (v0.7.0) | Run a chat in the cloud of Codex, Claude or Copilot through the provider's own command. [Guide](remote-and-cloud.md#provider-clouds) |
 | **Phone page, guests, Slack and Teams** | Pre-release (v0.7.0), opt-in | A hub serves a page for paired devices, with an overview of what every agent there is doing. Guests and channels can only suggest; you send. [Guide](remote-and-cloud.md#phone-and-browser) |
 | **Chat sharing** | Shipped | **Manage Chats → Share chat…** saves a `.clanker-share` file or Markdown, or makes an end-to-end encrypted link whose key stays in the URL fragment. Recipients open it read-only or fork it. |

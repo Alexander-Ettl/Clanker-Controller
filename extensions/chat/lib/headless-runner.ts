@@ -28,6 +28,7 @@ const { accessFailure } = require('./provider-access.ts');
 const { providerBriefing } = require('./chat-handoff.ts');
 const { route, favoriteAgents } = require('./auto-router.ts');
 const { extensionRoot } = require('./paths.ts');
+const { wentOn } = require('./chat-sync.ts');
 
 const homeDir = () => process.env.CLANKER_HOME || path.join(os.homedir(), '.clanker');
 /** Where the editor leaves what the runner cannot read from VS Code's settings: the session folder, models, prompts. */
@@ -123,12 +124,13 @@ function runTurn({ engine, start, chat, reply, chatStore, signal, lock, guard = 
  * @param {() => Promise<object>} options.readQuotas
  * @param {(agents: string[]) => Promise<string[]>} [options.checkAutoAgents]
  * @param {(agent: string, text: string, title: string) => void} [options.notify]
+ * @param {(chatId: string) => Promise<boolean>} [options.wentOnElsewhere] with shared chats: whether another computer has more of it
  * @param {(options: object) => StreamEngine} [options.createEngine] for tests
  * @param {number} [options.maxTasks]
  * @param {AbortSignal} [options.signal]
  * @returns {Promise<{ skipped?: string, ran: { id: string, status: string }[] }>}
  */
-async function runDue({ settings = readSettings(), sessionDir = settings?.sessionDir, readQuotas, checkAutoAgents = async agents => agents, refreshUsage = null, notify = null, createEngine = (opts) => new StreamEngine(opts), maxTasks = 10, signal = null, log = () => {} }: Record<string, any> = {}) {
+async function runDue({ settings = readSettings(), sessionDir = settings?.sessionDir, readQuotas, checkAutoAgents = async agents => agents, refreshUsage = null, notify = null, wentOnElsewhere = null, createEngine = (opts) => new StreamEngine(opts), maxTasks = 10, signal = null, log = () => {} }: Record<string, any> = {}) {
   if (!sessionDir) return { skipped: 'not-set-up', ran: [] };
   const lock = new RunnerLock(sessionDir);
   const taken = lock.acquire();
@@ -182,7 +184,7 @@ async function runDue({ settings = readSettings(), sessionDir = settings?.sessio
       const next = candidates.find(task => (task.model !== 'auto' || autoAgents.length)
         && quotaAvailable(quotas, task, task.model === 'auto' ? autoAgents : enabledList) && (isDue(task, Date.now()) || resetReady(task)));
       if (!next) break; // everything due is waiting for usage; the next timer tick looks again
-      const status = await runTask({ task: next, queue, chatStore, projects, knowledge, settings, createEngine, notify, signal, log, lock, quotas, autoAgents });
+      const status = await runTask({ task: next, queue, chatStore, projects, knowledge, settings, createEngine, notify, signal, log, lock, quotas, autoAgents, wentOnElsewhere });
       if (status === 'ownership-lost') return { skipped: status, ran };
       ran.push({ id: next.id, status });
       if (status === 'busy') break;
@@ -192,7 +194,7 @@ async function runDue({ settings = readSettings(), sessionDir = settings?.sessio
 }
 
 /** @returns {Promise<'done' | 'failed' | 'busy' | 'ownership-lost'>} */
-async function runTask({ task, queue, chatStore, projects, knowledge, settings, createEngine, notify, signal, log, lock, quotas = {}, autoAgents }) {
+async function runTask({ task, queue, chatStore, projects, knowledge, settings, createEngine, notify, signal, log, lock, quotas = {}, autoAgents, wentOnElsewhere = null }) {
   const existing = task.chatId ? chatStore.load(task.chatId) : null;
   // A chat whose reply is still being written by some process is not ours to touch.
   if (task.chatId && scheduledChatHeld(existing)) return 'busy';
@@ -200,6 +202,10 @@ async function runTask({ task, queue, chatStore, projects, knowledge, settings, 
   const projectId = task.projectId || existing?.projectId;
   const { project, workspaceDir } = projects.context(projectId, { worktree: existing?.worktree });
   const attempts = Number(task.retryCount || 0);
+  // What a limit stopped here may be finished on another computer by now. Without an answer it goes ahead, as in the editor.
+  const elsewhere = wentOnElsewhere && existing && !existing.place && goesOnAfterLimit(task)
+    && (wentOn(existing) || await wentOnElsewhere(task.chatId).catch((error) => { log(`no news from other computers: ${error.message}`); return false; }));
+  if (!lock.owns()) return 'ownership-lost';
   await queue.markDispatched(task.id);
   if (!lock.owns()) return 'ownership-lost';
   const refuse = async (reason, { final = false } = {}) => {
@@ -208,6 +214,7 @@ async function runTask({ task, queue, chatStore, projects, knowledge, settings, 
     if (final || attempts >= 2) notify?.(task.model, reason, 'Scheduled task not run');
     return 'failed';
   };
+  if (elsewhere) return refuse('This chat went on on another computer.', { final: true });
   // The same rules a prompt sent in the editor passes. Commands from a repo nobody trusted are not started.
   const hooksTrusted = !checkRepoTrust(path.join(settings?.sessionDir || queue.sessionDir, 'repo-trust.json'), workspaceDir).needsTrust;
   const rules = checkHooks(workspaceDir, { event: 'PrePrompt', subject: task.prompt, allowCommands: hooksTrusted });
@@ -282,4 +289,7 @@ async function runTask({ task, queue, chatStore, projects, knowledge, settings, 
   return 'done';
 }
 
-module.exports = { runDue, publishSettings, readSettings, settingsFile, runTurn };
+/** A task that only picks up what a usage limit stopped. Nobody wrote it for this moment. */
+const goesOnAfterLimit = (task) => task.fromLimit === true && (task.unrun === true || /^\s*continue\s*[.!]?\s*$/i.test(task.prompt));
+
+module.exports = { goesOnAfterLimit, runDue, publishSettings, readSettings, settingsFile, runTurn };
