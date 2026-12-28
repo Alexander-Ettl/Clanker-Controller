@@ -58,7 +58,9 @@ jobs:
           - os: windows-11-arm
             target: aarch64-pc-windows-msvc
             platform_key: win32-arm64
-          - os: macos-26
+          # Cross-compiled on macos-15-intel via Xcode's universal macOS SDK because GitHub's
+          # macos-26 Apple Silicon runner pool hits 15-minute queue cancellations.
+          - os: macos-15-intel
             target: aarch64-apple-darwin
             platform_key: darwin-arm64
           - os: macos-15-intel
