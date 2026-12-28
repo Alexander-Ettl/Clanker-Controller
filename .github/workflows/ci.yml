@@ -16,7 +16,9 @@ permissions:
 
 env:
   # Every system with a package of its own. The same list is in release.yml.
-  PLATFORMS: linux-x64,win32-x64,win32-arm64,darwin-arm64,darwin-x64
+  # Nothing runs on macOS until Clanker supports it and is tested on real Macs (TODO.md, LAB-02). To turn it on again, revert the
+  # commit that added this comment. release.yml still builds the Mac packages.
+  PLATFORMS: linux-x64,win32-x64,win32-arm64
 
 jobs:
   changes:
@@ -115,7 +117,7 @@ jobs:
           PREVIEW=$(match '^(modules/|extensions/chat/lib/(clanker-preview|cad-programs|modules|module-run)\.(js|ts)$|extensions/chat/(media|webview-src/scripts)/cad-.*\.(js|ts)$|extensions/chat/test/clanker-preview.*|\.github/workflows/ci\.yml$)')
           ATLAS=$(match '^(apps/atlas/|docs/wiki/|scripts/(atlas-wiki|verify-atlas-wiki)\.mts$|\.github/workflows/ci\.yml$)')
 
-          # Windows and macOS JS run on every `main` JS push and on PRs touching OS/process/shell/path/voice/packaging paths.
+          # Windows JS runs on every `main` JS push and on PRs touching OS/process/shell/path/voice/packaging paths.
           # Pure webview CSS/UI or platform-agnostic PR edits stay fast on Linux only.
           if [ "$JS" = "true" ]; then
             if [ "$EVENT_NAME" = "push" ]; then
@@ -168,16 +170,14 @@ jobs:
         env:
           SKIP_RUST_DIFF: "1"
 
-  check-windows-mac:
+  check-windows:
     name: check (${{ matrix.os }})
     needs: [changes]
     if: needs.changes.outputs.js == 'true' && needs.changes.outputs.win_js == 'true'
     strategy:
       fail-fast: false
       matrix:
-        # Intel, because GitHub has few Apple silicon runners and cancels a job that gets none within 15 minutes. The jobs that
-        # depend on the chip (build-rust-core, remote, editor-smoke) run on Apple silicon too.
-        os: [windows-latest, macos-15-intel]
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -234,7 +234,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-15-intel]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -314,12 +314,6 @@ jobs:
           - os: windows-11-arm
             target: aarch64-pc-windows-msvc
             platform_key: win32-arm64
-          - os: macos-26
-            target: aarch64-apple-darwin
-            platform_key: darwin-arm64
-          - os: macos-15-intel
-            target: x86_64-apple-darwin
-            platform_key: darwin-x64
     runs-on: ${{ matrix.os }}
     env:
       CARGO_TERM_COLOR: always
@@ -355,7 +349,6 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-latest, platform_key: linux-x64 }
-          - { os: macos-26, platform_key: darwin-arm64 }
           - { os: windows-latest, platform_key: win32-x64, exe: .exe }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -474,8 +467,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Not macos-26: editor-smoke and remote start the same binary there.
-        os: [ubuntu-latest, windows-latest, windows-11-arm, macos-15-intel]
+        os: [ubuntu-latest, windows-latest, windows-11-arm]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -504,8 +496,6 @@ jobs:
           - { os: ubuntu-latest, vscode: stable }
           - { os: windows-latest, vscode: 1.100.0 }
           - { os: windows-11-arm, vscode: stable }
-          - { os: macos-26, vscode: stable }
-          - { os: macos-15-intel, vscode: stable }
           # The oldest version Playwright can drive. APIs that were still proposals there throw and can end our activation.
           - { os: ubuntu-latest, vscode: 1.90.0 }
     runs-on: ${{ matrix.os }}
@@ -546,7 +536,7 @@ jobs:
 
   ci-gate:
     name: CI Gate
-    needs: [changes, check-linux, check-windows-mac, preview-e2e, atlas, rust, desktop, build-rust-core, remote, package-vsix, vsix-smoke, editor-smoke]
+    needs: [changes, check-linux, check-windows, preview-e2e, atlas, rust, desktop, build-rust-core, remote, package-vsix, vsix-smoke, editor-smoke]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -563,7 +553,7 @@ jobs:
             const expected = {
               changes: true,
               "check-linux": flag("js"),
-              "check-windows-mac": flag("js") && flag("win_js"),
+              "check-windows": flag("js") && flag("win_js"),
               "preview-e2e": flag("preview_e2e"),
               atlas: flag("atlas"),
               rust: flag("rust"),
