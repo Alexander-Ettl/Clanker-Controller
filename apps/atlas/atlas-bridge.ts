@@ -160,7 +160,6 @@
       models: win.MODEL_CATALOG || [],
       clis,
       services: {
-        clankerUpdate: { on: true, follows: true, version: '0.8.0-beta.1', state: 'ready', next: '0.8.0-beta.2', error: '', blocked: '', checkedAt: 1 },
         promptInjections: {
           pureAgentDefaults: false,
           capabilitiesDefault: 'You run in Clanker Controller. a fenced ```clanker-ui JSON block renders interactive charts, sliders, sequences, heatmaps, and checklists.',

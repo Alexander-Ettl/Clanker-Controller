@@ -6462,7 +6462,7 @@ function handleSharedHistoryAndSettingsMessage(message, ctx) {
 const LAUNCHER_STRICT_BOOL_SETTINGS = Object.freeze({
   setSystemPromptEnabled: 'systemPromptEnabled', setPureAgentDefaults: 'pureAgentDefaults', setSessionWarmup: 'sessionWarmup', setAutoContinueOnLimit: 'autoContinueOnLimit',
   setWorkspaceSync: 'syncWorkspaceFolders', setEditorShortcuts: 'enableEditorShortcuts', setOpenChatOnStartup: 'openChatOnStartup',
-  setOomGuard: 'oomGuard', setAutoUpdateClis: 'autoUpdateClis', setAutoUpdateApps: 'autoUpdateApps', setBetaUpdates: 'betaUpdates',
+  setOomGuard: 'oomGuard', setAutoUpdateClis: 'autoUpdateClis', setAutoUpdateApps: 'autoUpdateApps',
   setResetNotifications: 'resetNotifications', setCompletionSound: 'completionSound', setReducedEffects: 'reducedEffects',
   setOpenFailedToolCards: 'openFailedToolCards', setSuggestActiveFile: 'suggestActiveFile', setLinkIcons: 'linkIcons', setFormattingLog: 'formattingLog',
   setFlagUnrenderedEvents: 'flagUnrenderedEvents', setWorkContextIcons: 'workContextIcons', setChatFolders: 'chatFolders',
@@ -15196,8 +15196,6 @@ class LauncherViewProvider {
         break;
       }
       case 'requestCliStatus': this.view?.webview.postMessage(this.deps.cliHub.snapshot()); break;
-      case 'checkClankerUpdate': void this.deps.betaUpdates?.check({ force: true }); break;
-      case 'useClankerUpdate': void vscode.commands.executeCommand('workbench.action.reloadWindow'); break;
       // The composer's permission chip: the general mode plus the per-model overrides, so it shows what the next turn will use.
       case 'requestPermission': this.view?.webview.postMessage({ type: 'permission', mode: vscode.workspace.getConfiguration('aiChatPanel').get('permissionMode', 'ask'), models: this.deps.cliHub.modelSettings || {} }); break;
       case 'requestCliAvailability': this.view?.webview.postMessage(this.deps.cliAccounts.snapshot()); break;
@@ -18440,8 +18438,7 @@ function activate(context: import('vscode').ExtensionContext) {
       void launcher?.pushFleet();
       for (const host of chatWindowManager?.hosts || []) void host.settingsPane?.pushFleet();
     }
-    if (event.affectsConfiguration('aiChatPanel.betaUpdates') && vscode.workspace.getConfiguration('aiChatPanel').get('betaUpdates', false)) void betaUpdates.check({ force: true });
-    if (event.affectsConfiguration('aiChatPanel.betaUpdates') || event.affectsConfiguration('aiChatPanel.syncWorkspaceFolders') || event.affectsConfiguration('aiChatPanel.enableEditorShortcuts') || event.affectsConfiguration('aiChatPanel.openChatOnStartup') || event.affectsConfiguration('aiChatPanel.autoContinueOnLimit') || event.affectsConfiguration('aiChatPanel.autoUpdateClis') || event.affectsConfiguration('aiChatPanel.autoUpdateApps') || event.affectsConfiguration('aiChatPanel.cliTelemetry') || event.affectsConfiguration('aiChatPanel.confirmExternalLinks') || event.affectsConfiguration('aiChatPanel.flagUnrenderedEvents') || event.affectsConfiguration('aiChatPanel.formattingLog')) {
+    if (event.affectsConfiguration('aiChatPanel.syncWorkspaceFolders') || event.affectsConfiguration('aiChatPanel.enableEditorShortcuts') || event.affectsConfiguration('aiChatPanel.openChatOnStartup') || event.affectsConfiguration('aiChatPanel.autoContinueOnLimit') || event.affectsConfiguration('aiChatPanel.autoUpdateClis') || event.affectsConfiguration('aiChatPanel.autoUpdateApps') || event.affectsConfiguration('aiChatPanel.cliTelemetry') || event.affectsConfiguration('aiChatPanel.confirmExternalLinks') || event.affectsConfiguration('aiChatPanel.flagUnrenderedEvents') || event.affectsConfiguration('aiChatPanel.formattingLog')) {
       void launcher?.pushFleet();
       for (const host of chatWindowManager?.hosts || []) void host.settingsPane?.pushFleet();
     }
@@ -18892,7 +18889,6 @@ function activate(context: import('vscode').ExtensionContext) {
   }));
   context.subscriptions.push(require('./lib/routing-command.ts').serve(context, routing, () => getModelCatalog(), SESSION_DIR, readQuotas));
   const getServices = () => ({
-    clankerUpdate: betaUpdates.view(),
     telegram: {
       configured: Boolean(telegram?.isConfigured()),
       running: Boolean(telegram?.running),
@@ -18933,39 +18929,6 @@ function activate(context: import('vscode').ExtensionContext) {
     const { createDotsProvider } = require('./lib/providers/dots.ts');
     providers.register(createDotsProvider({ sessionDir: SESSION_DIR, binary: () => getClankerdClientMod().resolveDaemonBinary({}) }));
   } catch (error) { log.warn('dots', `Dots provider unavailable: ${(error as Error)?.message || error}`); }
-  const getVendorDownload = () => require('./lib/vendor-asset-cache.ts').downloadUrl;
-  const { BetaUpdates, RELEASES_URL } = require('./lib/beta-updates.ts');
-  const { isBeta } = require('./lib/release-version.ts');
-  const { version: clankerVersion, publisher: clankerPublisher } = context.extension.packageJSON;
-  const betaUpdates = new BetaUpdates({
-    current: clankerVersion, file: path.join(context.globalStorageUri.fsPath, 'clanker-update.json'), dir: path.join(context.globalStorageUri.fsPath, 'clanker-update'),
-    enabled: () => vscode.workspace.getConfiguration('aiChatPanel').get('betaUpdates', false),
-    blocked: () => (clankerPublisher === 'local' ? 'This copy runs from its source folder and is updated there.'
-      : vscode.env.remoteName ? 'Not available while VS Code is connected to another computer.'
-      : moduleHost?.modules.policy().downloads === false ? 'Your organisation does not allow downloads.' : ''),
-    releases: async () => JSON.parse(String((await getVendorDownload()(RELEASES_URL, { maxBytes: 8 * 1024 * 1024 })).buffer)),
-    download: (url: string, options: AnyRecord) => getVendorDownload()(url, options),
-    install: async (file: string) => { await vscode.commands.executeCommand('workbench.extensions.installExtension', vscode.Uri.file(file)); },
-    onInstalled: (version: string) => {
-      log.info('update', `Clanker Controller ${version} is installed`);
-      void vscode.window.showInformationMessage(`Clanker Controller ${version} is installed. It starts after the window is reloaded.`, 'Reload Window')
-        .then((pick) => { if (pick) void vscode.commands.executeCommand('workbench.action.reloadWindow'); });
-    },
-    onChange: () => {
-      const { state, error } = betaUpdates.view();
-      if (state === 'error') log.warn('update', `Clanker could not update itself: ${error}`);
-      void launcher?.pushFleet();
-      for (const host of chatWindowManager?.hosts || []) void host.settingsPane?.pushFleet();
-    },
-  });
-  if (context.extensionMode === vscode.ExtensionMode?.Production && !betaUpdates.view().blocked) {
-    // Whoever installs a beta by hand wants the next one too. The switch then says so, and can be turned off.
-    const config = vscode.workspace.getConfiguration('aiChatPanel');
-    if (isBeta(clankerVersion) && config.inspect('betaUpdates')?.globalValue === undefined) void config.update('betaUpdates', true, vscode.ConfigurationTarget.Global);
-    const look = () => { void betaUpdates.check(); };
-    const soon = setTimeout(look, 60_000), often = setInterval(look, 30 * 60_000);
-    context.subscriptions.push({ dispose: () => { clearTimeout(soon); clearInterval(often); } });
-  }
   const cliHub = new CliHub({
     accounts: cliAccounts,
     autoUpdateEnabled: () => vscode.workspace.getConfiguration('aiChatPanel').get('autoUpdateClis', false),
@@ -19574,7 +19537,7 @@ function activate(context: import('vscode').ExtensionContext) {
   const launcherDeps = {
     settingsFile, groqAccount, saveCustomProvider, clearCustomProviderKey, resetCredits, broadcastResets, localStt, localDecision, getVoice: voiceState, checkHotkeyConflicts, startHotkeyProbe, stopHotkeyProbe, setupLinuxPortal, listMicDevices: () => voiceCapture.probe(), startMicTest, stopMicTest, routing, cloudWarmup,
     cliHub, cliAccounts, geminiAccounts, geminiApiKeys, knowledge, providerAccounts, chatStore, projects, chatWindowManager, schedulerQueue, getModels, getPermissionMode, watchdog, notifySchedulerQueue, renameChat,
-    betaUpdates, getServices, getSessionWarmup: () => sessionWarmup.snapshot(), configureTelegram, disconnectTelegram, startTunnel: () => tunnel.start(), stopTunnel: () => tunnel.stop(), remoteGateway,
+    getServices, getSessionWarmup: () => sessionWarmup.snapshot(), configureTelegram, disconnectTelegram, startTunnel: () => tunnel.start(), stopTunnel: () => tunnel.stop(), remoteGateway,
     getTelegramBridge: () => telegram, sessionManager, getCostMeter: () => costMeter, authGate,
     skillPrefsStore: { get: () => context.globalState.get('skillPrefs', {}), set: (value) => void context.globalState.update('skillPrefs', value) },
     skillPinMetaStore: { get: () => context.globalState.get('skillPinMeta', {}), set: (value) => void context.globalState.update('skillPinMeta', value) },

@@ -95,9 +95,6 @@ test('a runner installs the package for its own platform, else the universal one
   for (const [platform, arch] of [['win32', 'arm64'], ['darwin', 'arm64']]) assert.deepEqual(pickVsix(release, platform, arch), { file: path.join(release, 'ai-chat-panel-0.6.5.vsix'), target: null });
   assert.throws(() => pickVsix(folder('ai-chat-panel-0.6.5-linux-x64.vsix'), 'win32', 'x64'), /No package for win32-x64/);
   assert.throws(() => pickVsix(path.join(release, 'ai-chat-panel-0.6.5-linux-x64.vsix'), 'win32', 'x64'), /No package for win32-x64/, 'a named file is checked too');
-  const beta = folder('ai-chat-panel-0.8.0-beta.1-linux-x64.vsix', 'ai-chat-panel-0.8.0-beta.1-win32-x64.vsix', 'ai-chat-panel-0.8.0-beta.1.vsix');
-  assert.equal(name(pickVsix(beta, 'win32', 'x64')), 'ai-chat-panel-0.8.0-beta.1-win32-x64.vsix');
-  assert.deepEqual(pickVsix(beta, 'darwin', 'arm64'), { file: path.join(beta, 'ai-chat-panel-0.8.0-beta.1.vsix'), target: null });
   assert.throws(() => pickVsix(folder('ai-chat-panel-0.6.4.vsix', 'ai-chat-panel-0.6.5.vsix'), 'linux', 'x64'), /several versions/);
   assert.throws(() => pickVsix(folder('clanker-theme-0.1.1.vsix'), 'linux', 'x64'), /No ai-chat-panel VSIX/);
 });
