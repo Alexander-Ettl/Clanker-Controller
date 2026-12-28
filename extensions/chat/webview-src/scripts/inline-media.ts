@@ -24,6 +24,7 @@
     muted: svg('<path d="M2.75 6.25h2.4L8.5 3.5v9l-3.35-2.75h-2.4z"/><path d="m11 6 3 4m0-4-3 4"/>'),
     loop: svg('<path d="M11.5 3.5H5.25A2.75 2.75 0 0 0 2.5 6.25v.5"/><path d="m10 2 1.75 1.5L10 5"/><path d="M4.5 12.5h6.25a2.75 2.75 0 0 0 2.75-2.75v-.5"/><path d="m6 14-1.75-1.5L6 11"/>'),
     expand: svg('<path d="M9.75 2.75h3.5v3.5M6.25 13.25h-3.5v-3.5M13.25 2.75 9 7M2.75 13.25 7 9"/>'),
+    fullscreen: svg('<path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/>'),
     download: svg('<path d="M8 2.5v7.25M5.25 7.25 8 10l2.75-2.75M3.25 12.75h9.5"/>'),
     popout: svg('<path d="M6.5 3.5H3.75a1 1 0 0 0-1 1v7.75a1 1 0 0 0 1 1h7.75a1 1 0 0 0 1-1V9.5"/><path d="M9 2.75h4.25V7M7 9l6.25-6.25"/>'),
     pip: svg('<rect x="2" y="3" width="12" height="10" rx="1.6"/><rect x="7.5" y="7.5" width="4.75" height="3.75" rx="0.8" fill="currentColor" stroke="none"/>'),
@@ -188,6 +189,7 @@
     openFile?: (path: string, line?: number) => void;
     onDownload?: (reply: any) => void;
     onExpand?: (reply?: any, extra?: any) => void;
+    onFullscreen?: (payload: any) => void;
     onAnswerRange?: (payload: any) => void;
     onTranscode?: (filePath: string) => Promise<any> | any;
     onMarkupVideo?: (payload: any) => void;
@@ -923,7 +925,7 @@
     });
   }
 
-  function renderVideo(card, reply, { openFile, onDownload, onExpand, onAnswerRange, onMarkupVideo }: InlineMediaHooks) {
+  function renderVideo(card, reply, { openFile, onDownload, onExpand, onFullscreen, onAnswerRange, onMarkupVideo }: InlineMediaHooks) {
     const name = card.dataset.label || reply.name || 'Video';
     const filePath = reply.path || card.dataset.path;
     const fps = Number(reply.fps || reply.probe?.fps) > 0 ? Number(reply.fps || reply.probe?.fps) : 30;
@@ -1074,6 +1076,29 @@
         else void video.requestPictureInPicture?.().catch(() => {});
       });
       controls.append(pipBtn);
+    }
+    if (onFullscreen) {
+      const fsBtn = iconBtn('media-icon-btn media-fullscreen', `Fullscreen ${name}`, ICONS.fullscreen, () => {
+        const wasPlaying = !video.paused;
+        video.pause();
+        onFullscreen({
+          kind: 'video',
+          path: filePath,
+          name,
+          uri: reply.uri,
+          fps,
+          playback: {
+            path: filePath,
+            currentTime: video.currentTime || 0,
+            playing: wasPlaying,
+            playbackRate: video.playbackRate || 1,
+            muted: video.muted,
+            volume: video.volume,
+            loop: video.loop,
+          },
+        });
+      });
+      controls.append(fsBtn);
     }
 
     const rangeBar = el('div', 'media-range-bar');

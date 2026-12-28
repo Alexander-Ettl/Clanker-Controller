@@ -882,6 +882,8 @@ const probeLoopbackLive = lazyFn(getLivePreviewMod, 'probeLoopbackLive');
 const createLivePreviewWatch = lazyFn(getLivePreviewMod, 'createLivePreviewWatch');
 const getStageManagerMod = lazyMod(() => require('./lib/stage-manager.ts'));
 const createStageManager = lazyFn(getStageManagerMod, 'createStageManager');
+const getMediaFullscreenMod = lazyMod(() => require('./lib/media-fullscreen.ts'));
+const createMediaFullscreenManager = lazyFn(getMediaFullscreenMod, 'createMediaFullscreenManager');
 const getVendorAssetCacheMod = lazyMod(() => require('./lib/vendor-asset-cache.ts'));
 const createVendorAssetCache = lazyFn(getVendorAssetCacheMod, 'createVendorAssetCache');
 const getCadSceneCacheMod = lazyMod(() => require('./lib/cad-scene-cache.ts'));
@@ -8022,6 +8024,17 @@ class ChatWindowHost {
           chatId: this.run?.chat?.id || '',
           owner: 'user',
         });
+        break;
+      }
+      case 'openMediaFullscreen': {
+        const items = Array.isArray(message.items) ? message.items : [];
+        if (!items.length) break;
+        const opened = await this.deps.mediaFullscreenManager?.open({
+          items,
+          index: Number(message.index) || 0,
+          playback: message.playback && typeof message.playback === 'object' ? message.playback : undefined,
+        });
+        if (!opened) void vscode.window.showWarningMessage('Could not open media in fullscreen.');
         break;
       }
       case 'queryFiles': await this.postWorkspaceFiles(); break;
@@ -18293,7 +18306,36 @@ function activate(context: import('vscode').ExtensionContext) {
       }
     },
   });
-  context.subscriptions.push({ dispose: () => { livePreviewWatch.dispose(); stageManager.dispose(); } });
+  const mediaFullscreenManager = createMediaFullscreenManager(vscode, {
+    extensionUri: context.extensionUri,
+    sessionDir: SESSION_DIR,
+    resolveFile: (ref, fallbackPaths) => resolveFileRef(
+      ref,
+      chatWindowManager?.activeHost?.run?.deps?.workspaceDir || workspaceDir,
+      { fallbackRefs: fallbackPaths },
+    ),
+    resolveVideo: (filePath, stat) => {
+      const ffmpeg = (() => { try { return voiceCapture?.ffmpeg?.() || 'ffmpeg'; } catch { return 'ffmpeg'; } })();
+      return playableVideo(filePath, stat, { ffmpeg });
+    },
+    openFile: (filePath) => {
+      const host = chatWindowManager?.activeHost;
+      if (host) void host.openFile(filePath, undefined);
+      else void vscode.commands.executeCommand('vscode.open', vscode.Uri.file(filePath), vscode.ViewColumn.One);
+    },
+    downloadFile: ({ path: filePath, name, uri }) => {
+      const host = chatWindowManager?.activeHost;
+      if (host?.downloadAttachment) void host.downloadAttachment(filePath, name, uri);
+    },
+    onClosed: (playback) => {
+      if (!playback?.path) return;
+      for (const host of chatWindowManager?.hosts || []) {
+        void host.panel?.webview?.postMessage({ type: 'mediaFullscreenClosed', playback });
+      }
+    },
+    logger: log,
+  });
+  context.subscriptions.push({ dispose: () => { livePreviewWatch.dispose(); stageManager.dispose(); mediaFullscreenManager.dispose(); } });
   const workspaceSync = createWorkspaceProjectSync({
     vscode,
     projects,
@@ -18380,7 +18422,7 @@ function activate(context: import('vscode').ExtensionContext) {
   });
   chatWindowManager = new ChatWindowManager(context.extensionUri, {
     secrets: context.secrets,
-    remoteNodes, remotePanel, hubCleanup, chatSync, sessionManager, chatStore, projects, postTurnStore, workspaceSync, projectFilesView, scheduledChat: () => watchdog?.chat, defaultProjectId, cliAccounts, geminiApiKeys, knowledge, voiceCapture, voiceDir, workspaceDir, sessionDir: SESSION_DIR, attachmentsDir, vendorAssetCache, cadSceneCache, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, getCostMeter: () => costMeter, codexCommands, codexThreadTitles, codexChatSync, slashCommands, schedulerQueue, notifySchedulerQueue, onQueueResumed: (chatId) => void watchdog?.tick(chatId), renameChat, getEditorTheme: () => editorTheme, getActiveEditorFile: (dir) => activeEditorTracker.forWorkspace(dir), notify, notifyHistory, onActivityChanged: () => { syncActivityIndicators(); projectFilesView.touch(); }, onDaemonDrainChanged: () => onDaemonSynced?.(), onTelegramEvent, keepAwake, livePreview, livePreviewWatch, stageManager,
+    remoteNodes, remotePanel, hubCleanup, chatSync, sessionManager, chatStore, projects, postTurnStore, workspaceSync, projectFilesView, scheduledChat: () => watchdog?.chat, defaultProjectId, cliAccounts, geminiApiKeys, knowledge, voiceCapture, voiceDir, workspaceDir, sessionDir: SESSION_DIR, attachmentsDir, vendorAssetCache, cadSceneCache, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, getCostMeter: () => costMeter, codexCommands, codexThreadTitles, codexChatSync, slashCommands, schedulerQueue, notifySchedulerQueue, onQueueResumed: (chatId) => void watchdog?.tick(chatId), renameChat, getEditorTheme: () => editorTheme, getActiveEditorFile: (dir) => activeEditorTracker.forWorkspace(dir), notify, notifyHistory, onActivityChanged: () => { syncActivityIndicators(); projectFilesView.touch(); }, onDaemonDrainChanged: () => onDaemonSynced?.(), onTelegramEvent, keepAwake, livePreview, livePreviewWatch, stageManager, mediaFullscreenManager,
     authGate, checkOnline,
     // Which scheduling mode (usage reset, timer, calendar) the clock starts with: the one used last, kept for good.
     publicClouds: {
@@ -18602,6 +18644,19 @@ function activate(context: import('vscode').ExtensionContext) {
         chatId: host?.run?.chat?.id || '',
         owner: 'user',
       });
+    }),
+    vscode.commands.registerCommand('aiChatPanel.openMediaFullscreen', async (resourceUri?: any) => {
+      const activeInput = vscode.window.tabGroups?.activeTabGroup?.activeTab?.input as any;
+      const uri = resourceUri?.fsPath
+        ? resourceUri
+        : (activeInput?.uri || activeInput?.modified || vscode.window.activeTextEditor?.document?.uri);
+      const filePath = typeof uri?.fsPath === 'string' ? uri.fsPath : '';
+      if (!filePath) {
+        void vscode.window.showInformationMessage('Select a photo or video to open in fullscreen.');
+        return;
+      }
+      const opened = await mediaFullscreenManager.openFileWithSiblings(filePath);
+      if (!opened) void vscode.window.showWarningMessage('This file is not a supported photo or video.');
     }),
     vscode.commands.registerCommand('aiChatPanel.jumpToWaitingAgent', async () => {
       const runs = chatWindowManager ? [...chatWindowManager.runs.values()] : [];

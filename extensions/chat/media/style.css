@@ -6486,7 +6486,9 @@ body.vscode-light .image-lightbox-pill-group {
 .image-lightbox.is-open .image-lightbox-toolbar { transform: translateY(0); }
 .image-lightbox-step,
 .image-lightbox-close,
-.image-lightbox-download {
+.image-lightbox-download,
+.image-lightbox-open,
+.image-lightbox-fullscreen {
   flex-shrink: 0;
   width: 30px;
   height: 30px;
@@ -6505,15 +6507,23 @@ body.vscode-light .image-lightbox-pill-group {
 }
 .image-lightbox-step svg,
 .image-lightbox-close svg,
-.image-lightbox-download svg { width: 14px; height: 14px; }
+.image-lightbox-download svg,
+.image-lightbox-open svg,
+.image-lightbox-fullscreen svg { width: 14px; height: 14px; }
 .image-lightbox-step:not([aria-disabled="true"]):hover,
 .image-lightbox-close:hover,
-.image-lightbox-download:hover { background: rgba(40, 40, 46, 0.75); transform: scale(1.08); }
+.image-lightbox-download:hover,
+.image-lightbox-open:hover,
+.image-lightbox-fullscreen:hover { background: rgba(40, 40, 46, 0.75); transform: scale(1.08); }
 .image-lightbox-close:active,
-.image-lightbox-download:active { transform: scale(0.94); }
+.image-lightbox-download:active,
+.image-lightbox-open:active,
+.image-lightbox-fullscreen:active { transform: scale(0.94); }
 .image-lightbox-step:focus-visible,
 .image-lightbox-close:focus-visible,
-.image-lightbox-download:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.image-lightbox-download:focus-visible,
+.image-lightbox-open:focus-visible,
+.image-lightbox-fullscreen:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .image-lightbox img {
   min-height: 0;
   max-width: 100%;

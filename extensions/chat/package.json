@@ -93,6 +93,7 @@
             { "command": "aiChatPanel.compactContext", "title": "Clanker: Compact Context Now" },
             { "command": "aiChatPanel.jumpToWaitingAgent", "title": "Clanker: Jump to Waiting Agent" },
             { "command": "aiChatPanel.openGithubStage", "title": "Clanker: Open GitHub Stage (PRs, Issues & Releases)" },
+            { "command": "aiChatPanel.openMediaFullscreen", "title": "Open Media in Fullscreen", "category": "Clanker Controller", "icon": "$(screen-full)" },
             { "command": "aiChatPanel.restartDaemon", "title": "Clanker: Restart Background Daemon" },
             { "command": "aiChatPanel.sendFeedback", "title": "Clanker: Report a Bug or Request a Feature" },
             { "command": "aiChatPanel.connectCompare", "title": "Clanker: Connect this chat to Atlas Compare" },
@@ -269,8 +270,20 @@
             ],
             "explorer/context": [
                 {
+                    "command": "aiChatPanel.openMediaFullscreen",
+                    "when": "resourceExtname =~ /\\.(mp4|m4v|webm|mov|ogv|mkv|avi|m2ts|png|jpe?g|webp|gif|bmp|avif|ico|svg)$/i",
+                    "group": "navigation@98"
+                },
+                {
                     "command": "aiChatPanel.addToChat",
                     "group": "navigation@99"
+                }
+            ],
+            "editor/title": [
+                {
+                    "command": "aiChatPanel.openMediaFullscreen",
+                    "when": "resourceExtname =~ /\\.(mp4|m4v|webm|mov|ogv|mkv|avi|m2ts|png|jpe?g|webp|gif|bmp|avif|ico|svg)$/i",
+                    "group": "navigation@1"
                 }
             ],
             "editor/title/context": [

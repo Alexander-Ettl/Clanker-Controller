@@ -2411,6 +2411,13 @@
         if (card && !card.classList.contains('is-generating')) openChatAttachmentGallery(card);
         return;
       }
+      const fsBtn = event.target.closest?.('.chat-image-fullscreen');
+      if (fsBtn) {
+        event.stopPropagation();
+        const card = fsBtn.closest('.chat-image-card');
+        if (card && !card.classList.contains('is-generating')) openChatAttachmentFullscreen(card);
+        return;
+      }
       const stage = event.target.closest?.('.chat-image-stage');
       if (stage) {
         const card = stage.closest('.chat-image-card');
@@ -2988,6 +2995,13 @@
       event.stopPropagation();
       const card = popout.closest<ClankerPreviewElement>('.chat-image-card');
       if (card) vscode.postMessage({ type: 'openFile', path: card._preview?.path || card.dataset.path });
+      return;
+    }
+    const fsBtn = t?.closest?.('.chat-image-fullscreen');
+    if (fsBtn) {
+      event.stopPropagation();
+      const card = fsBtn.closest('.chat-image-card');
+      if (card && !card.classList.contains('is-generating')) openChatAttachmentFullscreen(card);
       return;
     }
     const stage = t?.closest?.('.chat-image-stage');
@@ -5956,7 +5970,7 @@
     closeBtn.setAttribute('aria-label', 'Close preview');
     closeBtn.innerHTML = '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
     topBar.append(topNavSlot, label, closeBtn);
-    let viewer = null, navigation = null, closed = false, clearPointComment = null, svgView = null, colorBar = null;
+    let viewer = null, navigation = null, closed = false, clearPointComment = null, svgView = null, colorBar = null, launchFullscreen: (() => void) | null = null;
     const colors = { fill: null, background: null };
     const refreshSvg: EventListener = (ev) => {
       const { detail } = ev as CustomEvent;
@@ -5990,6 +6004,7 @@
       viewer?.dispose?.();
       colorBar?.dispose();
       colorBar = null;
+      launchFullscreen = null;
       const sourcePath = extra.openPath || attachment?.path;
       viewer = extra.viewer || (pdf ? window.attachmentPdf.viewer(src, caption, 'page', {
         onSave: sourcePath ? review => savePreviewReview(sourcePath, attachment?.revision, review) : null,
@@ -6029,9 +6044,37 @@
         openBtn.addEventListener('click', (event) => { event.stopPropagation(); if (targetAttachment.path) vscode.postMessage({ type: 'openFile', path: targetAttachment.path }); });
         const downloadBtn = lightboxButton('image-lightbox-download', `Download ${caption}`, DOWNLOAD_ICON);
         downloadBtn.addEventListener('click', (event) => { event.stopPropagation(); downloadAttachment(targetAttachment); });
+        const lightboxVideo = image.querySelector?.('video') as HTMLVideoElement | null;
+        const isVideoLightbox = Boolean(lightboxVideo || targetAttachment.kind === 'video' || inlineMediaKindForExt(targetAttachment.name?.split('.').pop()) === 'video');
+        let fullscreenBtn: HTMLButtonElement | null = null;
+        if (isVideoLightbox && (targetAttachment.path || targetAttachment.uri)) {
+          launchFullscreen = () => {
+            const vid = image.querySelector?.('video') as HTMLVideoElement | null;
+            const pb = vid ? {
+              path: targetAttachment.path || '',
+              currentTime: vid.currentTime || 0,
+              playing: !vid.paused,
+              playbackRate: vid.playbackRate || 1,
+              muted: vid.muted,
+              volume: vid.volume,
+              loop: vid.loop,
+            } : undefined;
+            try { vid?.pause(); } catch {}
+            const activeEntry = gallery?.items?.[index] || null;
+            const built = buildFullscreenGalleryPayload(
+              gallery?.items || null,
+              activeEntry,
+              { kind: 'video', path: targetAttachment.path || '', uri: targetAttachment.uri || '', name: targetAttachment.name || caption, fps: targetAttachment.fps },
+            );
+            close({ restoreFocus: false });
+            if (built) vscode.postMessage({ type: 'openMediaFullscreen', ...built, ...(pb ? { playback: pb } : {}) });
+          };
+          fullscreenBtn = lightboxButton('image-lightbox-fullscreen', `Fullscreen ${caption} (F)`, FULLSCREEN_ICON);
+          fullscreenBtn.addEventListener('click', (event) => { event.stopPropagation(); launchFullscreen?.(); });
+        }
         const rightGroup = document.createElement('div');
         rightGroup.className = 'image-lightbox-pill-group is-right';
-        rightGroup.append(...(extra.noDownload ? [] : [downloadBtn]), ...(targetAttachment.path ? [openBtn] : []));
+        rightGroup.append(...(fullscreenBtn ? [fullscreenBtn] : []), ...(extra.noDownload ? [] : [downloadBtn]), ...(targetAttachment.path ? [openBtn] : []));
         if (rightGroup.childElementCount) toolbar.append(rightGroup);
       } else if (!pdf) {
         const downloadBtn = document.createElement('button');
@@ -6073,6 +6116,22 @@
         }
         const rightGroup = document.createElement('div');
         rightGroup.className = 'image-lightbox-pill-group is-right';
+        const imgPath = extra.openPath || targetAttachment.path || '';
+        if (imgPath || src) {
+          launchFullscreen = () => {
+            const activeEntry = gallery?.items?.[index] || null;
+            const built = buildFullscreenGalleryPayload(
+              gallery?.items || null,
+              activeEntry,
+              { kind: 'image', path: imgPath, uri: src, name: shownName(targetAttachment.name) || caption || 'image.png' },
+            );
+            close({ restoreFocus: false });
+            if (built) vscode.postMessage({ type: 'openMediaFullscreen', ...built });
+          };
+          const fullscreenBtn = lightboxButton('image-lightbox-fullscreen', `Fullscreen ${caption} (F)`, FULLSCREEN_ICON);
+          fullscreenBtn.addEventListener('click', (event) => { event.stopPropagation(); launchFullscreen?.(); });
+          rightGroup.append(fullscreenBtn);
+        }
         rightGroup.append(downloadBtn);
         if (extra.openPath) {
           const openBtn = lightboxButton('image-lightbox-open', `Open ${caption} in editor`, OPEN_ICON);
@@ -6322,6 +6381,15 @@
         if (colorBar?.closeWheel()) return;
         if (cancel) cancel.click();
         else close();
+      }
+      if ((event.key === 'f' || event.key === 'F')
+        && launchFullscreen
+        && !event.altKey && !event.metaKey && !event.ctrlKey
+        && !(event.target as Element | null)?.closest?.('input, select, textarea, [contenteditable]')) {
+        event.preventDefault();
+        event.stopPropagation();
+        launchFullscreen();
+        return;
       }
       const step = (event.key === 'ArrowLeft' && !event.shiftKey) || event.key === '<' ? -1
         : (event.key === 'ArrowRight' && !event.shiftKey) || event.key === '>' ? 1 : 0;
@@ -14660,12 +14728,13 @@
   const canMarkupChatImage = (ext) => /^(?:png|jpe?g|webp|avif|bmp)$/i.test(String(ext || ''));
   const IMAGE_SKEL_ICON = '<svg class="chat-image-skel-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><circle cx="9" cy="9.5" r="1.5"/><path d="M21 15.5 16.5 11 9.5 18"/><path d="M12.5 15 10 12.5 4.5 18"/></svg>';
   const EXPAND_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.75 2.75h3.5v3.5M6.25 13.25h-3.5v-3.5M13.25 2.75 9 7M2.75 13.25 7 9"/></svg>';
+  const FULLSCREEN_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg>';
   function chatImageCardHtml({ file, ext, label, explicit }) {
     const shown = label || file.split(/[\\/]/).pop() || file;
     const markBtn = canMarkupChatImage(ext)
       ? `<button type="button" class="chat-image-markup" title="Mark up &amp; answer" aria-label="Mark up ${escapeHtml(shown)}">${MARKUP_ICON}</button>`
       : '';
-    return `<figure class="chat-image-card is-loading${ext === 'svg' ? ' is-svg' : ''}" data-path="${escapeHtml(file)}" data-label="${escapeHtml(shown)}" data-ext="${escapeHtml(ext)}" data-explicit="${explicit ? '1' : '0'}" aria-busy="true"><div class="chat-image-head"><figcaption class="chat-image-caption" title="${escapeHtml(shown)}">${escapeHtml(shown)}</figcaption><div class="chat-image-actions">${markBtn}<button type="button" class="chat-image-download" title="Download" aria-label="Download ${escapeHtml(shown)}">${DOWNLOAD_ICON}</button><button type="button" class="chat-image-popout" title="Open in VS Code" aria-label="Open ${escapeHtml(shown)} in VS Code">${OPEN_ICON}</button></div></div><button type="button" class="chat-image-stage" aria-label="Preview ${escapeHtml(shown)}" title="${escapeHtml(shown)}"><span class="chat-image-skeleton" aria-hidden="true">${IMAGE_SKEL_ICON}</span></button><div class="chat-image-folio-bar"><div class="chat-image-folio-pill">${markBtn}<button type="button" class="chat-image-download" title="Download" aria-label="Download ${escapeHtml(shown)}">${DOWNLOAD_ICON}</button><button type="button" class="chat-image-popout" title="Open in VS Code" aria-label="Open ${escapeHtml(shown)} in VS Code">${OPEN_ICON}</button></div><button type="button" class="chat-image-expand chat-image-folio-pill is-single" title="Expand preview" aria-label="Expand ${escapeHtml(shown)}">${EXPAND_ICON}</button></div></figure>`;
+    return `<figure class="chat-image-card is-loading${ext === 'svg' ? ' is-svg' : ''}" data-path="${escapeHtml(file)}" data-label="${escapeHtml(shown)}" data-ext="${escapeHtml(ext)}" data-explicit="${explicit ? '1' : '0'}" aria-busy="true"><div class="chat-image-head"><figcaption class="chat-image-caption" title="${escapeHtml(shown)}">${escapeHtml(shown)}</figcaption><div class="chat-image-actions">${markBtn}<button type="button" class="chat-image-download" title="Download" aria-label="Download ${escapeHtml(shown)}">${DOWNLOAD_ICON}</button><button type="button" class="chat-image-popout" title="Open in VS Code" aria-label="Open ${escapeHtml(shown)} in VS Code">${OPEN_ICON}</button><button type="button" class="chat-image-fullscreen" title="Fullscreen" aria-label="Fullscreen ${escapeHtml(shown)}">${FULLSCREEN_ICON}</button></div></div><button type="button" class="chat-image-stage" aria-label="Preview ${escapeHtml(shown)}" title="${escapeHtml(shown)}"><span class="chat-image-skeleton" aria-hidden="true">${IMAGE_SKEL_ICON}</span></button><div class="chat-image-folio-bar"><div class="chat-image-folio-pill">${markBtn}<button type="button" class="chat-image-download" title="Download" aria-label="Download ${escapeHtml(shown)}">${DOWNLOAD_ICON}</button><button type="button" class="chat-image-popout" title="Open in VS Code" aria-label="Open ${escapeHtml(shown)} in VS Code">${OPEN_ICON}</button></div><div class="chat-image-folio-pill"><button type="button" class="chat-image-expand" title="Expand preview" aria-label="Expand ${escapeHtml(shown)}">${EXPAND_ICON}</button><button type="button" class="chat-image-fullscreen" title="Fullscreen" aria-label="Fullscreen ${escapeHtml(shown)}">${FULLSCREEN_ICON}</button></div></div></figure>`;
   }
   function fileBadge(ref: string, label?: string, { explicit = false, bare = false } = {}) {
     if (!ref || /^(https?|mailto|javascript|data):|^#/i.test(String(ref).trim())) return null;
@@ -14966,6 +15035,97 @@
         preview: (item, reply, close) => (item.kind === 'chip' ? item.chip._previewAttachment(close) : chatAttachmentPreview(item, reply, close)),
       },
     });
+  }
+
+  function fullscreenItemFromGalleryEntry(entry: any) {
+    if (!entry) return null;
+    if (entry.kind === 'chip') {
+      const att = entry.chip?._attachment;
+      if (!att) return null;
+      const ext = String(att.name || att.path || '').split('.').pop()?.toLowerCase() || '';
+      const isVid = inlineMediaKindForExt(ext) === 'video' || String(att.mime || '').startsWith('video/');
+      const isImg = CHAT_IMAGE_EXTS.has(ext) || String(att.mime || '').startsWith('image/') || String(att.uri || '').startsWith('data:image/');
+      if (!isVid && !isImg) return null;
+      return {
+        kind: isVid ? 'video' : 'image',
+        path: att.path || '',
+        uri: att.uri || '',
+        name: shownName(att.name) || baseName(att.path || '') || (isVid ? 'Video' : 'Image'),
+      };
+    }
+    const ext = String(entry.ext || entry.file?.split('.').pop() || '').toLowerCase();
+    const isVid = inlineMediaKindForExt(ext) === 'video' || entry.reply?.kind === 'video';
+    const isImg = CHAT_IMAGE_EXTS.has(ext) || entry.reply?.kind === 'image';
+    if (!isVid && !isImg) return null;
+    const reply = entry.reply || (entry.file ? previewCache.get(entry.file) : null);
+    return {
+      kind: isVid ? 'video' : 'image',
+      path: reply?.path || entry.file || '',
+      uri: reply?.uri || '',
+      name: entry.label || reply?.name || baseName(entry.file || '') || (isVid ? 'Video' : 'Image'),
+      ...(reply?.fps ? { fps: reply.fps } : {}),
+      ...(entry.fallbackPaths?.length ? { fallbackPaths: entry.fallbackPaths } : {}),
+    };
+  }
+
+  function buildFullscreenGalleryPayload(galleryItems: any[] | null, activeEntry: any, fallbackItem: any) {
+    const out: any[] = [];
+    const seen = new Set<string>();
+    let targetIndex = -1;
+    const push = (item: any, isTarget: boolean) => {
+      if (!item || (!item.path && !item.uri)) return;
+      const key = item.path ? normImageKey(item.path) : item.uri.slice(0, 96);
+      if (seen.has(key)) {
+        if (isTarget && targetIndex < 0) targetIndex = out.findIndex((x) => (x.path ? normImageKey(x.path) : x.uri.slice(0, 96)) === key);
+        return;
+      }
+      seen.add(key);
+      if (isTarget) targetIndex = out.length;
+      out.push(item);
+    };
+    if (Array.isArray(galleryItems)) {
+      for (const entry of galleryItems) {
+        const mapped = fullscreenItemFromGalleryEntry(entry);
+        if (mapped) push(mapped, entry === activeEntry);
+      }
+    }
+    if (targetIndex < 0 && fallbackItem && (fallbackItem.path || fallbackItem.uri)) {
+      push(fallbackItem, true);
+    }
+    if (!out.length) return null;
+    return { items: out, index: Math.max(0, targetIndex) };
+  }
+
+  function openChatAttachmentFullscreen(card: Element, reply?: any, playback?: any) {
+    const el = card as ClankerPreviewElement;
+    const file = reply?.path || el._preview?.path || el.dataset.path || '';
+    const ext = String(el.dataset.ext || file.split('.').pop() || '').toLowerCase();
+    const label = el.dataset.label || reply?.name || el._preview?.name || baseName(file) || 'Media';
+    const kind = inlineMediaKindForExt(ext) === 'video' || el.dataset.mediaKind === 'video' ? 'video' : 'image';
+    const fallbackPaths = parseFallbackPaths(el.dataset.fallbackPaths);
+    const messages = [...transcriptEl.querySelectorAll('.msg-user, .msg-assistant')];
+    const originMsg = el.closest('.msg');
+    const originKey = file ? normImageKey(file) : '';
+    const allEntries: any[] = [];
+    let activeEntry: any = null;
+    for (const msg of messages) {
+      for (const item of collectMessageAttachments(msg)) {
+        const isSelf = Boolean(originKey && item.file && normImageKey(item.file) === originKey) && (!originMsg || msg === originMsg);
+        if (isSelf) activeEntry = item;
+        allEntries.push(item);
+      }
+    }
+    const fallbackItem = {
+      kind,
+      path: file,
+      uri: reply?.uri || el._preview?.uri || '',
+      name: label,
+      ...(reply?.fps || el._preview?.fps ? { fps: reply?.fps || el._preview?.fps } : {}),
+      ...(fallbackPaths.length ? { fallbackPaths } : {}),
+    };
+    const built = buildFullscreenGalleryPayload(allEntries, activeEntry, fallbackItem);
+    if (!built) return;
+    vscode.postMessage({ type: 'openMediaFullscreen', ...built, ...(playback ? { playback } : {}) });
   }
 
   function openChatAttachmentGallery(card: Element, reply?: any) {
@@ -20543,7 +20703,7 @@
         const markBtn = canMarkupChatImage(resolvedExt)
           ? `<button type="button" class="chat-image-markup" title="Mark up &amp; answer" aria-label="Mark up ${escapeHtml(shown)}">${MARKUP_ICON}</button>`
           : '';
-        actions.innerHTML = `${markBtn}<button type="button" class="chat-image-download" title="Download" aria-label="Download ${escapeHtml(shown)}">${DOWNLOAD_ICON}</button><button type="button" class="chat-image-popout" title="Open in VS Code" aria-label="Open ${escapeHtml(shown)} in VS Code">${OPEN_ICON}</button>`;
+        actions.innerHTML = `${markBtn}<button type="button" class="chat-image-download" title="Download" aria-label="Download ${escapeHtml(shown)}">${DOWNLOAD_ICON}</button><button type="button" class="chat-image-popout" title="Open in VS Code" aria-label="Open ${escapeHtml(shown)} in VS Code">${OPEN_ICON}</button><button type="button" class="chat-image-fullscreen" title="Fullscreen" aria-label="Fullscreen ${escapeHtml(shown)}">${FULLSCREEN_ICON}</button>`;
       }
     }
     const stage = card.querySelector('.chat-image-stage');
@@ -21371,6 +21531,7 @@
       openFile: (filePath) => vscode.postMessage({ type: 'openFile', path: filePath }),
       onDownload: (att) => downloadAttachment(att),
       onExpand: () => openChatAttachmentGallery(card, reply),
+      onFullscreen: (payload) => openChatAttachmentFullscreen(card, reply, payload?.playback),
       onAnswerRange: ({ kind = 'audio', path: filePath, name, start, end, duration, startPct, endPct }) => {
         const fmt = window.inlineMedia?.formatTimePrecise || ((s) => `${s.toFixed(1)}s`);
         const span = duration > 0 ? `[${fmt(start)}–${fmt(end)}]` : `${Math.round((startPct || 0) * 100)}%–${Math.round((endPct || 0) * 100)}%`;
@@ -28721,6 +28882,19 @@
       }
       case 'svgPreviewChanged': refreshSvgPreview(message); break;
       case 'documentPreviewChanged': void refreshDocumentPreview(message.path); break;
+      case 'mediaFullscreenClosed': {
+        const pb = message.playback;
+        if (pb?.path && typeof pb.currentTime === 'number' && Number.isFinite(pb.currentTime)) {
+          const targetKey = normImageKey(pb.path);
+          for (const card of document.querySelectorAll<ClankerPreviewElement>('.chat-media-card[data-media-kind="video"]')) {
+            const cardPath = card._preview?.path || card.dataset.path || '';
+            if (card._videoEl && cardPath && normImageKey(cardPath) === targetKey) {
+              try { card._videoEl.currentTime = pb.currentTime; } catch {}
+            }
+          }
+        }
+        break;
+      }
       case 'codexWriterWait': {
         if (!isChatSwitching && message.chatId === currentChatId && busy) setCodexWriterWait(message.wait || null);
         break;
