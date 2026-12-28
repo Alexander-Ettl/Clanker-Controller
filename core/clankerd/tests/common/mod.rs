@@ -14,7 +14,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde_json::{json, Value};
 
 pub const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-pub const IO_TIMEOUT: Duration = Duration::from_secs(15);
+// Debug-build multi-MB sync tests run in parallel on loaded CI runners (e.g. macOS Intel),
+// where a single sync round-trip can occasionally exceed 15s without deadlocking.
+pub const IO_TIMEOUT: Duration = Duration::from_secs(45);
 
 static SEQ: AtomicUsize = AtomicUsize::new(0);
 
