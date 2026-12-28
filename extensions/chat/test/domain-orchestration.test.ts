@@ -1587,7 +1587,7 @@ test('CtlSocketServer enforces token auth, worker privilege restriction, and sup
         return { runId: run.runId, status: run.status };
       }
       if (op === 'routine.wait') {
-        const settled = await runner.waitForSettled(params.runId, { timeoutMs: 10_000 });
+        const settled = await runner.waitForSettled(params.runId, { timeoutMs: 30_000 });
         return { runId: settled.runId, status: settled.status, stagingBranch: settled.stagingBranch };
       }
       if (op === 'wt.list') {

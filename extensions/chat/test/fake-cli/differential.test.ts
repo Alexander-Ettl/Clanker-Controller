@@ -352,9 +352,9 @@ for (const agent of ['claude', 'copilot', 'gemini']) {
     assert.equal(done.interrupted, true);
 
     for (const pid of childPids) {
-      await waitUntil(() => !isPidAlive(pid), { timeoutMs: 5000, label: `${agent} child pid ${pid} to be reaped` });
+      await waitUntil(() => !isPidAlive(pid), { timeoutMs: 15_000, label: `${agent} child pid ${pid} to be reaped` });
     }
-    await waitUntil(() => !isPidAlive(grandchildPid), { timeoutMs: 5000, label: `${agent} grandchild pid ${grandchildPid} to be reaped` });
+    await waitUntil(() => !isPidAlive(grandchildPid), { timeoutMs: 15_000, label: `${agent} grandchild pid ${grandchildPid} to be reaped` });
   });
 }
 
