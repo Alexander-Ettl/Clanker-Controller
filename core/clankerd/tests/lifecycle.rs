@@ -10,6 +10,10 @@ use serde_json::json;
 
 const EXIT_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// The idle clock runs from the start, so a test that connects first needs time for that: a busy Mac took over 300 ms.
+const IDLE_AFTER_CONNECT_MS: &str = "2000";
+const PAST_IDLE: Duration = Duration::from_millis(3000);
+
 #[test]
 fn shutdown_command_acks_and_exits_cleanly() {
     let mut daemon = spawn(&[]);
@@ -69,9 +73,9 @@ fn idle_timeout_shuts_down_without_clients() {
 
 #[test]
 fn idle_timer_pauses_while_a_client_is_connected() {
-    let mut daemon = spawn(&["--idle-timeout-ms", "300"]);
+    let mut daemon = spawn(&["--idle-timeout-ms", IDLE_AFTER_CONNECT_MS]);
     let mut client = daemon.authed();
-    std::thread::sleep(Duration::from_millis(1200));
+    std::thread::sleep(PAST_IDLE);
     assert!(
         daemon.is_running(),
         "idle shutdown fired with a client attached"
@@ -195,14 +199,14 @@ mod unix_only {
 
     #[test]
     fn idle_timer_waits_for_running_child_cli() {
-        let mut daemon = spawn(&["--idle-timeout-ms", "300"]);
-        let (script, pid_file, _) = fake_cli(&daemon.dir, 3);
+        let mut daemon = spawn(&["--idle-timeout-ms", IDLE_AFTER_CONNECT_MS]);
+        let (script, pid_file, _) = fake_cli(&daemon.dir, 6);
         let mut client = daemon.authed();
         start_fake_turn(&mut client, &daemon.dir.clone(), &script);
         let child = read_child_pid(&pid_file);
         drop(client);
 
-        std::thread::sleep(Duration::from_millis(1200));
+        std::thread::sleep(PAST_IDLE);
         assert!(pid_alive(child));
         assert!(
             daemon.is_running(),
