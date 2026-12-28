@@ -49,7 +49,7 @@ test('an update is offered only to a computer that is behind this one', async ()
   await panel.act({ action: 'save', node: { label: 'Office', host: 'office' } });
   await settled(panel);
   const offered = (mine) => { nodes.version = mine; return panel.view().nodes[0].update; };
-  assert.deepEqual(['0.9.9', '1.0.0-beta.2', '1.0.0', '1.0.1-beta.1', '1.10.0', ''].map(offered), [false, false, false, true, true, false]);
+  assert.deepEqual(['0.9.9', '1.0.0', '1.0.1', '1.10.0', ''].map(offered), [false, false, true, true, false]);
 });
 
 test('a problem stays visible and is never answered by installing something', async () => {

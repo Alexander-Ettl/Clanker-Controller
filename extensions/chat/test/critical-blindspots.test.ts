@@ -299,10 +299,10 @@ test('GitHub Actions workflows preserve concurrency, surgical path filters, comp
   assert.match(release, /@vscode\/vsce publish --oidc/, 'release.yml publishes to VS Code Marketplace');
   assert.match(release, /gh release (create|upload)/, 'release.yml attaches to GitHub Release');
   assert.match(release, /key:\s*clanker-core-\$\{\{\s*matrix\.target\s*\}\}/, 'release.yml shares Rust cache key with ci.yml');
-  assert.match(release, /-beta\\.\[1-9\]\\d\*/, 'release.yml knows a beta by its version');
-  assert.doesNotMatch(release, /ovsx publish[^\n]*--pre-release|vsce publish[^\n]*--pre-release/, 'a beta never goes to a store, which would need a second number for it');
-  assert.equal(release.match(/if: github\.ref_type == 'tag' && steps\.channel\.outputs\.is_prerelease != 'true'/g)?.length, 2, 'both stores only get finished releases');
-  assert.match(release, /prerelease_flag=\(--prerelease\)/, 'release.yml marks betas as pre-release on GitHub');
+  assert.match(release, /Number\(match\[2\]\)\s*%\s*2\s*===\s*1/, 'release.yml routes odd minor versions to the pre-release channel');
+  assert.match(release, /ovsx publish "\$f" --pre-release/, 'release.yml publishes odd-minor builds to Open VSX pre-release channel');
+  assert.match(release, /@vscode\/vsce publish --oidc --pre-release --packagePath "\$f"/, 'release.yml publishes odd-minor builds to VS Code Marketplace pre-release channel');
+  assert.match(release, /prerelease_flag=\(--prerelease\)/, 'release.yml marks odd-minor GitHub Releases as pre-release');
   assert.match(release, /--generate-notes/, 'release.yml allows auto-generated notes on pre-releases');
 
   const packager = fs.readFileSync(path.join(paths.repoRoot(), 'scripts', 'package-marketplace.mts'), 'utf8');

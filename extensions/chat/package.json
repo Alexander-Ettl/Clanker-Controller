@@ -2,7 +2,7 @@
     "name": "ai-chat-panel",
     "displayName": "Clanker Controller",
     "description": "One chat for Claude Code, Codex, Gemini, GitHub Copilot, Grok and any ACP agent in VS Code and Antigravity IDE. Usage-aware scheduling, parallel worktrees, Routines, undo, CAD and GitHub Stage, and voice.",
-    "version": "0.8.0-beta.1",
+    "version": "0.7.2",
     "publisher": "local",
     "license": "MPL-2.0",
     "repository": {
@@ -643,12 +643,6 @@
                     "type": "boolean",
                     "default": false,
                     "markdownDescription": "Silently update outdated connected provider CLIs while they have no active work and you have not typed with them for 30 seconds. Other providers can update while you chat. Turn off to use manual updates. Settings > Accounts has the switch."
-                },
-                "aiChatPanel.betaUpdates": {
-                    "type": "boolean",
-                    "scope": "application",
-                    "default": false,
-                    "markdownDescription": "Get beta versions of Clanker Controller, such as 0.8.0-beta.2. They are only on GitHub, so Clanker looks there, checks the file and installs it; you choose when to reload the window. Turns on when you install a beta by hand. Settings > Accounts has the switch."
                 },
                 "aiChatPanel.autoUpdateApps": {
                     "type": "boolean",
