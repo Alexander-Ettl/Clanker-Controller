@@ -415,7 +415,8 @@ test('step_update error_message post-error silence watchdog terminates hung agy 
     step_update: { conversation_id: '44444444-4444-4444-8444-444444444444', step_index: 12, state: 'DONE', step_type: 'error_message' },
   }) + '\n'));
 
-  const deadline = Date.now() + 2000;
+  // Windows ends a process through taskkill, which alone took over a second on a busy PC.
+  const deadline = Date.now() + 15_000;
   while (!killed && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 15));
   }
