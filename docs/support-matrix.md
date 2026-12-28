@@ -28,8 +28,8 @@ The test installs the package into a clean editor, opens the chat, checks the en
 | `editor-smoke (windows-latest, vscode 1.100.0)` | Windows Server x64 | VS Code 1.100.0 | as above | as above |
 | `editor-smoke (ubuntu-latest, vscode 1.90.0)` | Linux x64 | VS Code 1.90.0 | as above | new; passes on Kubuntu, has not run on GitHub yet |
 | `editor-smoke (windows-11-arm, vscode stable)` | Windows 11 ARM64 | VS Code stable | as above | new in v0.7.1 |
-| `editor-smoke (macos-26, vscode stable)` | macOS 26, Apple silicon | VS Code stable | as above | new in v0.7.1 |
-| `editor-smoke (macos-15-intel, vscode stable)` | macOS 15, Intel | VS Code stable | as above | new in v0.7.1 |
+| `editor-smoke (macos-26, vscode stable)` | macOS 26, Apple silicon | VS Code stable | off since 2026-12-28 | last passed with v0.7.2 |
+| `editor-smoke (macos-15-intel, vscode stable)` | macOS 15, Intel | VS Code stable | off since 2026-12-28 | last passed with v0.7.2 |
 | `Editor smoke` by hand | Windows 11 ARM64; Windows with Defender on and a path with spaces and umlauts | VS Code stable | started by hand for a release | last passed on 2026-12-10 (v0.5.7) |
 | `vscode-smoke.mts` by hand | Kubuntu x64, hidden display | VS Code 1.90.0, 1.100.0, 1.150.0 | 2026-12-25 | pass, Rust engine |
 | `vscode-smoke.mts` by hand, v0.6.6 | Windows 11 Pro x64 desktop, over SSH; Debian 13 container on Unraid, hidden display | VS Code 1.151.1 | 2026-12-25 | pass, Rust engine |

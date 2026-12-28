@@ -122,9 +122,10 @@ Buying hardware is your decision (budget). FREEZE-01 still applies to product sc
   - Check after a week of use that `coredumpctl list clankerd` stays empty.
   - _Created 2026-12-25 03:41 CET · Last edited 2026-12-25 03:41 CET_
 - **LAB-02 · macOS in CI and native release binaries** — In v0.7.1: `darwin-arm64`, `darwin-x64` and `win32-arm64` are built, tested, opened in VS Code and published; `remote (macos-26)` runs a chat over real SSH.
+  - Off since 2026-12-28, on Alexander's decision: CI runs nothing on macOS until Clanker supports it and is tested on real Macs. The Mac packages are still built and published. Turn it on again by reverting the commit that changed `PLATFORMS` in `ci.yml`, with MAC-01.
   - Open: Linux on ARM still gets the universal package without the Rust service.
   - GitHub retires `macos-15` on 2027-11-29 (runner-images#15456, 2026-12-03), so the Intel jobs need another image by then.
-  - _Created 2026-12-21 17:24 CET · Last edited 2026-12-27 15:39 CET_
+  - _Created 2026-12-21 17:24 CET · Last edited 2026-12-28 03:13 CET_
 - **LAB-03 · Support matrix** — Written: [docs/support-matrix.md](docs/support-matrix.md), with the test and the expected engine for each system.
   - Decided 2026-12-25: the minimum VS Code version is 1.90. Antigravity IDE (1.107) and SideX (1.110) are above it; check the forks again before raising it further.
   - Untested: macOS, Linux ARM64, Antigravity by a script, Cursor, VSCodium, SideX.
