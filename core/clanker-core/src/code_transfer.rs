@@ -402,7 +402,7 @@ pub fn folder_state(dir: &Path) -> Option<serde_json::Value> {
     let untracked_changed = untracked.len();
     let changed = tracked_changed + untracked_changed;
     let mut files: Vec<String> = Vec::with_capacity(changed.min(12));
-    for path in tracked.into_iter().chain(untracked.into_iter()).take(12) {
+    for path in tracked.into_iter().chain(untracked).take(12) {
         files.push(path);
     }
     Some(serde_json::json!({

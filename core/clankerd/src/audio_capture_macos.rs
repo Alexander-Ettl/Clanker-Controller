@@ -320,9 +320,8 @@ fn input_channel_count(device_id: AudioDeviceID) -> u32 {
         m_element: K_AUDIO_OBJECT_PROPERTY_ELEMENT_MAIN,
     };
     let mut size: u32 = 0;
-    let status = unsafe {
-        AudioObjectGetPropertyDataSize(device_id, &address, 0, null(), &mut size)
-    };
+    let status =
+        unsafe { AudioObjectGetPropertyDataSize(device_id, &address, 0, null(), &mut size) };
     if status != 0 || (size as usize) < size_of::<u32>() {
         return 0;
     }
@@ -346,9 +345,7 @@ fn input_channel_count(device_id: AudioDeviceID) -> u32 {
     let base = storage.as_ptr().cast::<u8>();
     let num_buffers = unsafe { *(base.cast::<u32>()) } as usize;
     let buffers_offset = offset_of!(AudioBufferList, m_buffers);
-    let max_fit = (actual_size as usize)
-        .saturating_sub(buffers_offset)
-        / size_of::<AudioBuffer>();
+    let max_fit = (actual_size as usize).saturating_sub(buffers_offset) / size_of::<AudioBuffer>();
     let count = num_buffers.min(max_fit);
     let buffers_ptr = unsafe { base.add(buffers_offset).cast::<AudioBuffer>() };
     let mut channels = 0u32;
@@ -468,10 +465,11 @@ extern "C" fn audio_queue_input_callback(
     }
     let ctx = unsafe { &*(in_user_data as *const CallbackContext) };
     let buffer = unsafe { &*in_buffer };
-    let byte_size = (buffer.m_audio_data_byte_size as usize)
-        .min(buffer.m_audio_data_bytes_capacity as usize);
+    let byte_size =
+        (buffer.m_audio_data_byte_size as usize).min(buffer.m_audio_data_bytes_capacity as usize);
     if byte_size > 0 && !buffer.m_audio_data.is_null() {
-        let bytes = unsafe { std::slice::from_raw_parts(buffer.m_audio_data as *const u8, byte_size) };
+        let bytes =
+            unsafe { std::slice::from_raw_parts(buffer.m_audio_data as *const u8, byte_size) };
         // Non-blocking send keeps the CoreAudio real-time callback thread lock-free.
         let _ = ctx.tx.try_send(bytes.to_vec());
     }

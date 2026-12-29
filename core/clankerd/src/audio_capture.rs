@@ -165,8 +165,8 @@ impl WavSegmentWriter {
         // Cap below u32::MAX - 36 so RIFF chunk sizes never overflow 32-bit WAV headers.
         let max_wav_data = u64::from(u32::MAX - 64);
         let requested = u64::from(segment_seconds.max(1)).saturating_mul(BYTES_PER_SECOND);
-        let aligned_max = (requested.min(max_wav_data) / (BYTES_PER_SAMPLE as u64))
-            * (BYTES_PER_SAMPLE as u64);
+        let aligned_max =
+            (requested.min(max_wav_data) / (BYTES_PER_SAMPLE as u64)) * (BYTES_PER_SAMPLE as u64);
         Ok(Self {
             dir,
             max_segment_bytes: aligned_max.max(BYTES_PER_SAMPLE as u64),
@@ -521,17 +521,22 @@ mod tests {
         assert_eq!(rec.device.as_deref(), Some("BuiltInMicrophoneDevice"));
         assert!(!rec.monitor);
 
-        let mon = parse_capture_args(&["--monitor".into(), "--device".into(), "default".into()])
-            .unwrap();
+        let mon =
+            parse_capture_args(&["--monitor".into(), "--device".into(), "default".into()]).unwrap();
         assert!(mon.monitor);
         assert!(mon.dir.is_none());
         assert!(mon.device.is_none());
 
         assert!(parse_capture_args(&[]).is_err());
-        assert!(parse_capture_args(&["--monitor".into(), "--dir".into(), "/tmp/x".into()]).is_err());
         assert!(
-            parse_capture_args(&["--dir".into(), "/tmp/x".into(), "--segment-seconds".into(), "0".into()])
-                .is_err()
+            parse_capture_args(&["--monitor".into(), "--dir".into(), "/tmp/x".into()]).is_err()
         );
+        assert!(parse_capture_args(&[
+            "--dir".into(),
+            "/tmp/x".into(),
+            "--segment-seconds".into(),
+            "0".into()
+        ])
+        .is_err());
     }
 }

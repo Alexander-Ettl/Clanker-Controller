@@ -22,13 +22,14 @@ function linkPath(target, at) {
     try {
       fs.mkdirSync(path.dirname(at), { recursive: true });
       const resolved = path.resolve(path.dirname(at), target);
-      const isDir = fs.statSync(resolved).isDirectory();
+      let isDir = false;
+      try { isDir = fs.statSync(resolved).isDirectory(); } catch {}
       try {
         fs.symlinkSync(target, at, process.platform === 'win32' && isDir ? 'junction' : undefined);
       } catch (err) {
         // Non-elevated Windows processes without Developer Mode get EPERM on file symlinks:
         // hardlink (shared live on NTFS) or copy so .gitconfig, history.jsonl, etc. still work.
-        if (process.platform === 'win32' && !isDir && (err?.code === 'EPERM' || err?.code === 'EACCES')) {
+        if (process.platform === 'win32' && !isDir && (err?.code === 'EPERM' || err?.code === 'EACCES') && fs.existsSync(resolved)) {
           try { fs.linkSync(resolved, at); } catch { fs.copyFileSync(resolved, at); }
         }
       }

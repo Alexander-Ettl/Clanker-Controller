@@ -26,12 +26,12 @@ test('reaction-mcp exports clanker_present constants, compact schema, and friend
   ).tools;
   assert.deepEqual(ctlTools.map((t: any) => t.name), [
     'react', 'clanker_present', 'clanker_inspect', 'clanker_open', 'clanker_message',
-    'clanker_routine_start', 'clanker_routine_control', 'clanker_worktree_create', 'clanker_module_install', 'clanker_vscode_command',
+    'clanker_routine_start', 'clanker_routine_control', 'clanker_worktree_create', 'clanker_module_install', 'clanker_vscode_command', 'clanker_3d_build',
   ]);
 
   // Compact lazy schema lists the allowed kinds and never 'secure'
   const kinds = reactionMcp.PRESENT_TOOL.inputSchema.properties.kind.enum;
-  assert.deepEqual([...kinds].sort(), ['calc', 'chart', 'checklist', 'compare', 'diff', 'flowchart', 'group', 'heatmap', 'map', 'metric', 'plot', 'sequence', 'slider', 'timeline']);
+  assert.deepEqual([...kinds].sort(), ['board', 'calc', 'cards', 'chart', 'checklist', 'compare', 'diff', 'flowchart', 'group', 'heatmap', 'map', 'metric', 'plot', 'sequence', 'slider', 'svg', 'timeline', 'widget']);
   assert.equal(kinds.includes('secure'), false);
 });
 

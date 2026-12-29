@@ -2918,20 +2918,29 @@ mod tests {
         let hub = Hub::new();
         let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(2);
         let client_id = hub.register_slot(tx, None);
-        hub.note_start_turn(client_id, "chat-burst", Some("t1"), "codex", Some("codex"), None);
+        hub.note_start_turn(
+            client_id,
+            "chat-burst",
+            Some("t1"),
+            "codex",
+            Some("codex"),
+            None,
+        );
 
         // Flood more ToolProgress frames than the client's channel can hold.
         for i in 0..8 {
             let progress = Envelope::event(
                 "chat-burst",
                 Some("t1".into()),
-                StreamEvent::ToolProgress(Box::new(clanker_protocol::events::ToolProgressPayload {
-                    tool_id: "exec-1".into(),
-                    output: Some(format!("chunk-{i}\n")),
-                    append: Some(true),
-                    agent: Some("codex".into()),
-                    ..Default::default()
-                })),
+                StreamEvent::ToolProgress(Box::new(
+                    clanker_protocol::events::ToolProgressPayload {
+                        tool_id: "exec-1".into(),
+                        output: Some(format!("chunk-{i}\n")),
+                        append: Some(true),
+                        agent: Some("codex".into()),
+                        ..Default::default()
+                    },
+                )),
             );
             hub.route_outbound(serde_json::to_string(&progress).unwrap());
         }
@@ -2955,7 +2964,9 @@ mod tests {
             },
         );
         hub.route_outbound(serde_json::to_string(&delta).unwrap());
-        let received = rx.try_recv().expect("client should still receive delta after progress burst");
+        let received = rx
+            .try_recv()
+            .expect("client should still receive delta after progress burst");
         assert!(String::from_utf8_lossy(&received).contains("still connected"));
     }
 }

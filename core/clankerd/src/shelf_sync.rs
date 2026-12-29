@@ -773,7 +773,10 @@ fn generate_micro_thumb(path: &str, thumbs_dir: &Path) -> Option<CompactImage> {
         let Ok(out) = cmd.output() else {
             return None;
         };
-        if out.status.success() && !out.stdout.is_empty() && out.stdout.len() <= STEP_THUMB_RAW_MAX_BYTES {
+        if out.status.success()
+            && !out.stdout.is_empty()
+            && out.stdout.len() <= STEP_THUMB_RAW_MAX_BYTES
+        {
             best = Some(out.stdout);
             break;
         }
@@ -805,7 +808,9 @@ impl<'de> Deserialize<'de> for OptU64 {
                 Ok(OptU64(u64::try_from(v).ok()))
             }
             fn visit_f64<E: de::Error>(self, v: f64) -> Result<Self::Value, E> {
-                Ok(OptU64((v.is_finite() && v >= 0.0).then_some(v.round() as u64)))
+                Ok(OptU64(
+                    (v.is_finite() && v >= 0.0).then_some(v.round() as u64),
+                ))
             }
             fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
                 Ok(OptU64(None))
@@ -1065,8 +1070,8 @@ impl<'de> Deserialize<'de> for StreamedDiff {
                         removed += 1;
                     }
                 }
-                let inline = (!v.is_empty() && v.len() <= STEP_INLINE_DIFF_MAX_BYTES)
-                    .then(|| v.to_owned());
+                let inline =
+                    (!v.is_empty() && v.len() <= STEP_INLINE_DIFF_MAX_BYTES).then(|| v.to_owned());
                 Ok(StreamedDiff {
                     total_bytes: v.len(),
                     added,
@@ -1189,7 +1194,9 @@ impl<'de> Deserialize<'de> for CompactImages {
                         "mime" | "mediaType" | "m" => mime = map.next_value::<OptString>()?.0,
                         "data" | "d" => {
                             let s = map.next_value::<OptString>()?.0;
-                            if let Some(d) = s.filter(|s| !s.is_empty() && s.len() <= STEP_IMAGE_B64_MAX_BYTES) {
+                            if let Some(d) =
+                                s.filter(|s| !s.is_empty() && s.len() <= STEP_IMAGE_B64_MAX_BYTES)
+                            {
                                 data = Some(d);
                             }
                         }
@@ -1198,7 +1205,9 @@ impl<'de> Deserialize<'de> for CompactImages {
                         }
                     }
                 }
-                Ok(mime.zip(data).map(|(mime, data)| CompactImage { mime, data }))
+                Ok(mime
+                    .zip(data)
+                    .map(|(mime, data)| CompactImage { mime, data }))
             }
             fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
                 Ok(None)
@@ -1343,10 +1352,11 @@ impl<'de> Deserialize<'de> for ParsedToolEvent {
                         "durationMs" => ev.duration_ms = map.next_value::<OptU64>()?.0,
                         "exitCode" => ev.exit_code = map.next_value::<OptI32>()?.0,
                         "output" => ev.output = map.next_value::<StreamedOutput>()?,
-                        "outputBlob" => ev.output_blob_bytes = map.next_value::<OutputBlobBytes>()?.0,
+                        "outputBlob" => {
+                            ev.output_blob_bytes = map.next_value::<OutputBlobBytes>()?.0
+                        }
                         "outputTruncated" => {
-                            ev.output_truncated =
-                                map.next_value::<OptU64>()?.0.map(|n| n as usize)
+                            ev.output_truncated = map.next_value::<OptU64>()?.0.map(|n| n as usize)
                         }
                         "diff" => ev.diff = map.next_value::<StreamedDiff>()?,
                         "diffAdded" => {
@@ -1402,6 +1412,7 @@ impl<'de> Deserialize<'de> for ParsedToolEvent {
 
 /// Compact visual representation of a `thought` or `tool` step (strips huge raw outputs/diffs).
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
 enum CompactStep {
     Thought {
         offset: usize,
@@ -1471,7 +1482,10 @@ impl CompactStep {
                 if *interrupted {
                     obj.insert("i".into(), json!(true));
                 }
-                if let Some(ag) = agent.as_deref().filter(|a| !a.is_empty() && Some(*a) != parent_agent) {
+                if let Some(ag) = agent
+                    .as_deref()
+                    .filter(|a| !a.is_empty() && Some(*a) != parent_agent)
+                {
                     obj.insert("ag".into(), json!(ag));
                 }
             }
@@ -1611,7 +1625,11 @@ fn expand_wire_step(step: &Value, device: &str, parent_agent: Option<&str>) -> O
             if step["i"].as_bool() == Some(true) {
                 msg.insert("interrupted".into(), json!(true));
             }
-            if let Some(ag) = step["ag"].as_str().or(parent_agent).filter(|s| !s.is_empty()) {
+            if let Some(ag) = step["ag"]
+                .as_str()
+                .or(parent_agent)
+                .filter(|s| !s.is_empty())
+            {
                 msg.insert("agent".into(), json!(ag));
             }
             if !device.is_empty() {
@@ -1769,6 +1787,7 @@ struct LocalMessage {
     elsewhere: Value,
 }
 
+#[allow(clippy::large_enum_variant)]
 enum ParsedMsg {
     Spoken(Box<LocalMessage>),
     Step {
@@ -1823,7 +1842,9 @@ impl<'de> Deserialize<'de> for ParsedMsg {
                         "durationMs" => duration_ms = map.next_value::<OptU64>()?.0,
                         "done" => done = map.next_value::<OptBool>()?.0,
                         "error" => error = map.next_value::<OptError>()?.0,
-                        "truncated" => truncated = map.next_value::<OptU64>()?.0.map(|n| n as usize),
+                        "truncated" => {
+                            truncated = map.next_value::<OptU64>()?.0.map(|n| n as usize)
+                        }
                         "syncedFrom" => synced_from = map.next_value::<OptString>()?.0,
                         "event" => tool_event = Some(map.next_value::<ParsedToolEvent>()?),
                         _ => {
@@ -1980,7 +2001,9 @@ impl<'de> Deserialize<'de> for ParsedMessages {
                                     last.tool_steps += 1;
                                 }
                                 if let Some(s) = step {
-                                    if last.role == "assistant" && last.steps.len() < STEP_MAX_PER_TURN {
+                                    if last.role == "assistant"
+                                        && last.steps.len() < STEP_MAX_PER_TURN
+                                    {
                                         last.steps.push(s);
                                     }
                                 }
@@ -3928,7 +3951,9 @@ impl Round<'_> {
         let total_extra_steps = extra_step_parents.len();
         for (parent_key, parent_at) in extra_step_parents {
             if let Some((step_key, device, expanded, est)) = incoming_steps.get(parent_key) {
-                if self.weight + *est > ROOM && (!steps_for.is_empty() || !new.is_empty() || !change.is_empty()) {
+                if self.weight + *est > ROOM
+                    && (!steps_for.is_empty() || !new.is_empty() || !change.is_empty())
+                {
                     break;
                 }
                 self.weight += *est;
@@ -4133,23 +4158,21 @@ impl Round<'_> {
 /// Fast byte-length estimate for an `Entry` without serializing it to a JSON `String`.
 fn approx_entry_len(entry: &Entry) -> usize {
     if is_steps_key(&entry.key) {
-        let steps_len = entry.body["steps"]
-            .as_array()
-            .map_or(0, |arr| {
-                arr.iter()
-                    .map(|s| {
-                        let x = s["x"].as_str().map_or(0, str::len);
-                        let out = s["out"].as_str().map_or(0, str::len);
-                        let df = s["df"].as_str().map_or(0, str::len);
-                        let im = s["im"].as_array().map_or(0, |imgs| {
-                            imgs.iter()
-                                .map(|i| i["d"].as_str().map_or(0, str::len) + 32)
-                                .sum()
-                        });
-                        x + out + df + im + 180
-                    })
-                    .sum()
-            });
+        let steps_len = entry.body["steps"].as_array().map_or(0, |arr| {
+            arr.iter()
+                .map(|s| {
+                    let x = s["x"].as_str().map_or(0, str::len);
+                    let out = s["out"].as_str().map_or(0, str::len);
+                    let df = s["df"].as_str().map_or(0, str::len);
+                    let im = s["im"].as_array().map_or(0, |imgs| {
+                        imgs.iter()
+                            .map(|i| i["d"].as_str().map_or(0, str::len) + 32)
+                            .sum()
+                    });
+                    x + out + df + im + 180
+                })
+                .sum()
+        });
         return steps_len + entry.key.len() + 128;
     }
     let text_len = entry.body["text"].as_str().map_or(0, str::len);
@@ -4382,7 +4405,10 @@ pub fn handle_settings(
             req.insert("epoch".into(), json!(cursor.epoch));
         }
         if !outgoing.is_empty() {
-            req.insert("changes".into(), serde_json::to_value(&outgoing).map_err(failed)?);
+            req.insert(
+                "changes".into(),
+                serde_json::to_value(&outgoing).map_err(failed)?,
+            );
         }
         if caps.z {
             req.insert("z".into(), json!(true));
@@ -4448,9 +4474,8 @@ pub fn handle_settings(
             let val_hash = hash_of(&entry.value);
             let known = cursor.applied.get(&key);
             let is_same_value = known.is_some_and(|k| k.hash == val_hash);
-            let is_newer_or_equal = known.is_none_or(|k| {
-                (entry.at, entry.computer.as_str()) >= (k.at, k.computer.as_str())
-            });
+            let is_newer_or_equal = known
+                .is_none_or(|k| (entry.at, entry.computer.as_str()) >= (k.at, k.computer.as_str()));
             if !is_newer_or_equal {
                 continue;
             }
@@ -5744,10 +5769,22 @@ mod tests {
 
         // 40 KB bash output and multi-KB diff must NOT travel on the wire!
         let wire_str = step_body.to_string();
-        assert!(!wire_str.contains("xxxx"), "heavy bash output must be stripped");
-        assert!(!wire_str.contains("old line 100"), "large diff body must be stripped");
-        assert!(wire_str.contains("- [x] Build"), "todo checklist must stay intact");
-        assert!(wire_str.contains("const a = 2;"), "small diff must stay inline");
+        assert!(
+            !wire_str.contains("xxxx"),
+            "heavy bash output must be stripped"
+        );
+        assert!(
+            !wire_str.contains("old line 100"),
+            "large diff body must be stripped"
+        );
+        assert!(
+            wire_str.contains("- [x] Build"),
+            "todo checklist must stay intact"
+        );
+        assert!(
+            wire_str.contains("const a = 2;"),
+            "small diff must stay inline"
+        );
 
         let steps_arr = step_body["steps"].as_array().unwrap();
         assert_eq!(steps_arr.len(), 6);
@@ -5774,6 +5811,9 @@ mod tests {
         let said_b = chat_b.said("Laptop", "c2");
         let (step_key_b, _, step_hash_b) = said_b[1].steps.as_ref().expect("machine B steps");
         assert_eq!(step_key_b, step_key);
-        assert_eq!(step_hash_b, step_hash, "steps hash must round-trip identically across devices");
+        assert_eq!(
+            step_hash_b, step_hash,
+            "steps hash must round-trip identically across devices"
+        );
     }
 }

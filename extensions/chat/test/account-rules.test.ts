@@ -27,6 +27,7 @@ test('only known places touch a sign-in of a provider tool, and none of them sen
     'extensions/chat/lib/account-identity.ts': 'shows which account is signed in',
     'extensions/chat/lib/billing-mode.ts': 'tells a subscription from an API key',
     'extensions/chat/lib/clanker-agent.ts': 'checks whether the default home is signed in',
+    'extensions/chat/lib/colab-accounts.ts': 'manages local per-account Google Colab ADC credentials for modules/colab',
     'extensions/chat/lib/copilot-usage.ts': 'asks the official gh tool for GitHub usage',
     'extensions/chat/lib/gemini-accounts.ts': "links a second home's own sign-in to the name agy expects",
     'extensions/chat/lib/github-refs.ts': 'loads images of private GitHub repositories',

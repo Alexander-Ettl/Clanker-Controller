@@ -433,9 +433,7 @@ impl WorkspaceStore {
             }
         }
         self.durable.queues.retain(|_, q| {
-            !q.turns.is_empty()
-                || q.paused
-                || now.saturating_sub(q.updated_at) <= TOMBSTONE_TTL_MS
+            !q.turns.is_empty() || q.paused || now.saturating_sub(q.updated_at) <= TOMBSTONE_TTL_MS
         });
         while self.durable.queues.len() > MAX_QUEUED_CHATS {
             if let Some(oldest) = self
@@ -503,7 +501,12 @@ impl WorkspaceStore {
     }
 
     /// Applies an incremental put patch. Returns `(durable_changed, presence_changed)`.
-    pub fn apply_put(&mut self, put: WorkspacePut, now: u64, file: &Path) -> Result<(bool, bool), RpcError> {
+    pub fn apply_put(
+        &mut self,
+        put: WorkspacePut,
+        now: u64,
+        file: &Path,
+    ) -> Result<(bool, bool), RpcError> {
         self.ensure_epoch();
         let mut presence_changed = self.prune_presence(now);
         let mut durable_changed = false;
@@ -603,7 +606,9 @@ impl WorkspaceStore {
                 if incoming_ts < existing_ts {
                     continue;
                 }
-                if existing.deleted && !incoming.deleted && incoming.updated_at <= existing.deleted_at
+                if existing.deleted
+                    && !incoming.deleted
+                    && incoming.updated_at <= existing.deleted_at
                 {
                     continue;
                 }
@@ -751,7 +756,9 @@ impl WorkspaceStore {
                 if incoming_ts < existing_ts {
                     continue;
                 }
-                if existing.deleted && !incoming.deleted && incoming.updated_at <= existing.deleted_at
+                if existing.deleted
+                    && !incoming.deleted
+                    && incoming.updated_at <= existing.deleted_at
                 {
                     continue;
                 }
@@ -920,7 +927,10 @@ impl WorkspaceStore {
                 .filter(|(_, q)| q.rev > base_rev)
                 .collect();
             if !queues.is_empty() {
-                delta.insert("queues".into(), serde_json::to_value(queues).map_err(failed)?);
+                delta.insert(
+                    "queues".into(),
+                    serde_json::to_value(queues).map_err(failed)?,
+                );
             }
             let drafts: BTreeMap<&String, &SyncedDraft> = self
                 .durable
@@ -929,7 +939,10 @@ impl WorkspaceStore {
                 .filter(|(_, d)| d.rev > base_rev)
                 .collect();
             if !drafts.is_empty() {
-                delta.insert("drafts".into(), serde_json::to_value(drafts).map_err(failed)?);
+                delta.insert(
+                    "drafts".into(),
+                    serde_json::to_value(drafts).map_err(failed)?,
+                );
             }
             if self.durable.scheduler.rev > base_rev {
                 let tasks: Vec<&SyncedScheduledTask> = self
@@ -957,7 +970,10 @@ impl WorkspaceStore {
                 .values()
                 .filter(|p| computer.is_empty() || p.computer != computer)
                 .collect();
-            delta.insert("presence".into(), serde_json::to_value(peers).map_err(failed)?);
+            delta.insert(
+                "presence".into(),
+                serde_json::to_value(peers).map_err(failed)?,
+            );
         }
 
         let mut out = json!({
@@ -988,21 +1004,21 @@ impl WorkspaceStore {
             if !active_turns.is_empty() || q.paused {
                 queue_counts.insert(cid.clone(), json!(active_turns.len()));
             }
-            if active_chat.is_none() || active_chat == Some(cid.as_str()) {
-                if !active_turns.is_empty() || q.paused {
-                    queues_out.insert(
-                        cid.clone(),
-                        json!({
-                            "chatId": cid,
-                            "paused": q.paused,
-                            "pausedAt": q.paused_at,
-                            "order": q.order,
-                            "orderAt": q.order_at,
-                            "rev": q.rev,
-                            "turns": active_turns,
-                        }),
-                    );
-                }
+            if (active_chat.is_none() || active_chat == Some(cid.as_str()))
+                && (!active_turns.is_empty() || q.paused)
+            {
+                queues_out.insert(
+                    cid.clone(),
+                    json!({
+                        "chatId": cid,
+                        "paused": q.paused,
+                        "pausedAt": q.paused_at,
+                        "order": q.order,
+                        "orderAt": q.order_at,
+                        "rev": q.rev,
+                        "turns": active_turns,
+                    }),
+                );
             }
         }
 
@@ -1071,7 +1087,11 @@ fn ordered_scheduled(sched: &SyncedScheduler) -> Vec<&SyncedScheduledTask> {
         .values()
         .filter(|t| !t.deleted && !seen.contains_key(t.id.as_str()))
         .collect();
-    rest.sort_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.id.cmp(&b.id)));
+    rest.sort_by(|a, b| {
+        a.created_at
+            .cmp(&b.created_at)
+            .then_with(|| a.id.cmp(&b.id))
+    });
     out.extend(rest);
     out
 }

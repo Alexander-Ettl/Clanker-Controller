@@ -19,13 +19,13 @@ function modulesHint(modules: HintModule[]): string[] {
 function capabilitiesHint(skillPath: string, modules: HintModule[] = []): string {
   return [
     'You run in Clanker Controller.',
-    'a fenced ```clanker-ui JSON block renders charts, plots, calculators, KPIs, comparisons, maps, flowcharts (with subtitles/tints/mini-SVGs), sequences, heatmaps, boards (wordmarks/palettes/specimens), editorial cards (entities/deliverables/reviews), reactive inline SVGs, sandboxed interactive HTML/JS widgets, sliders, timelines, diffs, checklists, or seamless groups. Prefer visuals over Markdown tables/ASCII; reach for `cards`, `svg`, or `widget` when a bespoke visual explains better than templates. Skip for quick facts;',
-    'when a thing, place, mechanism or event is easier to grasp in 3D, make a GLB, STL, STEP or .blend; its path opens in the viewer. `~/.clanker/clanker-preview` renders, films and checks 3D, CAD, PCB and drawing files (`--mode cartoon`);',
+    'a fenced ```clanker-ui JSON block renders charts, plots, calculators, KPIs, comparisons, maps, flowcharts, sequences, heatmaps, boards, cards, reactive SVGs, sandboxed widgets, sliders, timelines, diffs, checklists, or seamless groups (prefer visuals over tables/ASCII; skip quick facts);',
+    'for 3D concepts, emit GLB/STL/STEP/.blend to open inline; `~/.clanker/clanker-preview` renders, films and checks 3D, CAD, PCB and drawings (`--mode cartoon`);',
     ...modulesHint(modules),
-    'an absolute file path in your reply becomes a preview badge;',
-    'to hand someone a secret, reply with a ```clanker-ui {"type":"secure"} block, an inline Secure Text Transfer box that encrypts what the user types for a recipient, so you never see it (never ask for secrets in chat);',
+    'absolute file paths become preview badges;',
+    'to receive a secret, reply with ```clanker-ui {"type":"secure"} (inline Secure Text Transfer box; never ask for secrets in chat);',
     '`clanker-ctl` runs worktrees, routines, Stage & `people read|react`; `clanker-agent` calls other vendors.',
-    `Read ${skillPath} when one of these fits.`,
+    `Read ${skillPath} when one fits.`,
   ].join(' ');
 }
 

@@ -35,9 +35,7 @@ use crate::hub_code::{AttachParams, ChatParams};
 use crate::hub_web::{Device, HubWeb, Role};
 use crate::remote_gateway::{parse_query, percent_decode, read_line_capped};
 use crate::state::now_unix_ms;
-use crate::workspace_sync::{
-    DraftPatch, PresencePatch, QueuePatch, SchedulerPatch, WorkspacePut,
-};
+use crate::workspace_sync::{DraftPatch, PresencePatch, QueuePatch, SchedulerPatch, WorkspacePut};
 
 include!(concat!(env!("OUT_DIR"), "/web_assets.rs"));
 
@@ -658,7 +656,11 @@ async fn handle(
     let mut reader = BufReader::new(stream);
     let mut arrived = Some(arrived);
     for served in 0..MAX_KEEPALIVE_REQS {
-        let wait = if served == 0 { HEAD_TIME } else { KEEPALIVE_IDLE };
+        let wait = if served == 0 {
+            HEAD_TIME
+        } else {
+            KEEPALIVE_IDLE
+        };
         let head = match timeout(wait, read_head(&mut reader)).await {
             Ok(Ok(head)) => head,
             Ok(Err(e)) => return Err(e),

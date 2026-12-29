@@ -72,7 +72,10 @@ fn main() {
         .unwrap();
     }
     let mut code = format!("pub const PAGE_BUILT: bool = {};\n", built.is_ok());
-    code.push_str("const ASSETS: &[(&str, &str, &str, &[u8], Option<&[u8]>)] = &[\n");
+    code.push_str(
+        "type WebAsset = (&'static str, &'static str, &'static str, &'static [u8], Option<&'static [u8]>);\n",
+    );
+    code.push_str("const ASSETS: &[WebAsset] = &[\n");
     for (name, mime) in FILES {
         let path = page.join(name);
         let Ok(bytes) = fs::read(&path) else { continue };

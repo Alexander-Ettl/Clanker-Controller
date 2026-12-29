@@ -40,17 +40,23 @@ function stableHash(value: unknown): string {
   return crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 20);
 }
 
+function safeBaseName(raw: unknown): string {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  return path.posix.basename(s.replace(/\\/g, '/'));
+}
+
 function exportAttachmentMeta(attachments: unknown, device: string): Json[] {
   if (!Array.isArray(attachments) || !attachments.length) return [];
   const out: Json[] = [];
   for (const item of attachments) {
     if (out.length >= 16) break;
     if (typeof item === 'string') {
-      const name = path.basename(item);
+      const name = safeBaseName(item);
       if (name) out.push({ name: clip(name, 256), size: 0, mimeType: '', originDevice: clip(device, 80) });
     } else if (item && typeof item === 'object') {
       const obj = item as Json;
-      const name = String(obj.name || (obj.relativePath ? path.basename(String(obj.relativePath)) : obj.absolutePath ? path.basename(String(obj.absolutePath)) : obj.path ? path.basename(String(obj.path)) : ''));
+      const name = safeBaseName(obj.name || obj.relativePath || obj.absolutePath || obj.path || '');
       if (!name) continue;
       out.push({
         name: clip(name, 256),

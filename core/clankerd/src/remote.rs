@@ -109,6 +109,8 @@ pub fn is_remote_rpc(method: &str) -> bool {
 #[serde(rename_all = "camelCase")]
 struct NodeParams {
     node_id: String,
+    #[serde(default)]
+    force: bool,
 }
 
 /// Without `on`: bring it up to date if it is on.
@@ -447,7 +449,13 @@ impl RemoteServices {
                 let id = parse::<NodeParams>(params)?.node_id;
                 Ok(json!({ "removed": broker.remove(&id)? }))
             }
-            METHOD_NODES_OPEN => to_value(&broker.open(&parse::<NodeParams>(params)?.node_id)?),
+            METHOD_NODES_OPEN => {
+                let p = parse::<NodeParams>(params)?;
+                if p.force {
+                    broker.clear_unreachable(&p.node_id);
+                }
+                to_value(&broker.open(&p.node_id)?)
+            }
             METHOD_NODES_CHECK => {
                 let id = parse::<NodeParams>(params)?.node_id;
                 broker.clear_unreachable(&id);

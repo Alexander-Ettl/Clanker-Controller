@@ -258,7 +258,9 @@ fn main() -> ExitCode {
     }
 
     if args.first().map(String::as_str) == Some("audio-devices") {
-        return ExitCode::from(u8::try_from(clankerd::audio_capture::run_devices_cli()).unwrap_or(1));
+        return ExitCode::from(
+            u8::try_from(clankerd::audio_capture::run_devices_cli()).unwrap_or(1),
+        );
     }
     if args.first().map(String::as_str) == Some("audio-capture") {
         return ExitCode::from(

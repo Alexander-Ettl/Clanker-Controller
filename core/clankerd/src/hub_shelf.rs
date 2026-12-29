@@ -1789,9 +1789,7 @@ impl HubShelf {
                                 .settings
                                 .keys
                                 .iter()
-                                .filter(|(k, e)| {
-                                    e.rev > since_rev && !written_here.contains(*k)
-                                })
+                                .filter(|(k, e)| e.rev > since_rev && !written_here.contains(*k))
                                 .map(|(k, e)| (k.clone(), e.clone()))
                                 .collect();
                             for (k, e) in losers {
@@ -1862,7 +1860,8 @@ impl HubShelf {
                 if bundle.len() > (MAX_WIP_BUNDLE * 4 / 3) + 64 {
                     return Err(wrong("wip bundle exceeds size limit"));
                 }
-                let raw = b64_decode(&bundle).ok_or_else(|| wrong("invalid wip bundle encoding"))?;
+                let raw =
+                    b64_decode(&bundle).ok_or_else(|| wrong("invalid wip bundle encoding"))?;
                 if raw.is_empty() || raw.len() > MAX_WIP_BUNDLE {
                     return Err(wrong("wip bundle exceeds size limit"));
                 }
@@ -2243,10 +2242,9 @@ impl HubShelf {
                         entry.steps.push(Value::Null);
                     }
                     if op.patch {
-                        if let (Some(dst), Some(src)) = (
-                            entry.steps[op.idx].as_object_mut(),
-                            op.step.as_object(),
-                        ) {
+                        if let (Some(dst), Some(src)) =
+                            (entry.steps[op.idx].as_object_mut(), op.step.as_object())
+                        {
                             for (k, v) in src {
                                 dst.insert(k.clone(), v.clone());
                             }
@@ -2292,8 +2290,7 @@ impl HubShelf {
                         return false;
                     };
                     store.chats.get(cid).is_some_and(|e| {
-                        (computer.is_empty() || e.computer != computer)
-                            && chat_rev != Some(e.rev)
+                        (computer.is_empty() || e.computer != computer) && chat_rev != Some(e.rev)
                     })
                 };
 
@@ -2321,8 +2318,7 @@ impl HubShelf {
                     .filter(|s| !s.is_empty())
                     .and_then(|cid| guard.chats.get(cid))
                     .filter(|e| computer.is_empty() || e.computer != computer);
-                let chat_needs_send =
-                    chat_entry.is_some_and(|e| chat_rev != Some(e.rev));
+                let chat_needs_send = chat_entry.is_some_and(|e| chat_rev != Some(e.rev));
                 if same_epoch && since == Some(guard.rev) && !chat_needs_send {
                     return Ok(json!({
                         "rev": guard.rev,
@@ -2767,7 +2763,10 @@ mod tests {
         );
         assert_eq!(join["full"], true);
         assert_eq!(join["changes"]["aiChatPanel.detailLevel"]["value"], 4);
-        assert_eq!(join["changes"]["aiChatPanel.statusWording"]["value"], "silly");
+        assert_eq!(
+            join["changes"]["aiChatPanel.statusWording"]["value"],
+            "silly"
+        );
 
         // Persists across hub restart (new epoch forces full resync).
         let reloaded = open();
@@ -2776,8 +2775,14 @@ mod tests {
             json!({ "op": "settings", "since": 2, "epoch": epoch, "computer": "laptop" }),
         );
         assert_eq!(after_restart["full"], true);
-        assert_eq!(after_restart["changes"]["aiChatPanel.detailLevel"]["value"], 4);
-        assert_eq!(after_restart["changes"]["aiChatPanel.statusWording"]["value"], "silly");
+        assert_eq!(
+            after_restart["changes"]["aiChatPanel.detailLevel"]["value"],
+            4
+        );
+        assert_eq!(
+            after_restart["changes"]["aiChatPanel.statusWording"]["value"],
+            "silly"
+        );
 
         // Portable Clanker state keys (voiceDictionary, routingConfig, folders/pins) sync; unknown state keys are rejected.
         let state_push = ask(
@@ -2799,16 +2804,30 @@ mod tests {
                 }
             }),
         );
-        assert!(state_push["changes"].get("clankerState.voiceDictionary").is_some());
-        assert!(state_push["changes"].get("clankerState.routingConfig").is_some());
+        assert!(state_push["changes"]
+            .get("clankerState.voiceDictionary")
+            .is_some());
+        assert!(state_push["changes"]
+            .get("clankerState.routingConfig")
+            .is_some());
         assert!(state_push["changes"].get("clankerState.projects").is_some());
-        assert!(state_push["changes"].get("clankerState.chatFolders").is_some());
-        assert!(state_push["changes"].get("clankerState.pinnedChatIds").is_some());
-        assert!(state_push["changes"].get("clankerState.favoriteModels").is_some());
+        assert!(state_push["changes"]
+            .get("clankerState.chatFolders")
+            .is_some());
+        assert!(state_push["changes"]
+            .get("clankerState.pinnedChatIds")
+            .is_some());
+        assert!(state_push["changes"]
+            .get("clankerState.favoriteModels")
+            .is_some());
         assert!(state_push["changes"].get("clankerState.contacts").is_some());
-        assert!(state_push["changes"].get("clankerState.knowledge").is_some());
+        assert!(state_push["changes"]
+            .get("clankerState.knowledge")
+            .is_some());
         assert!(state_push["changes"].get("aiChatPanel.acpAgents").is_none());
-        assert!(state_push["changes"].get("clankerState.unknownSecret").is_none());
+        assert!(state_push["changes"]
+            .get("clankerState.unknownSecret")
+            .is_none());
 
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -2821,7 +2840,10 @@ mod tests {
         let commit = "b".repeat(40);
         let bundle = b64_encode(b"# v2 git bundle\nfake-pack-bytes");
 
-        assert_eq!(ask(&shelf, json!({ "op": "getWip", "id": "c1" }))["found"], false);
+        assert_eq!(
+            ask(&shelf, json!({ "op": "getWip", "id": "c1" }))["found"],
+            false
+        );
 
         let put = ask(
             &shelf,
@@ -2850,11 +2872,20 @@ mod tests {
         assert_eq!(got["bundle"], bundle);
 
         // Clear removes the WIP snapshot cleanly.
-        assert_eq!(ask(&shelf, json!({ "op": "clearWip", "id": "c1" }))["cleared"], true);
-        assert_eq!(ask(&shelf, json!({ "op": "getWip", "id": "c1" }))["found"], false);
+        assert_eq!(
+            ask(&shelf, json!({ "op": "clearWip", "id": "c1" }))["cleared"],
+            true
+        );
+        assert_eq!(
+            ask(&shelf, json!({ "op": "getWip", "id": "c1" }))["found"],
+            false
+        );
 
         // Deleting a chat also removes its stored WIP snapshot.
-        let _ = ask(&shelf, json!({ "op": "add", "id": "c2", "entries": [say("a", "hi")] }));
+        let _ = ask(
+            &shelf,
+            json!({ "op": "add", "id": "c2", "entries": [say("a", "hi")] }),
+        );
         let _ = ask(
             &shelf,
             json!({
@@ -2865,9 +2896,18 @@ mod tests {
                 "bundle": bundle
             }),
         );
-        assert_eq!(ask(&shelf, json!({ "op": "getWip", "id": "c2" }))["found"], true);
-        assert_eq!(ask(&shelf, json!({ "op": "delete", "id": "c2", "n": 1 }))["gone"], true);
-        assert_eq!(ask(&shelf, json!({ "op": "getWip", "id": "c2" }))["found"], false);
+        assert_eq!(
+            ask(&shelf, json!({ "op": "getWip", "id": "c2" }))["found"],
+            true
+        );
+        assert_eq!(
+            ask(&shelf, json!({ "op": "delete", "id": "c2", "n": 1 }))["gone"],
+            true
+        );
+        assert_eq!(
+            ask(&shelf, json!({ "op": "getWip", "id": "c2" }))["found"],
+            false
+        );
 
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -2923,7 +2963,9 @@ mod tests {
     fn settings_long_poll_wakes_immediately_and_z_compresses() {
         let (dir, open) = world("settings-wait-z");
         let shelf = std::sync::Arc::new(open());
-        let big_dict: Vec<String> = (0..200).map(|i| format!("custom-engineering-term-{i:04}")).collect();
+        let big_dict: Vec<String> = (0..200)
+            .map(|i| format!("custom-engineering-term-{i:04}"))
+            .collect();
         let init = ask(
             &shelf,
             json!({
@@ -2942,7 +2984,10 @@ mod tests {
         let zipped = ask(&shelf, json!({ "op": "settings", "z": true }));
         let z_str = zipped["z"].as_str().expect("expected compressed z payload");
         let raw_bytes = decompress_json(z_str).unwrap();
-        assert!(z_str.len() * 3 < raw_bytes.len(), "expected >66% compression");
+        assert!(
+            z_str.len() * 3 < raw_bytes.len(),
+            "expected >66% compression"
+        );
 
         // Long-poll wait wakes up immediately (<500ms) when another machine writes a setting.
         let shelf_bg = std::sync::Arc::clone(&shelf);
@@ -2973,9 +3018,15 @@ mod tests {
         );
         let woke = waiter.join().unwrap();
         let elapsed = started.elapsed();
-        assert!(elapsed < Duration::from_secs(2), "long-poll took too long: {elapsed:?}");
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "long-poll took too long: {elapsed:?}"
+        );
         assert_eq!(woke["delta"], true);
-        assert_eq!(woke["changes"]["aiChatPanel.detailLevel"]["value"], "compact");
+        assert_eq!(
+            woke["changes"]["aiChatPanel.detailLevel"]["value"],
+            "compact"
+        );
 
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -3176,7 +3227,10 @@ mod tests {
         );
         assert_eq!(final_poll["chat"]["text"], "All good.");
         assert_eq!(final_poll["chat"]["done"], true);
-        assert_eq!(final_poll["chat"]["steps"][0]["x"], "Opening screenshot... looks clean!");
+        assert_eq!(
+            final_poll["chat"]["steps"][0]["x"],
+            "Opening screenshot... looks clean!"
+        );
         assert_eq!(final_poll["chat"]["steps"][1]["dn"], true);
         assert_eq!(final_poll["chat"]["steps"][1]["im"][0]["d"], "AA==");
         // Pure RAM-only: no files created on disk at all.
@@ -3263,14 +3317,20 @@ mod tests {
         assert_eq!(put1["changed"], true);
 
         let (elapsed, woken) = waiter.join().unwrap();
-        assert!(elapsed < Duration::from_secs(2), "long-poll woke in {elapsed:?}");
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "long-poll woke in {elapsed:?}"
+        );
         assert_eq!(woken["unchanged"], false);
         let delta = if let Some(packed) = woken["deltaZ"].as_str() {
             serde_json::from_slice::<Value>(&decompress_json(packed).unwrap()).unwrap()
         } else {
             woken["delta"].clone()
         };
-        assert_eq!(delta["queues"]["c-work"]["turns"]["q1"]["text"], "Run tests first");
+        assert_eq!(
+            delta["queues"]["c-work"]["turns"]["q1"]["text"],
+            "Run tests first"
+        );
         assert_eq!(delta["drafts"]["c-work"]["text"], "Half-typed prompt...");
         assert_eq!(delta["scheduler"]["tasks"][0]["prompt"], "Nightly audit");
         assert_eq!(delta["presence"][0]["device"], "Desktop PC");

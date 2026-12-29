@@ -1435,7 +1435,11 @@ mod tests {
             })));
         }
         let out = acc.snapshot().tools[0].output.clone().unwrap();
-        assert!(out.len() <= MAX_TOOL_OUTPUT_BYTES, "got {} bytes", out.len());
+        assert!(
+            out.len() <= MAX_TOOL_OUTPUT_BYTES,
+            "got {} bytes",
+            out.len()
+        );
         assert!(out.starts_with(TRUNCATED_PREFIX));
 
         // 2. Many verbose tools stay within MAX_SNAPSHOT_TOOL_OUTPUT_BYTES total.
