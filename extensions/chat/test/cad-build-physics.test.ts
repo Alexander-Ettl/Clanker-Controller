@@ -211,31 +211,47 @@ test('motion-export supports stl, 3mf, svg, and step copySource cleanly', async 
 
   let nextSaveTarget = outStep;
   const replies: any[] = [];
+  const waiters: Array<() => void> = [];
+  const waitReply = (pred: (m: any) => boolean, timeoutMs = 5000): Promise<any> => {
+    const existing = replies.find(pred);
+    if (existing) return Promise.resolve(existing);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`Timed out waiting for motionExport reply (got ${JSON.stringify(replies)})`)), timeoutMs);
+      const check = () => {
+        const hit = replies.find(pred);
+        if (hit) { clearTimeout(timer); resolve(hit); }
+      };
+      waiters.push(check);
+    });
+  };
   const fakeVscode = {
     Uri: { file: (p: string) => ({ fsPath: p }) },
     window: { showSaveDialog: async () => ({ fsPath: nextSaveTarget }) },
     commands: { executeCommand: async () => {} },
   };
-  const exporter = createMotionExporter({ vscode: fakeVscode, post: (m: any) => replies.push(m) });
+  const exporter = createMotionExporter({
+    vscode: fakeVscode,
+    post: (m: any) => { replies.push(m); for (const w of waiters) w(); },
+  });
 
   try {
     // 1. STEP copySource copies directly on open
     exporter.handleWebviewMessage({ type: 'motionExport', step: 'open', requestId: 'r1', format: 'step', name: 'source', path: srcStep, copySource: true });
-    await new Promise((r) => setTimeout(r, 40));
-    assert.equal(replies.at(-1)?.done, true);
+    const r1 = await waitReply((m) => m.requestId === 'r1' && m.done === true);
+    assert.equal(r1.done, true);
     assert.equal(fs.readFileSync(outStep, 'utf8'), 'ISO-10303-21;\nEND-ISO-10303-21;\n');
 
     // 2. Binary STL single-frame write + atomic rename
     nextSaveTarget = outStl;
     exporter.handleWebviewMessage({ type: 'motionExport', step: 'open', requestId: 'r2', format: 'stl', name: 'mesh', frames: 1 });
-    await new Promise((r) => setTimeout(r, 30));
-    assert.equal(replies.at(-1)?.ready, true);
+    const r2Ready = await waitReply((m) => m.requestId === 'r2' && m.ready === true);
+    assert.equal(r2Ready.ready, true);
     const bytes = new Uint8Array([1, 2, 3, 4]);
     exporter.handleWebviewMessage({ type: 'motionExport', step: 'frame', requestId: 'r2', data: bytes.buffer });
-    await new Promise((r) => setTimeout(r, 30));
+    await waitReply((m) => m.requestId === 'r2' && m.written === 1);
     exporter.handleWebviewMessage({ type: 'motionExport', step: 'end', requestId: 'r2' });
-    await new Promise((r) => setTimeout(r, 30));
-    assert.equal(replies.at(-1)?.done, true);
+    const r2Done = await waitReply((m) => m.requestId === 'r2' && m.done === true);
+    assert.equal(r2Done.done, true);
     assert.deepEqual([...fs.readFileSync(outStl)], [1, 2, 3, 4]);
   } finally {
     exporter.dispose();
