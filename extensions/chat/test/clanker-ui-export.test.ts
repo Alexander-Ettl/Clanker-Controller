@@ -203,4 +203,15 @@ test('clanker-ctl ui export and ui assets work locally with zero daemon or token
   const resCopy = exportUiBlockToFile(JSON.stringify(SAMPLE_CALC_SPEC), jsonCopy);
   assert.equal(resCopy.format, 'json');
   assert.deepEqual(JSON.parse(fs.readFileSync(jsonCopy, 'utf8')), SAMPLE_CALC_SPEC);
+
+  // 5. Works even on a fresh source checkout before build:webview runs (strips clanker-ui-blocks.ts on the fly)
+  const emptyBuildDir = path.join(tmpDir, 'no-webview-build');
+  fs.mkdirSync(emptyBuildDir, { recursive: true });
+  const unbuiltAssets = resolveUiExportAssets({ env: { ...process.env, CLANKER_WEBVIEW_OUT: emptyBuildDir } });
+  assert.equal(unbuiltAssets.hasRuntimeJs, true);
+  const unbuiltHtml = buildStandaloneHtml(JSON.stringify(SAMPLE_CALC_SPEC), {
+    env: { ...process.env, CLANKER_WEBVIEW_OUT: emptyBuildDir },
+  });
+  assert.match(unbuiltHtml, /ClankerUiBlocks/);
+  assert.match(unbuiltHtml, /Hardware Unit Economics/);
 });

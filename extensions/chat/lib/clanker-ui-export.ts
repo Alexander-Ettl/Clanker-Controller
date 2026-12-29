@@ -44,6 +44,7 @@ interface UiExportAssets {
   extRoot: string;
   cssPath: string;
   runtimeJsPath: string;
+  runtimeSourceTsPath: string;
   runtimePackaged: boolean;
   hasCss: boolean;
   hasRuntimeJs: boolean;
@@ -331,19 +332,33 @@ function normalizeUiExportInput(
   };
 }
 
-/** Resolves the on-disk Clanker UI CSS and compiled JS runtime for both dev and packaged installs. */
+/** Resolves the on-disk Clanker UI CSS and JS runtime (compiled bundle, or TS source fallback in unbuilt checkouts). */
 function resolveUiExportAssets({ extRoot = extensionRoot(), env = process.env }: { extRoot?: string; env?: NodeJS.ProcessEnv } = {}): UiExportAssets {
   const cssPath = path.join(extRoot, 'media', 'clanker-ui-blocks.css');
   const scriptRef = resolveMediaScriptPath('clanker-ui-blocks.js', extRoot, env);
   const runtimeJsPath = scriptRef?.file || path.join(extRoot, 'media', 'clanker-ui-blocks.js');
+  const runtimeSourceTsPath = path.join(extRoot, 'webview-src', 'scripts', 'clanker-ui-blocks.ts');
+  const hasCompiled = fs.existsSync(runtimeJsPath);
+  const canStripTs = typeof (require('node:module') as any).stripTypeScriptTypes === 'function';
+  const hasSourceFallback = !hasCompiled && canStripTs && fs.existsSync(runtimeSourceTsPath);
   return {
     extRoot,
     cssPath,
-    runtimeJsPath,
-    runtimePackaged: Boolean(scriptRef?.packaged),
+    runtimeJsPath: hasCompiled ? runtimeJsPath : (hasSourceFallback ? runtimeSourceTsPath : runtimeJsPath),
+    runtimeSourceTsPath,
+    runtimePackaged: Boolean(hasCompiled && scriptRef?.packaged),
     hasCss: fs.existsSync(cssPath),
-    hasRuntimeJs: fs.existsSync(runtimeJsPath),
+    hasRuntimeJs: hasCompiled || hasSourceFallback,
   };
+}
+
+function readUiRuntimeJs(assets: UiExportAssets): string {
+  if (!assets.hasRuntimeJs || !fs.existsSync(assets.runtimeJsPath)) return '';
+  const raw = fs.readFileSync(assets.runtimeJsPath, 'utf8');
+  if (assets.runtimeJsPath.endsWith('.ts')) {
+    return String((require('node:module') as any).stripTypeScriptTypes(raw));
+  }
+  return raw;
 }
 
 const STANDALONE_SHELL_CSS = `
@@ -1076,7 +1091,7 @@ function buildStandaloneHtml(
   }
   const runtimeJsText = typeof opts.runtimeJsText === 'string'
     ? opts.runtimeJsText
-    : (assets.hasRuntimeJs ? fs.readFileSync(assets.runtimeJsPath, 'utf8') : '');
+    : readUiRuntimeJs(assets);
   if (!runtimeJsText) {
     throw new Error(`Compiled Clanker UI runtime not found at ${assets.runtimeJsPath}. Run "npm run build:webview" first.`);
   }
