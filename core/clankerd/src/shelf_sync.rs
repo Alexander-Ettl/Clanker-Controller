@@ -36,12 +36,14 @@ use serde::de::{self, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
+use crate::agent_bridge_events::{b64_decode, b64_encode};
 use crate::code_sync::{project_keys, FoldersParams};
 use crate::hub_care::ERR_FULL;
 use crate::hub_rules::ERR_RULES;
 use crate::hub_shelf::{
-    compress_json, decompress_json, hash_of, is_chat_id, short_hash, sum_of, Card, Entry, Known,
-    BATCH, ERR_SHELF, METHOD_HUB_SHELF,
+    compress_json, decompress_json, hash_of, is_chat_id, is_steps_key, is_syncable_setting_key,
+    short_hash, sum_of, Card, Entry, Known, LiveStepOp, LiveThoughtDelta, SettingEntry,
+    SettingUpdate, VaultEnvelope, WipMeta, BATCH, ERR_SHELF, MAX_WIP_BUNDLE, METHOD_HUB_SHELF,
 };
 use crate::nodes::NodeLink;
 
@@ -86,6 +88,11 @@ static MARK_CACHE: Mutex<Option<MarkCache>> = Mutex::new(None);
 static PARSE_CACHE: Mutex<Option<Vec<CachedChat>>> = Mutex::new(None);
 /// Short-lived cache of Git project identities so repeated rounds don't respawn `git`.
 static PROJECT_KEYS_CACHE: Mutex<Option<ProjectKeysCache>> = Mutex::new(None);
+/// In-memory cursor cache for settings delta sync so 2.5s polls do zero disk I/O when unchanged.
+static SETTINGS_CURSORS: Mutex<Option<HashMap<(String, PathBuf), LocalSettingsCursor>>> =
+    Mutex::new(None);
+/// Deduplicates WIP bundle uploads per `(node_id, chat_id) -> snapshot commit` so repeated rounds stay silent.
+static UPLOADED_WIP: Mutex<Option<HashMap<(String, String), String>>> = Mutex::new(None);
 
 #[derive(Clone, Default)]
 struct HubCache {
@@ -102,6 +109,14 @@ struct Caps {
     tail: bool,
     batch: bool,
     z: bool,
+    settings: bool,
+    settings_wait: bool,
+    wip: bool,
+    usage: bool,
+    vault: bool,
+    steps: bool,
+    live: bool,
+    workspace: bool,
 }
 
 impl Caps {
@@ -118,6 +133,14 @@ impl Caps {
             tail: has("tail"),
             batch: has("batch"),
             z: has("z"),
+            settings: has("settings"),
+            settings_wait: has("settingsWait"),
+            wip: has("wip"),
+            usage: has("usage"),
+            vault: has("vault"),
+            steps: has("steps"),
+            live: has("live"),
+            workspace: has("workspace"),
         }
     }
 }
@@ -621,11 +644,1128 @@ impl<'de> Deserialize<'de> for NotNull {
     }
 }
 
+const STEP_THOUGHT_MAX_CHARS: usize = 4096;
+const STEP_CMD_MAX_CHARS: usize = 512;
+const STEP_SUMMARY_MAX_CHARS: usize = 240;
+const STEP_TODO_OUT_MAX_CHARS: usize = 4096;
+const STEP_SHORT_OUT_MAX_CHARS: usize = 320;
+const STEP_INLINE_DIFF_MAX_BYTES: usize = 2048;
+const STEP_MAX_PER_TURN: usize = 64;
+const STEP_MAX_IMAGES_PER_TOOL: usize = 2;
+const STEP_MAX_THUMBS_PER_TURN: usize = 4;
+const STEP_IMAGE_B64_MAX_BYTES: usize = 24 * 1024;
+const STEP_THUMB_RAW_MAX_BYTES: usize = 16 * 1024;
+
+fn trunc_chars(s: &str, max_chars: usize) -> String {
+    if s.chars().count() <= max_chars {
+        return s.to_owned();
+    }
+    s.chars().take(max_chars).collect()
+}
+
+fn cap_thought_for_wire(raw: &str) -> (String, Option<usize>) {
+    let total_chars = raw.chars().count();
+    if total_chars <= STEP_THOUGHT_MAX_CHARS {
+        return (raw.to_owned(), None);
+    }
+    let head_n = (STEP_THOUGHT_MAX_CHARS * 3) / 4;
+    let tail_n = STEP_THOUGHT_MAX_CHARS.saturating_sub(head_n + 5);
+    let head: String = raw.chars().take(head_n).collect();
+    let tail: String = raw
+        .chars()
+        .skip(total_chars.saturating_sub(tail_n))
+        .collect();
+    (
+        format!("{}\n\n…\n\n{}", head.trim_end(), tail.trim_start()),
+        Some(total_chars),
+    )
+}
+
+fn is_todo_tool_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "update_steps" | "todowrite" | "todo_write" | "update_plan" | "plan"
+    ) || lower.contains("todo")
+}
+
+fn is_status_out_tool_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "task"
+            | "agent"
+            | "invoke_subagent"
+            | "subagent"
+            | "task_stop"
+            | "taskstop"
+            | "kill_shell"
+            | "kill_bash"
+    )
+}
+
+fn is_read_tool_name(name: &str, kind: Option<&str>) -> bool {
+    if kind.is_some_and(|k| k.eq_ignore_ascii_case("read")) {
+        return true;
+    }
+    let lower = name.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "read" | "read_file" | "view_file" | "cat" | "open_file"
+    )
+}
+
+fn looks_like_image_path(path: &str) -> bool {
+    let clean = path.trim().trim_matches('"').trim_matches('\'');
+    let lower = clean.to_ascii_lowercase();
+    [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".avif"]
+        .iter()
+        .any(|ext| lower.ends_with(ext))
+}
+
+fn generate_micro_thumb(path: &str, thumbs_dir: &Path) -> Option<CompactImage> {
+    let clean = path.trim().trim_matches('"').trim_matches('\'');
+    let p = Path::new(clean);
+    let meta = fs::metadata(p).ok()?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > 40 * 1024 * 1024 {
+        return None;
+    }
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_millis() as u64);
+    let key = short_hash(format!("{clean}:{}:{mtime}", meta.len()).as_bytes());
+    let cache_file = thumbs_dir.join(format!("{key}.jpg"));
+    if let Ok(cached) = fs::read(&cache_file) {
+        if !cached.is_empty() && cached.len() <= STEP_THUMB_RAW_MAX_BYTES {
+            return Some(CompactImage {
+                mime: "image/jpeg".into(),
+                data: b64_encode(&cached),
+            });
+        }
+    }
+    let mut best: Option<Vec<u8>> = None;
+    for (width, quality) in [(320, "8"), (240, "14"), (160, "20")] {
+        let mut cmd = std::process::Command::new("ffmpeg");
+        cmd.args([
+            "-v",
+            "error",
+            "-i",
+            clean,
+            "-vf",
+            &format!("scale='min({width},iw)':-2"),
+            "-frames:v",
+            "1",
+            "-q:v",
+            quality,
+            "-f",
+            "image2pipe",
+            "-c:v",
+            "mjpeg",
+            "-",
+        ]);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        let Ok(out) = cmd.output() else {
+            return None;
+        };
+        if out.status.success()
+            && !out.stdout.is_empty()
+            && out.stdout.len() <= STEP_THUMB_RAW_MAX_BYTES
+        {
+            best = Some(out.stdout);
+            break;
+        }
+    }
+    let raw = best?;
+    let _ = fs::create_dir_all(thumbs_dir);
+    let _ = write_atomic(&cache_file, &raw);
+    Some(CompactImage {
+        mime: "image/jpeg".into(),
+        data: b64_encode(&raw),
+    })
+}
+
+#[derive(Debug, Default)]
+struct OptU64(Option<u64>);
+
+impl<'de> Deserialize<'de> for OptU64 {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = OptU64;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(OptU64(Some(v)))
+            }
+            fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> {
+                Ok(OptU64(u64::try_from(v).ok()))
+            }
+            fn visit_f64<E: de::Error>(self, v: f64) -> Result<Self::Value, E> {
+                Ok(OptU64(
+                    (v.is_finite() && v >= 0.0).then_some(v.round() as u64),
+                ))
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(OptU64(None))
+            }
+            fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(OptU64(None))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(OptU64(None))
+            }
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(OptU64(None))
+            }
+            fn visit_some<D: Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
+                OptU64::deserialize(d)
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(OptU64(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(OptU64(None))
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+#[derive(Debug, Default)]
+struct OptI32(Option<i32>);
+
+impl<'de> Deserialize<'de> for OptI32 {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = OptI32;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> {
+                Ok(OptI32(i32::try_from(v).ok()))
+            }
+            fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(OptI32(i32::try_from(v).ok()))
+            }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(OptI32(None))
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(OptI32(None))
+            }
+            fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(OptI32(None))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(OptI32(None))
+            }
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(OptI32(None))
+            }
+            fn visit_some<D: Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
+                OptI32::deserialize(d)
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(OptI32(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(OptI32(None))
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+#[derive(Debug, Default)]
+struct OptBool(Option<bool>);
+
+impl<'de> Deserialize<'de> for OptBool {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = OptBool;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_bool<E: de::Error>(self, v: bool) -> Result<Self::Value, E> {
+                Ok(OptBool(Some(v)))
+            }
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(OptBool(None))
+            }
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(OptBool(None))
+            }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(OptBool(None))
+            }
+            fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(OptBool(None))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(OptBool(None))
+            }
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(OptBool(None))
+            }
+            fn visit_some<D: Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
+                OptBool::deserialize(d)
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(OptBool(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(OptBool(None))
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+/// Reads an error field (bool true or short error string <= 160 chars).
+#[derive(Debug, Default)]
+struct OptError(Option<Value>);
+
+impl<'de> Deserialize<'de> for OptError {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = OptError;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_bool<E: de::Error>(self, v: bool) -> Result<Self::Value, E> {
+                Ok(OptError(v.then_some(Value::Bool(true))))
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                let t = v.trim();
+                Ok(OptError(
+                    (!t.is_empty()).then(|| Value::String(trunc_chars(t, 160))),
+                ))
+            }
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(OptError(None))
+            }
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(OptError(None))
+            }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(OptError(None))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(OptError(None))
+            }
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(OptError(None))
+            }
+            fn visit_some<D: Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
+                OptError::deserialize(d)
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(OptError(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(OptError(None))
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+/// Streams a tool `output` string: records exact byte length while retaining at most `STEP_TODO_OUT_MAX_CHARS`.
+#[derive(Debug, Default)]
+struct StreamedOutput {
+    total_bytes: usize,
+    sample: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for StreamedOutput {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = StreamedOutput;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(StreamedOutput {
+                    total_bytes: v.len(),
+                    sample: (!v.is_empty()).then(|| trunc_chars(v, STEP_TODO_OUT_MAX_CHARS)),
+                })
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(StreamedOutput::default())
+            }
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(StreamedOutput::default())
+            }
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(StreamedOutput::default())
+            }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(StreamedOutput::default())
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(StreamedOutput::default())
+            }
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(StreamedOutput::default())
+            }
+            fn visit_some<D: Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
+                StreamedOutput::deserialize(d)
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(StreamedOutput::default())
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(StreamedOutput::default())
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+/// Streams a tool `diff` string: counts +/- lines and retains text ONLY if <= 2048 bytes.
+#[derive(Debug, Default)]
+struct StreamedDiff {
+    total_bytes: usize,
+    added: usize,
+    removed: usize,
+    inline: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for StreamedDiff {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = StreamedDiff;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                let mut added = 0usize;
+                let mut removed = 0usize;
+                for line in v.lines() {
+                    if line.starts_with('+') && !line.starts_with("+++") {
+                        added += 1;
+                    } else if line.starts_with('-') && !line.starts_with("---") {
+                        removed += 1;
+                    }
+                }
+                let inline =
+                    (!v.is_empty() && v.len() <= STEP_INLINE_DIFF_MAX_BYTES).then(|| v.to_owned());
+                Ok(StreamedDiff {
+                    total_bytes: v.len(),
+                    added,
+                    removed,
+                    inline,
+                })
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(StreamedDiff::default())
+            }
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(StreamedDiff::default())
+            }
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(StreamedDiff::default())
+            }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(StreamedDiff::default())
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(StreamedDiff::default())
+            }
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(StreamedDiff::default())
+            }
+            fn visit_some<D: Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
+                StreamedDiff::deserialize(d)
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(StreamedDiff::default())
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(StreamedDiff::default())
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+/// Reads `{ bytes }` from `event.outputBlob` without loading the gzip blob on disk.
+#[derive(Debug, Default)]
+struct OutputBlobBytes(Option<usize>);
+
+impl<'de> Deserialize<'de> for OutputBlobBytes {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = OutputBlobBytes;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut bytes = None;
+                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+                    if key.as_ref() == "bytes" {
+                        bytes = map.next_value::<OptU64>()?.0.map(|n| n as usize);
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(OutputBlobBytes(bytes))
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(OutputBlobBytes(None))
+            }
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(OutputBlobBytes(None))
+            }
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(OutputBlobBytes(None))
+            }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(OutputBlobBytes(None))
+            }
+            fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(OutputBlobBytes(None))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(OutputBlobBytes(None))
+            }
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(OutputBlobBytes(None))
+            }
+            fn visit_some<D: Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
+                OutputBlobBytes::deserialize(d)
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(OutputBlobBytes(None))
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct CompactImage {
+    mime: String,
+    data: String,
+}
+
+#[derive(Debug, Default)]
+struct CompactImages(Vec<CompactImage>);
+
+impl<'de> Deserialize<'de> for CompactImages {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ItemV;
+        impl<'de> Visitor<'de> for ItemV {
+            type Value = Option<CompactImage>;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("an image entry")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut mime = None;
+                let mut data = None;
+                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+                    match key.as_ref() {
+                        "mime" | "mediaType" | "m" => mime = map.next_value::<OptString>()?.0,
+                        "data" | "d" => {
+                            let s = map.next_value::<OptString>()?.0;
+                            if let Some(d) =
+                                s.filter(|s| !s.is_empty() && s.len() <= STEP_IMAGE_B64_MAX_BYTES)
+                            {
+                                data = Some(d);
+                            }
+                        }
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(mime
+                    .zip(data)
+                    .map(|(mime, data)| CompactImage { mime, data }))
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+            fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(None)
+            }
+        }
+        struct ImgItem(Option<CompactImage>);
+        impl<'de> Deserialize<'de> for ImgItem {
+            fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                Ok(ImgItem(d.deserialize_any(ItemV)?))
+            }
+        }
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = CompactImages;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut out = Vec::new();
+                while let Some(item) = seq.next_element::<ImgItem>()? {
+                    if out.len() < STEP_MAX_IMAGES_PER_TOOL {
+                        if let Some(img) = item.0 {
+                            out.push(img);
+                        }
+                    }
+                }
+                Ok(CompactImages(out))
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(CompactImages::default())
+            }
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(CompactImages::default())
+            }
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(CompactImages::default())
+            }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(CompactImages::default())
+            }
+            fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(CompactImages::default())
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(CompactImages::default())
+            }
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(CompactImages::default())
+            }
+            fn visit_some<D: Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
+                CompactImages::deserialize(d)
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(CompactImages::default())
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+#[derive(Debug, Default)]
+struct ParsedToolEvent {
+    event_type: Option<String>,
+    tool_id: Option<String>,
+    name: Option<String>,
+    kind: Option<String>,
+    title: Option<String>,
+    command: Option<String>,
+    file: Option<String>,
+    summary: Option<String>,
+    duration_ms: Option<u64>,
+    exit_code: Option<i32>,
+    output: StreamedOutput,
+    output_blob_bytes: Option<usize>,
+    output_truncated: Option<usize>,
+    diff: StreamedDiff,
+    diff_added: Option<usize>,
+    diff_removed: Option<usize>,
+    diff_truncated: Option<usize>,
+    images: Vec<CompactImage>,
+    synced_from: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for ParsedToolEvent {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = ParsedToolEvent;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a tool event object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut ev = ParsedToolEvent::default();
+                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+                    match key.as_ref() {
+                        "type" => ev.event_type = map.next_value::<OptString>()?.0,
+                        "toolId" => ev.tool_id = map.next_value::<OptString>()?.0,
+                        "name" => ev.name = map.next_value::<OptString>()?.0,
+                        "kind" => ev.kind = map.next_value::<OptString>()?.0,
+                        "title" => ev.title = map.next_value::<OptString>()?.0,
+                        "command" => {
+                            ev.command = map
+                                .next_value::<OptString>()?
+                                .0
+                                .map(|s| trunc_chars(&s, STEP_CMD_MAX_CHARS))
+                        }
+                        "file" => {
+                            ev.file = map
+                                .next_value::<OptString>()?
+                                .0
+                                .map(|s| trunc_chars(&s, STEP_CMD_MAX_CHARS))
+                        }
+                        "summary" => {
+                            ev.summary = map
+                                .next_value::<OptString>()?
+                                .0
+                                .map(|s| trunc_chars(&s, STEP_SUMMARY_MAX_CHARS))
+                        }
+                        "durationMs" => ev.duration_ms = map.next_value::<OptU64>()?.0,
+                        "exitCode" => ev.exit_code = map.next_value::<OptI32>()?.0,
+                        "output" => ev.output = map.next_value::<StreamedOutput>()?,
+                        "outputBlob" => {
+                            ev.output_blob_bytes = map.next_value::<OutputBlobBytes>()?.0
+                        }
+                        "outputTruncated" => {
+                            ev.output_truncated = map.next_value::<OptU64>()?.0.map(|n| n as usize)
+                        }
+                        "diff" => ev.diff = map.next_value::<StreamedDiff>()?,
+                        "diffAdded" => {
+                            ev.diff_added = map.next_value::<OptU64>()?.0.map(|n| n as usize)
+                        }
+                        "diffRemoved" => {
+                            ev.diff_removed = map.next_value::<OptU64>()?.0.map(|n| n as usize)
+                        }
+                        "diffTruncated" => {
+                            ev.diff_truncated = map.next_value::<OptU64>()?.0.map(|n| n as usize)
+                        }
+                        "images" => ev.images = map.next_value::<CompactImages>()?.0,
+                        "syncedFrom" => ev.synced_from = map.next_value::<OptString>()?.0,
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(ev)
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(ParsedToolEvent::default())
+            }
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(ParsedToolEvent::default())
+            }
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(ParsedToolEvent::default())
+            }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(ParsedToolEvent::default())
+            }
+            fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(ParsedToolEvent::default())
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(ParsedToolEvent::default())
+            }
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(ParsedToolEvent::default())
+            }
+            fn visit_some<D: Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
+                ParsedToolEvent::deserialize(d)
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(ParsedToolEvent::default())
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+/// Compact visual representation of a `thought` or `tool` step (strips huge raw outputs/diffs).
+#[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
+enum CompactStep {
+    Thought {
+        offset: usize,
+        text: String,
+        truncated: Option<usize>,
+        duration_ms: Option<u64>,
+        done: bool,
+        interrupted: bool,
+        agent: Option<String>,
+    },
+    Tool {
+        offset: usize,
+        tool_id: Option<String>,
+        name: String,
+        kind: Option<String>,
+        title: Option<String>,
+        command: Option<String>,
+        file: Option<String>,
+        summary: Option<String>,
+        duration_ms: Option<u64>,
+        done: bool,
+        error: Option<Value>,
+        interrupted: bool,
+        exit_code: Option<i32>,
+        diff: Option<String>,
+        diff_added: Option<usize>,
+        diff_removed: Option<usize>,
+        diff_truncated: Option<usize>,
+        output: Option<String>,
+        output_truncated: Option<usize>,
+        images: Vec<CompactImage>,
+        event_type: Option<String>,
+        synced_from: Option<String>,
+    },
+}
+
+impl CompactStep {
+    fn to_wire_value(
+        &self,
+        parent_agent: Option<&str>,
+        thumbs_dir: Option<&Path>,
+        thumb_budget: &mut usize,
+    ) -> Value {
+        let mut obj = Map::new();
+        match self {
+            CompactStep::Thought {
+                offset,
+                text,
+                truncated,
+                duration_ms,
+                done,
+                interrupted,
+                agent,
+            } => {
+                obj.insert("t".into(), json!("th"));
+                obj.insert("o".into(), json!(offset));
+                obj.insert("x".into(), json!(text));
+                if let Some(tr) = truncated.filter(|&n| n > 0) {
+                    obj.insert("tr".into(), json!(tr));
+                }
+                if let Some(d) = duration_ms {
+                    obj.insert("d".into(), json!(d));
+                }
+                if !done {
+                    obj.insert("dn".into(), json!(false));
+                }
+                if *interrupted {
+                    obj.insert("i".into(), json!(true));
+                }
+                if let Some(ag) = agent
+                    .as_deref()
+                    .filter(|a| !a.is_empty() && Some(*a) != parent_agent)
+                {
+                    obj.insert("ag".into(), json!(ag));
+                }
+            }
+            CompactStep::Tool {
+                offset,
+                tool_id,
+                name,
+                kind,
+                title,
+                command,
+                file,
+                summary,
+                duration_ms,
+                done,
+                error,
+                interrupted,
+                exit_code,
+                diff,
+                diff_added,
+                diff_removed,
+                diff_truncated,
+                output,
+                output_truncated,
+                images,
+                event_type,
+                synced_from,
+            } => {
+                obj.insert("t".into(), json!("tl"));
+                obj.insert("o".into(), json!(offset));
+                if let Some(id) = tool_id.as_deref().filter(|s| !s.is_empty()) {
+                    obj.insert("id".into(), json!(id));
+                }
+                obj.insert("n".into(), json!(name));
+                if let Some(k) = kind.as_deref().filter(|s| !s.is_empty()) {
+                    obj.insert("k".into(), json!(k));
+                }
+                if let Some(ti) = title.as_deref().filter(|s| !s.is_empty()) {
+                    obj.insert("ti".into(), json!(ti));
+                }
+                if let Some(c) = command.as_deref().filter(|s| !s.is_empty()) {
+                    obj.insert("c".into(), json!(c));
+                }
+                if let Some(f) = file.as_deref().filter(|s| !s.is_empty()) {
+                    obj.insert("f".into(), json!(f));
+                }
+                if let Some(s) = summary.as_deref().filter(|s| !s.is_empty()) {
+                    obj.insert("s".into(), json!(s));
+                }
+                if let Some(d) = duration_ms {
+                    obj.insert("d".into(), json!(d));
+                }
+                if !done {
+                    obj.insert("dn".into(), json!(false));
+                }
+                if let Some(err) = error {
+                    obj.insert("e".into(), err.clone());
+                }
+                if *interrupted {
+                    obj.insert("i".into(), json!(true));
+                }
+                if let Some(xc) = exit_code.filter(|&c| c != 0) {
+                    obj.insert("xc".into(), json!(xc));
+                }
+                if let Some(da) = diff_added.filter(|&n| n > 0) {
+                    obj.insert("da".into(), json!(da));
+                }
+                if let Some(dr) = diff_removed.filter(|&n| n > 0) {
+                    obj.insert("dr".into(), json!(dr));
+                }
+                if let Some(df) = diff.as_deref().filter(|s| !s.is_empty()) {
+                    obj.insert("df".into(), json!(df));
+                }
+                if let Some(dt) = diff_truncated.filter(|&n| n > 0) {
+                    obj.insert("dt".into(), json!(dt));
+                }
+                if let Some(out) = output.as_deref().filter(|s| !s.is_empty()) {
+                    obj.insert("out".into(), json!(out));
+                }
+                if let Some(ot) = output_truncated.filter(|&n| n > 0) {
+                    obj.insert("ot".into(), json!(ot));
+                }
+                if let Some(et) = event_type.as_deref().filter(|t| {
+                    matches!(*t, "question_required" | "module_card" | "provider_notice")
+                }) {
+                    obj.insert("et".into(), json!(et));
+                }
+                let mut imgs: Vec<Value> = images
+                    .iter()
+                    .map(|img| json!({ "m": img.mime, "d": img.data }))
+                    .collect();
+                if imgs.is_empty()
+                    && synced_from.is_none()
+                    && *thumb_budget > 0
+                    && is_read_tool_name(name, kind.as_deref())
+                {
+                    if let Some(dir) = thumbs_dir {
+                        let target = command.as_deref().or(file.as_deref()).unwrap_or("");
+                        if looks_like_image_path(target) {
+                            if let Some(thumb) = generate_micro_thumb(target, dir) {
+                                *thumb_budget -= 1;
+                                imgs.push(json!({ "m": thumb.mime, "d": thumb.data }));
+                            }
+                        }
+                    }
+                }
+                if !imgs.is_empty() {
+                    obj.insert("im".into(), Value::Array(imgs));
+                }
+            }
+        }
+        Value::Object(obj)
+    }
+}
+
+/// Expands one compact wire step back into a native Clanker `ChatMessage` (`tool` or `thought`).
+fn expand_wire_step(step: &Value, device: &str, parent_agent: Option<&str>) -> Option<Value> {
+    let kind = step["t"].as_str()?;
+    let offset = step["o"].as_u64().unwrap_or(0) as usize;
+    let done = step["dn"].as_bool().unwrap_or(true);
+    match kind {
+        "th" => {
+            let text = step["x"].as_str()?.to_owned();
+            if text.trim().is_empty() {
+                return None;
+            }
+            let mut msg = Map::new();
+            msg.insert("role".into(), json!("thought"));
+            msg.insert("text".into(), json!(text));
+            msg.insert("offset".into(), json!(offset));
+            msg.insert("done".into(), json!(done));
+            if let Some(tr) = step["tr"].as_u64().filter(|&n| n > 0) {
+                msg.insert("truncated".into(), json!(tr));
+            }
+            if let Some(d) = step["d"].as_u64() {
+                msg.insert("durationMs".into(), json!(d));
+            }
+            if step["i"].as_bool() == Some(true) {
+                msg.insert("interrupted".into(), json!(true));
+            }
+            if let Some(ag) = step["ag"]
+                .as_str()
+                .or(parent_agent)
+                .filter(|s| !s.is_empty())
+            {
+                msg.insert("agent".into(), json!(ag));
+            }
+            if !device.is_empty() {
+                msg.insert("syncedFrom".into(), json!(device));
+            }
+            Some(Value::Object(msg))
+        }
+        "tl" => {
+            let name = step["n"].as_str().unwrap_or_default();
+            if name.is_empty() {
+                return None;
+            }
+            let mut ev = Map::new();
+            let ev_type = step["et"].as_str().unwrap_or("tool_start");
+            ev.insert("type".into(), json!(ev_type));
+            ev.insert("name".into(), json!(name));
+            if let Some(id) = step["id"].as_str().filter(|s| !s.is_empty()) {
+                ev.insert("toolId".into(), json!(id));
+            }
+            if let Some(k) = step["k"].as_str().filter(|s| !s.is_empty()) {
+                ev.insert("kind".into(), json!(k));
+            }
+            if let Some(ti) = step["ti"].as_str().filter(|s| !s.is_empty()) {
+                ev.insert("title".into(), json!(ti));
+            }
+            if let Some(c) = step["c"].as_str().filter(|s| !s.is_empty()) {
+                ev.insert("command".into(), json!(c));
+            }
+            if let Some(f) = step["f"].as_str().filter(|s| !s.is_empty()) {
+                ev.insert("file".into(), json!(f));
+            }
+            if let Some(s) = step["s"].as_str().filter(|s| !s.is_empty()) {
+                ev.insert("summary".into(), json!(s));
+            }
+            if let Some(d) = step["d"].as_u64() {
+                ev.insert("durationMs".into(), json!(d));
+            }
+            if let Some(xc) = step["xc"].as_i64() {
+                ev.insert("exitCode".into(), json!(xc));
+            }
+            if let Some(da) = step["da"].as_u64().filter(|&n| n > 0) {
+                ev.insert("diffAdded".into(), json!(da));
+            }
+            if let Some(dr) = step["dr"].as_u64().filter(|&n| n > 0) {
+                ev.insert("diffRemoved".into(), json!(dr));
+            }
+            if let Some(df) = step["df"].as_str().filter(|s| !s.is_empty()) {
+                ev.insert("diff".into(), json!(df));
+            }
+            if let Some(dt) = step["dt"].as_u64().filter(|&n| n > 0) {
+                ev.insert("diffTruncated".into(), json!(dt));
+            }
+            let out_str = step["out"].as_str().unwrap_or("");
+            ev.insert("output".into(), json!(out_str));
+            if let Some(ot) = step["ot"].as_u64().filter(|&n| n > 0) {
+                ev.insert("outputTruncated".into(), json!(ot));
+            }
+            if let Some(imgs) = step["im"].as_array() {
+                let expanded: Vec<Value> = imgs
+                    .iter()
+                    .take(STEP_MAX_IMAGES_PER_TOOL)
+                    .filter_map(|item| {
+                        let m = item["m"].as_str().or_else(|| item["mime"].as_str())?;
+                        let d = item["d"].as_str().or_else(|| item["data"].as_str())?;
+                        (!m.is_empty() && !d.is_empty() && d.len() <= STEP_IMAGE_B64_MAX_BYTES)
+                            .then(|| json!({ "mime": m, "data": d }))
+                    })
+                    .collect();
+                if !expanded.is_empty() {
+                    ev.insert("images".into(), Value::Array(expanded));
+                }
+            }
+            if !device.is_empty() {
+                ev.insert("syncedFrom".into(), json!(device));
+            }
+            let mut msg = Map::new();
+            msg.insert("role".into(), json!("tool"));
+            msg.insert("offset".into(), json!(offset));
+            msg.insert("done".into(), json!(done));
+            if !step["e"].is_null() && step["e"] != Value::Bool(false) {
+                msg.insert("error".into(), step["e"].clone());
+            }
+            if step["i"].as_bool() == Some(true) {
+                msg.insert("interrupted".into(), json!(true));
+            }
+            if let Some(d) = step["d"].as_u64() {
+                msg.insert("durationMs".into(), json!(d));
+            }
+            if !device.is_empty() {
+                msg.insert("syncedFrom".into(), json!(device));
+            }
+            msg.insert("event".into(), Value::Object(ev));
+            Some(Value::Object(msg))
+        }
+        _ => None,
+    }
+}
+
+fn expand_steps_body(body: &Value, device: &str, parent_agent: Option<&str>) -> Vec<Value> {
+    body["steps"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .take(STEP_MAX_PER_TURN)
+                .filter_map(|s| expand_wire_step(s, device, parent_agent))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn build_steps_body(
+    steps: &[CompactStep],
+    parent_agent: Option<&str>,
+    thumbs_dir: Option<&Path>,
+) -> Option<Value> {
+    if steps.is_empty() {
+        return None;
+    }
+    let mut thumb_budget = STEP_MAX_THUMBS_PER_TURN;
+    let items: Vec<Value> = steps
+        .iter()
+        .take(STEP_MAX_PER_TURN)
+        .map(|s| s.to_wire_value(parent_agent, thumbs_dir, &mut thumb_budget))
+        .collect();
+    if items.is_empty() {
+        return None;
+    }
+    Some(json!({ "v": 1, "steps": items }))
+}
+
 /// One spoken (`user` / `assistant`) message extracted while streaming through `messages`.
 #[derive(Debug, Default, Clone)]
 struct LocalMessage {
     index: usize,
     tool_steps: usize,
+    steps: Vec<CompactStep>,
     role: String,
     text: String,
     at: Option<String>,
@@ -647,9 +1787,14 @@ struct LocalMessage {
     elsewhere: Value,
 }
 
+#[allow(clippy::large_enum_variant)]
 enum ParsedMsg {
     Spoken(Box<LocalMessage>),
-    Other { is_tool: bool, in_progress: bool },
+    Step {
+        is_tool: bool,
+        in_progress: bool,
+        step: Option<CompactStep>,
+    },
 }
 
 impl<'de> Deserialize<'de> for ParsedMsg {
@@ -662,30 +1807,17 @@ impl<'de> Deserialize<'de> for ParsedMsg {
             }
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
                 let mut msg = LocalMessage::default();
-                let mut role_known = false;
-                let mut is_spoken = false;
-                let mut is_tool = false;
+                let mut role = String::new();
+                let mut offset: Option<usize> = None;
+                let mut duration_ms: Option<u64> = None;
+                let mut done: Option<bool> = None;
+                let mut error: Option<Value> = None;
+                let mut truncated: Option<usize> = None;
+                let mut synced_from: Option<String> = None;
+                let mut tool_event: Option<ParsedToolEvent> = None;
                 while let Some(key) = map.next_key::<Cow<'de, str>>()? {
-                    // Fast path: once we know this is a tool/thought message (>95% of large chats),
-                    // skip every field except `inProgress` without any heap allocation.
-                    if role_known && !is_spoken {
-                        if key.as_ref() == "inProgress" {
-                            msg.in_progress = map.next_value::<LenientBool>()?.0;
-                        } else {
-                            let _ = map.next_value::<IgnoredAny>()?;
-                        }
-                        continue;
-                    }
                     match key.as_ref() {
-                        "role" => {
-                            let r = map.next_value::<LenientString>()?.0;
-                            role_known = true;
-                            is_spoken = r == "user" || r == "assistant";
-                            is_tool = r == "tool";
-                            if is_spoken {
-                                msg.role = r;
-                            }
-                        }
+                        "role" => role = map.next_value::<LenientString>()?.0,
                         "text" => msg.text = map.next_value::<LenientString>()?.0,
                         "at" => msg.at = map.next_value::<OptString>()?.0,
                         "agent" => msg.agent = map.next_value::<OptString>()?.0,
@@ -706,19 +1838,121 @@ impl<'de> Deserialize<'de> for ParsedMsg {
                             msg.attachment_names = map.next_value::<AttachmentNames>()?.0
                         }
                         "elsewhere" => msg.elsewhere = map.next_value::<Value>()?,
+                        "offset" => offset = map.next_value::<OptU64>()?.0.map(|n| n as usize),
+                        "durationMs" => duration_ms = map.next_value::<OptU64>()?.0,
+                        "done" => done = map.next_value::<OptBool>()?.0,
+                        "error" => error = map.next_value::<OptError>()?.0,
+                        "truncated" => {
+                            truncated = map.next_value::<OptU64>()?.0.map(|n| n as usize)
+                        }
+                        "syncedFrom" => synced_from = map.next_value::<OptString>()?.0,
+                        "event" => tool_event = Some(map.next_value::<ParsedToolEvent>()?),
                         _ => {
                             let _ = map.next_value::<IgnoredAny>()?;
                         }
                     }
                 }
-                if is_spoken {
-                    Ok(ParsedMsg::Spoken(Box::new(msg)))
-                } else {
-                    Ok(ParsedMsg::Other {
-                        is_tool,
-                        in_progress: msg.in_progress,
-                    })
+                if role == "user" || role == "assistant" {
+                    msg.role = role;
+                    return Ok(ParsedMsg::Spoken(Box::new(msg)));
                 }
+                if role == "thought" {
+                    let step = if msg.text.trim().is_empty() {
+                        None
+                    } else {
+                        let (capped, cap_trunc) = cap_thought_for_wire(&msg.text);
+                        Some(CompactStep::Thought {
+                            offset: offset.unwrap_or(0),
+                            text: capped,
+                            truncated: truncated.or(cap_trunc),
+                            duration_ms,
+                            done: done.unwrap_or(true),
+                            interrupted: msg.interrupted,
+                            agent: msg.agent,
+                        })
+                    };
+                    return Ok(ParsedMsg::Step {
+                        is_tool: false,
+                        in_progress: msg.in_progress,
+                        step,
+                    });
+                }
+                if role == "tool" {
+                    let step = tool_event.and_then(|ev| {
+                        let name = ev.name.unwrap_or_default();
+                        if name.is_empty() {
+                            return None;
+                        }
+                        let is_todo = is_todo_tool_name(&name);
+                        let is_status = is_status_out_tool_name(&name);
+                        let has_err = error.is_some();
+                        let total_out_bytes = ev
+                            .output_truncated
+                            .or(ev.output_blob_bytes)
+                            .unwrap_or(ev.output.total_bytes);
+                        let (kept_out, out_trunc) = if is_todo {
+                            let sample = ev.output.sample;
+                            let trunc = (total_out_bytes > sample.as_deref().map_or(0, str::len))
+                                .then_some(total_out_bytes);
+                            (sample, trunc)
+                        } else if has_err || is_status {
+                            let sample = ev
+                                .output
+                                .sample
+                                .map(|s| trunc_chars(&s, STEP_SHORT_OUT_MAX_CHARS));
+                            let trunc = (total_out_bytes > sample.as_deref().map_or(0, str::len))
+                                .then_some(total_out_bytes);
+                            (sample, trunc)
+                        } else {
+                            // Folded regular tools need 0 bytes of output on the wire; preserve size badge only.
+                            (None, (total_out_bytes > 0).then_some(total_out_bytes))
+                        };
+                        let diff_added = ev
+                            .diff_added
+                            .or((ev.diff.added > 0).then_some(ev.diff.added));
+                        let diff_removed = ev
+                            .diff_removed
+                            .or((ev.diff.removed > 0).then_some(ev.diff.removed));
+                        let diff_truncated = ev.diff_truncated.or_else(|| {
+                            (ev.diff.inline.is_none() && ev.diff.total_bytes > 0)
+                                .then_some(ev.diff.total_bytes)
+                        });
+                        Some(CompactStep::Tool {
+                            offset: offset.unwrap_or(0),
+                            tool_id: ev.tool_id,
+                            name,
+                            kind: ev.kind,
+                            title: ev.title,
+                            command: ev.command,
+                            file: ev.file,
+                            summary: ev.summary,
+                            duration_ms: duration_ms.or(ev.duration_ms),
+                            done: done.unwrap_or(true),
+                            error,
+                            interrupted: msg.interrupted,
+                            exit_code: ev.exit_code,
+                            diff: ev.diff.inline,
+                            diff_added,
+                            diff_removed,
+                            diff_truncated,
+                            output: kept_out,
+                            output_truncated: out_trunc,
+                            images: ev.images,
+                            event_type: ev.event_type,
+                            synced_from: synced_from.or(ev.synced_from),
+                        })
+                    });
+                    return Ok(ParsedMsg::Step {
+                        is_tool: true,
+                        in_progress: msg.in_progress,
+                        step,
+                    });
+                }
+                Ok(ParsedMsg::Step {
+                    is_tool: false,
+                    in_progress: msg.in_progress,
+                    step: None,
+                })
             }
         }
         deserializer.deserialize_map(V)
@@ -731,6 +1965,7 @@ struct ParsedMessages {
     total_len: usize,
     any_in_progress: bool,
     leading_tools: usize,
+    leading_steps: Vec<CompactStep>,
 }
 
 impl<'de> Deserialize<'de> for ParsedMessages {
@@ -753,18 +1988,33 @@ impl<'de> Deserialize<'de> for ParsedMessages {
                             }
                             out.spoken.push(*msg);
                         }
-                        ParsedMsg::Other {
+                        ParsedMsg::Step {
                             is_tool,
                             in_progress,
+                            step,
                         } => {
                             if in_progress {
                                 out.any_in_progress = true;
                             }
-                            if is_tool {
-                                if let Some(last) = out.spoken.last_mut() {
+                            if let Some(last) = out.spoken.last_mut() {
+                                if is_tool {
                                     last.tool_steps += 1;
-                                } else {
+                                }
+                                if let Some(s) = step {
+                                    if last.role == "assistant"
+                                        && last.steps.len() < STEP_MAX_PER_TURN
+                                    {
+                                        last.steps.push(s);
+                                    }
+                                }
+                            } else {
+                                if is_tool {
                                     out.leading_tools += 1;
+                                }
+                                if let Some(s) = step {
+                                    if out.leading_steps.len() < STEP_MAX_PER_TURN {
+                                        out.leading_steps.push(s);
+                                    }
                                 }
                             }
                         }
@@ -957,6 +2207,8 @@ struct Said {
     body: Value,
     hash: String,
     from: Value,
+    /// Optional companion compact steps entry `(s|<key>, body, hash)` for assistant turns with tools/thoughts.
+    steps: Option<(String, Value, String)>,
     /// Finished, and not only a note for the agent on this computer.
     goes: bool,
 }
@@ -1028,6 +2280,7 @@ fn extract_said(
     device: &str,
     computer: &str,
     index_offset: usize,
+    thumbs_dir: Option<&Path>,
     acc: &mut SaidAcc,
     out: &mut Vec<Said>,
 ) {
@@ -1099,6 +2352,14 @@ fn extract_said(
                 "files": message.attachment_names,
             })
         };
+        let steps = if !prompt && !message.steps.is_empty() {
+            build_steps_body(&message.steps, message.agent.as_deref(), thumbs_dir).map(|sb| {
+                let sh = hash_of(&sb);
+                (format!("s|{key}"), sb, sh)
+            })
+        } else {
+            None
+        };
         out.push(Said {
             index: message.index + index_offset,
             place: (acc.turn, !prompt),
@@ -1106,6 +2367,7 @@ fn extract_said(
             body,
             hash,
             from,
+            steps,
             goes: acc.dated
                 && !message.in_progress
                 && !message.growing
@@ -1125,6 +2387,7 @@ impl LocalChat {
             device,
             computer,
             0,
+            None,
             &mut acc,
             &mut out,
         );
@@ -1336,6 +2599,10 @@ fn try_incremental_cached(
             .or_else(|_| serde_json::from_slice(&whole_characters(&wrapped)))
             .ok()?
     };
+    let thumbs_dir = file
+        .parent()
+        .and_then(|p| p.parent())
+        .map(|s| s.join("chat-sync").join("thumbs"));
     let mut said = (*prev_said).clone();
     if tail.leading_tools > 0 {
         if let Some(last) = said.last_mut() {
@@ -1345,11 +2612,34 @@ fn try_incremental_cached(
             }
         }
     }
+    if !tail.leading_steps.is_empty() {
+        if let Some(last) = said.last_mut().filter(|s| s.body["role"] == "assistant") {
+            let parent_agent = last.body["agent"].as_str();
+            let mut merged = last
+                .steps
+                .as_ref()
+                .and_then(|(_, b, _)| b["steps"].as_array().cloned())
+                .unwrap_or_default();
+            let mut budget = STEP_MAX_THUMBS_PER_TURN;
+            for step in &tail.leading_steps {
+                if merged.len() >= STEP_MAX_PER_TURN {
+                    break;
+                }
+                merged.push(step.to_wire_value(parent_agent, thumbs_dir.as_deref(), &mut budget));
+            }
+            if !merged.is_empty() {
+                let body = json!({ "v": 1, "steps": merged });
+                let hash = hash_of(&body);
+                last.steps = Some((format!("s|{}", last.key), body, hash));
+            }
+        }
+    }
     extract_said(
         &tail.spoken,
         device,
         computer,
         settled_msg_count,
+        thumbs_dir.as_deref(),
         &mut acc,
         &mut said,
     );
@@ -1416,6 +2706,10 @@ fn parse_chat_and_said(
             crate::hub::lock(&UNREADABLE).insert(file.to_path_buf(), (stamp, e.to_string()));
             failed(e)
         })?;
+    let thumbs_dir = file
+        .parent()
+        .and_then(|p| p.parent())
+        .map(|s| s.join("chat-sync").join("thumbs"));
     let mut said = Vec::with_capacity(chat.messages.spoken.len());
     let mut acc = SaidAcc::with_capacity(chat.messages.spoken.len());
     extract_said(
@@ -1423,6 +2717,7 @@ fn parse_chat_and_said(
         device,
         computer,
         0,
+        thumbs_dir.as_deref(),
         &mut acc,
         &mut said,
     );
@@ -1937,6 +3232,106 @@ impl Round<'_> {
         state
     }
 
+    /// Snapshots secret-filtered uncommitted edits and uploads a tiny delta bundle to the hub shelf.
+    /// Never fails the chat sync round: any error simply leaves `code["wip"]` absent.
+    fn maybe_upload_wip(&mut self, chat_id: &str, dir: &str, code_state: &mut Value) {
+        if !self.caps.wip || !code_state.is_object() {
+            return;
+        }
+        let changed = code_state["changed"].as_u64().unwrap_or(0);
+        let cache_key = (self.p.node_id.clone(), chat_id.to_owned());
+        if changed == 0 {
+            let had = {
+                let mut guard = crate::hub::lock(&UPLOADED_WIP);
+                guard.as_mut().and_then(|m| m.remove(&cache_key)).is_some()
+            };
+            if had {
+                let _ = self.ask(json!({ "op": "clearWip", "id": chat_id }));
+            }
+            return;
+        }
+        let Ok(root) = code::repo_root(Path::new(dir)) else {
+            return;
+        };
+        let Ok(snap) = code::snapshot_to_send(&root, "Clanker: WIP handoff") else {
+            return;
+        };
+        let Some(head) = snap.head.as_deref().filter(|h| code::is_commit_id(h)) else {
+            return;
+        };
+        if snap.commit == head {
+            if !snap.skipped.is_empty() {
+                code_state["wipSkipped"] = json!(snap.skipped);
+            }
+            return;
+        }
+        let already = {
+            let guard = crate::hub::lock(&UPLOADED_WIP);
+            guard
+                .as_ref()
+                .and_then(|m| m.get(&cache_key))
+                .is_some_and(|c| c == &snap.commit)
+        };
+        if already {
+            code_state["wip"] = json!({
+                "commit": snap.commit,
+                "base": head,
+                "skipped": snap.skipped,
+            });
+            return;
+        }
+        let Ok(Some(bundle_path)) =
+            code::create_bundle(&root, &[snap.commit.as_str()], &[head.to_owned()])
+        else {
+            return;
+        };
+        let raw = fs::read(&bundle_path);
+        let _ = fs::remove_file(&bundle_path);
+        let Ok(raw) = raw else {
+            return;
+        };
+        if raw.is_empty() || raw.len() > MAX_WIP_BUNDLE {
+            return;
+        }
+        let files: Vec<String> = code_state["files"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let req = json!({
+            "op": "putWip",
+            "id": chat_id,
+            "base": head,
+            "commit": snap.commit,
+            "branch": snap.branch,
+            "device": self.p.device,
+            "computer": self.computer,
+            "files": files,
+            "skipped": snap.skipped,
+            "bundle": b64_encode(&raw),
+            "at": crate::state::now_unix_ms(),
+        });
+        if self.ask(req).is_ok() {
+            {
+                let mut guard = crate::hub::lock(&UPLOADED_WIP);
+                let map = guard.get_or_insert_with(HashMap::new);
+                if map.len() >= 256 {
+                    map.clear();
+                }
+                map.insert(cache_key, snap.commit.clone());
+            }
+            code_state["wip"] = json!({
+                "commit": snap.commit,
+                "base": head,
+                "bytes": raw.len() as u64,
+                "skipped": snap.skipped,
+            });
+        }
+    }
+
     fn head_commit_cached(&mut self, dir: &str) -> Option<String> {
         if let Some(known) = self.heads.get(dir) {
             return known.clone();
@@ -2204,6 +3599,21 @@ impl Round<'_> {
             .collect();
         let has_words = said.iter().any(|s| s.goes);
         send.extend(words);
+        if self.caps.steps && has_words {
+            for s in said.iter().filter(|s| s.goes) {
+                if let Some((step_key, step_body, step_hash)) = &s.steps {
+                    if goes(step_key, step_hash) {
+                        send.push(Entry {
+                            key: step_key.clone(),
+                            turn: s.place.0,
+                            body: step_body.clone(),
+                            from: s.from.clone(),
+                            ..Entry::default()
+                        });
+                    }
+                }
+            }
+        }
         if !has_words {
             send.clear(); // an empty page is nobody's business
         } else {
@@ -2231,12 +3641,18 @@ impl Round<'_> {
         let root = chat.project_root.clone();
         if let Some(entry) = send.iter_mut().find(|e| Some(e.key.as_str()) == last) {
             if !root.is_empty() && entry.from["computer"] == json!(self.computer) {
-                entry.from["code"] = self.folder(&root).unwrap_or_default();
+                let mut state = self.folder(&root).unwrap_or_default();
+                self.maybe_upload_wip(id, &root, &mut state);
+                entry.from["code"] = state;
             }
         }
 
         // What is there and not here.
         let here: HashMap<&str, &Said> = said.iter().map(|s| (s.key.as_str(), s)).collect();
+        let here_steps: HashMap<&str, &String> = said
+            .iter()
+            .filter_map(|s| s.steps.as_ref().map(|(k, _, h)| (k.as_str(), h)))
+            .collect();
         let sending: HashSet<&str> = send.iter().map(|e| e.key.as_str()).collect();
         let missing: Vec<String> = there
             .known
@@ -2245,6 +3661,7 @@ impl Round<'_> {
                 let mine = match key.as_str() {
                     TITLE => Some(&title_hash),
                     key if is_message(key) => here.get(key).map(|s| &s.hash),
+                    key if self.caps.steps && is_steps_key(key) => here_steps.get(key).copied(),
                     _ => return false,
                 };
                 mine != Some(*hash) && !sending.contains(key.as_str())
@@ -2410,8 +3827,31 @@ impl Round<'_> {
         let none = LocalChat::default();
         let (chat, said) = here.unwrap_or((&none, &[]));
         let index: HashMap<&str, usize> = said.iter().map(|s| (s.key.as_str(), s.index)).collect();
+        let said_agents: HashMap<&str, Option<&str>> = said
+            .iter()
+            .map(|s| (s.key.as_str(), s.body["agent"].as_str()))
+            .collect();
         let (mut new, mut change) = (Vec::new(), Vec::new());
+        let mut incoming_steps: HashMap<String, (String, String, Vec<Value>, usize)> =
+            HashMap::new();
         for entry in missing.iter().filter_map(|key| there.entries.get(key)) {
+            if self.caps.steps && is_steps_key(&entry.key) {
+                if let Some(parent_key) = entry.key.strip_prefix("s|") {
+                    let device = entry.from["device"].as_str().unwrap_or_default().to_owned();
+                    let parent_agent = there
+                        .entries
+                        .get(parent_key)
+                        .and_then(|e| e.body["agent"].as_str())
+                        .or_else(|| said_agents.get(parent_key).copied().flatten());
+                    let expanded = expand_steps_body(&entry.body, &device, parent_agent);
+                    let est = approx_entry_len(entry);
+                    incoming_steps.insert(
+                        parent_key.to_owned(),
+                        (entry.key.clone(), device, expanded, est),
+                    );
+                }
+                continue;
+            }
             if !is_message(&entry.key) {
                 continue;
             }
@@ -2462,11 +3902,17 @@ impl Round<'_> {
         } else if !new.is_empty() {
             // For brand-new large chats, keep the NEWEST messages first so the latest conversation renders immediately,
             // and older history backfills in subsequent rounds!
+            let entry_with_steps_sz = |entry: &Entry| {
+                approx_entry_len(entry)
+                    + incoming_steps
+                        .get(&entry.key)
+                        .map_or(0, |(_, _, _, est)| *est)
+            };
             if is_new_chat {
                 let mut take = 0usize;
                 let mut sum_sz = 0usize;
                 for entry in new.iter().rev() {
-                    let sz = approx_entry_len(entry);
+                    let sz = entry_with_steps_sz(entry);
                     if self.weight + sum_sz + sz > ROOM && take > 0 {
                         break;
                     }
@@ -2482,7 +3928,7 @@ impl Round<'_> {
             } else {
                 let mut kept = 0usize;
                 for entry in &new {
-                    let sz = approx_entry_len(entry);
+                    let sz = entry_with_steps_sz(entry);
                     if self.weight + sz > ROOM && kept > 0 {
                         break;
                     }
@@ -2493,11 +3939,79 @@ impl Round<'_> {
                 at.truncate(kept);
             }
         }
-        let whole = !there.tail_only && change.len() == changes && new.len() == inserts;
+        let mut applied_step_keys: Vec<String> = Vec::new();
+        let mut steps_for: Vec<Value> = Vec::new();
+        let new_keys: HashSet<&str> = new.iter().map(|e| e.key.as_str()).collect();
+        let mut extra_step_parents: Vec<(&String, usize)> = incoming_steps
+            .keys()
+            .filter(|parent_key| !new_keys.contains(parent_key.as_str()))
+            .filter_map(|parent_key| index.get(parent_key.as_str()).map(|&pos| (parent_key, pos)))
+            .collect();
+        extra_step_parents.sort_by_key(|(_, pos)| *pos);
+        let total_extra_steps = extra_step_parents.len();
+        for (parent_key, parent_at) in extra_step_parents {
+            if let Some((step_key, device, expanded, est)) = incoming_steps.get(parent_key) {
+                if self.weight + *est > ROOM
+                    && (!steps_for.is_empty() || !new.is_empty() || !change.is_empty())
+                {
+                    break;
+                }
+                self.weight += *est;
+                applied_step_keys.push(step_key.clone());
+                if !expanded.is_empty() {
+                    steps_for.push(json!({
+                        "at": parent_at,
+                        "key": parent_key,
+                        "device": device,
+                        "steps": expanded,
+                    }));
+                }
+            }
+        }
+        let len = chat.messages.total_len + new.len();
+        // Somebody spoke elsewhere last, so the code there may be another.
+        let last = new
+            .last()
+            .zip(at.last())
+            .filter(|(entry, at)| {
+                (!there.tail_only || is_new_chat)
+                    && change.len() == changes
+                    && new.len() == inserts
+                    && **at + 1 == len
+                    && entry.from["computer"] != json!(self.computer)
+            })
+            .map(|(entry, _)| entry.from.clone());
+        let mut insert_positions: Vec<usize> = Vec::with_capacity(new.len());
+        let mut insert: Vec<Value> = Vec::with_capacity(new.len());
+        let mut extra_offset = 0usize;
+        for (entry, base_at) in new.iter().zip(&at) {
+            let mut message = entry.body.clone();
+            let from = &entry.from;
+            message["elsewhere"] = json!({ "device": from["device"], "computer": from["computer"], "steps": from["steps"], "files": from["files"], "key": entry.key });
+            let pos = base_at + extra_offset;
+            insert_positions.push(pos);
+            insert.push(json!({ "at": pos, "message": message }));
+            if let Some((step_key, _, expanded, _)) = incoming_steps.get(&entry.key) {
+                applied_step_keys.push(step_key.clone());
+                for step_msg in expanded {
+                    extra_offset += 1;
+                    let step_pos = base_at + extra_offset;
+                    insert_positions.push(step_pos);
+                    insert.push(json!({ "at": step_pos, "message": step_msg }));
+                }
+            }
+        }
+        let whole = !there.tail_only
+            && change.len() == changes
+            && new.len() == inserts
+            && steps_for.len() == total_extra_steps
+            && incoming_steps.len() == applied_step_keys.len();
         // What comes now is in common too, or it would look like something that was written here.
         let title_key = TITLE.to_owned();
         let came = change.iter().map(|(key, _)| *key);
-        let came = came.chain(new.iter().map(|entry| &entry.key));
+        let came = came
+            .chain(new.iter().map(|entry| &entry.key))
+            .chain(applied_step_keys.iter());
         for key in came.chain(title.map(|_| &title_key)) {
             if let Some(hash) = there.known.get(key) {
                 some.known.insert(key.clone(), hash.clone());
@@ -2505,36 +4019,15 @@ impl Round<'_> {
         }
         some.project = there.project.clone();
         let change: Vec<Value> = change.into_iter().map(|(_, c)| c).collect();
-        let len = chat.messages.total_len + new.len();
-        // Somebody spoke elsewhere last, so the code there may be another.
-        let last = new
-            .last()
-            .zip(at.last())
-            .filter(|(entry, at)| {
-                (whole || is_new_chat)
-                    && **at + 1 == len
-                    && entry.from["computer"] != json!(self.computer)
-            })
-            .map(|(entry, _)| entry.from.clone());
         let is_pure_append = !is_new_chat
             && change.is_empty()
-            && !new.is_empty()
-            && at.first().copied() == Some(chat.messages.total_len)
-            && at
+            && steps_for.is_empty()
+            && !insert.is_empty()
+            && insert_positions
                 .iter()
                 .enumerate()
                 .all(|(i, &pos)| pos == chat.messages.total_len + i);
-        let insert: Vec<Value> = new
-            .iter()
-            .zip(&at)
-            .map(|(entry, at)| {
-                let mut message = entry.body.clone();
-                let from = &entry.from;
-                message["elsewhere"] = json!({ "device": from["device"], "computer": from["computer"], "steps": from["steps"], "files": from["files"], "key": entry.key });
-                json!({ "at": at, "message": message })
-            })
-            .collect();
-        if insert.is_empty() && change.is_empty() && title.is_none() {
+        if insert.is_empty() && change.is_empty() && steps_for.is_empty() && title.is_none() {
             return Ok(());
         }
         // A project is only filled in, never changed.
@@ -2575,6 +4068,9 @@ impl Round<'_> {
             "baseCount": chat.messages.total_len,
             "project": project.map(|p| json!({ "id": p.id, "root": p.root })),
         });
+        if !steps_for.is_empty() {
+            item["stepsFor"] = Value::Array(steps_for);
+        }
         if let Some((ms, me)) = chat.msg_span {
             item["msgStart"] = json!(ms);
             item["msgEnd"] = json!(me);
@@ -2661,6 +4157,24 @@ impl Round<'_> {
 
 /// Fast byte-length estimate for an `Entry` without serializing it to a JSON `String`.
 fn approx_entry_len(entry: &Entry) -> usize {
+    if is_steps_key(&entry.key) {
+        let steps_len = entry.body["steps"].as_array().map_or(0, |arr| {
+            arr.iter()
+                .map(|s| {
+                    let x = s["x"].as_str().map_or(0, str::len);
+                    let out = s["out"].as_str().map_or(0, str::len);
+                    let df = s["df"].as_str().map_or(0, str::len);
+                    let im = s["im"].as_array().map_or(0, |imgs| {
+                        imgs.iter()
+                            .map(|i| i["d"].as_str().map_or(0, str::len) + 32)
+                            .sum()
+                    });
+                    x + out + df + im + 180
+                })
+                .sum()
+        });
+        return steps_len + entry.key.len() + 128;
+    }
     let text_len = entry.body["text"].as_str().map_or(0, str::len);
     text_len + entry.key.len() + 256
 }
@@ -2770,6 +4284,841 @@ fn list_cards(node_id: &str, link: &mut NodeLink, caps: Caps) -> Result<CardList
         }
     }
     Ok((cards, epoch, rev))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsSyncParams {
+    pub node_id: String,
+    pub session_dir: PathBuf,
+    #[serde(default)]
+    pub device: String,
+    /// Only changed keys since the last round (empty on idle polls).
+    #[serde(default)]
+    pub changes: BTreeMap<String, SettingUpdate>,
+    /// Explicitly user-set keys on this computer, only used if the hub is completely empty (`rev == 0`) or first join.
+    #[serde(default)]
+    pub seed: BTreeMap<String, SettingUpdate>,
+    /// Optional server-side long-poll wait in ms for instant cross-machine push when idle.
+    #[serde(default)]
+    pub wait_ms: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct AppliedSetting {
+    at: u64,
+    computer: String,
+    hash: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct LocalSettingsCursor {
+    node_id: String,
+    epoch: String,
+    rev: u64,
+    seeded: bool,
+    applied: BTreeMap<String, AppliedSetting>,
+}
+
+fn computer_id(session_dir: &Path) -> Result<String, RpcError> {
+    let file = session_dir.join("chat-sync").join("computer");
+    if let Some(known) = fs::read_to_string(&file).ok().filter(|id| !id.is_empty()) {
+        return Ok(known);
+    }
+    let id = crate::auth::Token::generate().map_err(failed)?.expose()[..16].to_owned();
+    write_atomic(&file, id.as_bytes()).map_err(failed)?;
+    Ok(id)
+}
+
+fn settings_cursor_path(session_dir: &Path) -> PathBuf {
+    session_dir.join("chat-sync").join("settings-state.json")
+}
+
+fn load_settings_cursor(node_id: &str, session_dir: &Path) -> LocalSettingsCursor {
+    let cache_key = (node_id.to_owned(), session_dir.to_path_buf());
+    if let Some(cached) = crate::hub::lock(&SETTINGS_CURSORS)
+        .as_ref()
+        .and_then(|m| m.get(&cache_key).cloned())
+    {
+        return cached;
+    }
+    let path = settings_cursor_path(session_dir);
+    let loaded = fs::read(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<LocalSettingsCursor>(&raw).ok())
+        .filter(|c| c.node_id == node_id)
+        .unwrap_or_else(|| LocalSettingsCursor {
+            node_id: node_id.to_owned(),
+            ..LocalSettingsCursor::default()
+        });
+    crate::hub::lock(&SETTINGS_CURSORS)
+        .get_or_insert_with(HashMap::new)
+        .insert(cache_key, loaded.clone());
+    loaded
+}
+
+fn save_settings_cursor(session_dir: &Path, cursor: &LocalSettingsCursor) {
+    let cache_key = (cursor.node_id.clone(), session_dir.to_path_buf());
+    crate::hub::lock(&SETTINGS_CURSORS)
+        .get_or_insert_with(HashMap::new)
+        .insert(cache_key, cursor.clone());
+    let _ = write_json_atomic_ref(&settings_cursor_path(session_dir), cursor);
+}
+
+pub fn handle_settings(
+    params: &SettingsSyncParams,
+    with_link: impl FnOnce(
+        &mut dyn FnMut(&mut NodeLink) -> Result<Value, RpcError>,
+    ) -> Result<Value, RpcError>,
+) -> Result<Value, RpcError> {
+    let computer = computer_id(&params.session_dir)?;
+    let mut cursor = load_settings_cursor(&params.node_id, &params.session_dir);
+    let mut outgoing: BTreeMap<String, SettingUpdate> = params
+        .changes
+        .iter()
+        .filter(|(k, _)| is_syncable_setting_key(k))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    if !cursor.seeded && outgoing.is_empty() && !params.seed.is_empty() {
+        for (k, v) in &params.seed {
+            if is_syncable_setting_key(k) {
+                outgoing.insert(k.clone(), v.clone());
+            }
+        }
+    }
+
+    let mut run = |link: &mut NodeLink| -> Result<Value, RpcError> {
+        let caps = Caps::from_welcome(&link.welcome);
+        if !caps.settings {
+            return Ok(json!({ "unsupported": true }));
+        }
+        let mut req = Map::new();
+        req.insert("op".into(), json!("settings"));
+        req.insert("computer".into(), json!(computer));
+        if !params.device.is_empty() {
+            req.insert("device".into(), json!(params.device));
+        }
+        if !cursor.epoch.is_empty() {
+            req.insert("since".into(), json!(cursor.rev));
+            req.insert("epoch".into(), json!(cursor.epoch));
+        }
+        if !outgoing.is_empty() {
+            req.insert(
+                "changes".into(),
+                serde_json::to_value(&outgoing).map_err(failed)?,
+            );
+        }
+        if caps.z {
+            req.insert("z".into(), json!(true));
+        }
+        if caps.settings_wait
+            && outgoing.is_empty()
+            && !cursor.epoch.is_empty()
+            && params.wait_ms > 0
+        {
+            req.insert("waitMs".into(), json!(params.wait_ms.min(25_000)));
+        }
+        let res = link.call(METHOD_HUB_SHELF, Value::Object(req))?;
+        let new_epoch = res["epoch"].as_str().unwrap_or_default().to_owned();
+        let new_rev = res["rev"].as_u64().unwrap_or(cursor.rev);
+        let count = res["count"].as_u64().unwrap_or(0);
+
+        let mut cursor_dirty = !cursor.seeded
+            || cursor.epoch != new_epoch
+            || cursor.rev != new_rev
+            || !outgoing.is_empty();
+        cursor.epoch = new_epoch;
+        cursor.rev = new_rev;
+        cursor.seeded = true;
+        for (k, v) in &outgoing {
+            if v.seed {
+                continue;
+            }
+            let entry = cursor.applied.entry(k.clone()).or_default();
+            if (v.at, computer.as_str()) >= (entry.at, entry.computer.as_str()) {
+                entry.at = v.at;
+                entry.computer = computer.clone();
+                entry.hash = hash_of(&v.value);
+            }
+        }
+
+        if res["unchanged"] == true {
+            if cursor_dirty {
+                save_settings_cursor(&params.session_dir, &cursor);
+            }
+            return Ok(json!({
+                "rev": cursor.rev,
+                "unchanged": true,
+                "count": count,
+                "apply": {},
+            }));
+        }
+
+        let incoming: BTreeMap<String, SettingEntry> = if let Some(encoded) = res["z"].as_str() {
+            let raw = crate::hub_shelf::decompress_json(encoded)?;
+            serde_json::from_slice(&raw).unwrap_or_default()
+        } else {
+            res.get("changes")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default()
+        };
+
+        let mut apply = Map::new();
+        for (key, entry) in incoming {
+            if !is_syncable_setting_key(&key) {
+                continue;
+            }
+            let val_hash = hash_of(&entry.value);
+            let known = cursor.applied.get(&key);
+            let is_same_value = known.is_some_and(|k| k.hash == val_hash);
+            let is_newer_or_equal = known
+                .is_none_or(|k| (entry.at, entry.computer.as_str()) >= (k.at, k.computer.as_str()));
+            if !is_newer_or_equal {
+                continue;
+            }
+            cursor.applied.insert(
+                key.clone(),
+                AppliedSetting {
+                    at: entry.at,
+                    computer: entry.computer.clone(),
+                    hash: val_hash,
+                },
+            );
+            cursor_dirty = true;
+            if !is_same_value {
+                apply.insert(key, entry.value);
+            }
+        }
+
+        if cursor_dirty {
+            save_settings_cursor(&params.session_dir, &cursor);
+        }
+        Ok(json!({
+            "rev": cursor.rev,
+            "unchanged": apply.is_empty(),
+            "count": count,
+            "apply": Value::Object(apply),
+        }))
+    };
+    with_link(&mut run)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WipParams {
+    pub op: String,
+    #[serde(default)]
+    pub node_id: String,
+    pub chat_id: String,
+    pub dir: PathBuf,
+    #[serde(default)]
+    pub device: String,
+    #[serde(default)]
+    pub session_dir: Option<PathBuf>,
+    #[serde(default)]
+    pub auto: bool,
+    #[serde(default)]
+    pub marks: bool,
+    #[serde(default)]
+    pub worktree_dir: Option<PathBuf>,
+    #[serde(default)]
+    pub branch: Option<String>,
+}
+
+fn wip_snapshot_ref(chat_id: &str) -> String {
+    format!("refs/clanker/wip/{chat_id}/snapshot")
+}
+
+fn wip_undo_ref(chat_id: &str) -> String {
+    format!("refs/clanker/wip/{chat_id}/undo")
+}
+
+/// Manages hub-backed WIP code handoff snapshots (`status`, `upload`, `apply`, `undo`, `worktree`).
+pub fn handle_wip(
+    params: &WipParams,
+    with_link: impl FnOnce(
+        &mut dyn FnMut(&mut NodeLink) -> Result<Value, RpcError>,
+    ) -> Result<Value, RpcError>,
+) -> Result<Value, RpcError> {
+    if !is_chat_id(&params.chat_id) || !params.dir.is_absolute() {
+        return Err(failed("invalid wip parameters"));
+    }
+    let root = code::repo_root(&params.dir).map_err(failed)?;
+    let undo_ref = wip_undo_ref(&params.chat_id);
+    let snap_ref = wip_snapshot_ref(&params.chat_id);
+
+    match params.op.as_str() {
+        "status" => {
+            let state = code::folder_state(&root).unwrap_or_default();
+            let undo = code::resolve_ref(&root, &undo_ref).ok();
+            let changed = state["changed"].as_u64().unwrap_or(0);
+            Ok(json!({
+                "root": root,
+                "branch": state["branch"],
+                "commit": state["commit"],
+                "clean": changed == 0,
+                "changed": changed,
+                "files": state["files"],
+                "hasUndo": undo.is_some(),
+                "undoCommit": undo,
+            }))
+        }
+        "undo" => {
+            let applied = code::resolve_ref(&root, &undo_ref)
+                .map_err(|_| failed("There is no WIP handoff to undo."))?;
+            let outcome = code::undo_apply_in_root(&root, &applied).map_err(failed)?;
+            if outcome.applied {
+                let _ = code::delete_ref(&root, &undo_ref);
+            }
+            Ok(json!({
+                "applied": outcome.applied,
+                "changed": outcome.changed,
+                "conflicts": outcome.conflicts,
+            }))
+        }
+        "upload" => {
+            let computer = params
+                .session_dir
+                .as_deref()
+                .and_then(|dir| computer_id(dir).ok())
+                .unwrap_or_else(|| params.device.clone());
+            let state = code::folder_state(&root).unwrap_or_default();
+            let changed = state["changed"].as_u64().unwrap_or(0);
+            if changed == 0 {
+                let mut run = |link: &mut NodeLink| {
+                    let _ = link.call(
+                        METHOD_HUB_SHELF,
+                        json!({ "op": "clearWip", "id": params.chat_id }),
+                    );
+                    Ok(json!({ "stored": false, "clean": true }))
+                };
+                return with_link(&mut run);
+            }
+            let snap = code::snapshot_to_send(&root, "Clanker: WIP handoff").map_err(failed)?;
+            let Some(head) = snap.head.as_deref().filter(|h| code::is_commit_id(h)) else {
+                return Ok(json!({ "stored": false, "reason": "no_head" }));
+            };
+            if snap.commit == head {
+                return Ok(json!({ "stored": false, "skipped": snap.skipped }));
+            }
+            let Some(bundle_path) =
+                code::create_bundle(&root, &[snap.commit.as_str()], &[head.to_owned()])
+                    .map_err(failed)?
+            else {
+                return Ok(json!({ "stored": false }));
+            };
+            let raw = fs::read(&bundle_path).map_err(failed)?;
+            let _ = fs::remove_file(&bundle_path);
+            if raw.len() > MAX_WIP_BUNDLE {
+                return Ok(json!({
+                    "stored": false,
+                    "reason": "too_large",
+                    "bytes": raw.len() as u64,
+                }));
+            }
+            let files: Vec<String> = state["files"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut run = |link: &mut NodeLink| {
+                let caps = Caps::from_welcome(&link.welcome);
+                if !caps.wip {
+                    return Ok(json!({ "stored": false, "unsupported": true }));
+                }
+                let res = link.call(
+                    METHOD_HUB_SHELF,
+                    json!({
+                        "op": "putWip",
+                        "id": params.chat_id,
+                        "base": head,
+                        "commit": snap.commit,
+                        "branch": snap.branch,
+                        "device": params.device,
+                        "computer": computer,
+                        "files": files,
+                        "skipped": snap.skipped,
+                        "bundle": b64_encode(&raw),
+                        "at": crate::state::now_unix_ms(),
+                    }),
+                )?;
+                Ok(json!({
+                    "stored": res["stored"] == true,
+                    "commit": snap.commit,
+                    "base": head,
+                    "bytes": raw.len() as u64,
+                    "files": files,
+                    "skipped": snap.skipped,
+                }))
+            };
+            with_link(&mut run)
+        }
+        "apply" | "worktree" => {
+            let is_worktree = params.op == "worktree";
+            let mut run = |link: &mut NodeLink| {
+                let caps = Caps::from_welcome(&link.welcome);
+                if !caps.wip {
+                    return Ok(json!({ "status": "unsupported" }));
+                }
+                let fetched = link.call(
+                    METHOD_HUB_SHELF,
+                    json!({ "op": "getWip", "id": params.chat_id }),
+                )?;
+                if fetched["found"] != true {
+                    return Ok(json!({ "status": "missing" }));
+                }
+                let meta: WipMeta =
+                    serde_json::from_value(fetched["meta"].clone()).map_err(failed)?;
+                let raw = fetched["bundle"]
+                    .as_str()
+                    .and_then(b64_decode)
+                    .filter(|b| !b.is_empty() && b.len() <= MAX_WIP_BUNDLE)
+                    .ok_or_else(|| failed("invalid wip bundle from hub"))?;
+
+                let state = code::folder_state(&root).unwrap_or_default();
+                let local_head = state["commit"].as_str().map(str::to_owned);
+                let local_changed = state["changed"].as_u64().unwrap_or(0);
+                if !code::has_commit(&root, &meta.base) {
+                    return Ok(json!({
+                        "status": "skipped",
+                        "reason": "missing_base",
+                        "meta": meta,
+                        "head": local_head,
+                    }));
+                }
+                if !is_worktree && params.auto {
+                    if local_changed > 0 {
+                        return Ok(json!({
+                            "status": "skipped",
+                            "reason": "dirty",
+                            "meta": meta,
+                            "head": local_head,
+                            "localChanged": local_changed,
+                        }));
+                    }
+                    if local_head.as_deref() != Some(meta.base.as_str()) {
+                        return Ok(json!({
+                            "status": "skipped",
+                            "reason": "different_commit",
+                            "meta": meta,
+                            "head": local_head,
+                        }));
+                    }
+                }
+
+                let bundle_file = code::temp_file("wip-handoff");
+                if let Err(e) = fs::write(&bundle_file, &raw) {
+                    let _ = fs::remove_file(&bundle_file);
+                    return Err(failed(e));
+                }
+                let import_res =
+                    code::import_bundle(&root, Some(&bundle_file), &meta.commit, &snap_ref);
+                let _ = fs::remove_file(&bundle_file);
+                import_res.map_err(failed)?;
+
+                if is_worktree {
+                    let wt_dir = params
+                        .worktree_dir
+                        .as_ref()
+                        .filter(|p| p.is_absolute())
+                        .ok_or_else(|| failed("worktreeDir must be absolute"))?;
+                    let branch = params
+                        .branch
+                        .as_deref()
+                        .filter(|b| !b.is_empty())
+                        .unwrap_or("clanker/handoff");
+                    let created = code::prepare_worktree(
+                        &root,
+                        wt_dir,
+                        branch,
+                        &meta.commit,
+                        Some(&meta.base),
+                    )
+                    .map_err(failed)?;
+                    return Ok(json!({
+                        "status": "worktree",
+                        "created": created,
+                        "path": wt_dir,
+                        "branch": branch,
+                        "base": meta.base,
+                        "commit": meta.commit,
+                        "meta": meta,
+                    }));
+                }
+
+                let outcome = code::apply_result_in_root(
+                    &root,
+                    &meta.base,
+                    &meta.commit,
+                    &undo_ref,
+                    params.marks,
+                )
+                .map_err(failed)?;
+                Ok(json!({
+                    "status": if outcome.applied { "applied" } else { "conflicts" },
+                    "applied": outcome.applied,
+                    "changed": outcome.changed,
+                    "conflicts": outcome.conflicts,
+                    "hasUndo": outcome.undo.is_some(),
+                    "commit": meta.commit,
+                    "base": meta.base,
+                    "meta": meta,
+                }))
+            };
+            with_link(&mut run)
+        }
+        _ => Err(failed("unknown wip op")),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageSyncParams {
+    pub node_id: String,
+    pub session_dir: PathBuf,
+    #[serde(default)]
+    pub device: String,
+    #[serde(default)]
+    pub platform: String,
+    #[serde(default)]
+    pub hash: String,
+    #[serde(default)]
+    pub payload: Option<Value>,
+}
+
+/// Publishes this computer's aggregated usage-history snapshot to the hub and returns all synced machines.
+pub fn handle_usage(
+    params: &UsageSyncParams,
+    with_link: impl FnOnce(
+        &mut dyn FnMut(&mut NodeLink) -> Result<Value, RpcError>,
+    ) -> Result<Value, RpcError>,
+) -> Result<Value, RpcError> {
+    if !params.session_dir.is_absolute() {
+        return Err(failed("invalid folder"));
+    }
+    let computer = computer_id(&params.session_dir)?;
+    let mut run = |link: &mut NodeLink| {
+        let caps = Caps::from_welcome(&link.welcome);
+        if !caps.usage {
+            return Ok(json!({
+                "unsupported": true,
+                "computer": computer,
+                "machines": [],
+            }));
+        }
+        let res = link.call(
+            METHOD_HUB_SHELF,
+            json!({
+                "op": "syncUsage",
+                "computer": computer,
+                "device": params.device,
+                "platform": params.platform,
+                "hash": params.hash,
+                "updatedAt": crate::state::now_unix_ms(),
+                "payload": params.payload,
+            }),
+        )?;
+        Ok(json!({
+            "computer": computer,
+            "machines": res.get("machines").cloned().unwrap_or_else(|| json!([])),
+        }))
+    };
+    with_link(&mut run)
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultSyncParams {
+    pub node_id: String,
+    pub session_dir: PathBuf,
+    #[serde(default)]
+    pub device: String,
+    #[serde(default)]
+    pub since: Option<u64>,
+    #[serde(default)]
+    pub epoch: Option<String>,
+    #[serde(default)]
+    pub base_rev: Option<u64>,
+    #[serde(default)]
+    pub put: Option<VaultEnvelope>,
+}
+
+/// Fetches or atomically updates the zero-knowledge E2EE API key vault on the hub.
+pub fn handle_vault(
+    params: &VaultSyncParams,
+    with_link: impl FnOnce(
+        &mut dyn FnMut(&mut NodeLink) -> Result<Value, RpcError>,
+    ) -> Result<Value, RpcError>,
+) -> Result<Value, RpcError> {
+    if !params.session_dir.is_absolute() {
+        return Err(failed("invalid folder"));
+    }
+    let computer = computer_id(&params.session_dir)?;
+    let mut run = |link: &mut NodeLink| {
+        let caps = Caps::from_welcome(&link.welcome);
+        if !caps.vault {
+            return Ok(json!({ "unsupported": true }));
+        }
+        let mut req = json!({
+            "op": "vault",
+            "computer": computer,
+            "device": params.device,
+        });
+        if let Some(since) = params.since {
+            req["since"] = json!(since);
+        }
+        if let Some(epoch) = &params.epoch {
+            req["epoch"] = json!(epoch);
+        }
+        if let Some(base_rev) = params.base_rev {
+            req["baseRev"] = json!(base_rev);
+        }
+        if let Some(put) = &params.put {
+            req["put"] = serde_json::to_value(put).map_err(failed)?;
+        }
+        let mut res = link.call(METHOD_HUB_SHELF, req)?;
+        if let Some(obj) = res.as_object_mut() {
+            obj.insert("computer".into(), json!(computer));
+        }
+        Ok(res)
+    };
+    with_link(&mut run)
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveSyncParams {
+    pub node_id: String,
+    pub session_dir: PathBuf,
+    /// `"put"` (publish incremental live delta) or `"poll"` (long-poll for remote live turns).
+    pub op: String,
+    #[serde(default)]
+    pub device: String,
+    #[serde(default)]
+    pub chat_id: Option<String>,
+    #[serde(default)]
+    pub turn_id: Option<String>,
+    #[serde(default)]
+    pub agent: Option<String>,
+    #[serde(default)]
+    pub model_label: Option<String>,
+    #[serde(default)]
+    pub started_at: u64,
+    #[serde(default)]
+    pub user_text: Option<String>,
+    #[serde(default)]
+    pub reset: bool,
+    #[serde(default)]
+    pub text_append: Option<String>,
+    #[serde(default)]
+    pub thought_append: Option<LiveThoughtDelta>,
+    #[serde(default)]
+    pub steps: Vec<LiveStepOp>,
+    #[serde(default)]
+    pub done: bool,
+    #[serde(default)]
+    pub clear: bool,
+    #[serde(default)]
+    pub since: Option<u64>,
+    #[serde(default)]
+    pub epoch: Option<String>,
+    #[serde(default)]
+    pub chat_rev: Option<u64>,
+    #[serde(default)]
+    pub wait_ms: u64,
+}
+
+/// Ephemeral RAM-only live turn publisher/subscriber over `hub.shelf` (`livePut` / `livePoll`).
+pub fn handle_live(
+    params: &LiveSyncParams,
+    with_link: impl FnOnce(
+        &mut dyn FnMut(&mut NodeLink) -> Result<Value, RpcError>,
+    ) -> Result<Value, RpcError>,
+) -> Result<Value, RpcError> {
+    if !params.session_dir.is_absolute() {
+        return Err(failed("invalid folder"));
+    }
+    let computer = computer_id(&params.session_dir)?;
+    let mut run = |link: &mut NodeLink| -> Result<Value, RpcError> {
+        let caps = Caps::from_welcome(&link.welcome);
+        if !caps.live {
+            return Ok(json!({ "unsupported": true }));
+        }
+        match params.op.as_str() {
+            "put" => {
+                let Some(id) = params.chat_id.as_deref().filter(|id| is_chat_id(id)) else {
+                    return Err(failed("invalid chat id"));
+                };
+                let mut req = json!({
+                    "op": "livePut",
+                    "id": id,
+                    "computer": computer,
+                    "device": params.device,
+                    "startedAt": params.started_at,
+                    "reset": params.reset,
+                    "done": params.done,
+                    "clear": params.clear,
+                });
+                if let Some(tid) = &params.turn_id {
+                    req["turnId"] = json!(tid);
+                }
+                if let Some(a) = &params.agent {
+                    req["agent"] = json!(a);
+                }
+                if let Some(m) = &params.model_label {
+                    req["modelLabel"] = json!(m);
+                }
+                if let Some(u) = &params.user_text {
+                    req["userText"] = json!(u);
+                }
+                if let Some(ta) = &params.text_append {
+                    req["textAppend"] = json!(ta);
+                }
+                if let Some(td) = &params.thought_append {
+                    req["thoughtAppend"] = serde_json::to_value(td).map_err(failed)?;
+                }
+                if !params.steps.is_empty() {
+                    req["steps"] = serde_json::to_value(&params.steps).map_err(failed)?;
+                }
+                link.call(METHOD_HUB_SHELF, req)
+            }
+            "poll" => {
+                let mut req = json!({
+                    "op": "livePoll",
+                    "computer": computer,
+                    "z": caps.z,
+                    "waitMs": params.wait_ms.min(25_000),
+                });
+                if let Some(since) = params.since {
+                    req["since"] = json!(since);
+                }
+                if let Some(epoch) = &params.epoch {
+                    req["epoch"] = json!(epoch);
+                }
+                if let Some(cid) = params.chat_id.as_deref().filter(|id| is_chat_id(id)) {
+                    req["chatId"] = json!(cid);
+                }
+                if let Some(crev) = params.chat_rev {
+                    req["chatRev"] = json!(crev);
+                }
+                let mut res = link.call(METHOD_HUB_SHELF, req)?;
+                if let Some(packed) = res["chatZ"].as_str().map(str::to_owned) {
+                    let raw = decompress_json(&packed)?;
+                    let chat: Value = serde_json::from_slice(&raw).map_err(failed)?;
+                    if let Some(obj) = res.as_object_mut() {
+                        obj.remove("chatZ");
+                        obj.insert("chat".into(), chat);
+                    }
+                }
+                Ok(res)
+            }
+            _ => Err(failed("unknown live op")),
+        }
+    };
+    with_link(&mut run)
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceSyncParams {
+    pub node_id: String,
+    pub session_dir: PathBuf,
+    /// `"put"` (push delta patch) or `"poll"` (long-poll for remote deltas).
+    pub op: String,
+    #[serde(default)]
+    pub device: String,
+    #[serde(default)]
+    pub queues: Vec<Value>,
+    #[serde(default)]
+    pub drafts: Vec<Value>,
+    #[serde(default)]
+    pub scheduler: Option<Value>,
+    #[serde(default)]
+    pub presence: Option<Value>,
+    #[serde(default)]
+    pub since: Option<u64>,
+    #[serde(default)]
+    pub presence_since: Option<u64>,
+    #[serde(default)]
+    pub epoch: Option<String>,
+    #[serde(default)]
+    pub wait_ms: u64,
+}
+
+/// Real-time workspace state sync (prompt queues, drafts, scheduled prompts, live presence) over `hub.shelf`.
+pub fn handle_workspace(
+    params: &WorkspaceSyncParams,
+    with_link: impl FnOnce(
+        &mut dyn FnMut(&mut NodeLink) -> Result<Value, RpcError>,
+    ) -> Result<Value, RpcError>,
+) -> Result<Value, RpcError> {
+    if !params.session_dir.is_absolute() {
+        return Err(failed("invalid folder"));
+    }
+    let computer = computer_id(&params.session_dir)?;
+    let mut run = |link: &mut NodeLink| -> Result<Value, RpcError> {
+        let caps = Caps::from_welcome(&link.welcome);
+        if !caps.workspace {
+            return Ok(json!({ "unsupported": true }));
+        }
+        match params.op.as_str() {
+            "put" => {
+                let mut req = json!({
+                    "op": "workspacePut",
+                    "computer": computer,
+                    "device": params.device,
+                });
+                if !params.queues.is_empty() {
+                    req["queues"] = json!(params.queues);
+                }
+                if !params.drafts.is_empty() {
+                    req["drafts"] = json!(params.drafts);
+                }
+                if let Some(sched) = &params.scheduler {
+                    req["scheduler"] = sched.clone();
+                }
+                if let Some(pres) = &params.presence {
+                    req["presence"] = pres.clone();
+                }
+                link.call(METHOD_HUB_SHELF, req)
+            }
+            "poll" => {
+                let mut req = json!({
+                    "op": "workspacePoll",
+                    "computer": computer,
+                    "z": caps.z,
+                    "waitMs": params.wait_ms.min(25_000),
+                });
+                if let Some(since) = params.since {
+                    req["since"] = json!(since);
+                }
+                if let Some(ps) = params.presence_since {
+                    req["presenceSince"] = json!(ps);
+                }
+                if let Some(epoch) = &params.epoch {
+                    req["epoch"] = json!(epoch);
+                }
+                let mut res = link.call(METHOD_HUB_SHELF, req)?;
+                if let Some(packed) = res["deltaZ"].as_str().map(str::to_owned) {
+                    let raw = decompress_json(&packed)?;
+                    let delta: Value = serde_json::from_slice(&raw).map_err(failed)?;
+                    if let Some(obj) = res.as_object_mut() {
+                        obj.remove("deltaZ");
+                        obj.insert("delta".into(), delta);
+                    }
+                }
+                Ok(res)
+            }
+            _ => Err(failed("unknown workspace op")),
+        }
+    };
+    with_link(&mut run)
 }
 
 pub fn handle(
@@ -3386,5 +5735,85 @@ mod tests {
         assert_eq!(said3[0].body["text"], "q 0 EDITED");
 
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn compact_steps_strip_heavy_outputs_and_roundtrip_identically() {
+        let big_out = "x".repeat(40_000);
+        let big_diff = format!(
+            "--- a/main.ts\n+++ b/main.ts\n{}",
+            (0..200)
+                .map(|i| format!("-old line {i}\n+new line {i}\n"))
+                .collect::<String>()
+        );
+        let small_diff = "--- a/a.ts\n+++ b/a.ts\n-const a = 1;\n+const a = 2;\n";
+        let raw = json!({
+            "id": "steps-rt",
+            "title": "Steps",
+            "messages": [
+                { "role": "user", "text": "Fix it", "at": "2026-12-01T10:00:00.000Z" },
+                { "role": "assistant", "text": "Fixed.", "at": "2026-12-01T10:00:05.000Z", "agent": "gemini" },
+                { "role": "thought", "text": "Checking main.ts carefully.", "offset": 0, "done": true, "durationMs": 1200 },
+                { "role": "tool", "offset": 0, "done": true, "durationMs": 80, "event": { "type": "tool_end", "toolId": "t1", "name": "Bash", "command": "npm test", "output": big_out } },
+                { "role": "tool", "offset": 0, "done": true, "event": { "type": "tool_end", "toolId": "t2", "name": "edit_file", "file": "main.ts", "diff": big_diff } },
+                { "role": "tool", "offset": 0, "done": true, "event": { "type": "tool_end", "toolId": "t3", "name": "edit_file", "file": "a.ts", "diff": small_diff } },
+                { "role": "tool", "offset": 0, "done": true, "event": { "type": "tool_end", "toolId": "t4", "name": "update_steps", "output": "- [x] Build\n- [x] Verify" } },
+                { "role": "tool", "offset": 0, "done": true, "event": { "type": "tool_end", "toolId": "t5", "name": "read_file", "command": "shot.png", "images": [{ "mime": "image/jpeg", "data": "AA==" }] } }
+            ]
+        });
+        let chat: LocalChat = serde_json::from_value(raw).unwrap();
+        let said = chat.said("Desktop", "c1");
+        assert_eq!(said.len(), 2);
+        let (step_key, step_body, step_hash) = said[1].steps.as_ref().expect("assistant has steps");
+        assert_eq!(step_key, "s|a|2026-12-01T10:00:05.000Z");
+
+        // 40 KB bash output and multi-KB diff must NOT travel on the wire!
+        let wire_str = step_body.to_string();
+        assert!(
+            !wire_str.contains("xxxx"),
+            "heavy bash output must be stripped"
+        );
+        assert!(
+            !wire_str.contains("old line 100"),
+            "large diff body must be stripped"
+        );
+        assert!(
+            wire_str.contains("- [x] Build"),
+            "todo checklist must stay intact"
+        );
+        assert!(
+            wire_str.contains("const a = 2;"),
+            "small diff must stay inline"
+        );
+
+        let steps_arr = step_body["steps"].as_array().unwrap();
+        assert_eq!(steps_arr.len(), 6);
+        assert_eq!(steps_arr[0]["t"], "th");
+        assert_eq!(steps_arr[1]["ot"], 40_000);
+        assert_eq!(steps_arr[2]["da"], 200);
+        assert_eq!(steps_arr[2]["dr"], 200);
+        assert!(steps_arr[2]["dt"].as_u64().unwrap() > 2048);
+        assert_eq!(steps_arr[5]["im"][0]["d"], "AA==");
+
+        // Round-trip on Machine B: expanding steps and re-parsing must produce the EXACT same hash (zero sync ping-pong!).
+        let expanded = expand_steps_body(step_body, "Desktop", Some("gemini"));
+        let mut msg_list = vec![
+            json!({ "role": "user", "text": "Fix it", "at": "2026-12-01T10:00:00.000Z", "elsewhere": { "key": "u|2026-12-01T10:00:00.000Z", "device": "Desktop", "computer": "c1" } }),
+            json!({ "role": "assistant", "text": "Fixed.", "at": "2026-12-01T10:00:05.000Z", "agent": "gemini", "elsewhere": { "key": "a|2026-12-01T10:00:05.000Z", "device": "Desktop", "computer": "c1" } }),
+        ];
+        msg_list.extend(expanded);
+        let chat_b: LocalChat = serde_json::from_value(json!({
+            "id": "steps-rt",
+            "title": "Steps",
+            "messages": msg_list,
+        }))
+        .unwrap();
+        let said_b = chat_b.said("Laptop", "c2");
+        let (step_key_b, _, step_hash_b) = said_b[1].steps.as_ref().expect("machine B steps");
+        assert_eq!(step_key_b, step_key);
+        assert_eq!(
+            step_hash_b, step_hash,
+            "steps hash must round-trip identically across devices"
+        );
     }
 }

@@ -26,7 +26,7 @@
     design: cadSvg('<path d="M2 4h3m3 0h6M2 8h7m3 0h2M2 12h2m3 0h7"/><circle cx="6.5" cy="4" r="1.5"/><circle cx="10.5" cy="8" r="1.5"/><circle cx="5.5" cy="12" r="1.5"/>'),
     technical: cadSvg('<path d="M2 5 8 2l6 3v6l-6 3-6-3zM2 5l6 3 6-3M8 8v6"/><path d="M8 8l6-3v6l-6 3z" fill="currentColor" fill-opacity=".5"/>'),
     cartoon: cadSvg('<path d="M8 2.2 13.2 5v6L8 13.8 2.8 11V5z" fill="currentColor" fill-opacity="0.08" stroke-width="2.15"/><path d="M2.8 5 8 7.8 13.2 5M8 7.8v6" stroke-width="1.0"/>'),
-    orbit: cadSvg('<ellipse cx="8" cy="8" rx="6" ry="2.6" transform="rotate(-24 8 8)"/><circle cx="8" cy="8" r="1.6" fill="currentColor" stroke="none"/><path d="M12.2 4.8 13.5 6l-1.5.7"/>'),
+    orbit: cadSvg('<path d="M10.8 4.4C10.1 2.7 9.1 1.8 8 1.8c-1.8 0-3.2 2.8-3.2 6.2s1.4 6.2 3.2 6.2c1.1 0 2.1-.9 2.8-2.6" opacity="0.62"/><path d="M10.8 10.4c2-.5 3.4-1.4 3.4-2.4 0-1.6-2.8-2.9-6.2-2.9S1.8 6.4 1.8 8c0 1.4 2.1 2.6 5.1 2.8"/><path d="M5.4 9.2 7.2 10.8 5.4 12.4"/>'),
     brush: cadSvg('<path d="M11.8 2.4a1.5 1.5 0 0 1 2.1 2.1l-6 6-2.8.7.7-2.8z"/><path d="M5.4 10.9c-1.4.2-2.2 1-2.4 2.4 1.6.2 2.9-.3 3.4-1.5"/>'),
     fill: cadSvg('<path d="m2.8 8.4 4.7-4.7 4.4 4.4-4.7 4.7a1.5 1.5 0 0 1-2.1 0L2.8 10.5a1.5 1.5 0 0 1 0-2.1z"/><path d="M6.2 2.4 7.5 3.7"/><path d="M13.2 10.2c.8 1 .8 2.2 0 2.7a1.2 1.2 0 0 1-1.7 0c-.8-.5-.8-1.7 0-2.7l.85-1.1z" fill="currentColor" stroke="none"/>'),
     eraser: cadSvg('<path d="m6.5 13 6.2-6.2a1.4 1.4 0 0 0 0-2l-2-2a1.4 1.4 0 0 0-2 0L2.5 9a1.4 1.4 0 0 0 0 2l2 2h9"/><path d="m6.2 5.3 4.5 4.5"/>'),
@@ -43,6 +43,8 @@
     pbr: cadSvg('<circle cx="8" cy="8" r="5.5"/><path d="M3.2 10.6a5.5 5.5 0 0 0 9.6 0C10.8 9 8.6 11.6 3.2 10.6z" fill="currentColor" stroke="none" opacity="0.34"/><circle cx="6" cy="5.7" r="1.1" fill="currentColor" stroke="none"/>'),
     matcap: cadSvg('<circle cx="8" cy="8" r="5.5"/><path d="M4.4 6.4C5 4.9 6.4 4.1 7.9 4.1"/><path d="M12.4 9.4c-.7 1.6-2.2 2.6-4 2.7" opacity="0.5"/>'),
     inspect: cadSvg('<path d="M3 13.2V8.6M6.4 13.2V5.2M9.8 13.2V9.8M13.2 13.2V3"/>'),
+    build: cadSvg('<path d="M2.6 4.2h10.8v8.6H2.6z"/><path d="M2.6 7.4h10.8M6.6 7.4v5.4M5 2.4v1.8M11 2.4v1.8"/>'),
+    physics: cadSvg('<path d="M8 2.2 12.6 4.6v4.8L8 11.8 3.4 9.4V4.6z" fill="currentColor" fill-opacity="0.16"/><path d="M3.4 4.6 8 7l4.6-2.4M8 7v4.8"/><path d="M2.2 13.8h11.6" stroke-dasharray="2 1.5"/>'),
     snapshots: cadSvg('<path d="M4.2 2.4h7.6v11.2L8 10.7l-3.8 2.9z"/>'),
     program: cadSvg('<path d="M5.9 1.9h4.2v5L8 9.6 5.9 6.9z" fill="currentColor" fill-opacity="0.24"/><path d="M1.8 13.4h2.4c1.4 0 1.4-2.6 3.8-2.6s2.4 2.6 3.8 2.6h2.4"/>'),
     layers: cadSvg('<path d="M2.6 12.8h10.8M2.6 9.9h10.8M4.2 7h7.6M5.8 4.1h4.4"/>'),
@@ -1055,7 +1057,7 @@
     const R = Math.max(1e-4, frame?.radius || scene.bounds.radius);
     const projection = normProjection(state.projection) || savedProjectionForStyle(state.renderMode);
     const isOrtho = state.sceneCamera ? Boolean(state.sceneCamera.ymag) : projection === 'isometric';
-    const zoom = Math.max(0.1, state.zoom);
+    const zoom = Math.max(1e-4, state.zoom);
     const baseFov = (34 * Math.PI) / 180;
     const fullW = tile ? tile.fullW : cssW;
     const fullH = tile ? tile.fullH : cssH;
@@ -1064,6 +1066,7 @@
     const through = state.sceneCamera || null; // an authored camera stays exact until the user orbits away
     const useCustomDist = Number.isFinite(frame?.customDist) && frame.customDist > 0;
     const fov = through?.yfov || baseFov;
+    const sceneR = Math.max(R, scene.bounds?.radius || R);
     const depthPad = Math.max(R * 6, frame?.halfDepth ? frame.halfDepth * 3 : 0);
     const orthoHalfH = isOrtho && through ? through.ymag / zoom : isOrtho
       ? Math.max(1e-4, ((useCustomDist ? frame.customDist : R * 3.38 * fitAspect) * Math.tan(baseFov / 2)) / zoom)
@@ -1071,7 +1074,7 @@
     const orthoHalfW = orthoHalfH * aspect;
     const baseTarget = frame?.center || scene.bounds.center;
     const dist = through ? Math.max(R * 0.05, dot3(sub3(baseTarget, through.eye), through.forward)) : isOrtho
-      ? Math.max(R * 8, depthPad * 1.5)
+      ? Math.max(sceneR * 3, R * 8, depthPad * 1.5)
       : (useCustomDist ? frame.customDist / zoom : (R * 3.38 * fitAspect) / zoom);
     const cosY = Math.cos(state.yaw), sinY = Math.sin(state.yaw);
     const cosP = Math.cos(state.pitch), sinP = Math.sin(state.pitch);
@@ -1090,8 +1093,11 @@
     ];
     const eye = through ? through.eye : [target[0] + dir[0] * dist, target[1] + dir[1] * dist, target[2] + dir[2] * dist];
     const view = through ? lookAt(eye, add3(eye, through.forward), through.up) : lookAt(eye, target, worldUp);
-    const near = through?.near || Math.max(R * 0.005, dist - depthPad);
-    const far = dist + Math.max(R * 12, depthPad * 2);
+    const sceneSpan = scene.bounds?.center ? dist3(eye, scene.bounds.center) + sceneR * 1.5 : dist + sceneR * 4;
+    const far = Math.max(dist + Math.max(R * 12, depthPad * 2), sceneSpan + sceneR);
+    const near = through?.near || (isOrtho
+      ? Math.max(R * 0.005, dist - Math.max(depthPad, sceneR * 2))
+      : Math.max(far / 50000, Math.min(R, dist) * 0.004, dist * 0.002));
     const proj = isOrtho ? orthographic(orthoHalfW, orthoHalfH, near, far) : perspective(fov, aspect, near, far);
     if (tile) {
       const nx0 = (tile.x / tile.fullW) * 2 - 1;
@@ -1433,7 +1439,12 @@
   function computeTightFrame(scene, state, cssW, cssH, { fit = 'selection', margin = 0.08 } = {}) {
     if (!scene || scene.mode !== '3d') return null;
     const useSelection = fit !== 'all';
-    const hiddenParts = useSelection ? state.hiddenParts : null;
+    let hiddenParts = useSelection ? state.hiddenParts : null;
+    const focusParts = useSelection && (!hiddenParts || !hiddenParts.size) && state.frame?.focusParts?.size ? state.frame.focusParts : null;
+    if (focusParts) {
+      hiddenParts = new Set<number>();
+      for (let i = 0; i < (scene.parts?.length || 0); i++) if (!focusParts.has(i)) hiddenParts.add(i);
+    }
     const explodeOffsets = state.explode?.on ? state.explodeOffsets : null;
     const clip = useSelection ? sectionPlane(scene, state) : null;
     const bounds = computeVisibleBounds(scene, { hiddenParts, explodeOffsets, clip }) || scene.bounds;
@@ -1514,6 +1525,7 @@
       customDist: Math.max(bounds.radius * 0.5, reqDist),
       halfDepth,
       bounds,
+      ...(focusParts ? { focusParts } : {}),
     };
   }
 
@@ -1524,7 +1536,12 @@
     const { u, v, w } = upFrame(upAxis);
     const clip = sectionPlane(scene, state);
     const explodeOffsets = state.explode?.on ? state.explodeOffsets : null;
-    const bounds = computeVisibleBounds(scene, { hiddenParts: state.hiddenParts, explodeOffsets, clip }) || scene.bounds;
+    let effectiveHidden = state.hiddenParts;
+    if ((!effectiveHidden || !effectiveHidden.size) && state.frame?.focusParts?.size) {
+      effectiveHidden = new Set<number>();
+      for (let i = 0; i < (scene.parts?.length || 0); i++) if (!state.frame.focusParts.has(i)) effectiveHidden.add(i);
+    }
+    const bounds = computeVisibleBounds(scene, { hiddenParts: effectiveHidden, explodeOffsets, clip }) || scene.bounds;
     const widthU = Math.max(1e-4, bounds.size[u]);
     const depthV = Math.max(1e-4, bounds.size[v]);
     const heightW = Math.max(1e-4, bounds.size[w]);
@@ -1538,7 +1555,7 @@
     const G = explodeGroups(scene);
     const pos = scene.positions;
     const triCount = scene.triParts.length;
-    const hasHidden = Boolean(state.hiddenParts && state.hiddenParts.size > 0);
+    const hasHidden = Boolean(effectiveHidden && effectiveHidden.size > 0);
     const step = Math.max(1, Math.floor(triCount / 2500));
 
     let bestYaw = candidates[0], bestScore = -Infinity;
@@ -1548,7 +1565,7 @@
       let visArea = 0;
       let featureScore = 0;
       for (let t = 0; t < triCount; t += step) {
-        if (hasHidden && state.hiddenParts.has(scene.triParts[t])) continue;
+        if (hasHidden && effectiveHidden.has(scene.triParts[t])) continue;
         const o = t * 9;
         const ax = pos[o], ay = pos[o + 1], az = pos[o + 2];
         if (clip && isCutAway(clip, ax, ay, az, 1e-6)) continue;
@@ -4591,7 +4608,11 @@
     let hairGbufProg = null, hairEdgeProg = null, inkEdtXProg = null, inkEdtYProg = null, silhouetteProg = null, fxaaProg = null, hairTried = false;
     let meshSectionProg = null, sectionTried = false;
     const getDecalProg = () => {
-      if (!decalTried) { decalTried = true; try { decalProg = compileProgram(gl, DECAL_VS, DECAL_FS); } catch {} }
+      if (!decalTried) {
+        decalTried = true;
+        try { decalProg = compileProgram(gl, DECAL_VS, DECAL_FS); }
+        catch (err) { console.warn('CAD decal shader unavailable:', err?.message || err); }
+      }
       return decalProg;
     };
     const ensureHairProgs = () => {
@@ -5467,7 +5488,7 @@
     ctx.strokeStyle = accent ? 'rgba(125, 211, 252, 0.85)' : (light ? 'rgba(15, 23, 42, 0.22)' : 'rgba(255, 255, 255, 0.34)');
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.roundRect?.(rx, ry, bw, bh, 6) ?? ctx.rect(rx, ry, bw, bh);
+    if (ctx.roundRect) ctx.roundRect(rx, ry, bw, bh, 6); else ctx.rect(rx, ry, bw, bh);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = accent ? '#ffffff' : (light ? '#0f172a' : '#f8fafc');
@@ -5534,7 +5555,7 @@
       ctx.lineWidth = 1.75;
       ctx.setLineDash([5, 3]);
       ctx.beginPath();
-      ctx.roundRect?.(rx, ry, rw, rh, 6) ?? ctx.rect(rx, ry, rw, rh);
+      if (ctx.roundRect) ctx.roundRect(rx, ry, rw, rh, 6); else ctx.rect(rx, ry, rw, rh);
       ctx.fill(); ctx.stroke();
       ctx.restore();
     }
@@ -5724,7 +5745,7 @@
       ctx.font = '600 10.5px system-ui, sans-serif'; ctx.textBaseline = 'middle';
       const wide = Math.max(...rows.map(([, label]) => ctx.measureText(label).width)) + 28;
       ctx.fillStyle = light ? 'rgba(255,255,255,0.78)' : 'rgba(16,19,28,0.66)';
-      ctx.beginPath(); ctx.roundRect?.(x, top - 5, wide, rows.length * 14 + 8, 8) ?? ctx.rect(x, top - 5, wide, rows.length * 14 + 8); ctx.fill();
+      ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(x, top - 5, wide, rows.length * 14 + 8, 8); else ctx.rect(x, top - 5, wide, rows.length * 14 + 8); ctx.fill();
       rows.forEach(([color, label], i) => {
         const y = top + 6 + i * 14;
         ctx.fillStyle = color; ctx.beginPath(); ctx.arc(x + 11, y, 4, 0, Math.PI * 2); ctx.fill();
@@ -5887,21 +5908,44 @@
 
     // Leave room for the compact toolbar and avoid dimensioning the exaggerated solver mesh.
     if ((cssW <= 380 && ['design', 'inspect', 'motion'].includes(state.panel)) || loadShown) { ctx.restore(); return gizmoHits; }
-    const dimText = scene.fea ? 'Deformation ×' + (Number.isFinite(scene.fea.meta.deformation_scale) ? scene.fea.meta.deformation_scale : '?') : `${formatBounds(scene.bounds, false)} ${scene.unit || 'mm'}`;
+    const displayBounds = state.frame?.bounds || scene.bounds;
+    const dimText = scene.fea ? 'Deformation ×' + (Number.isFinite(scene.fea.meta.deformation_scale) ? scene.fea.meta.deformation_scale : '?') : `${formatBounds(displayBounds, false)} ${scene.unit || 'mm'}`;
     ctx.font = '500 10px ui-monospace, SFMono-Regular, Menlo, monospace';
     const tw = ctx.measureText(dimText).width;
-    // In a chat card the centred toolbar takes this line, so the dimensions sit one line up, beside the profile button.
-    const raised = Boolean(overlay.closest('.cad-viewport.is-compact'));
-    const bx = cssW - tw - (raised ? 54 : 22), by = floorH - (raised ? 56 : 28), bw = tw + 14, bh = 18;
-    ctx.fillStyle = light ? 'rgba(255, 255, 255, 0.58)' : 'rgba(18, 21, 30, 0.52)';
-    ctx.strokeStyle = light ? 'rgba(15, 23, 42, 0.09)' : 'rgba(255, 255, 255, 0.09)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.roundRect?.(bx, by, bw, bh, 9) ?? ctx.rect(bx, by, bw, bh);
-    ctx.fill(); ctx.stroke();
-    ctx.fillStyle = light ? 'rgba(20, 28, 44, 0.72)' : 'rgba(226, 232, 240, 0.68)';
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(dimText, bx + bw / 2, by + bh / 2 + 0.5);
+    const compact = Boolean(overlay.closest('.cad-viewport.is-compact'));
+    const bw = tw + 14;
+    let bh = 18;
+    let bx = cssW - bw - 8;
+    let by = floorH - 28;
+    let drawDim = true;
+    if (compact) {
+      // In a chat card the top-right corner is open, so dimensions + profile pill anchor there on the same top baseline as Assembly.
+      const stageEl = overlay.parentElement;
+      const cadTop = stageEl ? (parseFloat(getComputedStyle(stageEl).getPropertyValue('--cad-top')) || 0) : 0;
+      const profileEl = stageEl?.querySelector('.cad-profile:not([hidden])');
+      const profileW = profileEl ? (profileEl.querySelector('.cad-profile-pill')?.offsetWidth || 28) : 0;
+      const rightEdge = profileW > 0 ? (cssW - 10 - profileW - 6) : (cssW - 10);
+      bh = 28;
+      bx = rightEdge - bw;
+      by = 10 + cadTop;
+      const leftGroup = stageEl?.querySelector('.cad-hud-left');
+      if (leftGroup && stageEl) {
+        const leftRight = leftGroup.getBoundingClientRect().right - stageEl.getBoundingClientRect().left;
+        if (leftRight > 0 && bx < leftRight + 8) drawDim = false;
+      }
+    }
+    if (drawDim) {
+      ctx.fillStyle = light ? 'rgba(255, 255, 255, 0.58)' : 'rgba(18, 21, 30, 0.56)';
+      ctx.strokeStyle = light ? 'rgba(15, 23, 42, 0.12)' : 'rgba(255, 255, 255, 0.12)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(bx + 0.5, by + 0.5, bw - 1, bh - 1, Math.min(14, (bh - 1) / 2));
+      else ctx.rect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = light ? 'rgba(20, 28, 44, 0.76)' : 'rgba(226, 232, 240, 0.74)';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(dimText, bx + bw / 2, by + bh / 2 + 0.5);
+    }
 
     ctx.restore();
     return gizmoHits;
@@ -7548,6 +7592,7 @@
       massCenter: null as number[] | null,
       material: '',
       pose: null as any,
+      physicsActive: false,
       motion: null as any,
       turntable: false,
       sceneCamera: null as any,
@@ -7568,6 +7613,12 @@
     };
 
     let scene = null;
+    let defaultFocusFrame: any = null;
+    const zoomBounds = () => {
+      const focusR = Math.max(1e-4, state.frame?.radius || scene?.bounds?.radius || 1);
+      const sceneR = Math.max(focusR, scene?.bounds?.radius || focusR);
+      return { minZoom: Math.max(0.002, Math.min(0.2, 0.45 / Math.max(1, sceneR / focusR))), maxZoom: 120 };
+    };
     let previewImg = null;
     let webGpuCtx = null;
     let glRenderer = null;
@@ -7576,6 +7627,8 @@
     let panels = null;
     let timeline = null;
     let program = null; // playback and panel of a G-code file
+    let buildPanel = null;
+    let physicsPanel = null;
     let displayPaintFor = null, displayPaintVersion = -1, cloudPaintVersion = 0;
     let readout = null, readoutTimer = 0;
     let lastCam = null;
@@ -7614,7 +7667,12 @@
       }
       assemblyMenu.hidden = !open;
       if (open) {
-        assemblyMenu.style.top = `${Math.max(44, (hud.offsetTop || 10) + (hud.offsetHeight || 28) + 6)}px`;
+        const stageRect = stage.getBoundingClientRect();
+        const anchorRect = (assemblyBtn || hudTopLeft).getBoundingClientRect();
+        const relTop = stageRect.height > 0 && anchorRect.height > 0
+          ? Math.round(anchorRect.bottom - stageRect.top + 6)
+          : Math.max(44, (hud.offsetTop || 10) + 34);
+        assemblyMenu.style.top = `${Math.max(40, relTop)}px`;
       }
       if (assemblyBtn) {
         assemblyBtn.setAttribute('aria-expanded', String(open));
@@ -7743,7 +7801,7 @@
         lastExplodeShadowAt = now;
       }
       const o = state.explodeOffsets;
-      state.frame = o ? explodedFrame(scene, o, state.hiddenParts) : null;
+      state.frame = o ? explodedFrame(scene, o, state.hiddenParts) : defaultFocusFrame;
     };
 
     const profileDef = () => window.cadAnalysis?.PROFILES[state.profile] || null;
@@ -7774,7 +7832,10 @@
       state.cloudColors = out.subarray(0); // a new view tells the renderer to upload again
     };
     const stamp = (stroke, a, b, rgb) => {
-      if (!scene.cloud || a.triIdx < 0) { if (scene.cloud) { tintCloud(a.point, b.point, stroke.radius, rgb); cloudPaintVersion = state.decalVersion + 1; } return; }
+      if (a.triIdx < 0 || b.triIdx < 0) {
+        if (scene.cloud) { tintCloud(a.point, b.point, stroke.radius, rgb); cloudPaintVersion = state.decalVersion + 1; }
+        return;
+      }
       stampBrushSegment(scene, a, b, stroke.radius, rgb, stroke.pos, stroke.norm, stroke.ao, stroke.col, stroke.group);
     };
     const syncCloudPaint = () => {
@@ -7817,15 +7878,20 @@
     const centreShift = (yaw, pitch, w, h) => {
       const view = { ...state, yaw, pitch, zoom: 1, panX: 0, panY: 0, sceneCamera: null }, pos = scene.positions, count = pos ? Math.floor(pos.length / 3) : 0;
       if (!count) return [0, 0];
+      const focusParts = state.frame?.focusParts?.size ? state.frame.focusParts : null;
+      const triParts = scene.triParts;
       const step = Math.max(1, Math.floor(count / 20000));
       for (let pass = 0; pass < 2; pass++) { // panning moves near points more than far ones, so settle it once
         const cam = computeCamera(scene, view, w, h);
-        let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+        let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, seen = 0;
         for (let i = 0; i < count; i += step) {
+          if (focusParts && triParts && !focusParts.has(triParts[Math.floor(i / 3)])) continue;
           const p = projectToScreen([pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]], cam, w, h);
-          if (!p) return [0, 0];
+          if (!p) { if (focusParts) continue; return [0, 0]; }
+          seen++;
           if (p.x < x0) x0 = p.x; if (p.x > x1) x1 = p.x; if (p.y < y0) y0 = p.y; if (p.y > y1) y1 = p.y;
         }
+        if (!seen) return [0, 0];
         view.panX += w / 2 - (x0 + x1) / 2; view.panY += h / 2 - (y0 + y1) / 2;
       }
       return [view.panX, view.panY];
@@ -7877,6 +7943,7 @@
         rw = rect.width; rh = rect.height;
       }
       if (panels && rw > 0 && panels.tick(performance.now())) more = true;
+      if (physicsPanel && rw > 0 && physicsPanel.tick(performance.now())) more = true;
       if (timeline && rw > 0 && timeline.tick(performance.now())) more = true;
       if (state.motion) state.motion.path = timeline?.path() || null;
       if (more && !raf) raf = requestAnimationFrame(draw);
@@ -8304,9 +8371,9 @@
     const profileModes = () => profileDef()?.modes || RENDER_MODES;
     const syncViewButtons = () => {
       viewBtns.motion?.setAttribute('aria-pressed', String(Boolean(state.motion)));
-      for (const kind of ['design', 'inspect', 'snapshots', 'look', 'layers', 'points', 'compare']) {
+      for (const kind of ['design', 'inspect', 'build', 'physics', 'snapshots', 'look', 'layers', 'points', 'compare']) {
         const b = viewBtns[kind];
-        if (b) b.setAttribute('aria-pressed', String(state.panel === kind || (kind === 'inspect' && Boolean(state.analysis) && state.analysis.kind !== 'diff') || (kind === 'compare' && Boolean(state.compare))));
+        if (b) b.setAttribute('aria-pressed', String(state.panel === kind || (kind === 'inspect' && Boolean(state.analysis) && state.analysis.kind !== 'diff') || (kind === 'compare' && Boolean(state.compare)) || (kind === 'physics' && Boolean(state.physicsActive))));
       }
       const sec = viewBtns.section, exp = viewBtns.explode, cfg = viewBtns.settings, bl = viewBtns.blender;
       if (bl) {
@@ -8525,6 +8592,7 @@
     // Off → on with controls; on but hidden → show controls; on with controls → off.
     const toggleView = (kind) => {
       if (kind === 'motion') {
+        physicsPanel?.reset();
         if (state.motion && state.panel === 'motion') { timeline.close(); viewBtns.motion?.focus(); return; }
         if (state.tool !== 'orbit') setTool('orbit');
         if (!timeline?.open()) return;
@@ -8533,7 +8601,8 @@
         return;
       }
       // Design sliders rebuild the mesh the timeline is animating.
-      if (kind === 'design') timeline?.close();
+      if (kind === 'design') { physicsPanel?.reset(); timeline?.close(); }
+      if (kind === 'physics') timeline?.close();
       if (kind === 'settings' || kind === 'blender' || panels?.has(kind)) {
         if (state.tool !== 'orbit') setTool('orbit', state.panel);
         state.panel = state.panel === kind ? null : kind;
@@ -8983,7 +9052,7 @@
 
         // Tools the profile keeps out of the toolbar stay one step away here.
         const shown = new Set([...hudRight.querySelectorAll<HTMLElement>('[data-action], .cad-tool-btn')].filter((b) => b.offsetParent).map((b) => b.dataset.action || b.dataset.tool));
-        const extra = [['section', 'Section'], ['explode', 'Explode'], ['inspect', 'Inspect'], ['snapshots', 'Views'], ['layers', 'Layers'], ['look', 'Look'], ['blender', 'Cycles'], ['measure', 'Measure']]
+        const extra = [['section', 'Section'], ['explode', 'Explode'], ['inspect', 'Inspect'], ['build', 'Build'], ['physics', 'Try It'], ['snapshots', 'Views'], ['layers', 'Layers'], ['look', 'Look'], ['blender', 'Cycles'], ['measure', 'Measure']]
           .filter(([id]) => !shown.has(id) && (scene.triParts.length || id === 'snapshots') && (id !== 'blender' || canBlenderRender()) && (id !== 'explode' || explodeGroups(scene).active > 1));
         if (extra.length) {
           toolDrawer.append(el('div', 'cad-drawer-label', 'More tools'));
@@ -9258,6 +9327,7 @@
               e.stopPropagation();
               state.paintColor = sw.hex;
               swRow.querySelectorAll('.cad-swatch').forEach((n) => n.setAttribute('aria-pressed', String(n === b)));
+              schedule();
             });
             swRow.append(b);
           }
@@ -9424,7 +9494,7 @@
       state.tool = next;
       state.panel = panel;
       clearReadout();
-      if (next !== 'orbit') { panels?.stopMotion(); timeline?.close(); } // paint and measurements belong to the rest pose
+      if (next !== 'orbit') { panels?.stopMotion(); physicsPanel?.reset(); timeline?.close(); } // paint and measurements belong to the rest pose
       state.measurePickA = null;
       hoverHit = null;
       hoverFeature = null;
@@ -9494,7 +9564,7 @@
       if (!keepLook || !initialCamera?.projection) state.projection = projectionFor(state.renderMode);
       if (!profileDef().tools.includes(state.tool)) state.tool = 'orbit';
       state.panel = null;
-      panels?.stopMotion(); timeline?.close();
+      panels?.stopMotion(); physicsPanel?.reset(); timeline?.close();
       if (state.analysis && state.analysis.kind !== 'diff') panels?.clearAnalysis();
       state.healthLines = null;
       if (scene.fea && state.profile === 'engineering') {
@@ -9573,9 +9643,13 @@
         const views = profileDef()?.views || ['section', 'explode'];
         // A multi-part print project can still be pulled apart.
         const canDesign = !scene.fea && !scene.cloud && !scene.rig && scene.triParts.length && scene.parts.every(p => p.triCount);
-        const kinds = [...views, ...(canDesign && ['engineering', 'print'].includes(state.profile) ? ['design'] : []), ...(state.profile === 'print' && scene.parts.length > 1 && !scene.faceRegions ? ['explode'] : []), ...(state.previous ? ['compare'] : [])];
+        const canFab = !scene.cloud && !scene.toolpath && scene.triParts.length > 0;
+        const fabKinds = canFab && ['engineering', 'print'].includes(state.profile) ? ['build', 'physics'] : [];
+        const kinds = [...views, ...fabKinds, ...(canDesign && ['engineering', 'print'].includes(state.profile) ? ['design'] : []), ...(state.profile === 'print' && scene.parts.length > 1 && !scene.faceRegions ? ['explode'] : []), ...(state.previous ? ['compare'] : [])];
         const VIEW_TIPS = {
           design: 'Design — dimensions, joints and assembly steps',
+          build: 'Build — parts BOM, 3MF/STL/STEP export and 1:1 flat templates',
+          physics: 'Try It — interactive offline Rapier3D physics sandbox',
           inspect: scene.fea ? 'Simulation — stress, displacement and yield factor' : state.profile === 'print' ? 'Pre-flight — mesh health, overhangs, plate fit' : 'Inspect — mass, parts list, wall, draft and clearance checks',
           snapshots: 'Saved views', look: 'Look — material channels, light, MatCaps, animation', layers: 'Layers — scrub through the print height', points: 'Points — size, budget, splats', program: 'Program — code, steps, checks and colours', compare: 'Compare with the previous version',
         };
@@ -9647,6 +9721,53 @@
         paintBtn.dataset.action = 'markup';
         hudRight.append(paintBtn);
       }
+      syncCompactHud();
+    };
+
+    const syncCompactHud = () => {
+      const compactNow = root.classList.contains('is-compact');
+      const buttons = [...hudRight.querySelectorAll<HTMLButtonElement>('.cad-hud-btn')];
+      for (const b of buttons) b.classList.remove('cad-compact-hidden');
+      if (!compactNow || !scene || scene.mode !== '3d') return;
+      const keyOf = (b: HTMLButtonElement) => b.dataset.action || b.dataset.tool || '';
+      const usable = buttons.filter((b) => !b.hidden);
+      const find = (k: string, requireEnabled = false) => usable.find((b) => keyOf(b) === k && (!requireEnabled || !b.disabled));
+      const kept = new Set<HTMLButtonElement>();
+      const keep = (b?: HTMLButtonElement | null) => { if (b && kept.size < 5) kept.add(b); };
+      // Compact inline preview keeps at most 5 essential controls; full tools appear when enlarged.
+      keep(find('render-mode'));
+      keep(find('projection'));
+      const hasClips = Boolean(scene.rig?.clips?.length);
+      const primaryPool = ['look', 'section', 'layers', 'points', 'program', 'inspect'];
+      const secondaryPool = hasClips
+        ? ['motion', 'blender', 'explode', 'inspect', 'look', 'design']
+        : ['blender', 'explode', 'motion', 'inspect', 'look', 'design'];
+      let primaryPicked = '';
+      for (const k of primaryPool) {
+        const hit = find(k, true);
+        if (hit && !kept.has(hit)) { keep(hit); primaryPicked = k; break; }
+      }
+      if (!primaryPicked) {
+        for (const k of primaryPool) {
+          const hit = find(k);
+          if (hit && !kept.has(hit)) { keep(hit); primaryPicked = k; break; }
+        }
+      }
+      for (const k of secondaryPool) {
+        if (kept.size >= 4) break;
+        const hit = find(k, true);
+        if (hit && !kept.has(hit)) keep(hit);
+      }
+      keep(find('settings'));
+      // If fewer than 5 so far and other enabled view controls exist, fill up to 5 without adding paint/markup clutter.
+      for (const k of [...secondaryPool, ...primaryPool]) {
+        if (kept.size >= 5) break;
+        const hit = find(k, true);
+        if (hit && !kept.has(hit)) keep(hit);
+      }
+      for (const b of buttons) {
+        if (!kept.has(b)) b.classList.add('cad-compact-hidden');
+      }
     };
 
     const closePartContextMenu = () => {
@@ -9706,6 +9827,20 @@
       const isOnlyVisible = validPart && !isHidden && scene.parts.length > 1 && state.hiddenParts.size === scene.parts.length - 1;
       const items = [];
       if (validPart) {
+        if (!is2d && scene.parts[partIdx]?.bounds) {
+          items.push({
+            action: 'focus',
+            icon: CAD_ICONS.isolate,
+            label: `Focus ${noun}`,
+            run: () => {
+              const b = scene.parts[partIdx].bounds;
+              state.sceneCamera = null;
+              state.frame = { center: b.center, radius: b.radius, bounds: b, focusParts: new Set([partIdx]), source: 'manual-part' };
+              state.zoom = 1; state.panX = 0; state.panY = 0;
+              schedule();
+            },
+          });
+        }
         items.push({
           action: isHidden ? 'show' : 'hide',
           icon: isHidden ? CAD_ICONS.eye : CAD_ICONS.eyeOff,
@@ -9720,6 +9855,19 @@
             run: () => isolatePart(partIdx),
           });
         }
+      }
+      if (!is2d && state.frame) {
+        items.push({
+          action: 'fit-all',
+          icon: CAD_ICONS.eye,
+          label: 'Fit whole scene',
+          run: () => {
+            state.sceneCamera = null;
+            state.frame = null;
+            state.zoom = 1; state.panX = 0; state.panY = 0;
+            schedule();
+          },
+        });
       }
       if (state.hiddenParts.size > 0) {
         items.push({
@@ -10354,7 +10502,7 @@
       const beforeStrokes = state.brushStrokes.length;
       state.brushStrokes = state.brushStrokes.filter((s) => !s.points.some((pt) => dist3(pt, hit.point) <= rErase));
       let changed = state.brushStrokes.length !== beforeStrokes;
-      if (state.fillPaint) {
+      if (state.fillPaint && hit.triIdx >= 0) {
         const o = hit.triIdx * 12;
         if (state.fillPaint[o + 3] > 0.5) {
           const tris = smartFillTriangles(scene, hit.triIdx, state.fillPaint, { edgeDetection: false });
@@ -10409,7 +10557,8 @@
       // Inside or beyond the model there is no orbit view that matches; keep the direction only.
       if (!cam.ymag && depth < radius * 0.3) return;
       const seen = cam.ymag ? cam.ymag / zoom : depth * Math.tan(old.fov / 2);
-      state.zoom = Math.max(0.25, Math.min(12, half(base) / Math.max(1e-9, seen)));
+      const { minZoom, maxZoom } = zoomBounds();
+      state.zoom = Math.max(minZoom, Math.min(maxZoom, half(base) / Math.max(1e-9, seen)));
       const perPx = 2 * half(base) / state.zoom / Math.max(1, canvasSize.h || 480);
       state.panX = dot3(to, base.right) / perPx; state.panY = -dot3(to, base.up) / perPx;
     };
@@ -10451,7 +10600,8 @@
         state.panY += ly - ny;
         if (gesture2D.lastRenderMs > 24) gesture2D.active = true;
       } else {
-        state.zoom = Math.max(0.25, Math.min(12, state.zoom * factor));
+        const { minZoom, maxZoom } = zoomBounds();
+        state.zoom = Math.max(minZoom, Math.min(maxZoom, state.zoom * factor));
       }
       schedule();
     }
@@ -10479,8 +10629,13 @@
         const rect = canvas.getBoundingClientRect();
         zoomAt(event.key === '-' ? 1 / 1.14 : 1.14, rect.x + rect.width / 2, rect.y + rect.height / 2);
       } else if (event.key === 'Home') {
+        state.frame = defaultFocusFrame;
         state.panX = 0; state.panY = 0; state.zoom = 1;
-        if (scene.mode === '3d') animateView('iso');
+        if (scene.mode === '3d') {
+          if (defaultFocusFrame && Number.isFinite(defaultFocusFrame.yaw) && Number.isFinite(defaultFocusFrame.pitch)) {
+            animateView({ yaw: defaultFocusFrame.yaw, pitch: defaultFocusFrame.pitch });
+          } else animateView('iso');
+        }
       } else return;
       event.preventDefault();
       schedule();
@@ -10567,7 +10722,7 @@
           }
         } else if (state.tool === 'fill') {
           const hit = pick(lx, ly, rect.width, rect.height);
-          if (hit) {
+          if (hit && hit.triIdx >= 0) {
             const fp = ensureFillPaint();
             pushUndo();
             const tris = fillTriangles(hit.triIdx);
@@ -10591,6 +10746,16 @@
         } else if (state.tool === 'measure') {
           drag = { mode: 'measure-or-orbit', rect, startX: event.clientX, startY: event.clientY, lx, ly, moved: false, yaw: state.yaw, pitch: state.pitch, panX: state.panX, panY: state.panY };
           return;
+        } else if (state.tool === 'orbit' && physicsPanel?.isInteractive()) {
+          const hit = pick(lx, ly, rect.width, rect.height);
+          if (hit) {
+            const ray = screenRay(lastCam, lx, ly, rect.width, rect.height);
+            if (physicsPanel.onPointerDown(hit, ray.origin, ray.dir, lastCam.forward)) {
+              drag = { mode: 'physics', rect, startX: event.clientX, startY: event.clientY, moved: true };
+              state.dragging = true;
+              return;
+            }
+          }
         }
       }
 
@@ -10700,6 +10865,14 @@
         return;
       }
 
+      if (drag.mode === 'physics') {
+        if (lastCam) {
+          const ray = screenRay(lastCam, lx, ly, drag.rect.width, drag.rect.height);
+          physicsPanel?.onPointerMove(ray.origin, ray.dir);
+        }
+        return;
+      }
+
       if (drag.mode === 'region') {
         drag.box.x1 = Math.max(0, Math.min(1, (event.clientX - drag.rect.left) / drag.rect.width));
         drag.box.y1 = Math.max(0, Math.min(1, (event.clientY - drag.rect.top) / drag.rect.height));
@@ -10748,6 +10921,11 @@
       if (d.mode === 'gizmo') {
         if (!d.moved) animateView(d.gizmoTarget || 'iso');
         else schedule();
+        return;
+      }
+      if (d.mode === 'physics') {
+        physicsPanel?.onPointerUp();
+        schedule();
         return;
       }
       if (d.mode === 'brush' || d.mode === 'eraser') {
@@ -10825,7 +11003,12 @@
         return;
       }
       const rect = canvas.getBoundingClientRect();
-      if (state.tool === 'orbit' || inGizmoZone(e.clientX - rect.left, e.clientY - rect.top)) animateView('iso');
+      if (state.tool === 'orbit' || inGizmoZone(e.clientX - rect.left, e.clientY - rect.top)) {
+        state.frame = defaultFocusFrame;
+        if (defaultFocusFrame && Number.isFinite(defaultFocusFrame.yaw) && Number.isFinite(defaultFocusFrame.pitch)) {
+          animateView({ yaw: defaultFocusFrame.yaw, pitch: defaultFocusFrame.pitch });
+        } else animateView('iso');
+      }
     });
     canvas.addEventListener('contextmenu', (e) => {
       if (suppressContextMenu) { e.preventDefault(); suppressContextMenu = false; return; }
@@ -10936,7 +11119,7 @@
         panels = window.cadPanels.create({
           state, name, storeKey, drawer: toolDrawer, el, schedule, scene: () => scene, head: drawerHead, pill: drawerPill, rebuild: buildToolDrawer, sync: syncViewButtons,
           exactCamera: () => { const c = state.sceneCamera; return c && c.ymag ? { ...c, ymag: c.ymag / Math.max(0.1, state.zoom) } : c; }, buildMotion: () => timeline?.build(),
-          buildProgram: () => program?.build(), programReport: () => program?.report() || {},
+          buildProgram: () => program?.build(), buildBuild: () => buildPanel?.build(), buildPhysics: () => physicsPanel?.build(), programReport: () => program?.report() || {},
           setRenderMode, setSection, setExplode, setProjection: (projection) => setProjection(projection, { persist: false }),
           previewMesh: (triList) => {
             const base = loaded;
@@ -10995,6 +11178,21 @@
           replace: (next) => { scene = next; orientProgram(); buildPartsBar(); showProgram(); },
         });
       }
+      if (panels && scene.triParts.length && (window as any).cadBuild) {
+        buildPanel = (window as any).cadBuild.create({
+          state, scene: () => scene, name, filePath: sourcePath, drawer: toolDrawer, el, head: drawerHead, pill: drawerPill, ui: panels.ui, rebuild: buildToolDrawer,
+          selectParts: (parts) => { state.selectedParts = new Set(parts); syncSelectionUi(); schedule(); },
+          slicers: () => (hooks.onOpenSlicer && sourcePath ? (id) => hooks.onOpenSlicer({ path: sourcePath, slicer: id === 'auto' ? scene.sourceProgram?.id || '' : id }) : null),
+        });
+      }
+      if (panels && scene.triParts.length && (window as any).cadPhysics) {
+        physicsPanel = (window as any).cadPhysics.create({
+          state, scene: () => scene, drawer: toolDrawer, el, head: drawerHead, pill: drawerPill, ui: panels.ui,
+          rest: (of) => { const mesh = prepareMeshData(of); return { normals: mesh.vNormals, edges: mesh.edgePositions, edgeParts: mesh.edgeParts }; },
+          jointControls: () => panels.jointControls(),
+          schedule, rebuild: buildToolDrawer, sync: syncViewButtons,
+        });
+      }
       if (scene.mode === '3d') {
         // Leave state.fillPaint null until Fill tool is used (saves 24-48 MB RAM+VRAM on large meshes).
         state.fillPaint = null;
@@ -11008,14 +11206,22 @@
         if (resolved) {
           state.orientation = resolved;
           if (!initialCamera?.upAxis) state.upAxis = normUpAxis(resolved.upAxis);
-          if (!Number.isFinite(initialCamera?.yaw) && !Number.isFinite(initialCamera?.pitch)) {
-            if (Number.isFinite(resolved.yaw) && Number.isFinite(resolved.pitch)) {
-              state.yaw = resolved.yaw;
-              state.pitch = resolved.pitch;
-            } else {
-              const av = computeAutoView(scene, state);
-              if (av) { state.yaw = av.yaw; state.pitch = av.pitch; }
-            }
+        }
+        defaultFocusFrame = globalThis.cadParsers?.resolveSceneFocus?.(scene, {
+          upAxis: state.upAxis,
+          focusHint: initialCamera?.focus || '',
+        }) || null;
+        if (defaultFocusFrame) state.frame = defaultFocusFrame;
+        if (!Number.isFinite(initialCamera?.yaw) && !Number.isFinite(initialCamera?.pitch)) {
+          if (defaultFocusFrame && Number.isFinite(defaultFocusFrame.yaw) && Number.isFinite(defaultFocusFrame.pitch)) {
+            state.yaw = defaultFocusFrame.yaw;
+            state.pitch = defaultFocusFrame.pitch;
+          } else if (resolved && Number.isFinite(resolved.yaw) && Number.isFinite(resolved.pitch)) {
+            state.yaw = resolved.yaw;
+            state.pitch = resolved.pitch;
+          } else {
+            const av = computeAutoView(scene, state);
+            if (av) { state.yaw = av.yaw; state.pitch = av.pitch; }
           }
         }
       }
@@ -11069,6 +11275,8 @@
       if (raf) cancelAnimationFrame(raf);
       clearTimeout(readoutTimer);
       panels?.dispose();
+      buildPanel?.dispose();
+      physicsPanel?.dispose();
       timeline?.dispose(); program?.dispose();
       filmGl?.renderer.dispose(); filmGl = null;
       glRenderer?.dispose();
@@ -11084,6 +11292,7 @@
       setAssemblyOpen(false);
       closePartContextMenu();
       root.classList.toggle('is-compact', Boolean(flag));
+      syncCompactHud();
       timeline?.relayout();
       last2DStaticKey = '';
       schedule();
@@ -11209,7 +11418,7 @@
       saveView: (label = '') => panels?.saveView(label),
       element: root, ready, captureView, metadata, dispose, isDisposed: () => disposed,
       pickReviewPoint, clearReviewPoint,
-      setTool, animateView, setSection, setExplode, setUpAxis, applyAutoOrient, syncProgramOrientations, syncStyleProjections, setRenderMode, setProjection, setCompact, setHooks, resize: schedule,
+      setTool, toggleView, animateView, setSection, setExplode, setUpAxis, applyAutoOrient, syncProgramOrientations, syncStyleProjections, setRenderMode, setProjection, setCompact, setHooks, resize: schedule,
       undo: performUndo, redo: performRedo,
       getVisibleBounds, getAutoView, getCamera,
       get2DStats, state,

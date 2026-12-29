@@ -23,10 +23,36 @@ const placeKey = (place: Json | null | undefined): string | null => (!place ? nu
 
 const isGitHub = (url: string): boolean => /^(?:https:\/\/(?:[^/@]+@)?|ssh:\/\/git@|git@)github\.com[:/][^/]+\/[^/]+$/i.test(String(url || '').trim());
 
-const cloudRow = (github: boolean): Json => ({
-  id: CLOUD, label: 'Cloud', state: '', busy: '', problem: '', off: !github,
-  host: github ? 'Runs with the lid closed' : 'For projects on GitHub. This one has no GitHub address',
-});
+/** Picks the user's configured remote sync hub when it is healthy, so Cloud stays private with zero GitHub pushes. */
+function pickPrivateCloudHub(nodes: Json[] = [], preferredNodeId = ''): Json | null {
+  const want = String(preferredNodeId || '').trim();
+  if (!want || want === 'local') return null;
+  const match = (nodes || []).find((node) => node && node.id === want);
+  if (!match) return null;
+  if (match.problem || match.state === 'offline') return null;
+  return match;
+}
+
+const cloudRow = (github: boolean, privateHub: Json | null = null): Json => {
+  if (privateHub) {
+    const label = String(privateHub.label || 'your hub');
+    return {
+      id: CLOUD,
+      label: 'Cloud',
+      state: privateHub.state || 'online',
+      busy: privateHub.busy || '',
+      problem: '',
+      off: false,
+      viaNodeId: privateHub.id,
+      viaLabel: label,
+      host: `Private via ${label}`,
+    };
+  }
+  return {
+    id: CLOUD, label: 'Cloud', state: '', busy: '', problem: '', off: !github,
+    host: github ? 'Runs with the lid closed' : 'For projects on GitHub. This one has no GitHub address',
+  };
+};
 
 /** What the cloud does not see, said once before the first message. */
 function leftBehind(cloud: Cloud, sent: Json): string {
@@ -133,4 +159,4 @@ async function startGemini(vscode: any, { binary, project, prompt, model = '', c
   } finally { listener?.dispose?.(); }
 }
 
-module.exports = { CLOUDS, CLOUD, cloudOf, placeKey, cloudRow, isGitHub, leftBehind, cloudNotice, cloudNotices, cloudPage, startClaudeSession, startGemini, sessionIn, firstWords };
+module.exports = { CLOUDS, CLOUD, cloudOf, placeKey, cloudRow, pickPrivateCloudHub, isGitHub, leftBehind, cloudNotice, cloudNotices, cloudPage, startClaudeSession, startGemini, sessionIn, firstWords };

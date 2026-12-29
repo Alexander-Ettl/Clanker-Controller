@@ -99,7 +99,7 @@ test('flowcharts retain branching, labels and cycles, rejecting malformed or ove
 });
 
 test('parseSpec: validates types, object shape, JSON syntax, and 64 KiB cap', () => {
-  assert.deepEqual([...SUPPORTED_TYPES].sort(), ['calc', 'chart', 'checklist', 'compare', 'diff', 'flowchart', 'group', 'heatmap', 'map', 'metric', 'plot', 'secure', 'sequence', 'slider', 'timeline']);
+  assert.deepEqual([...SUPPORTED_TYPES].sort(), ['board', 'calc', 'cards', 'chart', 'checklist', 'compare', 'diff', 'flowchart', 'group', 'heatmap', 'map', 'metric', 'plot', 'secure', 'sequence', 'slider', 'svg', 'timeline', 'widget']);
 
   const ok = parseSpec(JSON.stringify({ type: 'Chart', variant: 'bar', data: [{ label: 'A', value: 1 }] }));
   assert.equal(ok.ok, true);

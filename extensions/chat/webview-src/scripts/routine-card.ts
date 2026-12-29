@@ -420,7 +420,7 @@
     }
 
     function showLaneHoverCard(anchor, run, step, laneDef, lane) {
-      if (Number(document.body.dataset.detailLevel || 3) < 4) return;
+      if (Number(document.body.dataset.detailLevel || 2) < 4) return;
       clearTimeout(hoverHideTimer);
       clearTimeout(hoverShowTimer);
       hoverShowTimer = setTimeout(() => {
@@ -697,7 +697,7 @@
       trigger.setAttribute('aria-label', `${lane.title || lane.id} · ${shortModel(modelId)} · ${STATUS_LABELS[lane.status] || lane.status}`);
       trigger.addEventListener('click', () => {
         hideHoverCard(true);
-        if (Number(document.body.dataset.detailLevel || 3) < 3 && typeof onOpenAgents === 'function') onOpenAgents(run.runId, lane.id);
+        if (Number(document.body.dataset.detailLevel || 2) < 3 && typeof onOpenAgents === 'function') onOpenAgents(run.runId, lane.id);
         else postAction('focusLane', { runId: run.runId, laneId: lane.id });
       });
 

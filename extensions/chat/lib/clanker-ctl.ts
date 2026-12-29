@@ -374,6 +374,23 @@ async function runCli(argv, { env = process.env, stdout = process.stdout, stderr
       stderr.write(`Unknown module verb "${sub}". Use "module list" or "module install <id> --reason <text>".\n`);
       return 2;
     }
+  } else if (group === 'builds' || group === '3d-build' || group === 'claude3d') {
+    if (sub === 'status' || !sub) {
+      op = 'builds.status';
+    } else if (sub === 'stop' || sub === 'cancel') {
+      op = 'builds.stop';
+    } else if (sub === 'handoff' || sub === 'watch') {
+      op = 'builds.handoff';
+      const prompt = String(flags.prompt || pos.slice(2).join(' ') || '').trim();
+      params = {
+        ...(prompt ? { prompt } : {}),
+        ...(flags.out ? { outDir: String(flags.out) } : {}),
+        openBrowser: sub === 'watch' ? false : !flags['no-open'],
+      };
+    } else {
+      stderr.write(`Unknown builds verb "${sub}". Use "builds handoff <prompt>", "builds watch", "builds status", or "builds stop".\n`);
+      return 2;
+    }
   } else {
     stderr.write(`Unknown command "${group}". Run "clanker-ctl help".\n`);
     return 2;

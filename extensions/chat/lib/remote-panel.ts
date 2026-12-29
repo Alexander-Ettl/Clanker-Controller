@@ -90,12 +90,16 @@ class RemotePanel extends EventEmitter {
   channelTools: Json | null;
   /** Keeps the chats of all computers the same through one of them. */
   chatSync: any;
+  /** Near-real-time delta settings & workspace state sync. */
+  settingsSync: any;
+  /** Zero-knowledge E2EE API key vault synced through the same hub. */
+  vaultSync: any;
   setChatsThrough: (id: string) => PromiseLike<unknown> | void;
   status: Map<string, NodeStatus> = new Map();
   loaded = false;
   error = '';
 
-  constructor({ nodes, fetchDaemon, openTerminal, confirmRemove, connect = async () => null, channelTools = null, chatSync = null, setChatsThrough = () => {} }: { chatSync?: any; setChatsThrough?: (id: string) => PromiseLike<unknown> | void; channelTools?: Json | null; connect?: () => Promise<unknown>; nodes: any; fetchDaemon: (platform: string) => Promise<string>; openTerminal: (name: string, program: string, args: string[]) => void; confirmRemove: (label: string) => Promise<boolean> }) {
+  constructor({ nodes, fetchDaemon, openTerminal, confirmRemove, connect = async () => null, channelTools = null, chatSync = null, settingsSync = null, vaultSync = null, setChatsThrough = () => {} }: { chatSync?: any; settingsSync?: any; vaultSync?: any; setChatsThrough?: (id: string) => PromiseLike<unknown> | void; channelTools?: Json | null; connect?: () => Promise<unknown>; nodes: any; fetchDaemon: (platform: string) => Promise<string>; openTerminal: (name: string, program: string, args: string[]) => void; confirmRemove: (label: string) => Promise<boolean> }) {
     super();
     this.nodes = nodes;
     this.fetchDaemon = fetchDaemon;
@@ -104,6 +108,8 @@ class RemotePanel extends EventEmitter {
     this.connect = connect;
     this.channelTools = channelTools;
     this.chatSync = chatSync;
+    this.settingsSync = settingsSync;
+    this.vaultSync = vaultSync;
     this.setChatsThrough = setChatsThrough;
     this.setMaxListeners(0);
     nodes.on('state', (id: string, state: string) => {
@@ -131,6 +137,8 @@ class RemotePanel extends EventEmitter {
       error: this.error,
       sshHosts: sshHosts(),
       chats: this.chatSync?.view() || null,
+      settings: this.settingsSync?.view() || null,
+      vault: this.vaultSync?.view() || null,
       nodes: this.nodes.known.map((node: Json) => {
         const { busy, problem, info, checkedAt, phone, personal } = this.statusOf(node.id);
         const link = this.nodes.links.get(node.id);
@@ -277,6 +285,25 @@ class RemotePanel extends EventEmitter {
     return made;
   }
 
+  /** Mints a single-use owner invite and opens it in the system browser so it auto-pairs in 1 click. */
+  async openPhoneInBrowser(id: string): Promise<void> {
+    if (!this.channelTools?.openPage) throw new Error('This editor cannot open browser links directly.');
+    let targetUrl = '';
+    await this.phone(id, async (link, phone) => {
+      const made = await link.call('clanker/hub.web', { action: 'invite', role: 'owner', name: '' }) as Json;
+      phone.web = await link.call('clanker/hub.web', { action: 'status' });
+      const rawUrl = String(made?.url || '');
+      if (!rawUrl) throw new Error('This computer has no browser address yet. Set “Address for your devices” first.');
+      targetUrl = rawUrl.includes('#pair=') ? `${rawUrl}&auto=1` : rawUrl;
+      phone.invite = null;
+    });
+    if (targetUrl) {
+      await this.channelTools.openPage(targetUrl);
+      const refresh = setTimeout(() => { void this.loadPhone(id).catch(() => {}); }, 3500);
+      refresh.unref?.();
+    }
+  }
+
   /** Asks every few seconds whether the code was used, only while it is on the screen. */
   watchInvite(id: string, invite: string): void {
     const { phone } = this.statusOf(id);
@@ -320,9 +347,16 @@ class RemotePanel extends EventEmitter {
         case 'check': await this.check(id, { install: true }); break;
         case 'update': await this.update(id); break;
         case 'remove': await this.remove(id); break;
-        case 'chatsThrough': if (!id || this.nodes.get(id)) await this.setChatsThrough(id); break;
+        case 'chatsThrough': if (!id || id === 'local' || this.nodes.get(id)) await this.setChatsThrough(id); break;
+        case 'syncNow': {
+          this.chatSync?.focused?.();
+          this.settingsSync?.syncNow?.();
+          if (this.vaultSync?.view?.()?.state === 'unlocked') void this.vaultSync.syncNow({ forcePush: true });
+          break;
+        }
         case 'phone': await this.loadPhone(id); break;
         case 'phoneSet': await this.setPhone(id, message.change || {}); break;
+        case 'phoneOpen': await this.openPhoneInBrowser(id); break;
         case 'phoneInvite': await this.invite(id, { role: message.role === 'viewer' ? 'viewer' : 'owner' }); break;
         case 'phoneInviteClose': await this.closeInvite(id); break;
         case 'phoneRemove': await this.phone(id, async (link, phone) => { phone.web = await link.call('clanker/hub.web', { action: 'remove', id: String(message.device || '') }); }); break;
@@ -331,8 +365,48 @@ class RemotePanel extends EventEmitter {
         case 'channels': if (this.nodes.get(id) && this.channelTools) await require('./remote-channels.ts').manageChannels(this.nodes.link(id), this.nodes.get(id).label, this.channelTools); break;
         case 'terminal': this.terminal(id); break;
         case 'signIn': this.terminal(id, String(message.agent || '')); break;
+        case 'vaultSetup': await this.setupVault(); break;
+        case 'vaultUnlock': await this.unlockVault(); break;
+        case 'vaultSync': if (this.vaultSync) await this.vaultSync.syncNow({ forcePush: true }); break;
+        case 'vaultLock': if (this.vaultSync) await this.vaultSync.lock(); break;
       }
     } catch (error) { this.error = textOf(error); this.emit('changed'); this.error = ''; }
+  }
+
+  async setupVault(): Promise<void> {
+    if (!this.vaultSync || !this.channelTools?.input) return;
+    const pass = await this.channelTools.input(
+      'Set up Encrypted API Key Vault',
+      'Choose a strong passphrase (at least 8 characters) to encrypt your API keys',
+      { password: true },
+    );
+    if (!pass) return;
+    if (pass.length < 8) {
+      this.vaultSync.setStatus({ problem: 'Use a passphrase of at least 8 characters.' });
+      return;
+    }
+    const confirm = await this.channelTools.input(
+      'Confirm Vault Passphrase',
+      'Re-enter the same passphrase (never stored on the hub)',
+      { password: true },
+    );
+    if (confirm === undefined) return;
+    if (confirm !== pass) {
+      this.vaultSync.setStatus({ problem: 'Passphrases did not match.' });
+      return;
+    }
+    await this.vaultSync.setup(pass);
+  }
+
+  async unlockVault(): Promise<void> {
+    if (!this.vaultSync || !this.channelTools?.input) return;
+    const pass = await this.channelTools.input(
+      'Unlock Encrypted API Key Vault',
+      'Enter your vault passphrase once on this computer (cached in OS keychain)',
+      { password: true },
+    );
+    if (!pass) return;
+    await this.vaultSync.unlock(pass);
   }
 }
 

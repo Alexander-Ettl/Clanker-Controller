@@ -1775,6 +1775,7 @@ test('video-compat: parseFfprobeJson detects VFR, fps, resolution, and proxy con
 
   const args = videoCompat.ffmpegArgs('/tmp/huge.mp4', '/tmp/out.mp4', plan);
   assert.ok(args.includes('-vf'));
+  assert.ok(args.includes('-threads'), 'software encodes cap threads to keep the desktop responsive');
   assert.ok(args.some((a) => a.includes(`min(ih,${videoCompat.DEFAULT_PROXY_HEIGHT})`)));
 
   const smallCfr = videoCompat.parseFfprobeJson(JSON.stringify({

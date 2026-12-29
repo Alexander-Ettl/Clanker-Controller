@@ -343,8 +343,16 @@ struct ClientSlot {
 
 /// Queues `frame` for a client; returns `false` if the client must be dropped.
 fn deliver(slot: &ClientSlot, frame: Vec<u8>) -> bool {
+    deliver_with_policy(slot, frame, false)
+}
+
+/// Queues `frame` for a client. When `droppable` is true (e.g. high-volume transient
+/// `tool_progress` chunks), a full outbound buffer drops only this frame instead of
+/// tearing down the entire shared daemon connection and every active chat on it.
+fn deliver_with_policy(slot: &ClientSlot, frame: Vec<u8>, droppable: bool) -> bool {
     match slot.tx.try_send(frame) {
         Ok(()) => true,
+        Err(TrySendError::Full(_)) if droppable => true,
         Err(TrySendError::Full(_)) => {
             clanker_core::log_line!("clankerd: dropping client that stopped reading");
             if let Some(conn) = &slot.conn {
@@ -523,11 +531,20 @@ impl HubState {
     }
 
     fn deliver_to_targets(&mut self, targets: DeliveryTargets, frame: Vec<u8>) -> usize {
+        self.deliver_to_targets_policy(targets, frame, false)
+    }
+
+    fn deliver_to_targets_policy(
+        &mut self,
+        targets: DeliveryTargets,
+        frame: Vec<u8>,
+        droppable: bool,
+    ) -> usize {
         match targets {
             DeliveryTargets::Empty => 0,
             DeliveryTargets::Single(client_id) => {
                 let delivered = match self.clients.get(&client_id) {
-                    Some(slot) => deliver(slot, frame),
+                    Some(slot) => deliver_with_policy(slot, frame, droppable),
                     None => false,
                 };
                 if delivered {
@@ -537,18 +554,25 @@ impl HubState {
                     0
                 }
             }
-            DeliveryTargets::Many(subscribers) => self.deliver_to_subscribers(&subscribers, frame),
+            DeliveryTargets::Many(subscribers) => {
+                self.deliver_to_subscribers_policy(&subscribers, frame, droppable)
+            }
         }
     }
 
-    fn deliver_to_subscribers(&mut self, subscribers: &[u64], frame: Vec<u8>) -> usize {
+    fn deliver_to_subscribers_policy(
+        &mut self,
+        subscribers: &[u64],
+        frame: Vec<u8>,
+        droppable: bool,
+    ) -> usize {
         if subscribers.is_empty() {
             return 0;
         }
         if subscribers.len() == 1 {
             let client_id = subscribers[0];
             let delivered = match self.clients.get(&client_id) {
-                Some(slot) => deliver(slot, frame),
+                Some(slot) => deliver_with_policy(slot, frame, droppable),
                 None => false,
             };
             if delivered {
@@ -569,7 +593,7 @@ impl HubState {
                     } else {
                         frame.as_ref().unwrap().clone()
                     };
-                    if deliver(slot, payload) {
+                    if deliver_with_policy(slot, payload, droppable) {
                         delivered += 1;
                     } else {
                         dead.push(client_id);
@@ -1626,12 +1650,13 @@ impl Hub {
                                 }
                             }
                         }
+                        let droppable = matches!(event, StreamEvent::ToolProgress(_));
                         session.push_event(env);
 
                         if is_turn_complete || is_new {
                             st.last_active_change = now;
                         }
-                        st.deliver_to_targets(targets, frame);
+                        st.deliver_to_targets_policy(targets, frame, droppable);
 
                         let mut dispatch_frame: Option<Vec<u8>> = None;
                         if let (Some(clean), Some(cid)) = (turn_complete_clean, detached_cid) {
@@ -2886,5 +2911,62 @@ mod tests {
         assert!(state.paused);
         assert_eq!(state.active_queue_id, None);
         assert_eq!(hub.active_session_count(), 0);
+    }
+
+    #[test]
+    fn tool_progress_overflow_drops_frame_without_disconnecting_client() {
+        let hub = Hub::new();
+        let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(2);
+        let client_id = hub.register_slot(tx, None);
+        hub.note_start_turn(
+            client_id,
+            "chat-burst",
+            Some("t1"),
+            "codex",
+            Some("codex"),
+            None,
+        );
+
+        // Flood more ToolProgress frames than the client's channel can hold.
+        for i in 0..8 {
+            let progress = Envelope::event(
+                "chat-burst",
+                Some("t1".into()),
+                StreamEvent::ToolProgress(Box::new(
+                    clanker_protocol::events::ToolProgressPayload {
+                        tool_id: "exec-1".into(),
+                        output: Some(format!("chunk-{i}\n")),
+                        append: Some(true),
+                        agent: Some("codex".into()),
+                        ..Default::default()
+                    },
+                )),
+            );
+            hub.route_outbound(serde_json::to_string(&progress).unwrap());
+        }
+
+        // Client must still be registered and subscribed after the progress burst.
+        assert_eq!(hub.client_count(), 1);
+        assert!(rx.try_recv().is_ok());
+        assert!(rx.try_recv().is_ok());
+        assert!(rx.try_recv().is_err());
+
+        // Subsequent critical Delta event still arrives on the same client.
+        let delta = Envelope::event(
+            "chat-burst",
+            Some("t1".into()),
+            StreamEvent::Delta {
+                text: "still connected".into(),
+                model: Some("codex".into()),
+                agent: Some("codex".into()),
+                agy_quota_error: None,
+                extra: Default::default(),
+            },
+        );
+        hub.route_outbound(serde_json::to_string(&delta).unwrap());
+        let received = rx
+            .try_recv()
+            .expect("client should still receive delta after progress burst");
+        assert!(String::from_utf8_lossy(&received).contains("still connected"));
     }
 }

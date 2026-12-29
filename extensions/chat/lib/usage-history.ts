@@ -188,7 +188,7 @@ function extractChatRecords(chat, livePrices = {}, now = Date.now(), { projectMa
   const agyRise = agyRiser();
 
   for (const [replyIndex, entry] of chat.messages.entries()) {
-    if (entry?.role !== 'assistant') continue;
+    if (entry?.role !== 'assistant' || entry.elsewhere) continue;
     const provider = String(entry.agent || chat.agent || 'claude').toLowerCase();
     const at = Date.parse(entry.at || chat.updatedAt || chat.createdAt) || now;
     const rawModel = entry.apiCost?.model || entry.model || entry.modelLabel || entry.modelId || chat.modelId || '';
@@ -746,9 +746,470 @@ async function peakPromptPreview(chatStore, peak) {
   return null;
 }
 
+/** Strips UI-only fields so a machine's usage summary stays compact (~2–5 KB per range) on the hub shelf. */
+function compactUsageForSync(summary) {
+  if (!summary || typeof summary !== 'object') return null;
+  const pickUsage = (u) => ({
+    input: num(u?.input),
+    output: num(u?.output),
+    cacheRead: num(u?.cacheRead),
+    cacheWrite: num(u?.cacheWrite),
+    cache: num(u?.cache),
+    total: num(u?.total),
+    usd: num(u?.usd),
+  });
+  return {
+    range: summary.range || '30d',
+    bucketUnit: summary.bucketUnit || 'day',
+    since: summary.since || null,
+    totals: {
+      ...pickUsage(summary.totals),
+      subscriptionUsd: num(summary.totals?.subscriptionUsd),
+      apiKeyUsd: num(summary.totals?.apiKeyUsd),
+      cacheSavingsUsd: num(summary.totals?.cacheSavingsUsd),
+      turns: num(summary.totals?.turns),
+      chats: num(summary.totals?.chats),
+      estimatedTurns: num(summary.totals?.estimatedTurns),
+      unpricedTurns: num(summary.totals?.unpricedTurns),
+    },
+    turnStats: {
+      count: num(summary.turnStats?.count),
+      peak: summary.turnStats?.peak
+        ? {
+            at: num(summary.turnStats.peak.at),
+            modelLabel: String(summary.turnStats.peak.modelLabel || ''),
+            projectLabel: String(summary.turnStats.peak.projectLabel || ''),
+            total: num(summary.turnStats.peak.total),
+            input: num(summary.turnStats.peak.input),
+            output: num(summary.turnStats.peak.output),
+            cache: num(summary.turnStats.peak.cache),
+            estimated: Boolean(summary.turnStats.peak.estimated),
+          }
+        : null,
+    },
+    clankerOverhead: summary.clankerOverhead
+      ? {
+          trackedTurns: num(summary.clankerOverhead.trackedTurns),
+          untrackedTurns: num(summary.clankerOverhead.untrackedTurns),
+          pureTurns: num(summary.clankerOverhead.pureTurns),
+          textTokens: num(summary.clankerOverhead.textTokens),
+          mcpTokens: num(summary.clankerOverhead.mcpTokens),
+          cachedMcpTokens: num(summary.clankerOverhead.cachedMcpTokens),
+          totalTokens: num(summary.clankerOverhead.totalTokens),
+          textChars: num(summary.clankerOverhead.textChars),
+          mcpChars: num(summary.clankerOverhead.mcpChars),
+          textUsd: num(summary.clankerOverhead.textUsd),
+          mcpUsd: num(summary.clankerOverhead.mcpUsd),
+          usd: num(summary.clankerOverhead.usd),
+          trackedTotalTokens: num(summary.clankerOverhead.trackedTotalTokens),
+          trackedTotalUsd: num(summary.clankerOverhead.trackedTotalUsd),
+          bySource: (Array.isArray(summary.clankerOverhead.bySource) ? summary.clankerOverhead.bySource : []).map((s) => ({
+            id: String(s.id || ''),
+            tokens: num(s.tokens),
+            usd: num(s.usd),
+          })),
+        }
+      : null,
+    byProvider: (Array.isArray(summary.byProvider) ? summary.byProvider : []).map((p) => ({
+      provider: String(p.provider || ''),
+      label: String(p.label || p.provider || ''),
+      ...pickUsage(p),
+      subscriptionUsd: num(p.subscriptionUsd),
+      apiKeyUsd: num(p.apiKeyUsd),
+      turns: num(p.turns),
+    })),
+    byModel: (Array.isArray(summary.byModel) ? summary.byModel : []).slice(0, 60).map((m) => ({
+      id: String(m.id || ''),
+      label: String(m.label || m.id || ''),
+      provider: String(m.provider || ''),
+      ...pickUsage(m),
+      turns: num(m.turns),
+    })),
+    byComponent: (Array.isArray(summary.byComponent) ? summary.byComponent : []).map((c) => ({
+      id: String(c.id || ''),
+      label: String(c.label || c.id || ''),
+      ...pickUsage(c),
+      turns: num(c.turns),
+      chats: num(c.chats),
+    })),
+    byProject: (Array.isArray(summary.byProject) ? summary.byProject : []).slice(0, 120).map((p) => ({
+      id: String(p.id || 'unassigned'),
+      label: String(p.label || p.id || 'Unassigned'),
+      provider: String(p.provider || 'claude'),
+      ...pickUsage(p),
+      turns: num(p.turns),
+      chats: num(p.chats),
+      lastAt: num(p.lastAt) || null,
+    })),
+    series: (Array.isArray(summary.series) ? summary.series : []).map((b) => ({
+      key: String(b.key || ''),
+      label: String(b.label || b.key || ''),
+      ...pickUsage(b),
+      byProvider: b.byProvider && typeof b.byProvider === 'object' ? b.byProvider : {},
+    })),
+  };
+}
+
+/** Merges this computer's usage summary with remote computers' synced summaries and computes per-machine totals. */
+function mergeMachineUsage(
+  localSummary,
+  remoteMachines = [],
+  { localMachine = { computer: 'local', device: 'This computer', platform: process.platform }, range = localSummary?.range || '30d', projects = [], syncEnabled = false } = {},
+) {
+  const localComp = String(localMachine?.computer || 'local');
+  const localDev = String(localMachine?.device || 'This computer');
+  const localPlat = String(localMachine?.platform || process.platform);
+  const projectMap = buildProjectNameMap(projects);
+
+  const sources = [
+    {
+      computer: localComp,
+      device: localDev,
+      platform: localPlat,
+      current: true,
+      updatedAt: Date.now(),
+      summary: localSummary,
+    },
+  ];
+  const seenComps = new Set([localComp]);
+  for (const rm of Array.isArray(remoteMachines) ? remoteMachines : []) {
+    const comp = String(rm?.computer || '').trim();
+    if (!comp || seenComps.has(comp)) continue;
+    const rangeData = rm?.payload?.ranges?.[range];
+    if (!rangeData || typeof rangeData !== 'object') continue;
+    seenComps.add(comp);
+    sources.push({
+      computer: comp,
+      device: String(rm.device || comp),
+      platform: String(rm.platform || ''),
+      current: false,
+      updatedAt: num(rm.updatedAt),
+      summary: rangeData,
+    });
+  }
+
+  const totals = {
+    ...zeroUsage(),
+    subscriptionUsd: 0,
+    apiKeyUsd: 0,
+    cacheSavingsUsd: 0,
+    turns: 0,
+    chats: 0,
+    estimatedTurns: 0,
+    unpricedTurns: 0,
+  };
+  const providerMap = new Map();
+  const modelMap = new Map();
+  const compMap = new Map();
+  const projectAggMap = new Map();
+  const bucketMap = new Map();
+  const ov = {
+    trackedTurns: 0,
+    untrackedTurns: 0,
+    pureTurns: 0,
+    textTokens: 0,
+    mcpTokens: 0,
+    cachedMcpTokens: 0,
+    totalTokens: 0,
+    textChars: 0,
+    mcpChars: 0,
+    textUsd: 0,
+    mcpUsd: 0,
+    usd: 0,
+    trackedTotalTokens: 0,
+    trackedTotalUsd: 0,
+    bySourceTokens: Object.fromEntries(OVERHEAD_SOURCES.map((s) => [s.id, 0])),
+    bySourceUsd: Object.fromEntries(OVERHEAD_SOURCES.map((s) => [s.id, 0])),
+  };
+
+  let earliestMs = Infinity;
+  let tokenTurns = 0;
+  let peak = null;
+  const rawMachines = [];
+
+  for (const src of sources) {
+    const s = src.summary;
+    if (!s) continue;
+    if (s.since) {
+      const ms = Date.parse(s.since);
+      if (Number.isFinite(ms) && ms < earliestMs) earliestMs = ms;
+    }
+    const st = s.totals || {};
+    const mUsage = {
+      input: num(st.input),
+      output: num(st.output),
+      cacheRead: num(st.cacheRead),
+      cacheWrite: num(st.cacheWrite),
+      cache: num(st.cache),
+      total: num(st.total),
+      usd: num(st.usd),
+    };
+    addUsage(totals, mUsage);
+    totals.subscriptionUsd += num(st.subscriptionUsd);
+    totals.apiKeyUsd += num(st.apiKeyUsd);
+    totals.cacheSavingsUsd += num(st.cacheSavingsUsd);
+    totals.turns += num(st.turns);
+    totals.chats += num(st.chats);
+    totals.estimatedTurns += num(st.estimatedTurns);
+    totals.unpricedTurns += num(st.unpricedTurns);
+
+    const topProv = (Array.isArray(s.byProvider) && s.byProvider[0]?.provider) || 'claude';
+    rawMachines.push({
+      computer: src.computer,
+      device: src.device,
+      platform: src.platform,
+      current: src.current,
+      ...mUsage,
+      turns: num(st.turns),
+      chats: num(st.chats),
+      topProvider: topProv,
+      updatedAt: src.updatedAt || null,
+    });
+
+    tokenTurns += num(s.turnStats?.count);
+    const sp = s.turnStats?.peak;
+    if (sp && num(sp.total) > 0) {
+      if (!peak || num(sp.total) > num(peak.total) || (num(sp.total) === num(peak.total) && num(sp.at) > num(peak.at))) {
+        peak = { ...sp, machine: src.device };
+      }
+    }
+
+    if (s.clankerOverhead) {
+      const c = s.clankerOverhead;
+      ov.trackedTurns += num(c.trackedTurns);
+      ov.untrackedTurns += num(c.untrackedTurns);
+      ov.pureTurns += num(c.pureTurns);
+      ov.textTokens += num(c.textTokens);
+      ov.mcpTokens += num(c.mcpTokens);
+      ov.cachedMcpTokens += num(c.cachedMcpTokens);
+      ov.totalTokens += num(c.totalTokens);
+      ov.textChars += num(c.textChars);
+      ov.mcpChars += num(c.mcpChars);
+      ov.textUsd += num(c.textUsd);
+      ov.mcpUsd += num(c.mcpUsd);
+      ov.usd += num(c.usd);
+      ov.trackedTotalTokens += num(c.trackedTotalTokens);
+      ov.trackedTotalUsd += num(c.trackedTotalUsd);
+      for (const item of Array.isArray(c.bySource) ? c.bySource : []) {
+        if (item?.id in ov.bySourceTokens) {
+          ov.bySourceTokens[item.id] += num(item.tokens);
+          ov.bySourceUsd[item.id] += num(item.usd);
+        }
+      }
+    }
+
+    for (const p of Array.isArray(s.byProvider) ? s.byProvider : []) {
+      const key = String(p.provider || '');
+      if (!key) continue;
+      let acc = providerMap.get(key);
+      if (!acc) {
+        acc = { provider: key, label: p.label || PROVIDER_LABELS[key] || key, ...zeroUsage(), subscriptionUsd: 0, apiKeyUsd: 0, turns: 0, models: new Set() };
+        providerMap.set(key, acc);
+      }
+      addUsage(acc, p);
+      acc.subscriptionUsd += num(p.subscriptionUsd);
+      acc.apiKeyUsd += num(p.apiKeyUsd);
+      acc.turns += num(p.turns);
+    }
+
+    for (const m of Array.isArray(s.byModel) ? s.byModel : []) {
+      const prov = String(m.provider || '');
+      const id = String(m.id || '');
+      if (!id) continue;
+      const key = `${prov}:${id}`;
+      let acc = modelMap.get(key);
+      if (!acc) {
+        acc = { id, label: m.label || id, provider: prov, ...zeroUsage(), turns: 0 };
+        modelMap.set(key, acc);
+      }
+      addUsage(acc, m);
+      acc.turns += num(m.turns);
+      const provAcc = providerMap.get(prov);
+      if (provAcc) provAcc.models.add(id);
+    }
+
+    for (const c of Array.isArray(s.byComponent) ? s.byComponent : []) {
+      const id = String(c.id || 'general');
+      let acc = compMap.get(id);
+      if (!acc) {
+        acc = { id, label: c.label || id, ...zeroUsage(), turns: 0, chats: 0 };
+        compMap.set(id, acc);
+      }
+      addUsage(acc, c);
+      acc.turns += num(c.turns);
+      acc.chats += num(c.chats);
+    }
+
+    for (const p of Array.isArray(s.byProject) ? s.byProject : []) {
+      const pId = String(p.id || 'unassigned');
+      const pLabel = projectMap.get(pId)?.label || p.label || (pId === 'unassigned' ? 'Unassigned' : pId);
+      let acc = projectAggMap.get(pId);
+      if (!acc) {
+        acc = { id: pId, label: pLabel, ...zeroUsage(), turns: 0, chats: 0, byProvider: {}, lastAt: 0 };
+        projectAggMap.set(pId, acc);
+      }
+      addUsage(acc, p);
+      acc.turns += num(p.turns);
+      acc.chats += num(p.chats);
+      const prov = String(p.provider || 'claude');
+      acc.byProvider[prov] = (acc.byProvider[prov] || 0) + num(p.total);
+      if (num(p.lastAt) > acc.lastAt) acc.lastAt = num(p.lastAt);
+    }
+
+    for (const b of Array.isArray(s.series) ? s.series : []) {
+      const key = String(b.key || '');
+      if (!key) continue;
+      let acc = bucketMap.get(key);
+      if (!acc) {
+        acc = emptyBucket(key, b.label || key);
+        bucketMap.set(key, acc);
+      }
+      addUsage(acc, b);
+      for (const [prov, vals] of Object.entries<any>(b.byProvider || {})) {
+        const pb = acc.byProvider[prov] || (acc.byProvider[prov] = { total: 0, usd: 0 });
+        pb.total += num(vals?.total);
+        pb.usd += num(vals?.usd);
+      }
+    }
+  }
+
+  const grandTotal = Math.max(1, totals.total);
+  const byMachine = rawMachines
+    .sort((a, b) => b.total - a.total || b.usd - a.usd || a.device.localeCompare(b.device))
+    .map((m, idx) => ({
+      ...m,
+      rank: idx + 1,
+      share: totals.total > 0 ? m.total / grandTotal : 0,
+    }));
+
+  const byProvider = [...providerMap.values()]
+    .map((p) => ({ ...p, modelCount: p.models.size, models: undefined }))
+    .sort((a, b) => b.total - a.total || b.usd - a.usd);
+  const byModel = [...modelMap.values()].sort((a, b) => b.total - a.total || b.usd - a.usd);
+  const byComponent = [...compMap.values()].sort((a, b) => b.total - a.total || b.usd - a.usd);
+  const byProject = [...projectAggMap.values()]
+    .sort((a, b) => b.total - a.total || b.usd - a.usd || a.label.localeCompare(b.label))
+    .map((p, idx) => {
+      const topProv = (Object.entries(p.byProvider) as Array<[string, number]>).sort((a, b) => b[1] - a[1])[0]?.[0] || 'claude';
+      return {
+        id: p.id,
+        label: p.label,
+        rank: idx + 1,
+        provider: topProv,
+        input: p.input,
+        output: p.output,
+        cacheRead: p.cacheRead,
+        cacheWrite: p.cacheWrite,
+        cache: p.cache,
+        total: p.total,
+        share: totals.total > 0 ? p.total / grandTotal : 0,
+        usd: p.usd,
+        turns: p.turns,
+        chats: p.chats,
+        lastAt: p.lastAt || null,
+      };
+    });
+
+  const activeProjects = byProject.filter((p) => p.total > 0);
+  const idleProjects = [];
+  for (const [id, info] of projectMap.entries()) {
+    if (!projectAggMap.has(id)) idleProjects.push({ id, label: info.label });
+  }
+  idleProjects.sort((a, b) => a.label.localeCompare(b.label));
+  const top3Tokens = activeProjects.slice(0, 3).reduce((sum, p) => sum + p.total, 0);
+  const mid = Math.floor(activeProjects.length / 2);
+  const medianTokens = activeProjects.length === 0
+    ? 0
+    : activeProjects.length % 2 === 1
+      ? activeProjects[mid].total
+      : Math.round((activeProjects[mid - 1].total + activeProjects[mid].total) / 2);
+
+  const projectStats = {
+    activeCount: activeProjects.length,
+    registeredCount: Math.max(projectMap.size, activeProjects.length),
+    idleCount: idleProjects.length,
+    top3Share: totals.total > 0 ? top3Tokens / grandTotal : 0,
+    medianTokens,
+    most: activeProjects[0] ? { id: activeProjects[0].id, label: activeProjects[0].label, total: activeProjects[0].total, share: activeProjects[0].share, usd: activeProjects[0].usd } : null,
+    least: activeProjects.length > 0 ? {
+      id: activeProjects[activeProjects.length - 1].id,
+      label: activeProjects[activeProjects.length - 1].label,
+      total: activeProjects[activeProjects.length - 1].total,
+      share: activeProjects[activeProjects.length - 1].share,
+      usd: activeProjects[activeProjects.length - 1].usd,
+    } : null,
+  };
+
+  const ovDenom = Math.max(1, ov.totalTokens);
+  const ovBySource = OVERHEAD_SOURCES
+    .map((s) => {
+      const tokens = ov.bySourceTokens[s.id] || 0;
+      const usd = ov.bySourceUsd[s.id] || 0;
+      return {
+        id: s.id,
+        label: s.label,
+        kind: s.kind,
+        tokens,
+        usd,
+        share: ov.totalTokens > 0 ? tokens / ovDenom : 0,
+        avgPerTurn: ov.trackedTurns > 0 ? tokens / ov.trackedTurns : 0,
+      };
+    })
+    .filter((s) => s.tokens > 0)
+    .sort((a, b) => b.tokens - a.tokens || b.usd - a.usd);
+
+  const clankerOverhead = {
+    trackedTurns: ov.trackedTurns,
+    untrackedTurns: ov.untrackedTurns,
+    pureTurns: ov.pureTurns,
+    textTokens: ov.textTokens,
+    mcpTokens: ov.mcpTokens,
+    cachedMcpTokens: ov.cachedMcpTokens,
+    totalTokens: ov.totalTokens,
+    textChars: ov.textChars,
+    mcpChars: ov.mcpChars,
+    textUsd: ov.textUsd,
+    mcpUsd: ov.mcpUsd,
+    usd: ov.usd,
+    trackedTotalTokens: ov.trackedTotalTokens,
+    trackedTotalUsd: ov.trackedTotalUsd,
+    shareOfTokens: ov.trackedTotalTokens > 0 ? ov.totalTokens / ov.trackedTotalTokens : 0,
+    shareOfUsd: ov.trackedTotalUsd > 0 ? ov.usd / ov.trackedTotalUsd : 0,
+    avgPerTurn: ov.trackedTurns > 0 ? ov.totalTokens / ov.trackedTurns : 0,
+    bySource: ovBySource,
+  };
+
+  return {
+    ...localSummary,
+    since: Number.isFinite(earliestMs) ? new Date(earliestMs).toISOString() : localSummary?.since || null,
+    totals,
+    turnStats: {
+      count: tokenTurns,
+      average: tokenTurns ? totals.total / tokenTurns : null,
+      peak,
+    },
+    clankerOverhead,
+    byMachine,
+    syncInfo: {
+      enabled: Boolean(syncEnabled),
+      machineCount: byMachine.length,
+      syncedAt: new Date().toISOString(),
+    },
+    byProvider,
+    byModel,
+    byComponent,
+    byProject,
+    idleProjects,
+    projectStats,
+    series: [...bucketMap.values()].sort((a, b) => a.key.localeCompare(b.key)),
+  };
+}
+
 module.exports = {
   peakPromptPreview,
   extractChatRecords,
   summarizeRecords,
+  compactUsageForSync,
+  mergeMachineUsage,
   UsageHistoryAggregator,
 };

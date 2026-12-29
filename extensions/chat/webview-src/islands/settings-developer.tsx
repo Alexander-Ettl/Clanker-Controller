@@ -5,6 +5,7 @@ import { signal } from '@preact/signals';
 export interface DeveloperFlags {
   flagUnrenderedEvents: boolean;
   formattingLog: boolean;
+  experimentalFreeformUi: boolean;
 }
 
 export interface SettingsFileResultPayload {
@@ -27,13 +28,14 @@ export interface RepairResultPayload {
 export interface SettingsDeveloperCallbacks {
   postMessage: (msg: Record<string, unknown>) => void;
   onFlagUnrenderedChange?: (enabled: boolean) => void;
+  onFreeformUiChange?: (enabled: boolean) => void;
   resetIconHtml: string;
   trashIconHtml?: string;
 }
 
 type StatusState = { text: string; tone: '' | 'ok' | 'error' };
 
-const flagsSignal = signal<DeveloperFlags>({ flagUnrenderedEvents: false, formattingLog: false });
+const flagsSignal = signal<DeveloperFlags>({ flagUnrenderedEvents: false, formattingLog: false, experimentalFreeformUi: false });
 const recBusySignal = signal<boolean>(false);
 const recStatusSignal = signal<StatusState>({ text: '', tone: '' });
 const fileStatusSignal = signal<StatusState>({ text: '', tone: '' });
@@ -66,7 +68,36 @@ function DeveloperPaneView() {
     <>
       <div class="cs-pane-head">
         <h3 class="cs-pane-title">Developer</h3>
-        <p class="cs-pane-sub">Event diagnostics, raw agent logs, JSON settings, and recovery.</p>
+        <p class="cs-pane-sub">Generative UI experiments, event diagnostics, raw agent logs, and recovery.</p>
+      </div>
+      <div class="cs-grp">
+        <div class="cs-grp-head">
+          <span class="cs-grp-title">Experimental</span>
+        </div>
+        <section class="cs-card">
+          <div class="cs-row">
+            <div class="cs-info">
+              <span class="cs-title">Let AI invent generative UI</span>
+              <span class="cs-desc">
+                Encourages agents to design and render bespoke inline visuals from scratch inside Clanker’s zero-network sandbox (<code>clanker-widget</code>) instead of sticking to preset JSON blocks. Click <b>Promote</b> on any invention you love to turn it into a permanent Clanker block.
+              </span>
+            </div>
+            <button
+              class="cs-switch"
+              data-role="experimentalFreeformUi"
+              role="switch"
+              aria-checked={flags.experimentalFreeformUi ? 'true' : 'false'}
+              aria-label="Let AI invent generative UI"
+              type="button"
+              onClick={() => {
+                const enabled = !flagsSignal.value.experimentalFreeformUi;
+                flagsSignal.value = { ...flagsSignal.value, experimentalFreeformUi: enabled };
+                cb?.onFreeformUiChange?.(enabled);
+                cb?.postMessage({ type: 'setExperimentalFreeformUi', enabled });
+              }}
+            />
+          </div>
+        </section>
       </div>
       <div class="cs-grp">
         <div class="cs-grp-head">
@@ -165,7 +196,7 @@ function DeveloperPaneView() {
             <div class="cs-info">
               <span class="cs-title">Recommended settings</span>
               <span class="cs-desc">
-                Apply recommendations to settings you haven’t set. This can enable editor shortcuts, open Clanker on startup, apply Linux memory limits, update idle CLIs, warm usage windows, and use Groq for missing chat titles when connected.
+                Apply recommendations to settings you haven’t set. This can enable editor shortcuts, open Clanker on startup, apply Linux memory limits, update idle CLIs, warm usage windows, set Clean detail level (2), and use Groq for missing chat titles when connected.
               </span>
             </div>
             <button
@@ -339,6 +370,10 @@ export function setDeveloperFlags(next: Partial<DeveloperFlags>): void {
         : flagsSignal.value.flagUnrenderedEvents,
     formattingLog:
       next.formattingLog !== undefined ? Boolean(next.formattingLog) : flagsSignal.value.formattingLog,
+    experimentalFreeformUi:
+      next.experimentalFreeformUi !== undefined
+        ? Boolean(next.experimentalFreeformUi)
+        : flagsSignal.value.experimentalFreeformUi,
   };
 }
 

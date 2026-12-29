@@ -19,9 +19,37 @@ const PLAYABLE = {
 };
 const CONTAINER = { '.mp4': 'mp4', '.m4v': 'mp4', '.mov': 'mp4', '.ogv': 'ogg', '.ogg': 'ogg' };
 const PROBE_TIMEOUT_MS = 8000;
+const POSTER_TIMEOUT_MS = 10000;
 const CONVERT_TIMEOUT_MS = 10 * 60 * 1000;
 const PROXY_THRESHOLD_BYTES = 25 * 1024 * 1024; // 25 MiB triggers persistent scrub proxy
 const DEFAULT_PROXY_HEIGHT = 540;
+const MAX_CONCURRENT_ENCODES = 1;
+const MAX_CONCURRENT_POSTERS = 2;
+const FFMPEG_ENCODE_THREADS = 2;
+
+function createSemaphore(limit) {
+  let active = 0;
+  const queue = [];
+  return function withSlot(fn) {
+    return new Promise((resolve, reject) => {
+      const runNext = () => {
+        active += 1;
+        Promise.resolve().then(fn).then(resolve, reject).finally(() => {
+          active -= 1;
+          const next = queue.shift();
+          if (next) next();
+        });
+      };
+      if (active < limit) runNext();
+      else queue.push(runNext);
+    });
+  };
+}
+
+const withEncodeSlot = createSemaphore(MAX_CONCURRENT_ENCODES);
+const withPosterSlot = createSemaphore(MAX_CONCURRENT_POSTERS);
+const probeCache = new Map();
+const pendingPosters = new Map();
 
 function defaultProxyCacheDir() {
   const base = process.env.CLANKER_HOME || path.join(os.homedir(), '.clanker');
@@ -126,14 +154,19 @@ function ffmpegArgs(input, output, plan) {
     if (plan.copyVideo) {
       args.push('-c:v', 'copy');
     } else if (plan.proxy && plan.maxHeight) {
-      // Fast, seekable persistent scrub proxy (540p/720p H.264) for multi-GB / 4K camera clips.
+      // Fast, seekable persistent scrub proxy (540p/720p H.264) with capped threads so the desktop stays responsive.
       args.push(
+        '-threads', String(FFMPEG_ENCODE_THREADS),
         '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p',
         '-vf', `scale=-2:'min(ih,${plan.maxHeight})',scale=trunc(iw/2)*2:trunc(ih/2)*2`,
       );
     } else {
-      // Even dimensions for yuv420p; veryfast keeps a minute of 1080p to a few seconds.
-      args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2');
+      // Even dimensions for yuv420p; capped threads prevent full-machine stalls on large clips.
+      args.push(
+        '-threads', String(FFMPEG_ENCODE_THREADS),
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p',
+        '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2',
+      );
     }
   }
   if (plan.hasAudio) {
@@ -169,14 +202,87 @@ function probeDetailed(file, { ffprobe = 'ffprobe', ffmpeg = 'ffmpeg', execImpl 
   });
 }
 
-function run(ffmpeg, args, spawnImpl) {
+function run(ffmpeg, args, spawnImpl, timeoutMs = CONVERT_TIMEOUT_MS) {
   return new Promise((resolve) => {
     let child;
     try { child = spawnImpl(ffmpeg, args, { stdio: 'ignore', windowsHide: true }); } catch { resolve(false); return; }
-    const timer = setTimeout(() => { try { child.kill(); } catch {} resolve(false); }, CONVERT_TIMEOUT_MS);
+    const timer = setTimeout(() => { try { child.kill(); } catch {} resolve(false); }, timeoutMs);
     child.on('error', () => { clearTimeout(timer); resolve(false); });
     child.on('close', (code) => { clearTimeout(timer); resolve(code === 0); });
   });
+}
+
+function statKey(file, stat) {
+  return `${file}:${stat?.ino || 0}:${stat?.mtimeMs || 0}:${stat?.ctimeMs || 0}:${Number(stat?.size) || 0}`;
+}
+
+async function probeCached(file, stat, { ffprobe = 'ffprobe', ffmpeg = 'ffmpeg', execImpl = execFile } = {}) {
+  const key = statKey(file, stat);
+  if (probeCache.has(key)) return probeCache.get(key);
+  const res = await probeDetailed(file, { ffprobe, ffmpeg, execImpl });
+  if (res) {
+    probeCache.set(key, res);
+    if (probeCache.size > 256) probeCache.delete(probeCache.keys().next().value);
+  }
+  return res;
+}
+
+/**
+ * Extracts a tiny cached JPEG poster frame (~15 KB, 640px wide) so inline chat video cards never
+ * have to transcode 100 MB MP4s or open hardware <video> decoders until the user clicks Play.
+ */
+async function extractVideoPoster(file, stat, {
+  ffmpeg = 'ffmpeg',
+  cacheDir = defaultProxyCacheDir(),
+  spawnImpl = spawn,
+} = {}) {
+  const tag = crypto.createHash('sha1').update(`${statKey(file, stat)}:poster640`).digest('hex').slice(0, 16);
+  const out = path.join(cacheDir, `${tag}.jpg`);
+  try {
+    if (fs.statSync(out).size > 0) return out;
+  } catch {}
+  if (pendingPosters.has(out)) return pendingPosters.get(out);
+  const job = withPosterSlot(async () => {
+    try {
+      if (fs.statSync(out).size > 0) return out;
+    } catch {}
+    fs.mkdirSync(cacheDir, { recursive: true });
+    const partial = `${out}.${process.pid}.part.jpg`;
+    const vf = "scale='min(640,iw)':-2";
+    let ok = await run(ffmpeg, ['-y', '-v', 'error', '-ss', '0.5', '-i', file, '-frames:v', '1', '-vf', vf, '-q:v', '5', partial], spawnImpl, POSTER_TIMEOUT_MS);
+    try {
+      if (!ok || fs.statSync(partial).size === 0) {
+        ok = await run(ffmpeg, ['-y', '-v', 'error', '-ss', '0', '-i', file, '-frames:v', '1', '-vf', vf, '-q:v', '5', partial], spawnImpl, POSTER_TIMEOUT_MS);
+      }
+      if (ok && fs.statSync(partial).size > 0) {
+        fs.renameSync(partial, out);
+        return out;
+      }
+    } catch {}
+    try { fs.rmSync(partial, { force: true }); } catch {}
+    return null;
+  }).finally(() => pendingPosters.delete(out));
+  pendingPosters.set(out, job);
+  return job;
+}
+
+/** Fast non-blocking inline video preview: cached JPEG poster + cached ffprobe metadata, zero transcoding. */
+async function videoPosterPreview(file, stat, {
+  ffmpeg = 'ffmpeg',
+  ffprobe = 'ffprobe',
+  cacheDir = defaultProxyCacheDir(),
+  execImpl = execFile,
+  spawnImpl = spawn,
+} = {}) {
+  const [probeInfo, posterPath] = await Promise.all([
+    probeCached(file, stat, { ffprobe, ffmpeg, execImpl }),
+    extractVideoPoster(file, stat, { ffmpeg, cacheDir, spawnImpl }),
+  ]);
+  return {
+    posterPath,
+    probe: probeInfo || null,
+    missingFfmpeg: !probeInfo && !posterPath,
+  };
 }
 
 const pending = new Map();
@@ -197,30 +303,38 @@ async function playableVideo(file, stat, {
   const ext = path.extname(file).toLowerCase();
   const size = Number(stat?.size) || 0;
   const proxyTag = proxy === true ? `p${maxHeight}` : proxy === false ? 'full' : (size >= PROXY_THRESHOLD_BYTES ? `p${maxHeight}` : 'auto');
-  const tag = crypto.createHash('sha1').update(`${file}:${stat.mtimeMs}:${size}:${proxyTag}`).digest('hex').slice(0, 16);
+  const tag = crypto.createHash('sha1').update(`${file}:${stat.ino || 0}:${stat.mtimeMs}:${stat.ctimeMs || 0}:${size}:${proxyTag}`).digest('hex').slice(0, 16);
   const out = path.join(cacheDir, `${tag}.mp4`);
   try {
     if (fs.statSync(out).size > 0) {
-      return { path: out, converted: true, proxy: proxyTag.startsWith('p') };
+      const cachedProbe = probeCache.get(statKey(file, stat)) || null;
+      return { path: out, converted: true, proxy: proxyTag.startsWith('p'), ...(cachedProbe ? { probe: cachedProbe } : {}) };
     }
   } catch {}
   if (pending.has(out)) return pending.get(out);
   const job = (async () => {
-    const detailed = await probeDetailed(file, { ffprobe, ffmpeg, execImpl });
+    const detailed = await probeCached(file, stat, { ffprobe, ffmpeg, execImpl });
     if (!detailed) return { path: file, converted: false, missingFfmpeg: true };
     const plan = conversionPlan(ext, detailed, { size, proxy, maxHeight });
     if (!plan) return { path: file, converted: false, proxy: false, probe: detailed };
-    fs.mkdirSync(cacheDir, { recursive: true });
-    const partial = `${out}.${process.pid}.part`;
-    const ok = await run(ffmpeg, ffmpegArgs(file, partial, plan), spawnImpl);
-    try {
-      if (ok && fs.statSync(partial).size > 0) {
-        fs.renameSync(partial, out);
-        return { path: out, converted: true, proxy: plan.proxy, probe: detailed };
-      }
-    } catch {}
-    try { fs.rmSync(partial, { force: true }); } catch {}
-    return { path: file, converted: false, proxy: false, probe: detailed };
+    return withEncodeSlot(async () => {
+      try {
+        if (fs.statSync(out).size > 0) {
+          return { path: out, converted: true, proxy: plan.proxy, probe: detailed };
+        }
+      } catch {}
+      fs.mkdirSync(cacheDir, { recursive: true });
+      const partial = `${out}.${process.pid}.part`;
+      const ok = await run(ffmpeg, ffmpegArgs(file, partial, plan), spawnImpl);
+      try {
+        if (ok && fs.statSync(partial).size > 0) {
+          fs.renameSync(partial, out);
+          return { path: out, converted: true, proxy: plan.proxy, probe: detailed };
+        }
+      } catch {}
+      try { fs.rmSync(partial, { force: true }); } catch {}
+      return { path: file, converted: false, proxy: false, probe: detailed };
+    });
   })().finally(() => pending.delete(out));
   pending.set(out, job);
   return job;
@@ -228,6 +342,8 @@ async function playableVideo(file, stat, {
 
 module.exports = {
   playableVideo,
+  extractVideoPoster,
+  videoPosterPreview,
   parseStreams,
   parseFfprobeJson,
   parseRationalFps,

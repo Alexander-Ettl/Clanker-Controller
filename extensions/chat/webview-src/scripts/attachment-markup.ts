@@ -284,10 +284,12 @@
   interface ColorWheelOptions {
     color?: string;
     presets?: ReadonlyArray<readonly [string, string]>;
+    clearLabel?: string;
     above?: HTMLElement | null;
     holdFocus?: () => boolean;
     ignoreOutside?: (target: EventTarget | null) => boolean;
     onPick?: (hex: string) => void;
+    onClear?: () => void;
     onToggle?: (open: boolean) => void;
     onDismiss?: (event: PointerEvent) => void;
   }
@@ -298,7 +300,7 @@
     onChange?: () => void;
   }
 
-  function colorWheel(host: HTMLElement, { color = '#000000', presets = WHEEL_PRESETS, above, holdFocus, ignoreOutside, onPick, onToggle, onDismiss }: ColorWheelOptions = {}) {
+  function colorWheel(host: HTMLElement, { color = '#000000', presets = WHEEL_PRESETS, clearLabel = '', above, holdFocus, ignoreOutside, onPick, onClear, onToggle, onDismiss }: ColorWheelOptions = {}) {
     let current = normalizeHex(color) || '#000000';
     let hsv = rgbToHsv(...(hexToRgb(current) || [0, 0, 0] as [number, number, number]));
     if (hsv.v === 0) hsv = { h: 210, s: 0.9, v: 0 };
@@ -332,6 +334,19 @@
     hex.setAttribute('aria-label', 'Hex color');
     foot.append(preview, hex);
     const presetRow = el('div', 'markup-wheel-presets');
+    let clearBtn: HTMLButtonElement | null = null;
+    let clearPressed = false;
+    if (clearLabel && onClear) {
+      clearBtn = button('markup-wheel-preset is-checker', clearLabel);
+      clearBtn.hidden = true;
+      clearBtn.addEventListener('pointerdown', (e) => { if (holdFocus?.()) e.preventDefault(); });
+      clearBtn.addEventListener('click', () => {
+        clearPressed = true;
+        paint();
+        onClear();
+      });
+      presetRow.append(clearBtn);
+    }
     const presetButtons = presets.map(([value, label]) => {
       const b = button('markup-wheel-preset', label);
       b.style.setProperty('--swatch', value);
@@ -359,13 +374,17 @@
       valThumb.style.left = `${(hsv.v * 100).toFixed(2)}%`;
       valThumb.style.background = current;
       valWrap.setAttribute('aria-valuenow', String(Math.round(hsv.v * 100)));
-      preview.style.background = current;
-      if (!fromHexInput && document.activeElement !== hex) hex.value = current.toUpperCase();
-      presetButtons.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.color === current)));
+      preview.classList.toggle('is-checker', clearPressed);
+      preview.style.background = clearPressed ? '' : current;
+      if (!fromHexInput && document.activeElement !== hex) hex.value = clearPressed ? '' : current.toUpperCase();
+      hex.placeholder = clearPressed ? 'Checker' : '';
+      presetButtons.forEach(b => b.setAttribute('aria-pressed', String(!clearPressed && b.dataset.color === current)));
+      if (clearBtn) clearBtn.setAttribute('aria-pressed', String(clearPressed));
     }
     function pick(value, { fromHex = false, fromHexInput = false } = {}) {
       const clean = normalizeHex(value);
       if (!clean) return;
+      clearPressed = false;
       if (fromHex) hsv = hsvFrom(clean);
       current = clean;
       paint(fromHexInput);
@@ -452,6 +471,12 @@
       open: (target) => setOpen(true, target),
       close: () => setOpen(false),
       toggle: (target) => setOpen(!isOpen || Boolean(target && target !== anchor), target),
+      setClearOption(visible: boolean, pressed = false) {
+        if (!clearBtn) return;
+        clearBtn.hidden = !visible;
+        clearPressed = Boolean(visible && pressed);
+        paint();
+      },
       setColor(value) {
         const clean = normalizeHex(value);
         if (!clean) return null;

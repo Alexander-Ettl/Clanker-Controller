@@ -106,8 +106,9 @@ function runtime(context, getModels, dir, { refreshFeeds: fetchFeeds = refreshFe
     };
   };
   // The voice router's chat calls (dictation cleanup, titles) read these to move to Cloudflare when Groq is nearly spent.
-  const exportCloudflare=async()=>{const [account,token]=await Promise.all([context.secrets.get('routingCloudflareAccount'),context.secrets.get('routingCloudflareToken')]);if(account&&token){process.env.CLOUDFLARE_ACCOUNT_ID=account;process.env.CLOUDFLARE_API_TOKEN=token;}};
+  const exportCloudflare=async()=>{const [account,token]=await Promise.all([context.secrets.get('routingCloudflareAccount'),context.secrets.get('routingCloudflareToken')]);if(account&&token){process.env.CLOUDFLARE_ACCOUNT_ID=account;process.env.CLOUDFLARE_API_TOKEN=token;}else{delete process.env.CLOUDFLARE_ACCOUNT_ID;delete process.env.CLOUDFLARE_API_TOKEN;}};
   void exportCloudflare();
+  let secretChangeListener: ((keys: string[]) => void) | null = null;
   async function prepareSummary(chat, model, project, aliases = []) {
     if(summaryPending.has(chat) || (chat.routingSummaryAt===chat.messages?.length)) return;
     if(!model || (chat.context?.tokens||0)/windowOf({...model,...getConfig().models[model.id]})<getConfig().summary_start) return;
@@ -124,7 +125,7 @@ function runtime(context, getModels, dir, { refreshFeeds: fetchFeeds = refreshFe
     } catch { /* local compact handoff remains available */ }
     finally { chat.routingSummaryAt=chat.messages?.length; summaryPending.delete(chat); }
   }
-  return {router,workContext,skillMatchLedger,getConfig,connected,attachGroqAccount(account){groqAccountRef=account;},notifyChange:changed,attachVoice(client){
+  return {router,workContext,skillMatchLedger,getConfig,connected,attachGroqAccount(account){groqAccountRef=account;},setSecretChangeListener(fn: ((keys: string[]) => void) | null){secretChangeListener=fn;},async reloadSecrets(){await exportCloudflare();changed();},notifyChange:changed,attachVoice(client){
     router.onGroqResponse=response=>client.reportRateLimit?.({kind:'chat',status:response.status,headers:response.headers});
     client.setChatSpill({callChat:(body,{timeoutMs,signal,groqOnly,onModel,reserveOutputTokens}: Record<string, any> = {})=>{
       const payload = { messages:body.messages, max_tokens:body.max_tokens, ...(reserveOutputTokens ? { reserve_output_tokens: reserveOutputTokens } : {}), temperature:body.temperature, ...(body.reasoning_effort ? { reasoning_effort: body.reasoning_effort } : {}), timeout_ms:timeoutMs, signal, onModel };
@@ -147,6 +148,7 @@ function runtime(context, getModels, dir, { refreshFeeds: fetchFeeds = refreshFe
           await context.secrets.store('routingCloudflareAccount',message.account);
           if(message.key) await context.secrets.store('routingCloudflareToken',message.key.trim());
           await exportCloudflare();
+          secretChangeListener?.(message.key ? ['routingCloudflareAccount', 'routingCloudflareToken'] : ['routingCloudflareAccount']);
         } else if(message.provider==='groq' && message.key) {
           if (groqAccountRef) {
             const res = await groqAccountRef.save(message.key);
@@ -156,6 +158,7 @@ function runtime(context, getModels, dir, { refreshFeeds: fetchFeeds = refreshFe
             await context.secrets.store('groqApiKey', trimmed);
             process.env.GROQ_API_KEY = trimmed;
           }
+          secretChangeListener?.(['groqApiKey']);
         }
         changed();
         return {ok:true};

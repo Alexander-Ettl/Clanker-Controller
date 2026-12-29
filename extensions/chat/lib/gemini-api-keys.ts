@@ -431,6 +431,27 @@ class GeminiApiKeys {
   /** Keys on the list whose secret the keychain has not returned. */
   unreadableKeys(): GeminiKeyRecord[] { return this.keys.filter((k) => !this.secretsCache.has(k.id)); }
 
+  /** Re-reads pool metadata and secrets from storage (used when an E2EE vault sync delivers updated keys). */
+  async reloadFromStorage(): Promise<this> {
+    const saved = this.store.get() || {};
+    this.enabled = saved.enabled === true;
+    this.allowAutomation = saved.allowAutomation === true;
+    this.priority = PRIORITIES.includes(saved.priority as PriorityMode) ? (saved.priority as PriorityMode) : 'auto';
+    this.autoSwitch = saved.autoSwitch !== false;
+    this.capUsd = typeof saved.capUsd === 'number' && Number.isFinite(saved.capUsd) && saved.capUsd > 0 ? saved.capUsd : DEFAULT_CAP_USD;
+    this.period = saved.period === 'week' ? 'week' : 'month';
+    this.keys = (saved.keys || []).filter((k) => k?.id && typeof k.label === 'string').slice(0, MAX_KEYS);
+    this.ledger = saved.ledger && typeof saved.ledger === 'object' ? saved.ledger : {};
+    this.secretsCache.clear();
+    this.healthCache.clear();
+    for (const { id } of this.keys) {
+      const key = await Promise.resolve(this.secrets.get(secretName(id))).catch(() => '');
+      if (key) this.secretsCache.set(id, key);
+    }
+    this.onChange();
+    return this;
+  }
+
   save(): unknown {
     const result = this.store.set({
       enabled: this.enabled, allowAutomation: this.allowAutomation,

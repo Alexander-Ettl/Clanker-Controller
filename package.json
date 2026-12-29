@@ -7,8 +7,9 @@
   "type": "module",
   "description": "Clanker Controller and native voice routing.",
   "scripts": {
-    "postinstall": "node scripts/sync-pdfjs.mts",
+    "postinstall": "node scripts/sync-pdfjs.mts && node scripts/sync-rapier.mts",
     "sync:pdfjs": "node scripts/sync-pdfjs.mts",
+    "sync:rapier": "node scripts/sync-rapier.mts",
     "build:host": "node scripts/build-host.mts",
     "build:webview": "node scripts/build-webview.mts",
     "watch:webview": "node scripts/build-webview.mts --watch",
@@ -18,6 +19,8 @@
     "typecheck": "node scripts/typecheck.mts",
     "test": "node --test --test-global-setup=extensions/chat/test/global-setup.ts extensions/chat/test/*.test.ts extensions/chat/test/fake-cli/*.test.ts modules/*/test/*.test.ts",
     "test:atlas": "node scripts/verify-atlas-wiki.mts",
+    "voice:server": "node scripts/voice-server.mts",
+    "preview:ui": "node scripts/preview-clanker-ui.mts",
     "test:preview-ui": "node extensions/chat/test/clanker-preview-ui.mts",
     "test:fake-cli": "node --test --test-global-setup=extensions/chat/test/global-setup.ts extensions/chat/test/fake-cli/*.test.ts",
     "render": "node extensions/chat/test/audits/render.mts",
@@ -38,6 +41,7 @@
     "sync:dashboard": "node scripts/build-dev-dashboard.mts"
   },
   "devDependencies": {
+    "@dimforge/rapier3d-compat": "^0.21.0",
     "@preact/signals": "^2.12.0",
     "@vscode/test-electron": "^3.1.0",
     "esbuild": "^0.28.2",

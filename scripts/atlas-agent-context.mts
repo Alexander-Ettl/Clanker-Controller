@@ -207,6 +207,11 @@ const SKILL_COMPACTION_NOTES: Record<string, { targetBodyLines: number; targetFm
     targetFmTok: 0,
     note: 'Loaded on demand only; condense repetitive worked examples.',
   },
+  'modules/colab/skills/clanker-colab/SKILL.md': {
+    targetBodyLines: 28,
+    targetFmTok: 26,
+    note: 'Only linked when Colab module is enabled; tighten 280-char frontmatter to ~100 chars and let `clanker-preview colab --help` hold full flag lists.',
+  },
   'modules/drawings/skills/clanker-drawings/SKILL.md': {
     targetBodyLines: 30,
     targetFmTok: 26,
@@ -254,6 +259,10 @@ const MCP_COMPACTION_NOTES: Record<string, { targetTokens: number; note: string 
   clanker_vscode_command: {
     targetTokens: 0,
     note: 'Attach only when aiChatPanel.allowedVscodeCommands is non-empty (0 tokens by default!).',
+  },
+  clanker_3d_build: {
+    targetTokens: 0,
+    note: 'Attach only when a CAD/3D session or Downloads watcher is active (0 tokens in non-3D chats).',
   },
 };
 

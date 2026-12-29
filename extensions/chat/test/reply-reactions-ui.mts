@@ -60,9 +60,32 @@ try {
     assert.equal(await firstBadge.textContent(), '❤️', 'restored user reaction renders on saved reply');
 
     const latestReply = page.locator('.msg-assistant').nth(1);
-    const reactBtn = latestReply.locator('.msg-react-btn');
-    await reactBtn.waitFor({ state: 'visible' });
-    await reactBtn.click();
+    assert.equal(await latestReply.locator('.msg-react-btn').count(), 0, 'inline emoji button removed from reply action bar');
+
+    // Right-click reply to open context menu with React
+    await latestReply.locator('.msg-body').click({ button: 'right' });
+    await page.clock.runFor(100);
+    const contextMenu = page.locator('.image-context-menu');
+    await contextMenu.waitFor({ state: 'visible' });
+    const menuLabels = await contextMenu.getByRole('menuitem').allTextContents();
+    assert.ok(menuLabels.includes('React'), `Expected React in context menu, got ${JSON.stringify(menuLabels)}`);
+
+    const menuBox = await contextMenu.boundingBox();
+    const replyBoxForMenu = await latestReply.boundingBox();
+    assert.ok(menuBox && replyBoxForMenu);
+    const menuTop = Math.max(0, Math.min(menuBox.y, replyBoxForMenu.y) - 10);
+    const menuBottom = Math.min(520, Math.max(menuBox.y + menuBox.height, replyBoxForMenu.y + replyBoxForMenu.height) + 12);
+    await page.screenshot({
+      path: path.join(outDir, `reply-menu-${theme}.png`),
+      clip: {
+        x: Math.max(0, replyBoxForMenu.x - 16),
+        y: menuTop,
+        width: Math.min(640 - Math.max(0, replyBoxForMenu.x - 16), replyBoxForMenu.width + 32),
+        height: Math.max(80, menuBottom - menuTop),
+      },
+    });
+
+    await contextMenu.getByRole('menuitem', { name: 'React' }).click();
     await page.clock.runFor(120);
 
     const picker = page.locator('.reply-react-picker');

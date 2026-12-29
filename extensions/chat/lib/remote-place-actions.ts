@@ -4,7 +4,7 @@
 // or take them back, look at them, and answer a suggestion from somebody else.
 
 const { isUnreachable } = require('./remote-chat-run.ts');
-const { CLOUDS, cloudRow, isGitHub, cloudPage } = require('./cloud-place.ts');
+const { CLOUDS, cloudRow, pickPrivateCloudHub, isGitHub, cloudPage } = require('./cloud-place.ts');
 const { chatsOn, elsewhereRow, elsewhereOf, chatItem } = require('./remote-chats-elsewhere.ts');
 
 type Json = Record<string, any>;
@@ -36,11 +36,13 @@ const names = (list: string[]): string => list.slice(0, 5).join(', ') + (list.le
 function popover(host: any, panel: any, github: boolean, elsewhere: Json[] = []): Json {
   const run = host.run;
   const view = panel.view();
+  const nodes = view.nodes.map(({ id, label, host: address, platform, state, busy, problem }: Json) => ({ id, label, host: address, platform, state, busy, problem: problem?.text || '', code: problem?.code || '' }));
+  const privateHub = pickPrivateCloudHub(nodes, host.deps?.chatSync?.through?.() || '');
   return {
     type: 'placePopover', chatId: run.chat.id, current: run.placeMessage().place,
     available: view.available, error: view.error, busy: Boolean(run.turn || run.starting),
-    nodes: view.nodes.map(({ id, label, host: address, platform, state, busy, problem }: Json) => ({ id, label, host: address, platform, state, busy, problem: problem?.text || '', code: problem?.code || '' })),
-    cloud: cloudRow(github), clouds: Object.keys(CLOUDS),
+    nodes,
+    cloud: cloudRow(github, privateHub), clouds: Object.keys(CLOUDS),
     elsewhere,
   };
 }
@@ -194,13 +196,39 @@ async function guests(run: any, tools: Tools): Promise<void> {
   }
 }
 
+/** Returns the available target machines for the queue right-click picker. */
+async function queuePlaceMenu(host: any, tools: Tools): Promise<void> {
+  const { run } = host;
+  const { panel } = tools;
+  const github = isGitHub(await tools.origin(run));
+  const send = () => {
+    if (host.run !== run) return;
+    const view = panel.view();
+    const nodes = view.nodes.map(({ id, label, host: address, platform, state, busy, problem }: Json) => ({
+      id, label, host: address, platform, state, busy, problem: problem?.text || '', code: problem?.code || '',
+    }));
+    const privateHub = pickPrivateCloudHub(nodes, host.deps?.chatSync?.through?.() || '');
+    host.panel.webview.postMessage({
+      type: 'queuePlaceOptions',
+      chatId: run.chat.id,
+      current: run.placeMessage().place,
+      nodes,
+      cloud: cloudRow(github, privateHub),
+    });
+  };
+  send();
+  await panel.load();
+  send();
+}
+
 /** Returns false when the message is not about the place of a chat. */
 async function handlePlaceMessage(host: any, message: Json, tools: Tools): Promise<boolean> {
   const run = host.run;
-  if (!['placeMenu', 'setPlace', 'placeAction', 'decideSuggestion'].includes(message.type)) return false;
+  if (!['placeMenu', 'queuePlaceMenu', 'setPlace', 'placeAction', 'decideSuggestion'].includes(message.type)) return false;
   if (!run || (message.chatId && message.chatId !== run.chat.id)) return true;
   try {
     if (message.type === 'placeMenu') await placeMenu(host, tools);
+    else if (message.type === 'queuePlaceMenu') await queuePlaceMenu(host, tools);
     else if (message.type === 'setPlace' && elsewhereOf(message.nodeId)) await openElsewhere(host, elsewhereOf(message.nodeId), tools);
     else if (message.type === 'setPlace') await setPlace(host, message.nodeId ? String(message.nodeId) : null, tools);
     else if (message.type === 'decideSuggestion') await run.decideSuggestion?.({ id: String(message.id || ''), accept: message.accept === true, text: message.text ? String(message.text) : '' });

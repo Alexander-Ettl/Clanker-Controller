@@ -18,9 +18,12 @@
 
   const svg = (body) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
   const ICONS = {
-    play: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5 3.4c0-.65.72-1.04 1.27-.69l6.7 4.26a.82.82 0 0 1 0 1.38l-6.7 4.26A.82.82 0 0 1 5 11.92V3.4Z"/></svg>',
+    play: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5.15 3.35c0-.66.72-1.05 1.28-.7l6.25 4.0a.84.84 0 0 1 0 1.4l-6.25 4.0a.84.84 0 0 1-1.28-.7V3.35Z"/></svg>',
     pause: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="4" y="3.25" width="3" height="9.5" rx="1"/><rect x="9" y="3.25" width="3" height="9.5" rx="1"/></svg>',
-    volume: svg('<path d="M2.75 6.25h2.4L8.5 3.5v9l-3.35-2.75h-2.4z"/><path d="M11 5.6a3.4 3.4 0 0 1 0 4.8"/>'),
+    stepBack: svg('<path d="M9.75 4.25 6 8l3.75 3.75"/>'),
+    stepFwd: svg('<path d="M6.25 4.25 10 8l-3.75 3.75"/>'),
+    volume: svg('<path d="M2.75 6.25h2.4L8.5 3.5v9l-3.35-2.75h-2.4z"/><path d="M10.7 5.9a2.8 2.8 0 0 1 0 4.2"/><path d="M12.5 4.2a5.2 5.2 0 0 1 0 7.6"/>'),
+    volumeLow: svg('<path d="M2.75 6.25h2.4L8.5 3.5v9l-3.35-2.75h-2.4z"/><path d="M11 5.6a3.4 3.4 0 0 1 0 4.8"/>'),
     muted: svg('<path d="M2.75 6.25h2.4L8.5 3.5v9l-3.35-2.75h-2.4z"/><path d="m11 6 3 4m0-4-3 4"/>'),
     loop: svg('<path d="M11.5 3.5H5.25A2.75 2.75 0 0 0 2.5 6.25v.5"/><path d="m10 2 1.75 1.5L10 5"/><path d="M4.5 12.5h6.25a2.75 2.75 0 0 0 2.75-2.75v-.5"/><path d="m6 14-1.75-1.5L6 11"/>'),
     expand: svg('<path d="M9.75 2.75h3.5v3.5M6.25 13.25h-3.5v-3.5M13.25 2.75 9 7M2.75 13.25 7 9"/>'),
@@ -192,6 +195,8 @@
     onFullscreen?: (payload: any) => void;
     onAnswerRange?: (payload: any) => void;
     onTranscode?: (filePath: string) => Promise<any> | any;
+    onLoadVideo?: (filePath: string) => Promise<any> | any;
+    onLoadCad?: (filePath: string) => Promise<any> | any;
     onMarkupVideo?: (payload: any) => void;
     onImportOtio?: (reply: any) => void;
     onMarkupPdf?: (payload: any) => void;
@@ -203,10 +208,55 @@
   }
 
   const activePlayers = new Set<HTMLMediaElement>();
+  const activeVideoCards = new Set<any>();
+  const activeCadCards = new Set<any>();
+  const MAX_LIVE_INLINE_CAD = 2;
+
   function pauseOthers(activeEl: HTMLMediaElement | null) {
     for (const media of activePlayers) {
       if (!media.isConnected) { activePlayers.delete(media); continue; }
       if (media !== activeEl && !media.paused) media.pause();
+    }
+  }
+
+  function unloadOtherVideos(keepCard: any) {
+    for (const other of [...activeVideoCards]) {
+      if (other === keepCard) continue;
+      activeVideoCards.delete(other);
+      if (!other.isConnected) {
+        cleanupCardMedia(other);
+        continue;
+      }
+      if (typeof other._unloadVideoToPoster === 'function') other._unloadVideoToPoster();
+      else cleanupCardMedia(other);
+    }
+  }
+
+  const offscreenVideoObserver = typeof IntersectionObserver === 'function'
+    ? new IntersectionObserver((entries) => {
+      for (const { target, isIntersecting } of entries) {
+        if (isIntersecting) continue;
+        const card = target as any;
+        const v = card._videoEl;
+        if (v && v.paused && typeof card._unloadVideoToPoster === 'function') {
+          offscreenVideoObserver.unobserve(card);
+          activeVideoCards.delete(card);
+          card._unloadVideoToPoster();
+        }
+      }
+    }, { rootMargin: '1400px 0px' })
+    : null;
+
+  function enforceCadCap(keepCard: any) {
+    for (const c of [...activeCadCards]) {
+      if (!c.isConnected) activeCadCards.delete(c);
+    }
+    while (activeCadCards.size >= MAX_LIVE_INLINE_CAD) {
+      const oldest = activeCadCards.values().next().value;
+      if (!oldest || oldest === keepCard) break;
+      activeCadCards.delete(oldest);
+      if (typeof oldest._unloadCadToDeferred === 'function') oldest._unloadCadToDeferred();
+      else oldest._cadDispose?.();
     }
   }
 
@@ -270,16 +320,12 @@
       return [head, stage];
     }
     if (kind === 'video') {
-      const head = skelHead(shown, { actionCount: 2 });
       const stage = el('div', 'media-skel-stage is-video');
       stage.setAttribute('aria-hidden', 'true');
       const playBadge = el('span', 'media-skel-play-badge');
       playBadge.innerHTML = SKEL_ICONS.video;
       stage.append(playBadge);
-      const controls = el('div', 'media-skel-controls');
-      controls.setAttribute('aria-hidden', 'true');
-      controls.append(el('span', 'media-skel-dot'), el('span', 'media-skel-bar is-seek'), el('span', 'media-skel-bar is-time'));
-      return [head, stage, controls];
+      return [stage];
     }
     if (kind === 'audio') {
       const play = el('span', 'media-skel-play');
@@ -301,8 +347,14 @@
       main.append(top, row);
       return [play, main];
     }
-    if (kind === 'pdf' || kind === 'office') {
-      const format = kind === 'office' ? String(ext || 'DOC').toUpperCase() : 'PDF';
+    if (kind === 'pdf') {
+      const sheet = el('div', 'chat-pdf-sheet is-skel');
+      sheet.setAttribute('aria-hidden', 'true');
+      sheet.append(el('span', 'chat-pdf-badge', 'PDF'));
+      return [sheet];
+    }
+    if (kind === 'office') {
+      const format = String(ext || 'DOC').toUpperCase();
       const thumb = el('span', 'chat-pdf-thumb is-skel');
       thumb.setAttribute('aria-hidden', 'true');
       thumb.append(el('span', 'chat-pdf-badge', format));
@@ -312,7 +364,7 @@
       const meta = el('span', 'media-skel-bar is-doc-meta');
       meta.setAttribute('aria-hidden', 'true');
       info.append(title, meta);
-      return [thumb, info, skelActions(2)];
+      return [thumb, info, skelActions(1)];
     }
     if (kind === 'table') {
       const head = skelHead(shown, { actionCount: 2 });
@@ -385,7 +437,7 @@
     slider.tabIndex = 0;
     slider.setAttribute('role', 'slider');
     slider.setAttribute('aria-label', 'Clanker Controller volume');
-    slider.setAttribute('aria-orientation', 'vertical');
+    slider.setAttribute('aria-orientation', 'horizontal');
     slider.setAttribute('aria-valuemin', '0');
     slider.setAttribute('aria-valuemax', '100');
     const track = el('div', 'media-vol-track');
@@ -393,9 +445,8 @@
     const thumb = el('div', 'media-vol-thumb');
     thumb.setAttribute('aria-hidden', 'true');
     track.append(fill, thumb);
-    const pctEl = el('span', 'media-vol-pct', '100%');
     slider.append(track);
-    pop.append(slider, pctEl);
+    pop.append(slider);
     wrap.append(muteBtn, pop);
 
     let localMuted = false;
@@ -405,20 +456,19 @@
       media.volume = v / 100;
       media.muted = effective === 0;
       const isMuted = media.muted;
-      muteBtn.innerHTML = isMuted ? ICONS.muted : ICONS.volume;
+      muteBtn.innerHTML = isMuted ? ICONS.muted : (effective < 50 ? ICONS.volumeLow : ICONS.volume);
       muteBtn.setAttribute('aria-pressed', String(isMuted));
       muteBtn.title = isMuted ? 'Unmute' : `Mute (${effective}%)`;
       muteBtn.classList.toggle('is-active', isMuted);
       slider.style.setProperty('--vol-pct', `${effective}%`);
       slider.setAttribute('aria-valuenow', String(effective));
       slider.setAttribute('aria-valuetext', `${effective}%`);
-      pctEl.textContent = `${effective}%`;
     };
 
-    const volFromPointer = (clientY) => {
+    const volFromPointer = (clientX) => {
       const rect = track.getBoundingClientRect();
-      if (!rect.height) return getGlobalVolume();
-      const ratio = 1 - Math.min(1, Math.max(0, (clientY - rect.top) / rect.height));
+      if (!rect.width) return getGlobalVolume();
+      const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
       return clampVol(ratio * 100);
     };
 
@@ -432,13 +482,13 @@
       wrap.classList.add('is-dragging');
       slider.setPointerCapture?.(event.pointerId);
       localMuted = false;
-      liveVol = volFromPointer(event.clientY);
+      liveVol = volFromPointer(event.clientX);
       setGlobalVolume(liveVol, { persist: false });
       sync(liveVol);
     });
     slider.addEventListener('pointermove', (event) => {
       if (!dragging) return;
-      const next = volFromPointer(event.clientY);
+      const next = volFromPointer(event.clientX);
       if (next !== liveVol) {
         liveVol = next;
         localMuted = false;
@@ -504,14 +554,14 @@
     return wrap;
   }
 
-  function wireMediaTransport(media, { playBtn, seek, timeEl, speedBtn, speeds, loopBtn, muteBtn, volumeWired = false, onPlayChange, onTimeSync }) {
+  function wireMediaTransport(media, { playBtn, seek, timeEl, customTime = false, speedBtn = null, speeds = null, loopBtn = null, muteBtn, volumeWired = false, onPlayChange, onTimeSync }) {
     activePlayers.add(media);
     let speedIdx = 0;
     let scrubbing = false;
     const syncTime = () => {
       const cur = media.currentTime || 0;
       const dur = Number.isFinite(media.duration) && media.duration > 0 ? media.duration : 0;
-      timeEl.textContent = dur ? `${formatTime(cur)} / ${formatTime(dur)}` : formatTime(cur);
+      if (!customTime) timeEl.textContent = dur ? `${formatTime(cur)} / ${formatTime(dur)}` : formatTime(cur);
       if (!scrubbing && seek) {
         const pct = dur ? Math.min(100, Math.max(0, (cur / dur) * 100)) : 0;
         seek.value = String(Math.round(pct * 10));
@@ -543,27 +593,31 @@
         seek.style.setProperty('--p', `${pct.toFixed(2)}%`);
         if (Number.isFinite(media.duration) && media.duration > 0) {
           media.currentTime = (pct / 100) * media.duration;
-          timeEl.textContent = `${formatTime(media.currentTime)} / ${formatTime(media.duration)}`;
+          if (!customTime) timeEl.textContent = `${formatTime(media.currentTime)} / ${formatTime(media.duration)}`;
           onTimeSync?.(media.currentTime, media.duration);
         }
       });
       seek.addEventListener('change', () => { scrubbing = false; syncTime(); });
     }
-    speedBtn.addEventListener('click', (event) => {
-      event.stopPropagation();
-      speedIdx = (speedIdx + 1) % speeds.length;
-      const rate = speeds[speedIdx];
-      media.playbackRate = rate;
-      speedBtn.textContent = `${rate}×`;
-      speedBtn.classList.toggle('is-active', rate !== 1);
-      speedBtn.title = `Playback speed (${rate}×)`;
-    });
-    loopBtn.addEventListener('click', (event) => {
-      event.stopPropagation();
-      media.loop = !media.loop;
-      loopBtn.setAttribute('aria-pressed', String(media.loop));
-      loopBtn.classList.toggle('is-active', media.loop);
-    });
+    if (speedBtn && speeds?.length) {
+      speedBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        speedIdx = (speedIdx + 1) % speeds.length;
+        const rate = speeds[speedIdx];
+        media.playbackRate = rate;
+        speedBtn.textContent = `${rate}×`;
+        speedBtn.classList.toggle('is-active', rate !== 1);
+        speedBtn.title = `Playback speed (${rate}×)`;
+      });
+    }
+    if (loopBtn) {
+      loopBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        media.loop = !media.loop;
+        loopBtn.setAttribute('aria-pressed', String(media.loop));
+        loopBtn.classList.toggle('is-active', media.loop);
+      });
+    }
     if (!volumeWired && muteBtn) {
       muteBtn.addEventListener('click', (event) => {
         event.stopPropagation();
@@ -925,160 +979,153 @@
     });
   }
 
-  function renderVideo(card, reply, { openFile, onDownload, onExpand, onFullscreen, onAnswerRange, onMarkupVideo }: InlineMediaHooks) {
+  function renderVideoPoster(card, reply, hooks: InlineMediaHooks) {
+    const { openFile, onExpand, onFullscreen, onLoadVideo } = hooks;
+    const name = card.dataset.label || reply.name || 'Video';
+    const filePath = reply.path || card.dataset.path;
+    const dur = Number(reply.probe?.duration) || 0;
+    const w = Number(reply.probe?.width) || 0;
+    const h = Number(reply.probe?.height) || 0;
+    if (w > 0 && h > 0) card.dataset.previewRatio = (w / h).toFixed(3);
+
+    card.classList.remove('is-playing', 'has-started', 'is-error');
+    card._unloadVideoToPoster = null;
+
+    const stage = el('div', 'chat-video-stage is-poster');
+    if (reply.posterUri) {
+      const img = document.createElement('img');
+      img.className = 'chat-video-poster';
+      img.src = reply.posterUri;
+      img.alt = name;
+      img.decoding = 'async';
+      img.loading = 'lazy';
+      img.draggable = false;
+      stage.append(img);
+    }
+    const overlay = iconBtn('chat-video-overlay', `Play ${name}`, ICONS.play);
+    stage.append(overlay);
+
+    const badgeParts = [dur > 0 ? formatTime(dur) : '', formatBytes(reply.size)].filter(Boolean);
+    if (badgeParts.length) {
+      const badge = el('span', 'chat-video-dur-badge', badgeParts.join(' · '));
+      stage.append(badge);
+    }
+
+    const actions = el('div', 'chat-video-poster-actions');
+    if (onFullscreen) {
+      actions.append(iconBtn('media-icon-btn media-fullscreen', `Fullscreen ${name} (F)`, ICONS.fullscreen, () => {
+        onFullscreen({ kind: 'video', path: filePath, name, uri: reply.uri || '', fps: Number(reply.fps || reply.probe?.fps) || 30 });
+      }));
+    } else if (onExpand) {
+      actions.append(iconBtn('media-icon-btn media-expand', `Expand ${name}`, ICONS.expand, () => onExpand()));
+    }
+    if (actions.childElementCount) stage.append(actions);
+
+    let loading = false;
+    const activate = async () => {
+      if (loading || !card.isConnected) return;
+      unloadOtherVideos(card);
+      if (reply.uri) {
+        renderVideoPlayer(card, reply, hooks, { autoPlay: true });
+        return;
+      }
+      if (!onLoadVideo || !filePath) {
+        openFile?.(filePath);
+        return;
+      }
+      loading = true;
+      overlay.classList.add('is-loading');
+      overlay.setAttribute('aria-busy', 'true');
+      try {
+        const full = await onLoadVideo(filePath);
+        if (!card.isConnected) return;
+        if (full && !full.error && full.uri) {
+          const merged = { ...reply, ...full, deferredVideo: false, posterUri: reply.posterUri || full.posterUri };
+          card._preview = merged;
+          renderVideoPlayer(card, merged, hooks, { autoPlay: true });
+          return;
+        }
+        card.classList.add('is-error');
+      } finally {
+        loading = false;
+        overlay.classList.remove('is-loading');
+        overlay.removeAttribute('aria-busy');
+      }
+    };
+    stage.addEventListener('click', (event) => {
+      if ((event.target as Element | null)?.closest?.('.chat-video-poster-actions')) return;
+      event.stopPropagation();
+      void activate();
+    });
+    stage.addEventListener('dblclick', (event) => {
+      event.stopPropagation();
+      if (onFullscreen) {
+        onFullscreen({ kind: 'video', path: filePath, name, uri: reply.uri || '', fps: Number(reply.fps || reply.probe?.fps) || 30 });
+      } else if (onExpand) onExpand();
+      else openFile?.(filePath);
+    });
+
+    card.replaceChildren(stage);
+  }
+
+  function renderVideo(card, reply, hooks: InlineMediaHooks) {
+    if (reply.deferredVideo || !reply.uri) {
+      renderVideoPoster(card, reply, hooks);
+      return;
+    }
+    if (reply.posterUri) {
+      renderVideoPoster(card, reply, hooks);
+      return;
+    }
+    renderVideoPlayer(card, reply, hooks, { autoPlay: false });
+  }
+
+  function renderVideoPlayer(card, reply, hooks: InlineMediaHooks, { autoPlay = false } = {}) {
+    const { openFile, onExpand, onFullscreen, onAnswerRange } = hooks;
     const name = card.dataset.label || reply.name || 'Video';
     const filePath = reply.path || card.dataset.path;
     const fps = Number(reply.fps || reply.probe?.fps) > 0 ? Number(reply.fps || reply.probe?.fps) : 30;
     const frameStep = 1 / fps;
 
-    const head = el('div', 'chat-media-head');
-    const title = el('span', 'chat-media-name', name);
-    title.title = name;
-    const meta = el('span', 'chat-media-meta', [reply.proxy ? 'Proxy' : '', formatBytes(reply.size)].filter(Boolean).join(' · '));
-    const headActions = el('div', 'media-actions');
-
+    unloadOtherVideos(card);
+    activeVideoCards.add(card);
+    card.classList.remove('is-playing', 'has-started');
     const stage = el('div', 'chat-video-stage');
     const video = document.createElement('video');
-    video.preload = 'metadata';
+    video.preload = autoPlay ? 'auto' : 'metadata';
     video.playsInline = true;
     video.crossOrigin = 'anonymous';
+    if (reply.posterUri) video.poster = reply.posterUri;
     video.src = reply.uri;
     const overlay = iconBtn('chat-video-overlay', `Play ${name}`, ICONS.play);
     stage.append(video, overlay);
 
-    let compareVideo = null;
-    let compareMode = false;
-    const compareBtn = el('button', 'media-pill media-ab-btn', 'A/B');
-    compareBtn.type = 'button';
-    compareBtn.title = 'Toggle synced A/B before/after compare';
-    compareBtn.setAttribute('aria-pressed', 'false');
-    const resolveCompareUri = () => {
-      if (reply.compareUri) return { uri: reply.compareUri, label: reply.compareName || 'Before' };
-      const turn = card.closest('.turn');
-      if (!turn) return null;
-      const peers = [...turn.querySelectorAll('.chat-media-card[data-media-kind="video"]')].filter((c) => c !== card && c._preview?.uri);
-      if (!peers.length) return null;
-      const prev = peers[peers.length - 1];
-      return { uri: prev._preview.uri, label: prev._preview.name || prev.dataset.label || 'Previous' };
-    };
-    const syncCompareBtnVisibility = () => {
-      compareBtn.hidden = !resolveCompareUri();
-    };
-    compareBtn.addEventListener('click', (event) => {
-      event.stopPropagation();
-      const target = resolveCompareUri();
-      if (!target) return;
-      compareMode = !compareMode;
-      compareBtn.classList.toggle('is-active', compareMode);
-      compareBtn.setAttribute('aria-pressed', String(compareMode));
-      stage.classList.toggle('is-ab-compare', compareMode);
-      if (compareMode) {
-        if (!compareVideo) {
-          compareVideo = document.createElement('video');
-          compareVideo.className = 'chat-video-compare';
-          compareVideo.preload = 'metadata';
-          compareVideo.playsInline = true;
-          compareVideo.muted = true;
-          stage.insertBefore(compareVideo, video);
-        }
-        compareVideo.src = target.uri;
-        compareVideo.title = target.label;
-        compareVideo.currentTime = video.currentTime || 0;
-        if (!video.paused) void compareVideo.play().catch(() => {});
-      } else if (compareVideo) {
-        compareVideo.pause();
-        compareVideo.remove();
-        compareVideo = null;
-      }
-    });
-
-    const captureCurrentFrame = () => {
-      if (!onMarkupVideo) return;
-      video.pause();
-      const w = video.videoWidth || 640;
-      const h = video.videoHeight || 360;
-      const canvas = document.createElement('canvas');
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        try { ctx.drawImage(video, 0, 0, w, h); } catch { /* tainted fallback */ }
-      }
-      const timeSec = Number((video.currentTime || 0).toFixed(3));
-      const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
-      const sel = getSelection();
-      const range = sel && dur ? `[${formatTimePrecise(sel[0] * dur)}–${formatTimePrecise(sel[1] * dur)}]` : '';
-      let dataUrl = '';
-      try { dataUrl = canvas.toDataURL('image/png'); } catch { return; }
-      onMarkupVideo({
-        path: filePath,
-        name,
-        snap: {
-          dataUrl,
-          width: w,
-          height: h,
-          video: {
-            clipPath: filePath,
-            clipName: name,
-            timeSec,
-            timecode: formatTimePrecise(timeSec),
-            frame: Math.round(timeSec * fps),
-            fps: Number(fps.toFixed(3)),
-            duration: dur ? Number(dur.toFixed(3)) : undefined,
-            range,
-          },
-        },
-      });
-    };
-
-    headActions.append(compareBtn);
-    if (onMarkupVideo && window.attachmentMarkup) {
-      headActions.append(iconBtn('chat-media-popout chat-media-markup', `Grab & mark up frame from ${name}`, ICONS.camera, captureCurrentFrame));
-    }
-    if (onDownload) headActions.append(iconBtn('chat-media-popout chat-media-download', `Download ${name}`, ICONS.download, () => onDownload({ path: filePath, name, uri: reply.uri })));
-    const expand = iconBtn('chat-media-popout chat-media-expand', `Expand ${name}`, ICONS.expand, () => {
-      video.pause();
-      if (onExpand) onExpand();
-      else openFile(filePath);
-    });
-    const popout = iconBtn('chat-media-popout', `Open ${name} in VS Code`, ICONS.popout, () => openFile(filePath));
-    headActions.append(expand, popout);
-    head.append(title, meta, headActions);
-
     const controls = el('div', 'media-controls');
-    const playBtn = iconBtn('media-icon-btn media-play-sm', 'Play', ICONS.play);
-    const stepBackBtn = el('button', 'media-pill media-frame-step', '‹');
-    stepBackBtn.type = 'button'; stepBackBtn.title = 'Previous frame (,)'; stepBackBtn.setAttribute('aria-label', 'Previous frame');
-    const stepFwdBtn = el('button', 'media-pill media-frame-step', '›');
-    stepFwdBtn.type = 'button'; stepFwdBtn.title = 'Next frame (.)'; stepFwdBtn.setAttribute('aria-label', 'Next frame');
+    const playBtn = iconBtn('media-icon-btn media-play-sm', 'Play (Space / K)', ICONS.play);
 
     const scrubWrap = el('div', 'media-video-scrub');
-    scrubWrap.title = 'Click to seek · Drag or Shift+Left/Right to quote a range · , / . step frame';
+    scrubWrap.title = 'Click to seek · Left/Right (±5s) · J/L (±10s) · , / . frame step · Shift+Drag to quote a range';
     const seek = document.createElement('input');
     seek.type = 'range'; seek.className = 'media-seek'; seek.min = '0'; seek.max = '1000'; seek.value = '0'; seek.step = '1';
-    seek.setAttribute('aria-label', `Seek ${name}. Use comma or period to step frames, Shift+Left or Right to select a range.`);
+    seek.setAttribute('aria-label', `Seek ${name}. Use arrow keys or J and L to seek, comma or period to step frames, Shift+Left or Right to select a range.`);
     const rangeHighlight = el('span', 'media-video-range-fill');
     rangeHighlight.hidden = true;
     scrubWrap.append(rangeHighlight, seek);
 
-    const timeEl = el('span', 'media-time', '0:00.0');
-    const speedBtn = el('button', 'media-pill media-speed', '1×');
-    speedBtn.type = 'button'; speedBtn.title = 'Playback speed'; speedBtn.setAttribute('aria-label', 'Playback speed');
-    const loopBtn = iconBtn('media-icon-btn media-loop', 'Loop', ICONS.loop);
-    loopBtn.setAttribute('aria-pressed', 'false');
-    const muteBtn = iconBtn('media-icon-btn media-mute', 'Mute', ICONS.volume);
+    const timeEl = el('span', 'media-time');
+    const timeCurEl = el('span', 'media-time-cur', '0:00');
+    const timeSepEl = el('span', 'media-time-sep', '/');
+    const timeDurEl = el('span', 'media-time-dur', '0:00');
+    timeSepEl.hidden = true;
+    timeDurEl.hidden = true;
+    timeEl.append(timeCurEl, timeSepEl, timeDurEl);
+    const muteBtn = iconBtn('media-icon-btn media-mute', 'Mute (M)', ICONS.volume);
     muteBtn.setAttribute('aria-pressed', 'false');
     const volControl = buildVolumeControl(video, muteBtn);
-    controls.append(playBtn, stepBackBtn, stepFwdBtn, scrubWrap, timeEl, speedBtn, loopBtn, volControl);
-    if (typeof document !== 'undefined' && document.pictureInPictureEnabled && !video.disablePictureInPicture) {
-      const pipBtn = iconBtn('media-icon-btn media-pip', 'Picture-in-Picture', ICONS.pip, () => {
-        if (document.pictureInPictureElement === video) void document.exitPictureInPicture().catch(() => {});
-        else void video.requestPictureInPicture?.().catch(() => {});
-      });
-      controls.append(pipBtn);
-    }
-    if (onFullscreen) {
-      const fsBtn = iconBtn('media-icon-btn media-fullscreen', `Fullscreen ${name}`, ICONS.fullscreen, () => {
+    controls.append(playBtn, scrubWrap, timeEl, volControl);
+
+    const openFullscreen = () => {
+      if (onFullscreen) {
         const wasPlaying = !video.paused;
         video.pause();
         onFullscreen({
@@ -1097,8 +1144,18 @@
             loop: video.loop,
           },
         });
-      });
+      } else if (onExpand) {
+        video.pause();
+        onExpand();
+      } else {
+        openFile(filePath);
+      }
+    };
+    if (onFullscreen) {
+      const fsBtn = iconBtn('media-icon-btn media-fullscreen', `Fullscreen ${name} (F)`, ICONS.fullscreen, openFullscreen);
       controls.append(fsBtn);
+    } else if (onExpand) {
+      controls.append(iconBtn('media-icon-btn media-expand', `Expand ${name}`, ICONS.expand, openFullscreen));
     }
 
     const rangeBar = el('div', 'media-range-bar');
@@ -1108,6 +1165,7 @@
     const rangeAnswerBtn = el('button', 'media-range-answer');
     rangeAnswerBtn.type = 'button';
     rangeAnswerBtn.innerHTML = `${ICONS.reply}<span>Answer</span>`;
+    rangeAnswerBtn.title = 'Quote this video time range in your reply';
     const rangeClearBtn = iconBtn('media-range-btn media-range-clear', 'Clear range', ICONS.close);
     rangeBar.append(rangePlayBtn, rangeLabel, rangeAnswerBtn, rangeClearBtn);
 
@@ -1139,21 +1197,20 @@
     const stepBy = (deltaFrames) => {
       video.pause();
       const dur = getDuration();
-      const next = Math.max(0, Math.min(dur || Infinity, (video.currentTime || 0) + deltaFrames * frameStep));
-      video.currentTime = next;
-      if (compareVideo) compareVideo.currentTime = next;
+      video.currentTime = Math.max(0, Math.min(dur || Infinity, (video.currentTime || 0) + deltaFrames * frameStep));
     };
-    stepBackBtn.addEventListener('click', (e) => { e.stopPropagation(); stepBy(-1); });
-    stepFwdBtn.addEventListener('click', (e) => { e.stopPropagation(); stepBy(1); });
+    const seekBy = (deltaSec) => {
+      const dur = getDuration();
+      video.currentTime = Math.max(0, Math.min(dur || Infinity, (video.currentTime || 0) + deltaSec));
+    };
 
     seek.addEventListener('keydown', (event) => {
-      if (event.key === ',' || event.key === '<') { event.preventDefault(); stepBy(-1); return; }
-      if (event.key === '.' || event.key === '>') { event.preventDefault(); stepBy(1); return; }
       if (event.key === 'Escape' && getSelection()) { event.preventDefault(); clearSelection(); return; }
       if (event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
         const dur = getDuration();
         if (!dur) return;
         event.preventDefault();
+        event.stopPropagation();
         playingRange = false;
         const cur = (video.currentTime || 0) / dur;
         selA ??= cur;
@@ -1202,7 +1259,6 @@
       if (!sel || !dur) return;
       playingRange = true;
       video.currentTime = sel[0] * dur;
-      if (compareVideo) compareVideo.currentTime = video.currentTime;
       pauseOthers(video);
       void video.play().catch(() => {});
     });
@@ -1239,7 +1295,6 @@
         btn.addEventListener('click', (e) => {
           e.stopPropagation();
           video.currentTime = Number(item.start) || 0;
-          if (compareVideo) compareVideo.currentTime = video.currentTime;
         });
         wordButtons.push({ btn, start: Number(item.start) || 0, end: Number(item.end) || 0 });
         transcriptWrap.append(btn, document.createTextNode(' '));
@@ -1247,23 +1302,29 @@
     }
 
     card._videoEl = video;
-    const children = [head, stage, controls, rangeBar];
+    card.tabIndex = 0;
+    const children = [stage, controls, rangeBar];
     if (transcriptWrap) children.push(transcriptWrap);
     card.replaceChildren(...children);
-    syncCompareBtnVisibility();
 
     const { togglePlay } = wireMediaTransport(video, {
-      playBtn, seek, timeEl, speedBtn, speeds: VIDEO_SPEEDS, loopBtn, muteBtn, volumeWired: true,
+      playBtn, seek, timeEl, customTime: true, muteBtn, volumeWired: true,
       onPlayChange: (playing) => {
         card.classList.toggle('is-playing', playing);
-        if (compareVideo) {
-          if (playing) { compareVideo.currentTime = video.currentTime || 0; void compareVideo.play().catch(() => {}); }
-          else compareVideo.pause();
-        }
+        if (playing) card.classList.add('has-started');
       },
       onTimeSync: (cur, dur) => {
-        timeEl.textContent = dur ? `${formatTimePrecise(cur)} / ${formatTimePrecise(dur)}` : formatTimePrecise(cur);
-        if (compareVideo && Math.abs((compareVideo.currentTime || 0) - cur) > 0.18) compareVideo.currentTime = cur;
+        timeCurEl.textContent = formatTime(cur);
+        if (dur) {
+          timeSepEl.hidden = false;
+          timeDurEl.hidden = false;
+          timeDurEl.textContent = formatTime(dur);
+          timeEl.title = `${formatTimePrecise(cur)} / ${formatTimePrecise(dur)}`;
+        } else {
+          timeSepEl.hidden = true;
+          timeDurEl.hidden = true;
+          timeEl.title = formatTimePrecise(cur);
+        }
         const sel = getSelection();
         if (playingRange && sel && dur && cur >= sel[1] * dur) {
           if (video.loop) video.currentTime = sel[0] * dur;
@@ -1277,21 +1338,58 @@
         }
       },
     });
-    stage.addEventListener('click', (event) => { event.stopPropagation(); togglePlay(); });
-    video.addEventListener('loadedmetadata', () => {
-      const parts = [];
-      if (video.videoWidth && video.videoHeight) parts.push(`${video.videoWidth}×${video.videoHeight}`);
-      if (fps) parts.push(`${Number(fps.toFixed(2))}fps`);
-      if (reply.proxy) parts.push('Proxy');
-      if (reply.size) parts.push(formatBytes(reply.size));
-      meta.textContent = parts.join(' · ');
-      syncCompareBtnVisibility();
+    video.addEventListener('ended', () => {
+      if (!video.loop) card.classList.remove('has-started');
     });
+    stage.addEventListener('click', (event) => {
+      event.stopPropagation();
+      card.focus({ preventScroll: true });
+      togglePlay();
+    });
+    stage.addEventListener('dblclick', (event) => {
+      event.stopPropagation();
+      openFullscreen();
+    });
+    if (card._videoKeyHandler) card.removeEventListener('keydown', card._videoKeyHandler);
+    card._videoKeyHandler = (event) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.('input:not([type="range"]), textarea, [contenteditable]')) return;
+      const inVolSlider = Boolean(target?.closest?.('.media-vol-slider'));
+      const key = event.key;
+      if ((key === ' ' && !target?.closest?.('button')) || key === 'k' || key === 'K') {
+        event.preventDefault();
+        togglePlay();
+        return;
+      }
+      if (key === 'j' || key === 'J') { event.preventDefault(); seekBy(-10); return; }
+      if (key === 'l' || key === 'L') { event.preventDefault(); seekBy(10); return; }
+      if (!inVolSlider && !event.shiftKey && key === 'ArrowLeft') { event.preventDefault(); seekBy(-5); return; }
+      if (!inVolSlider && !event.shiftKey && key === 'ArrowRight') { event.preventDefault(); seekBy(5); return; }
+      if (key === ',' || key === '<') { event.preventDefault(); stepBy(-1); return; }
+      if (key === '.' || key === '>') { event.preventDefault(); stepBy(1); return; }
+      if (key === 'm' || key === 'M') { event.preventDefault(); muteBtn.click(); return; }
+      if (key === 'f' || key === 'F') { event.preventDefault(); openFullscreen(); return; }
+    };
+    card.addEventListener('keydown', card._videoKeyHandler);
     video.addEventListener('error', () => {
       card.classList.add('is-error');
       timeEl.textContent = reply.needsFfmpeg ? 'Needs ffmpeg' : 'Unavailable';
       if (reply.needsFfmpeg) timeEl.title = 'Install ffmpeg so Clanker can convert this video into a format VS Code can play.';
     });
+    card._unloadVideoToPoster = () => {
+      if (card._videoKeyHandler) {
+        card.removeEventListener('keydown', card._videoKeyHandler);
+        card._videoKeyHandler = null;
+      }
+      cleanupCardMedia(card);
+      renderVideoPoster(card, reply, hooks);
+    };
+    offscreenVideoObserver?.observe(card);
+    if (autoPlay) {
+      pauseOthers(video);
+      void video.play().catch(() => {});
+    }
   }
 
   function renderOtio(card, reply, { openFile, onImportOtio }: InlineMediaHooks) {
@@ -1360,53 +1458,230 @@
     return true;
   }
 
-  function renderDocument(card, reply, { openFile, onDownload, onExpand, onMarkupPdf }: InlineMediaHooks) {
+  function renderDocument(card, reply, { openFile, onExpand }: InlineMediaHooks) {
     const office = card.dataset.mediaKind === 'office';
     const format = office ? card.dataset.ext.toUpperCase() : 'PDF';
     const name = card.dataset.label || reply.name || 'Document';
     const filePath = reply.path || card.dataset.path;
-    const openViewer = onExpand || (() => openFile(filePath));
-    const thumb = el('button', 'chat-pdf-thumb');
-    thumb.type = 'button';
-    thumb.setAttribute('aria-label', `Preview ${name}`);
-    thumb.append(el('span', 'chat-pdf-badge', format));
-    thumb.addEventListener('click', (event) => { event.stopPropagation(); openViewer(); });
 
-    const info = el('button', 'chat-pdf-info');
-    info.type = 'button';
-    const title = el('span', 'chat-media-name', name);
-    title.title = name;
-    const meta = el('span', 'chat-media-meta', [format, office ? 'Read-only preview' : '', formatBytes(reply.size)].filter(Boolean).join(' · '));
-    info.append(title, meta);
-    info.addEventListener('click', (event) => { event.stopPropagation(); openViewer(); });
+    if (office) {
+      const openViewer = () => (onExpand ? onExpand() : openFile(filePath));
+      const thumb = el('button', 'chat-pdf-thumb');
+      thumb.type = 'button';
+      thumb.setAttribute('aria-label', `Preview ${name}`);
+      thumb.append(el('span', 'chat-pdf-badge', format));
+      thumb.addEventListener('click', (event) => { event.stopPropagation(); openViewer(); });
 
-    const actions = el('div', 'media-actions');
-    if (!office && onMarkupPdf && window.attachmentPdf?.renderPage && window.attachmentMarkup) {
-      const markBtn = iconBtn('chat-media-popout chat-media-markup', `Mark up ${name} (page 1)`, ICONS.markup, () => {
-        onMarkupPdf({ path: filePath, name, uri: reply.uri, pageNumber: 1 });
-      });
-      actions.append(markBtn);
+      const info = el('button', 'chat-pdf-info');
+      info.type = 'button';
+      const title = el('span', 'chat-media-name', name);
+      title.title = name;
+      const meta = el('span', 'chat-media-meta', [format, 'Read-only preview', formatBytes(reply.size)].filter(Boolean).join(' · '));
+      info.append(title, meta);
+      info.addEventListener('click', (event) => { event.stopPropagation(); openViewer(); });
+
+      const actions = el('div', 'media-actions');
+      actions.append(iconBtn('chat-media-popout chat-media-expand', `Enlarge ${name}`, ICONS.expand, openViewer));
+      card.replaceChildren(thumb, info, actions);
+      return;
     }
-    if (onDownload) actions.append(iconBtn('chat-media-popout chat-media-download', `Download ${name}`, ICONS.download, () => onDownload({ path: filePath, name, uri: reply.uri })));
-    const previewBtn = iconBtn('chat-media-popout chat-media-expand', `Preview ${name}`, ICONS.expand, openViewer);
-    const popout = iconBtn('chat-media-popout', `Open ${name} in VS Code`, ICONS.popout, () => openFile(filePath));
-    actions.append(previewBtn, popout);
 
-    card.replaceChildren(thumb, info, actions);
-    if (!office && window.attachmentPdf?.thumbnail && reply.uri) {
-      thumb.classList.add('is-thumb-loading');
-      void window.attachmentPdf.thumbnail(reply.uri).then((shot) => {
-        thumb.classList.remove('is-thumb-loading');
-        if (!card.isConnected || !shot?.uri) return;
-        const img = document.createElement('img');
+    // PDF sheet: renders directly as a crisp A4 / true-aspect page sheet with inline left/right swiping
+    // and only a single Enlarge button visible. Clicking opens the enlarged preview on the current page.
+    let currentPage = Math.max(1, Math.round(Number(card._pdfPage) || 1));
+    let numPages = 1;
+    let renderToken = 0;
+    const openAtCurrentPage = () => {
+      card._pdfPage = currentPage;
+      if (onExpand) onExpand({ pageNumber: currentPage });
+      else openFile(filePath);
+    };
+
+    const sheet = el('div', 'chat-pdf-sheet');
+    sheet.tabIndex = 0;
+    sheet.setAttribute('role', 'group');
+    sheet.setAttribute('aria-label', `${name}, page ${currentPage}`);
+
+    const track = el('div', 'chat-pdf-sheet-track');
+    const img = document.createElement('img');
+    img.className = 'chat-pdf-sheet-img';
+    img.alt = `${name} page ${currentPage}`;
+    img.draggable = false;
+    img.hidden = true;
+    const fallbackBadge = el('span', 'chat-pdf-badge', 'PDF');
+    track.append(fallbackBadge, img);
+
+    const expandBtn = iconBtn('chat-pdf-expand', `Enlarge ${name}`, ICONS.expand, openAtCurrentPage);
+
+    const prevBtn = iconBtn('chat-pdf-nav is-prev', 'Previous page', ICONS.stepBack, () => {
+      if (currentPage > 1) void showPage(currentPage - 1, -1);
+    });
+    const nextBtn = iconBtn('chat-pdf-nav is-next', 'Next page', ICONS.stepFwd, () => {
+      if (currentPage < numPages) void showPage(currentPage + 1, 1);
+    });
+    prevBtn.hidden = true;
+    nextBtn.hidden = true;
+
+    const pagePill = el('span', 'chat-pdf-page-pill');
+    pagePill.hidden = true;
+    pagePill.setAttribute('aria-live', 'polite');
+
+    sheet.append(track, expandBtn, prevBtn, nextBtn, pagePill);
+    card.replaceChildren(sheet);
+
+    const syncChrome = () => {
+      card._pdfPage = currentPage;
+      card.dataset.page = String(currentPage);
+      card.dataset.pages = String(numPages);
+      sheet.setAttribute('aria-label', numPages > 1 ? `${name}, page ${currentPage} of ${numPages}. Swipe left or right to change pages.` : `${name}, page 1`);
+      const multi = numPages > 1;
+      sheet.classList.toggle('is-multipage', multi);
+      pagePill.hidden = !multi;
+      if (multi) pagePill.textContent = `${currentPage} / ${numPages}`;
+      prevBtn.hidden = !multi;
+      nextBtn.hidden = !multi;
+      prevBtn.disabled = currentPage <= 1;
+      nextBtn.disabled = currentPage >= numPages;
+    };
+
+    const renderWidthPx = () => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const cssW = Math.max(280, Math.round(sheet.clientWidth || 300));
+      return Math.max(720, Math.min(1200, Math.round(cssW * dpr * 1.2)));
+    };
+
+    const showPage = async (pageNum: number, direction = 0) => {
+      const req = ++renderToken;
+      const clamped = Math.max(1, Math.min(pageNum, Math.max(1, numPages)));
+      currentPage = clamped;
+      syncChrome();
+      const renderer = window.attachmentPdf?.renderSheetPage;
+      if (!renderer || !reply.uri) return;
+      sheet.classList.add('is-rendering');
+      try {
+        const wPx = renderWidthPx();
+        const shot = await renderer(reply.uri, clamped, wPx);
+        if (!card.isConnected || req !== renderToken || !shot?.uri) return;
+        numPages = Math.max(1, Number(shot.numPages) || 1);
+        currentPage = Math.max(1, Math.min(shot.pageNumber || clamped, numPages));
+        if (shot.width > 0 && shot.height > 0) {
+          sheet.style.aspectRatio = `${shot.width} / ${shot.height}`;
+          card.classList.toggle('is-landscape', shot.width > shot.height * 1.05);
+        }
         img.src = shot.uri;
-        img.alt = `${name} page 1`;
-        img.draggable = false;
-        thumb.replaceChildren(img);
-        thumb.classList.add('has-thumb');
-        const pages = shot.pages ? `${shot.pages} ${shot.pages === 1 ? 'page' : 'pages'}` : '';
-        meta.textContent = ['PDF', pages, formatBytes(reply.size)].filter(Boolean).join(' · ');
-      }).catch(() => { thumb.classList.remove('is-thumb-loading'); });
+        img.alt = `${name} page ${currentPage}${numPages > 1 ? ` of ${numPages}` : ''}`;
+        img.hidden = false;
+        fallbackBadge.hidden = true;
+        sheet.classList.add('has-page');
+        syncChrome();
+        if (direction !== 0) {
+          track.classList.remove('is-flip-next', 'is-flip-prev');
+          void track.offsetWidth;
+          track.classList.add(direction > 0 ? 'is-flip-next' : 'is-flip-prev');
+        }
+        // Quietly warm the next page so swiping forward feels instant.
+        if (currentPage < numPages) void renderer(reply.uri, currentPage + 1, wPx).catch(() => {});
+      } catch {
+        // Keep fallback badge cleanly visible if PDF cannot be rasterized
+      } finally {
+        if (req === renderToken) sheet.classList.remove('is-rendering');
+      }
+    };
+
+    // Swipe left/right on touch or mouse drag; a plain click/tap opens the enlarged preview on the current page.
+    let swipeId: number | null = null;
+    let startX = 0;
+    let startY = 0;
+    let swipeDx = 0;
+    let lockedAxis: '' | 'x' | 'y' = '';
+    let suppressNextClick = false;
+    const resetDrag = () => {
+      swipeId = null;
+      swipeDx = 0;
+      lockedAxis = '';
+      track.classList.remove('is-dragging');
+      track.style.transform = '';
+    };
+    sheet.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0 && event.pointerType !== 'touch') return;
+      if ((event.target as Element | null)?.closest?.('button')) return;
+      swipeId = event.pointerId;
+      startX = event.clientX;
+      startY = event.clientY;
+      swipeDx = 0;
+      lockedAxis = '';
+    });
+    sheet.addEventListener('pointermove', (event) => {
+      if (swipeId === null || event.pointerId !== swipeId) return;
+      const dx = event.clientX - startX;
+      const dy = event.clientY - startY;
+      if (!lockedAxis && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
+        if (Math.abs(dx) > Math.abs(dy) * 1.15 && numPages > 1) {
+          lockedAxis = 'x';
+          track.classList.add('is-dragging');
+          try { sheet.setPointerCapture?.(event.pointerId); } catch {}
+        } else {
+          lockedAxis = 'y';
+          resetDrag();
+          return;
+        }
+      }
+      if (lockedAxis === 'x') {
+        swipeDx = dx;
+        const atEdge = (dx > 0 && currentPage <= 1) || (dx < 0 && currentPage >= numPages);
+        const visualDx = atEdge ? dx * 0.25 : Math.max(-90, Math.min(90, dx * 0.55));
+        track.style.transform = `translateX(${visualDx.toFixed(1)}px)`;
+      }
+    });
+    const finishSwipe = (event) => {
+      if (swipeId === null || event.pointerId !== swipeId) return;
+      const dx = swipeDx;
+      const wasX = lockedAxis === 'x';
+      resetDrag();
+      if (wasX) {
+        suppressNextClick = true;
+        setTimeout(() => { suppressNextClick = false; }, 80);
+        if (dx <= -34 && currentPage < numPages) void showPage(currentPage + 1, 1);
+        else if (dx >= 34 && currentPage > 1) void showPage(currentPage - 1, -1);
+      }
+    };
+    sheet.addEventListener('pointerup', finishSwipe);
+    sheet.addEventListener('pointercancel', resetDrag);
+    sheet.addEventListener('click', (event) => {
+      if (suppressNextClick) return;
+      if ((event.target as Element | null)?.closest?.('button')) return;
+      event.stopPropagation();
+      openAtCurrentPage();
+    });
+    let lastWheelTurn = 0;
+    sheet.addEventListener('wheel', (event) => {
+      if (numPages <= 1) return;
+      if (Math.abs(event.deltaX) < 24 || Math.abs(event.deltaX) <= Math.abs(event.deltaY) * 1.4) return;
+      event.preventDefault();
+      const now = Date.now();
+      if (now - lastWheelTurn < 320) return;
+      lastWheelTurn = now;
+      if (event.deltaX > 0 && currentPage < numPages) void showPage(currentPage + 1, 1);
+      else if (event.deltaX < 0 && currentPage > 1) void showPage(currentPage - 1, -1);
+    }, { passive: false });
+    sheet.addEventListener('keydown', (event) => {
+      if (event.key === 'ArrowRight' && currentPage < numPages) { event.preventDefault(); void showPage(currentPage + 1, 1); }
+      else if (event.key === 'ArrowLeft' && currentPage > 1) { event.preventDefault(); void showPage(currentPage - 1, -1); }
+      else if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openAtCurrentPage(); }
+    });
+
+    if (window.attachmentPdf?.renderSheetPage && reply.uri) {
+      void showPage(currentPage);
+    } else if (window.attachmentPdf?.thumbnail && reply.uri) {
+      void window.attachmentPdf.thumbnail(reply.uri).then((shot) => {
+        if (!card.isConnected || !shot?.uri) return;
+        numPages = Math.max(1, Number(shot.pages) || 1);
+        img.src = shot.uri;
+        img.hidden = false;
+        fallbackBadge.hidden = true;
+        sheet.classList.add('has-page');
+        syncChrome();
+      }).catch(() => {});
     }
   }
 
@@ -1460,8 +1735,65 @@
     return true;
   }
 
-  function renderCad(card, reply, { openFile, onDownload, onExpand, onMarkupCad, onAttachCad, onAnswerCad, onBlenderRender, onOpenSlicer }: InlineMediaHooks) {
+  function renderDeferredCad(card, reply, hooks: InlineMediaHooks) {
+    const { openFile, onExpand, onLoadCad } = hooks;
+    const ext = String(reply.ext || card.dataset.ext || '').replace(/^\./, '');
+    const format = window.cadParsers?.formatLabel ? window.cadParsers.formatLabel(ext) : (ext.toUpperCase() || '3D');
+    const rawLabel = card.dataset.label || '';
+    const name = (reply.name && (!rawLabel || rawLabel.toUpperCase() === format)) ? reply.name : (rawLabel || reply.name || 'Model');
+    const filePath = reply.path || card.dataset.path;
+
+    card._cadDispose?.();
+    card._unloadCadToDeferred = null;
+
+    const head = el('div', 'chat-media-head');
+    const badge = el('span', 'cad-format-badge', format);
+    const title = el('span', 'chat-media-name', name);
+    title.title = name;
+    const meta = el('span', 'chat-media-meta', formatBytes(reply.size));
+    const actions = el('div', 'media-actions');
+    const loadBtn = el('button', 'media-pill is-primary', 'Load 3D view');
+    loadBtn.type = 'button';
+    loadBtn.title = 'Load interactive 3D viewport on demand';
+    let loading = false;
+    loadBtn.addEventListener('click', async (event) => {
+      event.stopPropagation();
+      if (loading || !card.isConnected || !onLoadCad || !filePath) return;
+      loading = true;
+      loadBtn.disabled = true;
+      loadBtn.textContent = 'Loading…';
+      try {
+        const full = await onLoadCad(filePath);
+        if (!card.isConnected) return;
+        if (full && !full.error && full.uri) {
+          hydrateCard(card, { ...reply, ...full, deferredCad: false }, hooks);
+          return;
+        }
+        loadBtn.textContent = 'Unavailable';
+      } finally {
+        loading = false;
+        if (loadBtn.isConnected && loadBtn.textContent === 'Loading…') {
+          loadBtn.disabled = false;
+          loadBtn.textContent = 'Load 3D view';
+        }
+      }
+    });
+    actions.append(loadBtn);
+    if (onExpand) {
+      actions.append(iconBtn('chat-media-popout chat-media-expand', `Expand ${name}`, ICONS.expand, () => onExpand()));
+    }
+    actions.append(iconBtn('chat-media-popout', `Open ${name} in VS Code`, ICONS.popout, () => openFile?.(filePath)));
+    head.append(badge, title, meta, actions);
+    card.classList.add('is-cad-deferred');
+    card.replaceChildren(head);
+    return true;
+  }
+
+  function renderCad(card, reply, hooks: InlineMediaHooks) {
+    const { openFile, onDownload, onExpand, onMarkupCad, onAttachCad, onAnswerCad, onBlenderRender, onOpenSlicer } = hooks;
     if (!window.cadViewer?.createViewport) return false;
+    enforceCadCap(card);
+    card.classList.remove('is-cad-deferred');
     const ext = card.dataset.ext || '';
     const format = window.cadParsers?.formatLabel ? window.cadParsers.formatLabel(ext) : ext.toUpperCase();
     const rawLabel = card.dataset.label || '';
@@ -1510,9 +1842,15 @@
 
     card._cadDispose?.();
     card._cadViewport = viewport;
+    activeCadCards.add(card);
     card._cadDispose = () => {
+      activeCadCards.delete(card);
       if (card._cadViewport === viewport) card._cadViewport = null;
       viewport.dispose();
+    };
+    card._unloadCadToDeferred = () => {
+      card._cadDispose?.();
+      renderDeferredCad(card, { ...reply, deferredCad: true }, hooks);
     };
     card.replaceChildren(head, viewport.element);
 
@@ -1528,13 +1866,26 @@
     return true;
   }
 
+  function cleanupCardMedia(card) {
+    if (!card) return;
+    offscreenVideoObserver?.unobserve(card);
+    activeVideoCards.delete(card);
+    for (const el of card.querySelectorAll('video, audio')) {
+      activePlayers.delete(el);
+      try { el.pause(); el.removeAttribute('src'); el.load(); } catch {}
+    }
+    if (card._videoEl) card._videoEl = null;
+  }
+
   function hydrateCard(card: any, reply: any, hooks: InlineMediaHooks = {}) {
     if (!card || !reply || reply.error) return false;
+    cleanupCardMedia(card);
     const kind = reply.kind || card.dataset.mediaKind || kindForExt(card.dataset.ext);
     if (kind === 'audio' && reply.uri) renderAudio(card, reply, hooks);
-    else if (kind === 'video' && reply.uri) renderVideo(card, reply, hooks);
+    else if (kind === 'video' && (reply.uri || reply.deferredVideo)) renderVideo(card, reply, hooks);
     else if (kind === 'otio' && reply.otio) { if (renderOtio(card, reply, hooks) === false) return false; }
     else if ((kind === 'pdf' || kind === 'office') && reply.uri) renderDocument(card, reply, hooks);
+    else if (kind === 'cad' && reply.deferredCad) { renderDeferredCad(card, reply, hooks); }
     else if (kind === 'cad' && reply.uri) {
       if (!window.cadViewer?.createViewport && window.clankerLazy?.ensureCadViewer) {
         void window.clankerLazy.ensureCadViewer().then(() => {
@@ -1557,7 +1908,18 @@
     return true;
   }
 
-  const api = { kindForExt, formatTime, formatTimePrecise, formatBytes, computePeaks, parseTableSnippet, pauseOthers, buildCard, hydrateCard };
+  function disposeAll() {
+    for (const card of [...activeVideoCards]) {
+      activeVideoCards.delete(card);
+      cleanupCardMedia(card);
+    }
+    for (const card of [...activeCadCards]) {
+      activeCadCards.delete(card);
+      try { card._cadDispose?.(); } catch {}
+    }
+  }
+
+  const api = { kindForExt, formatTime, formatTimePrecise, formatBytes, computePeaks, parseTableSnippet, pauseOthers, buildCard, hydrateCard, disposeAll };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else window.inlineMedia = api;
 })();

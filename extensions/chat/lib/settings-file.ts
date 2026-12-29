@@ -29,6 +29,7 @@ const RECOMMENDED_SETTINGS = Object.freeze({
   autoUpdateClis: true,
   sessionWarmup: true,
   chatNames: 'groq',
+  detailLevel: 2,
 });
 
 async function applyRecommendedSettings(config, target) {

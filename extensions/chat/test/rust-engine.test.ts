@@ -205,11 +205,12 @@ test('Single shared clanker-core process multiplexes two concurrent chats indepe
     permissionMode: 'fullAccess',
   });
 
-  t.after(() => {
+  t.after(async () => {
     engineA.dispose();
     engineB.dispose();
     shutdownSharedCore();
-    fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 40 });
+    if (process.platform === 'win32') await new Promise((r) => setTimeout(r, 150));
+    try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 15, retryDelay: 80 }); } catch { /* OS handle release */ }
   });
 
   assert.equal(engineA._corePid, engineB._corePid, 'both chats share one clanker-core OS process');
@@ -288,4 +289,101 @@ test('the Rust engine starts Claude with the project\'s command rules, in Full A
   const args = JSON.parse(fs.readFileSync(seen, 'utf8'));
   assert.ok(args.includes('--dangerously-skip-permissions'));
   assert.match(fs.readFileSync(args[args.indexOf('--settings') + 1], 'utf8'), /command-guard/);
+});
+
+test('shared clankerd disconnect reattaches to live turn instead of failing over to backup engine', async (t) => {
+  const net = require('node:net');
+  const crypto = require('node:crypto');
+  const token = 'test-token-' + crypto.randomBytes(8).toString('hex');
+  const endpoint = process.platform === 'win32'
+    ? `\\\\.\\pipe\\clanker-reattach-${process.pid}-${crypto.randomBytes(4).toString('hex')}`
+    : path.join(os.tmpdir(), `clanker-reattach-${process.pid}-${crypto.randomBytes(4).toString('hex')}.sock`);
+
+  let attachCount = 0;
+  const server = net.createServer((socket) => {
+    let buf = '';
+    socket.on('data', (chunk) => {
+      buf += chunk.toString('utf8');
+      let nl;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, nl);
+        buf = buf.slice(nl + 1);
+        if (!line.trim()) continue;
+        const msg = JSON.parse(line);
+        if (msg.method === 'clankerd/authenticate') {
+          socket.write(`${JSON.stringify({
+            v: 1,
+            kind: 'res',
+            id: msg.id,
+            ok: true,
+            result: { daemon: 'clankerd', version: '0.7.3', protocolVersion: 1, pid: process.pid, shared: true, core: { providers: ['codex'] } },
+          })}\n`);
+        } else if (msg.method === 'clankerd/attach_session') {
+          attachCount += 1;
+          socket.write(`${JSON.stringify({
+            v: 1,
+            kind: 'res',
+            id: msg.id,
+            ok: true,
+            result: {
+              chatId: msg.params.chatId,
+              active: true,
+              turnId: 'turn-live',
+              agent: 'codex',
+              snapshot: { text: 'Hello world from clankerd', completed: false },
+              pendingApprovals: [],
+            },
+          })}\n`);
+          // Stream the remainder and complete cleanly on the reattached connection.
+          setTimeout(() => {
+            socket.write(`${JSON.stringify({ v: 1, kind: 'event', chatId: msg.params.chatId, turnId: 'turn-live', event: { type: 'delta', text: ' — done!', agent: 'codex' } })}\n`);
+            socket.write(`${JSON.stringify({ v: 1, kind: 'event', chatId: msg.params.chatId, turnId: 'turn-live', event: { type: 'turn_complete', agent: 'codex' } })}\n`);
+          }, 20);
+        }
+      }
+    });
+  });
+
+  await new Promise((resolve) => server.listen(endpoint, resolve));
+  t.after(() => {
+    server.close();
+    if (process.platform !== 'win32') { try { fs.unlinkSync(endpoint); } catch {} }
+  });
+
+  const engine = new RustStreamEngine({
+    cwd: os.tmpdir(),
+    chatId: 'chat-reattach-live',
+    requireRustCore: false,
+    clankerd: { endpoint, token, ownsDaemon: false },
+  });
+  t.after(() => engine.dispose());
+
+  const events = [];
+  let doneResolve;
+  const done = new Promise((resolve) => { doneResolve = resolve; });
+  engine.on('event', (ev) => {
+    events.push(ev);
+    if (ev.type === 'turn_complete') doneResolve(ev);
+  });
+
+  // Simulate mid-turn state where "Hello " was already emitted before the pipe closed.
+  engine._activeAgent = 'codex';
+  engine._activeTurn = true;
+  engine._turnDispatched = true;
+  engine._currentTurnId = 'turn-live';
+  engine._onCoreEvent({ type: 'delta', text: 'Hello ', agent: 'codex' }, 'turn-live');
+
+  engine._onSidecarCrash('clankerd connection closed', {
+    fromDaemonDisconnect: true,
+    ownsDaemon: false,
+    endpoint,
+    token,
+  });
+
+  const finalEvent = await done;
+  assert.equal(attachCount, 1, 'reconnected and attached to the live clankerd session');
+  assert.equal(finalEvent.interruptionReason, undefined, 'must not emit engine_stopped when daemon is still alive');
+  assert.equal(engine._onBackup, false, 'must stay on clankerd instead of switching to Node backup');
+  const fullText = events.filter((e) => e.type === 'delta').map((e) => e.text).join('');
+  assert.equal(fullText, 'Hello world from clankerd — done!', 'emits only missing suffix plus subsequent live deltas');
 });

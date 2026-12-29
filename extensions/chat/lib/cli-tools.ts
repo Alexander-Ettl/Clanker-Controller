@@ -738,6 +738,19 @@ class CliHub {
     this.push();
   }
 
+  /** Re-read favorite models, per-model prompts and permission overrides after remote settings sync applies them. */
+  reloadSyncedStores(): void {
+    const savedFavorites = Array.isArray(this.store.get()) ? this.store.get() : [];
+    const migratedFavorites = normalizeModels(savedFavorites);
+    const rawPrompts = this.promptStore.get();
+    this.prompts = rawPrompts && typeof rawPrompts === 'object' ? { ...rawPrompts } : {};
+    const rawSettings = this.settingsStore?.get();
+    this.modelSettings = rawSettings && typeof rawSettings === 'object' ? { ...rawSettings } : {};
+    setFavoriteModels(migratedFavorites);
+    this.broadcast({ type: 'modelCatalog', catalog: [...MODEL_CATALOG], available: this.available(), providers: providers.displayList(), accentCss: providers.accentCss() });
+    this.push();
+  }
+
   /** Merge live custom ACP agent models into the catalog + picker immediately on config changes. */
   syncAcpModels(acpModels: readonly ModelEntry[] = []): void {
     const prevAcpIds = new Set(this.fetched.filter((entry) => entry.isAcp).map((entry) => entry.id));

@@ -271,7 +271,7 @@ const suites: Record<string, () => Promise<void>> = {
   async compact() {
     for (const [width, height, compact] of [[420, 268, true], [360, 380, false], [560, 360, false]] as [number, number, boolean][]) {
       const { page, load, motion } = await open(width, height);
-      await load('case.stl', null, compact);
+      await load(compact ? 'beam.glb' : 'case.stl', null, compact);
       await page.locator('[data-action="motion"]').click();
       if (compact) await page.locator('.cad-tool-drawer .cad-drawer-mini').first().click();
       // The canvases follow the drawer on the next drawn frame; a picture that stays stretched is a layout bug.

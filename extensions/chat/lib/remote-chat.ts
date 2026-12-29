@@ -120,9 +120,22 @@ interface QueuePlan { send: Json[]; put: Json[]; remove: string[]; order: string
 /** What a waiting message says, without what only this computer's list needs. */
 const queueKey = (turn: Json): string => JSON.stringify([turn.text, turn.modelId || '', Boolean(turn.planMode), (turn.attachments || []).length, Boolean(turn.editing || turn.scheduling), Boolean(turn.pauseBefore)]);
 
+/** Whether a queued turn should run in `currentPlaceKey` (`null` = this computer, `'cloud'`, or a node id). */
+const turnMatchesPlace = (turn: Json, currentPlaceKey: string | null | undefined): boolean => {
+  if (!turn?.placeId) return true;
+  const want = turn.placeId === 'here' ? null : String(turn.placeId);
+  return want === (currentPlaceKey || null);
+};
+
 /** What has to be asked of the hub so that its queue becomes the one shown here. `sent` is what it was last told, by id. */
-function planQueue(queue: Json[], paused: boolean, sent: Map<string, string>, hub: { order: string[]; paused: boolean }): QueuePlan {
-  const waiting = queue.filter((turn) => turn.queued && !turn.questionAnswer);
+function planQueue(queue: Json[], paused: boolean, sent: Map<string, string>, hub: { order: string[]; paused: boolean }, currentPlaceKey?: string | null): QueuePlan {
+  const allWaiting = queue.filter((turn) => turn.queued && !turn.questionAnswer);
+  // Stop at the first queued prompt assigned to another computer so the current hub never runs past a machine switch.
+  const waiting: Json[] = [];
+  for (const turn of allWaiting) {
+    if (currentPlaceKey !== undefined && !turnMatchesPlace(turn, currentPlaceKey)) break;
+    waiting.push(turn);
+  }
   const ids = waiting.map((turn) => turn.id);
   const there = new Set(hub.order);
   const send = waiting.filter((turn) => !sent.has(turn.id));
@@ -166,4 +179,4 @@ function queueFromHub(items: Json[], mine: Json[], sent: Map<string, string>): J
   return [...list, ...[...local.values()].filter((turn) => !there.has(turn.id))];
 }
 
-module.exports = { mergeMessages, showSnapshot, stepEntries, replyEntry, replyText, messagesForHub, planQueue, queueFromHub, queueKey };
+module.exports = { mergeMessages, showSnapshot, stepEntries, replyEntry, replyText, messagesForHub, planQueue, queueFromHub, queueKey, turnMatchesPlace };

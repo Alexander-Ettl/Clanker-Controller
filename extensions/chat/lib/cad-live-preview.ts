@@ -379,6 +379,7 @@ function staticShellStep(args: readonly string[], stepLabel: string, flags = ['-
 function classifyPreviewCli(args: readonly string[]): CadStepMatch {
   // clanker-preview reads its model. Even an inspect/validate command with no
   // image must keep that input out of the generic model discovery at tool_end.
+  if (args[0] === 'colab' && args[1] === 'cad') return { engine: 'build123d', stepLabel: 'Building CAD on Colab' };
   if (args[0] === 'fea') return { engine: 'cad', stepLabel: args.includes('--study') ? 'Solving static loads' : 'Listing load faces' };
   const label = args[0] === 'sheet' ? 'CAD contact sheet' : 'CAD render';
   return staticShellStep(args, label, ['--out', '-o', '--screenshot', '--sheet']);

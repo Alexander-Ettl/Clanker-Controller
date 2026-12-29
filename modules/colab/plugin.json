@@ -1,0 +1,25 @@
+{
+  "name": "clanker-colab",
+  "version": "1.0.0",
+  "description": "Multi-account Google Colab GPU runtimes and parallel headless Blender Cycles rendering.",
+  "author": { "name": "Clanker Controller" },
+  "license": "MPL-2.0",
+  "skills": "./skills/",
+  "clanker": {
+    "schema": 1,
+    "id": "colab",
+    "title": "Google Colab GPU",
+    "summary": "Runs zero-local-install build123d CAD builds, Python GPU workloads, and parallel multi-account Blender Cycles renders on Google Colab.",
+    "useWhen": "a task needs zero-local-install build123d CAD builds on Colab, cloud GPUs/TPUs, or parallel remote Blender animation rendering",
+    "commands": {
+      "colab": "Manage Google Colab accounts, run zero-local-install build123d CAD builds (`colab cad`), run remote GPU jobs, and shard Blender animations"
+    },
+    "permissions": [
+      "Runs google-colab-cli (colab) using isolated per-account OAuth credentials under ~/.clanker/colab",
+      "Uploads scripts or packed .blend scenes to your Google Colab VMs and downloads rendered outputs locally"
+    ],
+    "programs": [
+      { "command": "colab", "title": "google-colab-cli", "install": "uv tool install google-colab-cli" }
+    ]
+  }
+}

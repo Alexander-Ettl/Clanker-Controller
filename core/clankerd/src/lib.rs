@@ -23,6 +23,10 @@ pub mod agent_bridge_events;
 pub mod agent_bridge_files;
 pub mod agent_bridge_oauth;
 pub mod agent_bridge_work;
+#[allow(clippy::print_stderr)] // a short command whose caller waits for it
+pub mod audio_capture;
+#[cfg(target_os = "macos")]
+mod audio_capture_macos;
 pub mod auth;
 pub mod autostart;
 pub mod cloud;
@@ -63,6 +67,7 @@ pub mod state;
 pub mod transport;
 pub mod turn_journal;
 pub mod watchdog;
+pub mod workspace_sync;
 
 pub use acp_host::{is_acp_capability_method, resolve_workspace_path, AcpHostManager};
 pub use auth::{AuthOutcome, Token, TokenError, AUTH_METHOD};

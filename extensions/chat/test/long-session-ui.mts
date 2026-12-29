@@ -89,8 +89,8 @@ try {
     assert.ok(settled.turns >= 12);
 
     // A reaction on the newest reply names its stored message, although the page never saw the first hundred.
-    await page.locator('.msg-assistant[data-reply-reactable="1"]').last().hover();
-    await page.locator('.msg-assistant[data-reply-reactable="1"]').last().locator('.msg-react-btn').click();
+    await page.locator('.msg-assistant[data-reply-reactable="1"]').last().locator('.msg-body').click({ button: 'right' });
+    await page.locator('.image-context-menu').getByRole('menuitem', { name: 'React' }).click();
     await page.locator('.reply-react-picker .reply-react-opt[data-emoji="👎"]').click();
     const reaction = await page.evaluate(() => window.sent.findLast((m) => m.type === 'setReplyReaction'));
     assert.equal(messages[reaction.messageIndex]?.text, reply(TURNS - 1), 'the reaction belongs to the newest reply');

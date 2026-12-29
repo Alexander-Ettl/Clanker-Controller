@@ -331,6 +331,7 @@ interface Window {
   AUTO_ICON_SVG?: string;
   autoIcon?: () => string;
   AGENT_ICONS?: Record<string, string>;
+  BRAND_ICONS?: Record<string, string>;
   PROVIDERS?: ClankerProviderDescriptor[];
   PROVIDER_IDS?: string[];
   AGENT_NAMES?: Record<string, string>;

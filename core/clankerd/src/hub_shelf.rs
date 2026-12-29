@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -34,14 +34,115 @@ use sha2::{Digest, Sha256};
 use crate::agent_bridge_events::{b64_decode, b64_encode};
 use crate::hub::lock;
 use crate::hub_home::HubHome;
+use crate::workspace_sync::{WorkspacePut, WorkspaceStore, MAX_WORKSPACE_WAIT_MS};
 
 pub const METHOD_HUB_SHELF: &str = "clanker/hub.shelf";
 pub const ERR_SHELF: &str = "SHELF";
 /// How much one question or answer may carry; a frame holds several times that.
 pub const BATCH: usize = 4 * 1024 * 1024;
 /// Capabilities advertised in `welcome.hub.shelfCaps` for negotiated fast paths.
-pub const SHELF_CAPS: &[&str] = &["delta", "peek", "tail", "batch", "z"];
+pub const SHELF_CAPS: &[&str] = &[
+    "delta",
+    "peek",
+    "tail",
+    "batch",
+    "z",
+    "settings",
+    "settingsWait",
+    "wip",
+    "usage",
+    "vault",
+    "steps",
+    "live",
+    "workspace",
+];
+/// Maximum server-side wait for long-poll settings push (`op: "settings"` with `waitMs`).
+const MAX_SETTINGS_WAIT_MS: u64 = 25_000;
+/// Maximum server-side wait for ephemeral live-turn long-poll (`op: "livePoll"`).
+const MAX_LIVE_WAIT_MS: u64 = 25_000;
+/// Active live turns expire if the publisher stops heartbeating for 60s.
+const LIVE_TTL_MS: u64 = 60_000;
+/// Finished live turns stay briefly in RAM so viewers wake immediately and trigger permanent sync.
+const LIVE_DONE_TTL_MS: u64 = 15_000;
+const MAX_LIVE_CHATS: usize = 64;
+const MAX_LIVE_STEPS: usize = 64;
+const MAX_LIVE_TEXT_BYTES: usize = 64 * 1024;
+const MAX_LIVE_USER_BYTES: usize = 4 * 1024;
+const MAX_LIVE_STEP_BYTES: usize = 32 * 1024;
+/// Maximum raw Git bundle size accepted for ephemeral WIP handoff snapshots (6 MiB raw, ~8 MiB base64).
+pub const MAX_WIP_BUNDLE: usize = 6 * 1024 * 1024;
+const WIP_MAX_AGE: Duration = Duration::from_secs(14 * 24 * 60 * 60);
+const MAX_WIP_FILES: usize = 32;
+/// Maximum JSON size for one computer's aggregated usage-history snapshot (512 KiB).
+pub const MAX_USAGE_SNAPSHOT_BYTES: usize = 512 * 1024;
+const MAX_USAGE_MACHINES: usize = 32;
+/// Maximum ciphertext length for the zero-knowledge E2EE API key vault (512 KiB).
+pub const MAX_VAULT_BYTES: usize = 512 * 1024;
 const MAX_KEY: usize = 200;
+const MAX_SETTING_KEY: usize = 128;
+const MAX_SETTING_BYTES: usize = 64 * 1024;
+const MAX_STATE_BYTES: usize = 256 * 1024;
+const MAX_VOICE_DICT_BYTES: usize = 2 * 1024 * 1024;
+const MAX_SETTINGS_COUNT: usize = 256;
+
+/// Settings that belong to one machine (hardware, OS paths, sync topology, or local security boundaries) never sync via the hub.
+const NON_SYNCABLE_SETTINGS: &[&str] = &[
+    "aiChatPanel.syncChatsThrough",
+    "aiChatPanel.syncSettings",
+    "aiChatPanel.syncCategories",
+    "aiChatPanel.syncUsageHistory",
+    "aiChatPanel.voiceMicDevice",
+    "aiChatPanel.acpAgents",
+    "aiChatPanel.permissionMode",
+    "aiChatPanel.verifyCommand",
+    "aiChatPanel.allowedVscodeCommands",
+    "aiChatPanel.policyHookEnabled",
+    "aiChatPanel.policyHookCommand",
+];
+
+/// Portable Clanker state blobs synced alongside settings over the same delta revision channel.
+/// Strictly user-owned preferences and portable metadata — never provider logins, tokens, API keys, or private projects.
+const SYNCABLE_STATE_KEYS: &[&str] = &[
+    "clankerState.projects",
+    "clankerState.projectFolders",
+    "clankerState.pinnedProjectIds",
+    "clankerState.chatFolders",
+    "clankerState.pinnedChatIds",
+    "clankerState.voiceDictionary",
+    "clankerState.routingConfig",
+    "clankerState.favoriteModels",
+    "clankerState.favoriteModelSettings",
+    "clankerState.modelPrompts",
+    "clankerState.skillPrefs",
+    "clankerState.skillPinMeta",
+    "clankerState.composerLayout",
+    "clankerState.queueHeight",
+    "clankerState.scheduleMode",
+    "clankerState.contacts",
+    "clankerState.knowledge",
+    "clankerState.antigravityProjects",
+];
+
+pub fn is_syncable_setting_key(key: &str) -> bool {
+    if SYNCABLE_STATE_KEYS.contains(&key) {
+        return true;
+    }
+    key.starts_with("aiChatPanel.")
+        && key.len() > "aiChatPanel.".len()
+        && key.len() <= MAX_SETTING_KEY
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        && !NON_SYNCABLE_SETTINGS.contains(&key)
+}
+
+fn max_bytes_for_setting_key(key: &str) -> usize {
+    match key {
+        "clankerState.voiceDictionary" => MAX_VOICE_DICT_BYTES,
+        k if k.starts_with("clankerState.") => MAX_STATE_BYTES,
+        _ => MAX_SETTING_BYTES,
+    }
+}
 /// Only compress payloads above this threshold (deflate + base64 hurts tiny payloads).
 const COMPRESS_MIN: usize = 1024;
 /// Guard against zip bombs on incoming compressed batches (4x BATCH = 16 MiB).
@@ -233,6 +334,11 @@ fn is_spoken_key(key: &str) -> bool {
     key.starts_with(['u', 'a']) && key[1..].starts_with(['|', '~'])
 }
 
+/// Compact tool/thought steps accompanying a spoken assistant entry (`s|<assistantKey>`).
+pub fn is_steps_key(key: &str) -> bool {
+    key.strip_prefix("s|").is_some_and(is_spoken_key)
+}
+
 impl Chat {
     fn hear(&mut self, entry: &Entry, offset: u64, len: usize) {
         self.n = self.n.max(entry.n);
@@ -315,10 +421,39 @@ impl Chat {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingUpdate {
+    pub value: Value,
+    pub at: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub seed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingEntry {
+    pub value: Value,
+    pub at: u64,
+    pub rev: u64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub device: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub computer: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct SettingsStore {
+    rev: u64,
+    keys: BTreeMap<String, SettingEntry>,
+}
+
 struct ShelfState {
     epoch: String,
     rev: u64,
     chats: HashMap<String, Chat>,
+    settings: SettingsStore,
 }
 
 impl ShelfState {
@@ -345,6 +480,197 @@ struct GetItem {
     after: u64,
     #[serde(default)]
     tail: Option<usize>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WipMeta {
+    pub commit: String,
+    pub base: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub device: String,
+    #[serde(default)]
+    pub computer: String,
+    #[serde(default)]
+    pub files: Vec<String>,
+    #[serde(default)]
+    pub skipped: Vec<Value>,
+    #[serde(default)]
+    pub bytes: u64,
+    #[serde(default)]
+    pub at: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VaultEnvelope {
+    pub rev: u64,
+    pub kdf: String,
+    pub salt: String,
+    pub iv: String,
+    pub tag: String,
+    pub ciphertext: String,
+    #[serde(default)]
+    pub key_count: u32,
+    #[serde(default)]
+    pub updated_at: u64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub device: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub computer: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LiveThoughtDelta {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idx: Option<usize>,
+    #[serde(default)]
+    pub offset: usize,
+    #[serde(default)]
+    pub append: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncated: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interrupted: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LiveStepOp {
+    pub idx: usize,
+    pub step: Value,
+    /// When true, shallow-merges object fields into the existing step at `idx` instead of replacing it.
+    #[serde(default)]
+    pub patch: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LiveChatState {
+    pub id: String,
+    pub turn_id: String,
+    pub computer: String,
+    pub device: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_label: Option<String>,
+    pub started_at: u64,
+    pub updated_at: u64,
+    pub rev: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_text: Option<String>,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub steps: Vec<Value>,
+    #[serde(default)]
+    pub done: bool,
+}
+
+impl LiveChatState {
+    fn summary(&self) -> Value {
+        let mut phase = if self.done { "done" } else { "thinking" };
+        let mut tool_name: Option<&str> = None;
+        if !self.done {
+            if let Some(last) = self.steps.last() {
+                let kind = last["t"].as_str().unwrap_or("");
+                let step_done = last["dn"].as_bool().unwrap_or(true);
+                if kind == "tl" && !step_done {
+                    phase = "tool";
+                    tool_name = last["s"]
+                        .as_str()
+                        .or_else(|| last["ti"].as_str())
+                        .or_else(|| last["n"].as_str());
+                } else if kind == "th" && !step_done {
+                    phase = "thinking";
+                } else if !self.text.is_empty() {
+                    phase = "writing";
+                }
+            } else if !self.text.is_empty() {
+                phase = "writing";
+            }
+        }
+        json!({
+            "id": self.id,
+            "turnId": self.turn_id,
+            "device": self.device,
+            "agent": self.agent,
+            "modelLabel": self.model_label,
+            "startedAt": self.started_at,
+            "updatedAt": self.updated_at,
+            "rev": self.rev,
+            "phase": phase,
+            "toolName": tool_name,
+            "steps": self.steps.len(),
+            "done": self.done,
+        })
+    }
+}
+
+#[derive(Default)]
+struct LiveStore {
+    epoch: String,
+    rev: u64,
+    chats: HashMap<String, LiveChatState>,
+}
+
+impl LiveStore {
+    fn ensure_epoch(&mut self) {
+        if self.epoch.is_empty() {
+            self.epoch = crate::auth::Token::generate()
+                .map(|t| t.expose()[..12].to_owned())
+                .unwrap_or_else(|_| format!("{:x}", crate::state::now_unix_ms()));
+            self.rev = 1;
+        }
+    }
+
+    fn prune(&mut self, now: u64) -> bool {
+        let before = self.chats.len();
+        self.chats.retain(|_, entry| {
+            let ttl = if entry.done {
+                LIVE_DONE_TTL_MS
+            } else {
+                LIVE_TTL_MS
+            };
+            now.saturating_sub(entry.updated_at) <= ttl
+        });
+        let removed = self.chats.len() != before;
+        if removed {
+            self.rev += 1;
+        }
+        removed
+    }
+}
+
+fn cap_utf8_bytes(s: &mut String, max_bytes: usize) {
+    if s.len() <= max_bytes {
+        return;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s.truncate(end);
+}
+
+fn cap_thought_inline(s: &mut String, max_chars: usize) {
+    let count = s.chars().count();
+    if count <= max_chars {
+        return;
+    }
+    let head_n = (max_chars * 3) / 4;
+    let tail_n = max_chars.saturating_sub(head_n + 5);
+    let head: String = s.chars().take(head_n).collect();
+    let tail: String = s.chars().skip(count.saturating_sub(tail_n)).collect();
+    *s = format!("{}\n\n…\n\n{}", head.trim_end(), tail.trim_start());
 }
 
 #[derive(Debug, Deserialize)]
@@ -413,11 +739,155 @@ enum Ask {
     },
     /// `n`: the last number the person who deletes has seen. If the chat went on since, it stays.
     Delete { id: String, n: u64 },
+    /// Per-key delta settings sync across all computers sharing this hub.
+    Settings {
+        #[serde(default)]
+        since: Option<u64>,
+        #[serde(default)]
+        epoch: Option<String>,
+        #[serde(default)]
+        computer: String,
+        #[serde(default)]
+        device: String,
+        #[serde(default)]
+        changes: BTreeMap<String, SettingUpdate>,
+        #[serde(default)]
+        z: bool,
+        #[serde(default, rename = "waitMs")]
+        wait_ms: u64,
+    },
+    /// Store the latest secret-filtered WIP Git bundle for a chat so another computer can seamlessly continue.
+    PutWip {
+        id: String,
+        base: String,
+        commit: String,
+        #[serde(default)]
+        branch: Option<String>,
+        #[serde(default)]
+        device: String,
+        #[serde(default)]
+        computer: String,
+        #[serde(default)]
+        files: Vec<String>,
+        #[serde(default)]
+        skipped: Vec<Value>,
+        bundle: String,
+        #[serde(default)]
+        at: u64,
+    },
+    /// Fetch the stored WIP Git bundle and metadata for a chat.
+    GetWip { id: String },
+    /// Remove any stored WIP bundle for a chat (for example once the repo is clean).
+    ClearWip { id: String },
+    /// Publish this computer's aggregated usage-history snapshot and return all machines' snapshots.
+    SyncUsage {
+        #[serde(default)]
+        computer: String,
+        #[serde(default)]
+        device: String,
+        #[serde(default)]
+        platform: String,
+        #[serde(default)]
+        hash: String,
+        #[serde(default)]
+        updated_at: u64,
+        #[serde(default)]
+        payload: Option<Value>,
+    },
+    /// Zero-knowledge E2EE API key vault stored as opaque AES-256-GCM ciphertext with optimistic concurrency.
+    Vault {
+        #[serde(default)]
+        since: Option<u64>,
+        #[serde(default)]
+        epoch: Option<String>,
+        #[serde(default)]
+        computer: String,
+        #[serde(default)]
+        device: String,
+        #[serde(default, rename = "baseRev")]
+        base_rev: Option<u64>,
+        #[serde(default)]
+        put: Option<VaultEnvelope>,
+    },
+    /// Ephemeral RAM-only incremental live turn push (thoughts, tool cards, viewed-image thumbs, streaming text).
+    LivePut {
+        id: String,
+        #[serde(default, rename = "turnId")]
+        turn_id: String,
+        #[serde(default)]
+        computer: String,
+        #[serde(default)]
+        device: String,
+        #[serde(default)]
+        agent: Option<String>,
+        #[serde(default, rename = "modelLabel")]
+        model_label: Option<String>,
+        #[serde(default, rename = "startedAt")]
+        started_at: u64,
+        #[serde(default, rename = "userText")]
+        user_text: Option<String>,
+        #[serde(default)]
+        reset: bool,
+        #[serde(default, rename = "textAppend")]
+        text_append: Option<String>,
+        #[serde(default, rename = "thoughtAppend")]
+        thought_append: Option<LiveThoughtDelta>,
+        #[serde(default)]
+        steps: Vec<LiveStepOp>,
+        #[serde(default)]
+        done: bool,
+        #[serde(default)]
+        clear: bool,
+    },
+    /// Ephemeral RAM-only long-poll for live activity on other machines.
+    LivePoll {
+        #[serde(default)]
+        since: Option<u64>,
+        #[serde(default)]
+        epoch: Option<String>,
+        #[serde(default)]
+        computer: String,
+        #[serde(default, rename = "chatId")]
+        chat_id: Option<String>,
+        #[serde(default, rename = "chatRev")]
+        chat_rev: Option<u64>,
+        #[serde(default)]
+        z: bool,
+        #[serde(default, rename = "waitMs")]
+        wait_ms: u64,
+    },
+    /// Real-time workspace state push: prompt queues, drafts, scheduled prompts, and live presence.
+    WorkspacePut(WorkspacePut),
+    /// Real-time workspace long-poll: returns compact deltas for queues, drafts, scheduler, and presence.
+    WorkspacePoll {
+        #[serde(default)]
+        since: Option<u64>,
+        #[serde(default, rename = "presenceSince")]
+        presence_since: Option<u64>,
+        #[serde(default)]
+        epoch: Option<String>,
+        #[serde(default)]
+        computer: String,
+        #[serde(default)]
+        z: bool,
+        #[serde(default, rename = "waitMs")]
+        wait_ms: u64,
+    },
 }
 
 pub struct HubShelf {
     dir: PathBuf,
+    settings_file: PathBuf,
+    vault_file: PathBuf,
+    workspace_file: PathBuf,
+    wip_dir: PathBuf,
+    usage_dir: PathBuf,
     state: Mutex<Option<ShelfState>>,
+    settings_changed: Condvar,
+    live: Mutex<LiveStore>,
+    live_changed: Condvar,
+    workspace: Mutex<Option<WorkspaceStore>>,
+    workspace_changed: Condvar,
 }
 
 fn wrong(text: &str) -> RpcError {
@@ -529,12 +999,186 @@ impl HubShelf {
     pub fn new(home: &HubHome) -> Self {
         Self {
             dir: home.shelf().join("chats"),
+            settings_file: home.shelf().join("settings.json"),
+            vault_file: home.shelf().join("vault.json"),
+            workspace_file: home.shelf().join("workspace.json"),
+            wip_dir: home.shelf().join("wip"),
+            usage_dir: home.shelf().join("usage"),
             state: Mutex::new(None),
+            settings_changed: Condvar::new(),
+            live: Mutex::new(LiveStore::default()),
+            live_changed: Condvar::new(),
+            workspace: Mutex::new(None),
+            workspace_changed: Condvar::new(),
         }
+    }
+
+    fn with_workspace<T>(&self, f: impl FnOnce(&mut WorkspaceStore) -> T) -> T {
+        let mut guard = lock(&self.workspace);
+        if guard.is_none() {
+            *guard = Some(WorkspaceStore::load(&self.workspace_file));
+        }
+        f(guard.as_mut().unwrap())
+    }
+
+    pub fn workspace_put(&self, put: WorkspacePut) -> Result<Value, RpcError> {
+        let now = crate::state::now_unix_ms();
+        let (rev, presence_rev, epoch, durable_changed, presence_changed) =
+            self.with_workspace(|store| {
+                let (durable_changed, presence_changed) =
+                    store.apply_put(put, now, &self.workspace_file)?;
+                Ok::<_, RpcError>((
+                    store.rev(),
+                    store.presence_rev(),
+                    store.epoch().to_owned(),
+                    durable_changed,
+                    presence_changed,
+                ))
+            })?;
+        if durable_changed || presence_changed {
+            self.workspace_changed.notify_all();
+        }
+        Ok(json!({
+            "rev": rev,
+            "presenceRev": presence_rev,
+            "epoch": epoch,
+            "changed": durable_changed || presence_changed,
+        }))
+    }
+
+    pub fn workspace_poll(
+        &self,
+        since: Option<u64>,
+        presence_since: Option<u64>,
+        epoch: Option<String>,
+        computer: &str,
+        z: bool,
+        wait_ms: u64,
+    ) -> Result<Value, RpcError> {
+        let now = crate::state::now_unix_ms();
+        let mut guard = lock(&self.workspace);
+        if guard.is_none() {
+            *guard = Some(WorkspaceStore::load(&self.workspace_file));
+        }
+        {
+            let store = guard.as_mut().unwrap();
+            store.ensure_epoch();
+            store.prune_presence(now);
+        }
+
+        let capped_wait = wait_ms.min(MAX_WORKSPACE_WAIT_MS);
+        let unchanged_now = |slot: &mut Option<WorkspaceStore>| -> bool {
+            let Some(store) = slot.as_ref() else {
+                return false;
+            };
+            epoch.as_deref() == Some(store.epoch())
+                && since == Some(store.rev())
+                && presence_since == Some(store.presence_rev())
+        };
+        if capped_wait > 0 && unchanged_now(&mut guard) {
+            let (resumed, _) = self
+                .workspace_changed
+                .wait_timeout_while(guard, Duration::from_millis(capped_wait), unchanged_now)
+                .unwrap_or_else(|e| e.into_inner());
+            guard = resumed;
+            if let Some(store) = guard.as_mut() {
+                store.prune_presence(crate::state::now_unix_ms());
+            }
+        }
+        guard.as_ref().unwrap().build_poll_response(
+            since,
+            presence_since,
+            epoch.as_deref(),
+            computer,
+            z,
+        )
+    }
+
+    pub fn workspace_web_snapshot(&self, active_chat: Option<&str>, self_computer: &str) -> Value {
+        let now = crate::state::now_unix_ms();
+        self.with_workspace(|store| {
+            store.prune_presence(now);
+            store.web_snapshot(active_chat, self_computer)
+        })
+    }
+
+    pub fn workspace_revs(&self) -> (u64, u64) {
+        self.with_workspace(|store| (store.rev(), store.presence_rev()))
+    }
+
+    pub fn wait_workspace_change(
+        &self,
+        since_rev: u64,
+        since_presence_rev: u64,
+        limit: Duration,
+    ) -> (u64, u64) {
+        let mut guard = lock(&self.workspace);
+        if guard.is_none() {
+            *guard = Some(WorkspaceStore::load(&self.workspace_file));
+        }
+        let unchanged = |slot: &mut Option<WorkspaceStore>| -> bool {
+            let Some(store) = slot.as_ref() else {
+                return false;
+            };
+            store.rev() == since_rev && store.presence_rev() == since_presence_rev
+        };
+        if unchanged(&mut guard) {
+            let (resumed, _) = self
+                .workspace_changed
+                .wait_timeout_while(guard, limit, unchanged)
+                .unwrap_or_else(|e| e.into_inner());
+            guard = resumed;
+        }
+        let store = guard.as_mut().unwrap();
+        store.prune_presence(crate::state::now_unix_ms());
+        (store.rev(), store.presence_rev())
     }
 
     fn file(&self, id: &str) -> PathBuf {
         self.dir.join(format!("{id}.jsonl"))
+    }
+
+    fn settings_file(&self) -> &Path {
+        &self.settings_file
+    }
+
+    fn load_vault(&self) -> Option<VaultEnvelope> {
+        let raw = fs::read(&self.vault_file).ok()?;
+        serde_json::from_slice::<VaultEnvelope>(&raw).ok()
+    }
+
+    fn wip_meta_file(&self, id: &str) -> PathBuf {
+        self.wip_dir.join(format!("{id}.meta.json"))
+    }
+
+    fn wip_bundle_file(&self, id: &str) -> PathBuf {
+        self.wip_dir.join(format!("{id}.bundle"))
+    }
+
+    fn usage_file(&self, computer: &str) -> PathBuf {
+        self.usage_dir.join(format!("{computer}.json"))
+    }
+
+    fn remove_wip(&self, id: &str) {
+        let _ = fs::remove_file(self.wip_meta_file(id));
+        let _ = fs::remove_file(self.wip_bundle_file(id));
+    }
+
+    fn load_settings(&self) -> SettingsStore {
+        let file = self.settings_file();
+        let Ok(raw) = fs::read(file) else {
+            return SettingsStore::default();
+        };
+        match serde_json::from_slice::<SettingsStore>(&raw) {
+            Ok(mut store) => {
+                store.keys.retain(|k, _| is_syncable_setting_key(k));
+                store
+            }
+            Err(e) => {
+                clanker_core::log_line!("clankerd: shared settings cannot be read: {e}");
+                SettingsStore::default()
+            }
+        }
     }
 
     fn files(&self, kind: &str) -> io::Result<Vec<(String, PathBuf)>> {
@@ -631,10 +1275,12 @@ impl HubShelf {
             let epoch = crate::auth::Token::generate()
                 .map(|t| t.expose()[..12].to_owned())
                 .unwrap_or_else(|_| format!("{:x}", crate::state::now_unix_ms()));
+            let settings = self.load_settings();
             *guard = Some(ShelfState {
                 epoch,
                 rev: 1,
                 chats,
+                settings,
             });
         }
         work(guard.as_mut().expect("filled above"))
@@ -733,6 +1379,10 @@ impl HubShelf {
             | Ask::Peek { id, .. }
             | Ask::Add { id, .. }
             | Ask::Delete { id, .. }
+            | Ask::PutWip { id, .. }
+            | Ask::GetWip { id }
+            | Ask::ClearWip { id }
+            | Ask::LivePut { id, .. }
                 if !is_chat_id(id) =>
             {
                 return Err(wrong("invalid chat id"));
@@ -1017,6 +1667,7 @@ impl HubShelf {
                 let (bytes, lens) = lines_with_lens(std::slice::from_ref(&end))?;
                 write_atomic(&self.file(&id), &bytes).map_err(failed)?;
                 let _ = fs::remove_file(self.file(&id).with_extension(DAMAGED));
+                self.remove_wip(&id);
                 chat.offsets.clear();
                 chat.hear(&end, 0, lens[0]);
                 chat.sum = sum_of(&chat.known);
@@ -1024,6 +1675,703 @@ impl HubShelf {
                 chat.rev = state.rev;
                 Ok(json!({ "gone": true, "rev": state.rev }))
             }),
+            Ask::Settings {
+                since,
+                epoch,
+                computer,
+                device,
+                changes,
+                z,
+                wait_ms,
+            } => {
+                if !changes.is_empty() {
+                    room()?;
+                }
+                let pack_changes = |map: &BTreeMap<String, SettingEntry>, use_z: bool| -> Value {
+                    let val = serde_json::to_value(map).unwrap_or_else(|_| json!({}));
+                    if use_z {
+                        if let Ok(raw) = serde_json::to_vec(&val) {
+                            if let Some(encoded) = compress_json(&raw) {
+                                return json!({ "z": encoded });
+                            }
+                        }
+                    }
+                    json!({ "changes": val })
+                };
+                self.with(|_| Ok(()))?;
+                let mut guard = lock(&self.state);
+                let state = guard.as_mut().unwrap();
+                let prev_rev = state.settings.rev;
+                let mut dirty = false;
+                let mut written_here = std::collections::HashSet::new();
+                let mut losers = BTreeMap::new();
+                for (key, update) in changes {
+                    if !is_syncable_setting_key(&key) {
+                        continue;
+                    }
+                    let limit = max_bytes_for_setting_key(&key);
+                    let encoded_len = serde_json::to_vec(&update.value)
+                        .map(|b| b.len())
+                        .unwrap_or(limit + 1);
+                    if encoded_len > limit {
+                        continue;
+                    }
+                    if !state.settings.keys.contains_key(&key)
+                        && state.settings.keys.len() >= MAX_SETTINGS_COUNT
+                    {
+                        continue;
+                    }
+                    if let Some(existing) = state.settings.keys.get(&key) {
+                        if update.seed {
+                            if existing.value != update.value {
+                                losers.insert(key, existing.clone());
+                            }
+                            continue;
+                        }
+                        let incoming_newer = (update.at, computer.as_str())
+                            > (existing.at, existing.computer.as_str());
+                        if !incoming_newer {
+                            if existing.value != update.value {
+                                losers.insert(key, existing.clone());
+                            }
+                            continue;
+                        }
+                        if existing.value == update.value {
+                            continue;
+                        }
+                    }
+                    state.settings.rev += 1;
+                    let entry = SettingEntry {
+                        value: update.value,
+                        at: update.at,
+                        rev: state.settings.rev,
+                        device: device.clone(),
+                        computer: computer.clone(),
+                    };
+                    state.settings.keys.insert(key.clone(), entry);
+                    written_here.insert(key);
+                    dirty = true;
+                }
+                if dirty {
+                    let bytes = serde_json::to_vec_pretty(&state.settings).map_err(failed)?;
+                    write_atomic(self.settings_file(), &bytes).map_err(failed)?;
+                    self.settings_changed.notify_all();
+                }
+
+                // Long-poll push: when an idle client is already up to date and asks for `waitMs`,
+                // sleep on the Condvar (zero CPU/wire) and wake up the millisecond another machine writes.
+                let capped_wait = wait_ms.min(MAX_SETTINGS_WAIT_MS);
+                if capped_wait > 0
+                    && !dirty
+                    && losers.is_empty()
+                    && epoch.as_deref() == Some(state.epoch.as_str())
+                    && since == Some(state.settings.rev)
+                {
+                    let target_epoch = state.epoch.clone();
+                    let target_rev = state.settings.rev;
+                    let (resumed, _) = self
+                        .settings_changed
+                        .wait_timeout_while(guard, Duration::from_millis(capped_wait), |opt| {
+                            opt.as_ref().is_some_and(|s| {
+                                s.epoch == target_epoch && s.settings.rev == target_rev
+                            })
+                        })
+                        .unwrap_or_else(|e| e.into_inner());
+                    guard = resumed;
+                }
+
+                let state = guard.as_ref().unwrap();
+                let same_epoch = epoch.as_deref() == Some(state.epoch.as_str());
+                if same_epoch {
+                    if let Some(since_rev) = since {
+                        if since_rev <= state.settings.rev {
+                            let mut delta: BTreeMap<String, SettingEntry> = state
+                                .settings
+                                .keys
+                                .iter()
+                                .filter(|(k, e)| e.rev > since_rev && !written_here.contains(*k))
+                                .map(|(k, e)| (k.clone(), e.clone()))
+                                .collect();
+                            for (k, e) in losers {
+                                delta.entry(k).or_insert(e);
+                            }
+                            if delta.is_empty() && since_rev <= prev_rev {
+                                return Ok(json!({
+                                    "rev": state.settings.rev,
+                                    "epoch": state.epoch,
+                                    "unchanged": true,
+                                    "count": state.settings.keys.len(),
+                                }));
+                            }
+                            if !delta.is_empty() {
+                                let mut out = json!({
+                                    "rev": state.settings.rev,
+                                    "epoch": state.epoch,
+                                    "delta": true,
+                                    "count": state.settings.keys.len(),
+                                });
+                                if let Some(obj) = out.as_object_mut() {
+                                    if let Value::Object(packed) = pack_changes(&delta, z) {
+                                        obj.extend(packed);
+                                    }
+                                }
+                                return Ok(out);
+                            }
+                            return Ok(json!({
+                                "rev": state.settings.rev,
+                                "epoch": state.epoch,
+                                "unchanged": true,
+                                "count": state.settings.keys.len(),
+                            }));
+                        }
+                    }
+                }
+                let mut out = json!({
+                    "rev": state.settings.rev,
+                    "epoch": state.epoch,
+                    "full": true,
+                    "count": state.settings.keys.len(),
+                });
+                if let Some(obj) = out.as_object_mut() {
+                    if let Value::Object(packed) = pack_changes(&state.settings.keys, z) {
+                        obj.extend(packed);
+                    }
+                }
+                Ok(out)
+            }
+            Ask::PutWip {
+                id,
+                base,
+                commit,
+                branch,
+                device,
+                computer,
+                mut files,
+                skipped,
+                bundle,
+                at,
+            } => {
+                room()?;
+                if !clanker_core::code_transfer::is_commit_id(&base)
+                    || !clanker_core::code_transfer::is_commit_id(&commit)
+                {
+                    return Err(wrong("invalid wip commit id"));
+                }
+                if bundle.len() > (MAX_WIP_BUNDLE * 4 / 3) + 64 {
+                    return Err(wrong("wip bundle exceeds size limit"));
+                }
+                let raw =
+                    b64_decode(&bundle).ok_or_else(|| wrong("invalid wip bundle encoding"))?;
+                if raw.is_empty() || raw.len() > MAX_WIP_BUNDLE {
+                    return Err(wrong("wip bundle exceeds size limit"));
+                }
+                files.truncate(MAX_WIP_FILES);
+                let meta = WipMeta {
+                    commit,
+                    base,
+                    branch,
+                    device,
+                    computer,
+                    files,
+                    skipped,
+                    bytes: raw.len() as u64,
+                    at: if at > 0 {
+                        at
+                    } else {
+                        crate::state::now_unix_ms()
+                    },
+                };
+                self.with(|_| {
+                    fs::create_dir_all(&self.wip_dir).map_err(failed)?;
+                    write_atomic(&self.wip_bundle_file(&id), &raw).map_err(failed)?;
+                    let meta_bytes = serde_json::to_vec(&meta).map_err(failed)?;
+                    write_atomic(&self.wip_meta_file(&id), &meta_bytes).map_err(failed)?;
+                    Ok(json!({
+                        "stored": true,
+                        "bytes": meta.bytes,
+                        "commit": meta.commit,
+                        "base": meta.base,
+                    }))
+                })
+            }
+            Ask::GetWip { id } => self.with(|_| {
+                let Ok(meta_bytes) = fs::read(self.wip_meta_file(&id)) else {
+                    return Ok(json!({ "found": false }));
+                };
+                let Ok(bundle_bytes) = fs::read(self.wip_bundle_file(&id)) else {
+                    return Ok(json!({ "found": false }));
+                };
+                let meta: WipMeta = match serde_json::from_slice(&meta_bytes) {
+                    Ok(meta) => meta,
+                    Err(_) => return Ok(json!({ "found": false })),
+                };
+                Ok(json!({
+                    "found": true,
+                    "meta": meta,
+                    "bundle": b64_encode(&bundle_bytes),
+                }))
+            }),
+            Ask::ClearWip { id } => self.with(|_| {
+                self.remove_wip(&id);
+                Ok(json!({ "cleared": true }))
+            }),
+            Ask::SyncUsage {
+                computer,
+                device,
+                platform,
+                hash,
+                updated_at,
+                payload,
+            } => {
+                let clean_comp = computer.trim().to_owned();
+                if let Some(body) = payload {
+                    if !is_chat_id(&clean_comp) {
+                        return Err(wrong("invalid computer id"));
+                    }
+                    room()?;
+                    let encoded_len = serde_json::to_vec(&body)
+                        .map(|b| b.len())
+                        .unwrap_or(MAX_USAGE_SNAPSHOT_BYTES + 1);
+                    if encoded_len > MAX_USAGE_SNAPSHOT_BYTES {
+                        return Err(wrong("usage snapshot exceeds size limit"));
+                    }
+                    self.with(|_| {
+                        let target = self.usage_file(&clean_comp);
+                        let same_hash = !hash.is_empty()
+                            && fs::read(&target)
+                                .ok()
+                                .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+                                .and_then(|v| v["hash"].as_str().map(str::to_owned))
+                                .is_some_and(|existing| existing == hash);
+                        if !same_hash {
+                            fs::create_dir_all(&self.usage_dir).map_err(failed)?;
+                            let record = json!({
+                                "computer": clean_comp,
+                                "device": device,
+                                "platform": platform,
+                                "hash": hash,
+                                "updatedAt": if updated_at > 0 { updated_at } else { crate::state::now_unix_ms() },
+                                "payload": body,
+                            });
+                            let bytes = serde_json::to_vec(&record).map_err(failed)?;
+                            write_atomic(&target, &bytes).map_err(failed)?;
+                        }
+                        Ok(())
+                    })?;
+                }
+                self.with(|_| {
+                    let mut machines: Vec<Value> = Vec::new();
+                    if let Ok(entries) = fs::read_dir(&self.usage_dir) {
+                        for entry in entries.flatten() {
+                            if machines.len() >= MAX_USAGE_MACHINES {
+                                break;
+                            }
+                            let path = entry.path();
+                            if path.extension().and_then(|s| s.to_str()) != Some("json") {
+                                continue;
+                            }
+                            if let Ok(raw) = fs::read(&path) {
+                                if let Ok(val) = serde_json::from_slice::<Value>(&raw) {
+                                    if val.is_object() && val["payload"].is_object() {
+                                        machines.push(val);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    machines.sort_by(|a, b| {
+                        let da = a["device"].as_str().unwrap_or("");
+                        let db = b["device"].as_str().unwrap_or("");
+                        da.cmp(db)
+                    });
+                    Ok(json!({ "machines": machines }))
+                })
+            }
+            Ask::Vault {
+                since,
+                epoch,
+                computer,
+                device,
+                base_rev,
+                put,
+            } => {
+                if let Some(mut env) = put {
+                    room()?;
+                    if env.kdf.is_empty()
+                        || env.kdf.len() > 64
+                        || env.salt.is_empty()
+                        || env.salt.len() > 256
+                        || env.iv.is_empty()
+                        || env.iv.len() > 256
+                        || env.tag.is_empty()
+                        || env.tag.len() > 256
+                        || env.ciphertext.is_empty()
+                        || env.ciphertext.len() > MAX_VAULT_BYTES
+                    {
+                        return Err(wrong("invalid vault envelope"));
+                    }
+                    self.with(|state| {
+                        let current = self.load_vault();
+                        let cur_rev = current.as_ref().map_or(0, |v| v.rev);
+                        let expected = base_rev.unwrap_or(0);
+                        if expected != cur_rev {
+                            return Ok(json!({
+                                "exists": current.is_some(),
+                                "conflict": true,
+                                "rev": cur_rev,
+                                "epoch": state.epoch,
+                                "vault": current,
+                            }));
+                        }
+                        env.rev = cur_rev + 1;
+                        env.updated_at = if env.updated_at > 0 {
+                            env.updated_at
+                        } else {
+                            crate::state::now_unix_ms()
+                        };
+                        if !device.is_empty() {
+                            env.device = device.chars().take(120).collect();
+                        }
+                        if !computer.is_empty() {
+                            env.computer = computer.chars().take(120).collect();
+                        }
+                        let bytes = serde_json::to_vec(&env).map_err(failed)?;
+                        if let Some(parent) = self.vault_file.parent() {
+                            fs::create_dir_all(parent).map_err(failed)?;
+                        }
+                        write_atomic(&self.vault_file, &bytes).map_err(failed)?;
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::PermissionsExt;
+                            let _ = fs::set_permissions(
+                                &self.vault_file,
+                                fs::Permissions::from_mode(0o600),
+                            );
+                        }
+                        Ok(json!({
+                            "exists": true,
+                            "conflict": false,
+                            "rev": env.rev,
+                            "epoch": state.epoch,
+                            "vault": env,
+                        }))
+                    })
+                } else {
+                    self.with(|state| {
+                        let current = self.load_vault();
+                        let Some(vault) = current else {
+                            return Ok(json!({
+                                "exists": false,
+                                "rev": 0,
+                                "epoch": state.epoch,
+                            }));
+                        };
+                        if epoch.as_deref() == Some(state.epoch.as_str())
+                            && since == Some(vault.rev)
+                        {
+                            return Ok(json!({
+                                "exists": true,
+                                "rev": vault.rev,
+                                "epoch": state.epoch,
+                                "unchanged": true,
+                            }));
+                        }
+                        Ok(json!({
+                            "exists": true,
+                            "rev": vault.rev,
+                            "epoch": state.epoch,
+                            "vault": vault,
+                        }))
+                    })
+                }
+            }
+            Ask::LivePut {
+                id,
+                turn_id,
+                computer,
+                device,
+                agent,
+                model_label,
+                started_at,
+                user_text,
+                reset,
+                text_append,
+                thought_append,
+                steps,
+                done,
+                clear,
+            } => {
+                let now = crate::state::now_unix_ms();
+                let mut guard = lock(&self.live);
+                guard.ensure_epoch();
+                guard.prune(now);
+                if clear {
+                    if guard.chats.remove(&id).is_some() {
+                        guard.rev += 1;
+                        self.live_changed.notify_all();
+                    }
+                    return Ok(json!({
+                        "rev": guard.rev,
+                        "epoch": guard.epoch,
+                        "cleared": true,
+                    }));
+                }
+                if !guard.chats.contains_key(&id) && guard.chats.len() >= MAX_LIVE_CHATS {
+                    if let Some(oldest_id) = guard
+                        .chats
+                        .iter()
+                        .min_by_key(|(_, e)| e.updated_at)
+                        .map(|(k, _)| k.clone())
+                    {
+                        guard.chats.remove(&oldest_id);
+                    }
+                }
+                let next_rev = guard.rev + 1;
+                let entry = guard
+                    .chats
+                    .entry(id.clone())
+                    .or_insert_with(|| LiveChatState {
+                        id: id.clone(),
+                        turn_id: turn_id.clone(),
+                        computer: computer.clone(),
+                        device: device.clone(),
+                        started_at: if started_at > 0 { started_at } else { now },
+                        updated_at: now,
+                        ..LiveChatState::default()
+                    });
+                let new_turn = reset
+                    || (!turn_id.is_empty() && entry.turn_id != turn_id)
+                    || (!computer.is_empty() && entry.computer != computer);
+                if new_turn {
+                    entry.turn_id = turn_id;
+                    entry.computer = computer;
+                    entry.device = device;
+                    entry.started_at = if started_at > 0 { started_at } else { now };
+                    entry.text.clear();
+                    entry.steps.clear();
+                    entry.user_text = None;
+                    entry.done = false;
+                } else if !device.is_empty() {
+                    entry.device = device;
+                }
+                if let Some(a) = agent.filter(|s| !s.is_empty()) {
+                    entry.agent = Some(a);
+                }
+                if let Some(m) = model_label.filter(|s| !s.is_empty()) {
+                    entry.model_label = Some(m);
+                }
+                if let Some(mut u) = user_text {
+                    cap_utf8_bytes(&mut u, MAX_LIVE_USER_BYTES);
+                    entry.user_text = Some(u);
+                }
+                if let Some(delta) = text_append {
+                    if !delta.is_empty() && entry.text.len() < MAX_LIVE_TEXT_BYTES {
+                        entry.text.push_str(&delta);
+                        cap_utf8_bytes(&mut entry.text, MAX_LIVE_TEXT_BYTES);
+                    }
+                }
+                if let Some(td) = thought_append {
+                    let target_idx = td.idx.unwrap_or_else(|| {
+                        if let Some(last_idx) = entry.steps.len().checked_sub(1) {
+                            let last = &entry.steps[last_idx];
+                            if last["t"] == "th" && last["dn"] == false {
+                                return last_idx;
+                            }
+                        }
+                        entry.steps.len()
+                    });
+                    if target_idx < MAX_LIVE_STEPS {
+                        if target_idx >= entry.steps.len() {
+                            while entry.steps.len() < target_idx {
+                                entry.steps.push(Value::Null);
+                            }
+                            let mut x = td.append;
+                            cap_thought_inline(&mut x, 4096);
+                            let mut obj = serde_json::Map::new();
+                            obj.insert("t".into(), json!("th"));
+                            obj.insert("o".into(), json!(td.offset));
+                            obj.insert("x".into(), json!(x));
+                            obj.insert("dn".into(), json!(td.done.unwrap_or(false)));
+                            if let Some(d) = td.duration_ms {
+                                obj.insert("d".into(), json!(d));
+                            }
+                            if let Some(tr) = td.truncated {
+                                obj.insert("tr".into(), json!(tr));
+                            }
+                            if td.interrupted == Some(true) {
+                                obj.insert("i".into(), json!(true));
+                            }
+                            entry.steps.push(Value::Object(obj));
+                        } else if let Some(obj) = entry.steps[target_idx].as_object_mut() {
+                            if !td.append.is_empty() {
+                                let mut cur = obj
+                                    .get("x")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
+                                    .to_owned();
+                                cur.push_str(&td.append);
+                                cap_thought_inline(&mut cur, 4096);
+                                obj.insert("x".into(), json!(cur));
+                            }
+                            if let Some(dn) = td.done {
+                                obj.insert("dn".into(), json!(dn));
+                            }
+                            if let Some(d) = td.duration_ms {
+                                obj.insert("d".into(), json!(d));
+                            }
+                            if let Some(tr) = td.truncated {
+                                obj.insert("tr".into(), json!(tr));
+                            }
+                            if td.interrupted == Some(true) {
+                                obj.insert("i".into(), json!(true));
+                            }
+                        }
+                    }
+                }
+                for op in steps {
+                    if op.idx >= MAX_LIVE_STEPS || !op.step.is_object() {
+                        continue;
+                    }
+                    let encoded_len = serde_json::to_vec(&op.step)
+                        .map(|b| b.len())
+                        .unwrap_or(MAX_LIVE_STEP_BYTES + 1);
+                    if encoded_len > MAX_LIVE_STEP_BYTES {
+                        continue;
+                    }
+                    while entry.steps.len() <= op.idx {
+                        entry.steps.push(Value::Null);
+                    }
+                    if op.patch {
+                        if let (Some(dst), Some(src)) =
+                            (entry.steps[op.idx].as_object_mut(), op.step.as_object())
+                        {
+                            for (k, v) in src {
+                                dst.insert(k.clone(), v.clone());
+                            }
+                        } else {
+                            entry.steps[op.idx] = op.step;
+                        }
+                    } else {
+                        entry.steps[op.idx] = op.step;
+                    }
+                }
+                if done {
+                    entry.done = true;
+                }
+                entry.updated_at = now;
+                entry.rev = next_rev;
+                let chat_rev = entry.rev;
+                guard.rev = next_rev;
+                let rev = guard.rev;
+                let epoch = guard.epoch.clone();
+                self.live_changed.notify_all();
+                Ok(json!({
+                    "rev": rev,
+                    "chatRev": chat_rev,
+                    "epoch": epoch,
+                }))
+            }
+            Ask::LivePoll {
+                since,
+                epoch,
+                computer,
+                chat_id,
+                chat_rev,
+                z,
+                wait_ms,
+            } => {
+                let now = crate::state::now_unix_ms();
+                let mut guard = lock(&self.live);
+                guard.ensure_epoch();
+                guard.prune(now);
+
+                let want_chat_now = |store: &LiveStore| -> bool {
+                    let Some(cid) = chat_id.as_deref().filter(|s| !s.is_empty()) else {
+                        return false;
+                    };
+                    store.chats.get(cid).is_some_and(|e| {
+                        (computer.is_empty() || e.computer != computer) && chat_rev != Some(e.rev)
+                    })
+                };
+
+                let capped_wait = wait_ms.min(MAX_LIVE_WAIT_MS);
+                if capped_wait > 0
+                    && epoch.as_deref() == Some(guard.epoch.as_str())
+                    && since == Some(guard.rev)
+                    && !want_chat_now(&guard)
+                {
+                    let target_epoch = guard.epoch.clone();
+                    let target_rev = guard.rev;
+                    let (resumed, _) = self
+                        .live_changed
+                        .wait_timeout_while(guard, Duration::from_millis(capped_wait), |store| {
+                            store.epoch == target_epoch && store.rev == target_rev
+                        })
+                        .unwrap_or_else(|e| e.into_inner());
+                    guard = resumed;
+                    guard.prune(crate::state::now_unix_ms());
+                }
+
+                let same_epoch = epoch.as_deref() == Some(guard.epoch.as_str());
+                let chat_entry = chat_id
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .and_then(|cid| guard.chats.get(cid))
+                    .filter(|e| computer.is_empty() || e.computer != computer);
+                let chat_needs_send = chat_entry.is_some_and(|e| chat_rev != Some(e.rev));
+                if same_epoch && since == Some(guard.rev) && !chat_needs_send {
+                    return Ok(json!({
+                        "rev": guard.rev,
+                        "epoch": guard.epoch,
+                        "unchanged": true,
+                    }));
+                }
+
+                let active: Vec<Value> = guard
+                    .chats
+                    .values()
+                    .filter(|e| computer.is_empty() || e.computer != computer)
+                    .map(LiveChatState::summary)
+                    .collect();
+
+                let mut out = json!({
+                    "rev": guard.rev,
+                    "epoch": guard.epoch,
+                    "unchanged": false,
+                    "active": active,
+                });
+                if let Some(entry) = chat_entry.filter(|e| chat_rev != Some(e.rev)) {
+                    let chat_val = serde_json::to_value(entry).map_err(failed)?;
+                    if z {
+                        if let Ok(raw) = serde_json::to_vec(&chat_val) {
+                            if let Some(packed) = compress_json(&raw) {
+                                out["chatZ"] = Value::String(packed);
+                            } else {
+                                out["chat"] = chat_val;
+                            }
+                        } else {
+                            out["chat"] = chat_val;
+                        }
+                    } else {
+                        out["chat"] = chat_val;
+                    }
+                }
+                Ok(out)
+            }
+            Ask::WorkspacePut(put) => {
+                if !put.queues.is_empty() || !put.drafts.is_empty() || put.scheduler.is_some() {
+                    room()?;
+                }
+                self.workspace_put(put)
+            }
+            Ask::WorkspacePoll {
+                since,
+                presence_since,
+                epoch,
+                computer,
+                z,
+                wait_ms,
+            } => self.workspace_poll(since, presence_since, epoch, &computer, z, wait_ms),
         }
     }
 
@@ -1099,6 +2447,18 @@ impl HubShelf {
                 let _ = fs::remove_file(file);
             }
         }
+        if let Ok(entries) = fs::read_dir(&self.wip_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let age = fs::metadata(&path)
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|at| at.elapsed().ok());
+                if age.is_some_and(|age| age > WIP_MAX_AGE) {
+                    let _ = fs::remove_file(path);
+                }
+            }
+        }
     }
 }
 
@@ -1111,8 +2471,18 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let at = dir.clone();
         (dir, move || HubShelf {
-            dir: at.clone(),
+            dir: at.join("chats"),
+            settings_file: at.join("settings.json"),
+            vault_file: at.join("vault.json"),
+            workspace_file: at.join("workspace.json"),
+            wip_dir: at.join("wip"),
+            usage_dir: at.join("usage"),
             state: Mutex::new(None),
+            settings_changed: Condvar::new(),
+            live: Mutex::new(LiveStore::default()),
+            live_changed: Condvar::new(),
+            workspace: Mutex::new(None),
+            workspace_changed: Condvar::new(),
         })
     }
 
@@ -1296,5 +2666,745 @@ mod tests {
         assert_eq!(gm["results"].as_array().unwrap().len(), 2);
 
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn settings_delta_lww_denylist_and_persistence_work() {
+        let (dir, open) = world("settings");
+        let shelf = open();
+
+        // First poll returns empty full snapshot.
+        let r0 = ask(&shelf, json!({ "op": "settings" }));
+        assert_eq!(r0["full"], true);
+        assert_eq!(r0["rev"], 0);
+        let epoch = r0["epoch"].as_str().unwrap().to_owned();
+
+        // Push one allowed setting + one denied machine-local setting.
+        let r1 = ask(
+            &shelf,
+            json!({
+                "op": "settings",
+                "since": 0,
+                "epoch": epoch,
+                "computer": "laptop",
+                "device": "Dev-Laptop",
+                "changes": {
+                    "aiChatPanel.detailLevel": { "value": 2, "at": 1000 },
+                    "aiChatPanel.syncChatsThrough": { "value": "node-1", "at": 1000 },
+                    "aiChatPanel.permissionMode": { "value": "fullAccess", "at": 1000 },
+                    "aiChatPanel.voiceMicDevice": { "value": "USB Mic", "at": 1000 }
+                }
+            }),
+        );
+        assert_eq!(r1["rev"], 1);
+        assert_eq!(r1["unchanged"], true);
+        assert_eq!(r1["count"], 1);
+
+        // Idle poll with current rev + epoch is tiny unchanged response.
+        let idle = ask(
+            &shelf,
+            json!({ "op": "settings", "since": 1, "epoch": epoch, "computer": "laptop" }),
+        );
+        assert_eq!(idle["unchanged"], true);
+        assert!(idle.get("changes").is_none());
+
+        // Second machine polls from rev 0 and gets only the 1 allowed delta.
+        let win = ask(
+            &shelf,
+            json!({ "op": "settings", "since": 0, "epoch": epoch, "computer": "win" }),
+        );
+        assert_eq!(win["delta"], true);
+        assert_eq!(win["changes"]["aiChatPanel.detailLevel"]["value"], 2);
+        assert!(win["changes"].get("aiChatPanel.syncChatsThrough").is_none());
+        assert!(win["changes"].get("aiChatPanel.permissionMode").is_none());
+
+        // Stale write loses LWW and returns the winning value back to the sender.
+        let stale = ask(
+            &shelf,
+            json!({
+                "op": "settings",
+                "since": 1,
+                "epoch": epoch,
+                "computer": "win",
+                "changes": { "aiChatPanel.detailLevel": { "value": 5, "at": 900 } }
+            }),
+        );
+        assert_eq!(stale["rev"], 1);
+        assert_eq!(stale["delta"], true);
+        assert_eq!(stale["changes"]["aiChatPanel.detailLevel"]["value"], 2);
+
+        // Newer write wins LWW and bumps rev.
+        let newer = ask(
+            &shelf,
+            json!({
+                "op": "settings",
+                "since": 1,
+                "epoch": epoch,
+                "computer": "win",
+                "device": "Dev-Desktop",
+                "changes": { "aiChatPanel.detailLevel": { "value": 4, "at": 2000 } }
+            }),
+        );
+        assert_eq!(newer["rev"], 2);
+        assert_eq!(newer["unchanged"], true);
+
+        // Second machine joining with seed: true never overwrites existing hub keys, and fills missing ones.
+        let join = ask(
+            &shelf,
+            json!({
+                "op": "settings",
+                "computer": "win2",
+                "device": "Win2",
+                "changes": {
+                    "aiChatPanel.detailLevel": { "value": 1, "at": 99999, "seed": true },
+                    "aiChatPanel.statusWording": { "value": "silly", "at": 99999, "seed": true }
+                }
+            }),
+        );
+        assert_eq!(join["full"], true);
+        assert_eq!(join["changes"]["aiChatPanel.detailLevel"]["value"], 4);
+        assert_eq!(
+            join["changes"]["aiChatPanel.statusWording"]["value"],
+            "silly"
+        );
+
+        // Persists across hub restart (new epoch forces full resync).
+        let reloaded = open();
+        let after_restart = ask(
+            &reloaded,
+            json!({ "op": "settings", "since": 2, "epoch": epoch, "computer": "laptop" }),
+        );
+        assert_eq!(after_restart["full"], true);
+        assert_eq!(
+            after_restart["changes"]["aiChatPanel.detailLevel"]["value"],
+            4
+        );
+        assert_eq!(
+            after_restart["changes"]["aiChatPanel.statusWording"]["value"],
+            "silly"
+        );
+
+        // Portable Clanker state keys (voiceDictionary, routingConfig, folders/pins) sync; unknown state keys are rejected.
+        let state_push = ask(
+            &reloaded,
+            json!({
+                "op": "settings",
+                "computer": "laptop",
+                "changes": {
+                    "clankerState.voiceDictionary": { "value": { "version": 2, "terms": [{ "term": "clankerd" }] }, "at": 3000 },
+                    "clankerState.routingConfig": { "value": { "router_mode": "auto" }, "at": 3000 },
+                    "clankerState.projects": { "value": { "version": 1, "projects": [{ "id": "p1", "name": "Clanker", "rootHint": "dev:Clanker-Controller" }] }, "at": 3000 },
+                    "clankerState.chatFolders": { "value": [{ "id": "f1", "name": "Work" }], "at": 3000 },
+                    "clankerState.pinnedChatIds": { "value": ["c1"], "at": 3000 },
+                    "clankerState.favoriteModels": { "value": ["claude-opus-4-6"], "at": 3000 },
+                    "clankerState.contacts": { "value": { "version": 1, "contacts": [] }, "at": 3000 },
+                    "clankerState.knowledge": { "value": { "repos": [] }, "at": 3000 },
+                    "aiChatPanel.acpAgents": { "value": { "opencode": { "command": "/home/dev/bin/opencode" } }, "at": 3000 },
+                    "clankerState.unknownSecret": { "value": "nope", "at": 3000 }
+                }
+            }),
+        );
+        assert!(state_push["changes"]
+            .get("clankerState.voiceDictionary")
+            .is_some());
+        assert!(state_push["changes"]
+            .get("clankerState.routingConfig")
+            .is_some());
+        assert!(state_push["changes"].get("clankerState.projects").is_some());
+        assert!(state_push["changes"]
+            .get("clankerState.chatFolders")
+            .is_some());
+        assert!(state_push["changes"]
+            .get("clankerState.pinnedChatIds")
+            .is_some());
+        assert!(state_push["changes"]
+            .get("clankerState.favoriteModels")
+            .is_some());
+        assert!(state_push["changes"].get("clankerState.contacts").is_some());
+        assert!(state_push["changes"]
+            .get("clankerState.knowledge")
+            .is_some());
+        assert!(state_push["changes"].get("aiChatPanel.acpAgents").is_none());
+        assert!(state_push["changes"]
+            .get("clankerState.unknownSecret")
+            .is_none());
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn wip_handoff_put_get_clear_and_delete_work() {
+        let (dir, open) = world("wip");
+        let shelf = open();
+        let base = "a".repeat(40);
+        let commit = "b".repeat(40);
+        let bundle = b64_encode(b"# v2 git bundle\nfake-pack-bytes");
+
+        assert_eq!(
+            ask(&shelf, json!({ "op": "getWip", "id": "c1" }))["found"],
+            false
+        );
+
+        let put = ask(
+            &shelf,
+            json!({
+                "op": "putWip",
+                "id": "c1",
+                "base": base,
+                "commit": commit,
+                "branch": "main",
+                "device": "Dev-Laptop",
+                "computer": "laptop",
+                "files": ["src/app.ts"],
+                "skipped": [{ "path": ".env", "reason": "secret" }],
+                "bundle": bundle,
+                "at": 12345
+            }),
+        );
+        assert_eq!(put["stored"], true);
+        assert_eq!(put["commit"], commit);
+
+        let got = ask(&shelf, json!({ "op": "getWip", "id": "c1" }));
+        assert_eq!(got["found"], true);
+        assert_eq!(got["meta"]["base"], base);
+        assert_eq!(got["meta"]["device"], "Dev-Laptop");
+        assert_eq!(got["meta"]["files"], json!(["src/app.ts"]));
+        assert_eq!(got["bundle"], bundle);
+
+        // Clear removes the WIP snapshot cleanly.
+        assert_eq!(
+            ask(&shelf, json!({ "op": "clearWip", "id": "c1" }))["cleared"],
+            true
+        );
+        assert_eq!(
+            ask(&shelf, json!({ "op": "getWip", "id": "c1" }))["found"],
+            false
+        );
+
+        // Deleting a chat also removes its stored WIP snapshot.
+        let _ = ask(
+            &shelf,
+            json!({ "op": "add", "id": "c2", "entries": [say("a", "hi")] }),
+        );
+        let _ = ask(
+            &shelf,
+            json!({
+                "op": "putWip",
+                "id": "c2",
+                "base": base,
+                "commit": commit,
+                "bundle": bundle
+            }),
+        );
+        assert_eq!(
+            ask(&shelf, json!({ "op": "getWip", "id": "c2" }))["found"],
+            true
+        );
+        assert_eq!(
+            ask(&shelf, json!({ "op": "delete", "id": "c2", "n": 1 }))["gone"],
+            true
+        );
+        assert_eq!(
+            ask(&shelf, json!({ "op": "getWip", "id": "c2" }))["found"],
+            false
+        );
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn usage_history_sync_stores_merges_and_dedupes_machines() {
+        let (dir, open) = world("usage");
+        let shelf = open();
+
+        let empty = ask(&shelf, json!({ "op": "syncUsage" }));
+        assert_eq!(empty["machines"].as_array().unwrap().len(), 0);
+
+        let r1 = ask(
+            &shelf,
+            json!({
+                "op": "syncUsage",
+                "computer": "laptop-1",
+                "device": "dev-laptop",
+                "platform": "linux",
+                "hash": "h1",
+                "updatedAt": 1000,
+                "payload": { "ranges": { "30d": { "totals": { "total": 120000 } } } }
+            }),
+        );
+        assert_eq!(r1["machines"].as_array().unwrap().len(), 1);
+
+        let r2 = ask(
+            &shelf,
+            json!({
+                "op": "syncUsage",
+                "computer": "desktop-2",
+                "device": "Dev-Desktop",
+                "platform": "win32",
+                "hash": "h2",
+                "updatedAt": 2000,
+                "payload": { "ranges": { "30d": { "totals": { "total": 80000 } } } }
+            }),
+        );
+        let machines = r2["machines"].as_array().unwrap();
+        assert_eq!(machines.len(), 2);
+        assert_eq!(machines[0]["device"], "Dev-Desktop");
+        assert_eq!(machines[1]["device"], "dev-laptop");
+
+        // Reloading shelf from disk keeps all stored machine snapshots.
+        let reloaded = open();
+        let r3 = ask(&reloaded, json!({ "op": "syncUsage" }));
+        assert_eq!(r3["machines"].as_array().unwrap().len(), 2);
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn settings_long_poll_wakes_immediately_and_z_compresses() {
+        let (dir, open) = world("settings-wait-z");
+        let shelf = std::sync::Arc::new(open());
+        let big_dict: Vec<String> = (0..200)
+            .map(|i| format!("custom-engineering-term-{i:04}"))
+            .collect();
+        let init = ask(
+            &shelf,
+            json!({
+                "op": "settings",
+                "computer": "laptop",
+                "device": "Dev-Laptop",
+                "changes": {
+                    "clankerState.voiceDictionary": { "value": big_dict, "at": 1000 }
+                }
+            }),
+        );
+        let epoch = init["epoch"].as_str().unwrap().to_owned();
+        let rev = init["rev"].as_u64().unwrap();
+
+        // Full fetch with z=true compresses the payload dramatically.
+        let zipped = ask(&shelf, json!({ "op": "settings", "z": true }));
+        let z_str = zipped["z"].as_str().expect("expected compressed z payload");
+        let raw_bytes = decompress_json(z_str).unwrap();
+        assert!(
+            z_str.len() * 3 < raw_bytes.len(),
+            "expected >66% compression"
+        );
+
+        // Long-poll wait wakes up immediately (<500ms) when another machine writes a setting.
+        let shelf_bg = std::sync::Arc::clone(&shelf);
+        let ep_bg = epoch.clone();
+        let started = std::time::Instant::now();
+        let waiter = thread::spawn(move || {
+            ask(
+                &shelf_bg,
+                json!({
+                    "op": "settings",
+                    "since": rev,
+                    "epoch": ep_bg,
+                    "computer": "win",
+                    "waitMs": 5000
+                }),
+            )
+        });
+        thread::sleep(Duration::from_millis(60));
+        ask(
+            &shelf,
+            json!({
+                "op": "settings",
+                "computer": "laptop",
+                "changes": {
+                    "aiChatPanel.detailLevel": { "value": "compact", "at": 2000 }
+                }
+            }),
+        );
+        let woke = waiter.join().unwrap();
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "long-poll took too long: {elapsed:?}"
+        );
+        assert_eq!(woke["delta"], true);
+        assert_eq!(
+            woke["changes"]["aiChatPanel.detailLevel"]["value"],
+            "compact"
+        );
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn vault_stores_opaque_ciphertext_with_optimistic_concurrency() {
+        let (dir, open) = world("vault");
+        let shelf = open();
+
+        // Empty hub reports exists: false.
+        let empty = ask(&shelf, json!({ "op": "vault" }));
+        assert_eq!(empty["exists"], false);
+        assert_eq!(empty["rev"], 0);
+        let epoch = empty["epoch"].as_str().unwrap().to_owned();
+
+        // First put with baseRev 0 succeeds and bumps rev to 1.
+        let first = ask(
+            &shelf,
+            json!({
+                "op": "vault",
+                "computer": "laptop",
+                "device": "Dev-Laptop",
+                "baseRev": 0,
+                "put": {
+                    "kdf": "scrypt-32768-8-1",
+                    "salt": "c2FsdDE=",
+                    "iv": "aXYx",
+                    "tag": "dGFnMQ==",
+                    "ciphertext": "Y2lwaGVyMQ==",
+                    "keyCount": 3
+                }
+            }),
+        );
+        assert_eq!(first["exists"], true);
+        assert_eq!(first["conflict"], false);
+        assert_eq!(first["rev"], 1);
+        assert_eq!(first["vault"]["keyCount"], 3);
+
+        // Unchanged poll with matching since+epoch returns tiny unchanged response.
+        let unchanged = ask(&shelf, json!({ "op": "vault", "since": 1, "epoch": epoch }));
+        assert_eq!(unchanged["unchanged"], true);
+        assert!(unchanged.get("vault").is_none());
+
+        // Stale baseRev=0 write fails with conflict and returns latest vault without overwriting.
+        let conflict = ask(
+            &shelf,
+            json!({
+                "op": "vault",
+                "computer": "win",
+                "device": "Dev-Desktop",
+                "baseRev": 0,
+                "put": {
+                    "kdf": "scrypt-32768-8-1",
+                    "salt": "c2FsdDE=",
+                    "iv": "aXYy",
+                    "tag": "dGFnMg==",
+                    "ciphertext": "Y2lwaGVyMg==",
+                    "keyCount": 4
+                }
+            }),
+        );
+        assert_eq!(conflict["conflict"], true);
+        assert_eq!(conflict["rev"], 1);
+        assert_eq!(conflict["vault"]["ciphertext"], "Y2lwaGVyMQ==");
+
+        // Retry with baseRev=1 succeeds and bumps rev to 2.
+        let second = ask(
+            &shelf,
+            json!({
+                "op": "vault",
+                "computer": "win",
+                "device": "Dev-Desktop",
+                "baseRev": 1,
+                "put": {
+                    "kdf": "scrypt-32768-8-1",
+                    "salt": "c2FsdDE=",
+                    "iv": "aXYy",
+                    "tag": "dGFnMg==",
+                    "ciphertext": "Y2lwaGVyMg==",
+                    "keyCount": 4
+                }
+            }),
+        );
+        assert_eq!(second["conflict"], false);
+        assert_eq!(second["rev"], 2);
+        assert_eq!(second["vault"]["ciphertext"], "Y2lwaGVyMg==");
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn live_put_and_long_poll_stream_compact_deltas_without_disk_writes() {
+        let (dir, open) = world("live");
+        let shelf = std::sync::Arc::new(open());
+
+        // Initial poll returns empty active list and establishes epoch + rev.
+        let init = ask(
+            &shelf,
+            json!({ "op": "livePoll", "computer": "laptop", "waitMs": 0 }),
+        );
+        let epoch = init["epoch"].as_str().unwrap().to_owned();
+        let rev0 = init["rev"].as_u64().unwrap();
+        assert_eq!(init["active"].as_array().unwrap().len(), 0);
+
+        // Background long-poll from laptop watching chat `c-live`.
+        let waiter_shelf = std::sync::Arc::clone(&shelf);
+        let waiter_epoch = epoch.clone();
+        let waiter = std::thread::spawn(move || {
+            let started = std::time::Instant::now();
+            let res = waiter_shelf
+                .handle(
+                    json!({
+                        "op": "livePoll",
+                        "computer": "laptop",
+                        "since": rev0,
+                        "epoch": waiter_epoch,
+                        "chatId": "c-live",
+                        "z": true,
+                        "waitMs": 5_000,
+                    }),
+                    || Ok(()),
+                )
+                .unwrap();
+            (started.elapsed(), res)
+        });
+
+        std::thread::sleep(Duration::from_millis(60));
+
+        // Desktop starts a turn with a thought + viewed-image read tool.
+        let p1 = ask(
+            &shelf,
+            json!({
+                "op": "livePut",
+                "id": "c-live",
+                "turnId": "t1",
+                "computer": "desktop",
+                "device": "Desktop",
+                "agent": "gemini",
+                "modelLabel": "Gemini Neon High",
+                "startedAt": 1000,
+                "userText": "Check the screenshot",
+                "reset": true,
+                "thoughtAppend": { "idx": 0, "offset": 0, "append": "Opening screenshot...", "done": false },
+                "steps": [
+                    { "idx": 1, "step": { "t": "tl", "o": 0, "id": "call1", "n": "read_file", "c": "shot.png", "dn": false } }
+                ]
+            }),
+        );
+        assert!(p1["rev"].as_u64().unwrap() > rev0);
+
+        let (elapsed, woken) = waiter.join().unwrap();
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "livePoll should wake immediately on livePut, took {elapsed:?}"
+        );
+        assert_eq!(woken["unchanged"], false);
+        assert_eq!(woken["active"][0]["id"], "c-live");
+        assert_eq!(woken["active"][0]["phase"], "tool");
+        assert_eq!(woken["active"][0]["toolName"], "read_file");
+        let chat_val = if let Some(packed) = woken["chatZ"].as_str() {
+            let raw = decompress_json(packed).unwrap();
+            serde_json::from_slice::<Value>(&raw).unwrap()
+        } else {
+            woken["chat"].clone()
+        };
+        assert_eq!(chat_val["device"], "Desktop");
+        assert_eq!(chat_val["steps"].as_array().unwrap().len(), 2);
+        assert_eq!(chat_val["steps"][0]["x"], "Opening screenshot...");
+
+        // Publisher sees ZERO own-computer entries when polling.
+        let self_poll = ask(
+            &shelf,
+            json!({ "op": "livePoll", "computer": "desktop", "chatId": "c-live", "waitMs": 0 }),
+        );
+        assert_eq!(self_poll["active"].as_array().unwrap().len(), 0);
+        assert!(self_poll.get("chat").is_none());
+
+        // Incremental delta appends text, patches step 1 done + thumb, and marks turn done.
+        ask(
+            &shelf,
+            json!({
+                "op": "livePut",
+                "id": "c-live",
+                "turnId": "t1",
+                "computer": "desktop",
+                "device": "Desktop",
+                "thoughtAppend": { "idx": 0, "append": " looks clean!", "done": true, "durationMs": 420 },
+                "textAppend": "All good.",
+                "steps": [
+                    { "idx": 1, "patch": true, "step": { "dn": true, "d": 95, "im": [{ "m": "image/jpeg", "d": "AA==" }] } }
+                ],
+                "done": true
+            }),
+        );
+        let final_poll = ask(
+            &shelf,
+            json!({ "op": "livePoll", "computer": "laptop", "chatId": "c-live", "waitMs": 0 }),
+        );
+        assert_eq!(final_poll["chat"]["text"], "All good.");
+        assert_eq!(final_poll["chat"]["done"], true);
+        assert_eq!(
+            final_poll["chat"]["steps"][0]["x"],
+            "Opening screenshot... looks clean!"
+        );
+        assert_eq!(final_poll["chat"]["steps"][1]["dn"], true);
+        assert_eq!(final_poll["chat"]["steps"][1]["im"][0]["d"], "AA==");
+        // Pure RAM-only: no files created on disk at all.
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn workspace_sync_merges_queues_drafts_scheduler_and_presence_with_long_poll() {
+        let (dir, open) = world("workspace-sync");
+        let shelf = std::sync::Arc::new(open());
+        let init = ask(
+            &shelf,
+            json!({ "op": "workspacePoll", "computer": "laptop", "waitMs": 0 }),
+        );
+        let epoch = init["epoch"].as_str().unwrap().to_owned();
+        let rev0 = init["rev"].as_u64().unwrap();
+        let prev0 = init["presenceRev"].as_u64().unwrap();
+
+        // Spawn a blocking long-poll waiter on laptop.
+        let s2 = std::sync::Arc::clone(&shelf);
+        let e2 = epoch.clone();
+        let waiter = std::thread::spawn(move || {
+            let started = std::time::Instant::now();
+            let res = ask(
+                &s2,
+                json!({
+                    "op": "workspacePoll",
+                    "computer": "laptop",
+                    "epoch": e2,
+                    "since": rev0,
+                    "presenceSince": prev0,
+                    "waitMs": 5000,
+                    "z": true
+                }),
+            );
+            (started.elapsed(), res)
+        });
+        std::thread::sleep(Duration::from_millis(40));
+
+        // Desktop pushes a prompt queue (with an attachment), a draft, a scheduled prompt, and typing presence.
+        let t0 = crate::state::now_unix_ms();
+        let put1 = ask(
+            &shelf,
+            json!({
+                "op": "workspacePut",
+                "computer": "desktop",
+                "device": "Desktop PC",
+                "queues": [{
+                    "chatId": "c-work",
+                    "paused": false,
+                    "pausedAt": t0,
+                    "order": ["turn:q1", "turn:q2"],
+                    "orderAt": t0,
+                    "turns": [
+                        {
+                            "id": "q1",
+                            "text": "Run tests first",
+                            "updatedAt": t0,
+                            "attachments": [{ "name": "shot.png", "size": 4200, "mimeType": "image/png", "originDevice": "Desktop PC" }]
+                        },
+                        { "id": "q2", "text": "Fix typo later", "updatedAt": t0 + 1 }
+                    ]
+                }],
+                "drafts": [{ "chatId": "c-work", "text": "Half-typed prompt...", "updatedAt": t0 + 2 }],
+                "scheduler": {
+                    "order": ["sched_1"],
+                    "orderAt": t0 + 3,
+                    "tasks": [{
+                        "id": "sched_1",
+                        "model": "claude",
+                        "prompt": "Nightly audit",
+                        "dispatchTrigger": "fixed-time",
+                        "dispatchTime": "2026-12-30T03:00:00Z",
+                        "status": "pending",
+                        "createdAt": "2026-12-29T17:00:00Z",
+                        "ownerComputer": "desktop",
+                        "ownerDevice": "Desktop PC",
+                        "updatedAt": t0 + 3
+                    }]
+                },
+                "presence": { "platform": "win32", "chatId": "c-work", "typing": true }
+            }),
+        );
+        assert_eq!(put1["changed"], true);
+
+        let (elapsed, woken) = waiter.join().unwrap();
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "long-poll woke in {elapsed:?}"
+        );
+        assert_eq!(woken["unchanged"], false);
+        let delta = if let Some(packed) = woken["deltaZ"].as_str() {
+            serde_json::from_slice::<Value>(&decompress_json(packed).unwrap()).unwrap()
+        } else {
+            woken["delta"].clone()
+        };
+        assert_eq!(
+            delta["queues"]["c-work"]["turns"]["q1"]["text"],
+            "Run tests first"
+        );
+        assert_eq!(delta["drafts"]["c-work"]["text"], "Half-typed prompt...");
+        assert_eq!(delta["scheduler"]["tasks"][0]["prompt"], "Nightly audit");
+        assert_eq!(delta["presence"][0]["device"], "Desktop PC");
+        assert_eq!(delta["presence"][0]["typing"], true);
+
+        // Phone edits q1 text WITHOUT attachments and cancels q2 (tombstone), plus edits sched_1 prompt.
+        ask(
+            &shelf,
+            json!({
+                "op": "workspacePut",
+                "computer": "phone-1",
+                "device": "iPhone",
+                "queues": [{
+                    "chatId": "c-work",
+                    "turns": [
+                        { "id": "q1", "text": "Run ONLY unit tests", "updatedAt": t0 + 1000 },
+                        { "id": "q2", "text": "", "deleted": true, "deletedAt": t0 + 1001, "updatedAt": t0 + 1001 }
+                    ]
+                }],
+                "scheduler": {
+                    "tasks": [{
+                        "id": "sched_1",
+                        "prompt": "Nightly audit (skip UI)",
+                        "updatedAt": t0 + 1002
+                    }]
+                }
+            }),
+        );
+
+        // Stale desktop resend of q2 (older timestamp) must NOT resurrect deleted q2!
+        ask(
+            &shelf,
+            json!({
+                "op": "workspacePut",
+                "computer": "desktop",
+                "device": "Desktop PC",
+                "queues": [{
+                    "chatId": "c-work",
+                    "turns": [{ "id": "q2", "text": "Stale zombie", "updatedAt": t0 + 500 }]
+                }]
+            }),
+        );
+
+        // Reload from disk to prove durable persistence and attachment + owner preservation!
+        let reloaded = open();
+        let snap = reloaded.workspace_web_snapshot(Some("c-work"), "");
+        let turns = snap["queues"]["c-work"]["turns"].as_array().unwrap();
+        assert_eq!(turns.len(), 1, "q2 stays tombstoned");
+        assert_eq!(turns[0]["id"], "q1");
+        assert_eq!(turns[0]["text"], "Run ONLY unit tests");
+        assert_eq!(
+            turns[0]["attachments"][0]["name"], "shot.png",
+            "phone text edit must preserve desktop attachment metadata"
+        );
+        let sched = snap["scheduler"]["tasks"].as_array().unwrap();
+        assert_eq!(sched.len(), 1);
+        assert_eq!(sched[0]["prompt"], "Nightly audit (skip UI)");
+        assert_eq!(
+            sched[0]["ownerComputer"], "desktop",
+            "phone edit must preserve execution ownerComputer"
+        );
+
+        // Presence-only update must NOT rewrite workspace.json or bump durable rev.
+        let rev_before_pres = reloaded.workspace_revs().0;
+        ask(
+            &reloaded,
+            json!({
+                "op": "workspacePut",
+                "computer": "laptop",
+                "device": "Laptop",
+                "presence": { "platform": "linux", "chatId": "c-work", "typing": false }
+            }),
+        );
+        assert_eq!(reloaded.workspace_revs().0, rev_before_pres);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

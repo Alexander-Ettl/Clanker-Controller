@@ -57,6 +57,9 @@ const OPS: Readonly<Record<string, OpSpec>> = Object.freeze({
   'people.read': { effect: 'external', worker: true }, // records a read receipt unless markRead is false
   'people.react': { effect: 'external', worker: false },
   'people.send': { effect: 'external', worker: false },
+  'builds.handoff': { effect: 'external', worker: false, usage: 'builds handoff "<prompt>" [--out <dir>] [--no-open] | watch [--out <dir>] | status | stop' },
+  'builds.status': { effect: 'read', worker: true },
+  'builds.stop': { effect: 'write', worker: false },
 });
 
 /** Operations a routine worker lane may not call. Mirrored by WORKER_FORBIDDEN_OPS in core/clankerd/src/ctl_server.rs. */
@@ -237,6 +240,31 @@ const TOOLS: readonly ToolSpec[] = [
     annotations: hints(false, true, false, true),
     ops: ['vscode.command'],
     plan: (args) => ({ op: 'vscode.command', params: args }),
+  },
+  {
+    name: 'clanker_3d_build',
+    title: 'Claude 3D Builds handoff',
+    description: 'Open claude.ai with a pre-filled 3D Builds prompt and watch Downloads for exported .3mf/.stl/.step files, auto-copying them into the active project and showing them inline in the 3D viewer.',
+    inputSchema: schema({
+      action: { type: 'string', enum: ['handoff', 'watch', 'status', 'stop'] },
+      prompt: str('3D object description to pre-fill on claude.ai.', { maxLength: 2000 }),
+      outDir: str('Project subfolder for imported models (default models/claude-3d).', { maxLength: 160 }),
+      openBrowser: { type: 'boolean', description: 'Open claude.ai in the browser (default true for handoff).' },
+    }),
+    annotations: hints(false, false, false, true),
+    ops: ['builds.handoff', 'builds.status', 'builds.stop'],
+    plan(args) {
+      const action = args.action || (args.prompt ? 'handoff' : 'status');
+      if (action === 'status') return { op: 'builds.status', params: {} };
+      if (action === 'stop') return { op: 'builds.stop', params: {} };
+      return {
+        op: 'builds.handoff',
+        params: {
+          ...pick(args, 'prompt', 'outDir'),
+          openBrowser: action === 'watch' ? false : args.openBrowser !== false,
+        },
+      };
+    },
   },
 ];
 

@@ -35,6 +35,7 @@ use crate::hub_code::{AttachParams, ChatParams};
 use crate::hub_web::{Device, HubWeb, Role};
 use crate::remote_gateway::{parse_query, percent_decode, read_line_capped};
 use crate::state::now_unix_ms;
+use crate::workspace_sync::{DraftPatch, PresencePatch, QueuePatch, SchedulerPatch, WorkspacePut};
 
 include!(concat!(env!("OUT_DIR"), "/web_assets.rs"));
 
@@ -74,8 +75,9 @@ const SECURITY_HEADERS: &str = "X-Content-Type-Options: nosniff\r\n\
     Permissions-Policy: camera=(), microphone=(), geolocation=()\r\n\
     Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; \
 img-src 'self' blob:; connect-src 'self'; manifest-src 'self'; base-uri 'none'; \
-form-action 'none'; frame-ancestors 'none'\r\n\
-    Connection: close\r\n";
+form-action 'none'; frame-ancestors 'none'\r\n";
+const MAX_KEEPALIVE_REQS: usize = 64;
+const KEEPALIVE_IDLE: Duration = Duration::from_secs(15);
 
 #[derive(Clone)]
 enum Note {
@@ -83,6 +85,8 @@ enum Note {
     Chat(String),
     /// The running reply grew; `true` when it now waits for an answer, or no longer does.
     Live(String, bool),
+    /// Prompt queue, draft, scheduled prompt, or live presence changed on the hub shelf.
+    Workspace,
     /// Anything may have changed.
     All,
 }
@@ -117,6 +121,12 @@ impl WebServer {
                 .name("clankerd-web-feed".into())
                 .spawn(move || feed(&web, &notes, &stopping))?
         };
+        let workspace_feed = {
+            let (web, notes, stopping) = (Arc::clone(&web), notes.clone(), Arc::clone(&stopping));
+            thread::Builder::new()
+                .name("clankerd-web-workspace".into())
+                .spawn(move || workspace_feed(&web, &notes, &stopping))?
+        };
         let server = {
             let (status, notes) = (Arc::clone(&status), notes.clone());
             thread::Builder::new()
@@ -136,7 +146,7 @@ impl WebServer {
             notes,
             stopping,
             stop: Some(stop),
-            threads: vec![server, feed],
+            threads: vec![server, feed, workspace_feed],
         })
     }
 
@@ -172,6 +182,22 @@ impl Drop for WebServer {
         }
         for thread in self.threads.drain(..) {
             let _ = thread.join();
+        }
+    }
+}
+
+/// Wakes open `hub-web` SSE pages in <5ms whenever synced queues, drafts, scheduler, or presence change.
+fn workspace_feed(web: &HubWeb, notes: &broadcast::Sender<Note>, stopping: &AtomicBool) {
+    let (mut rev, mut prev) = web.code.shelf.workspace_revs();
+    while !stopping.load(Ordering::SeqCst) {
+        let (next_rev, next_prev) =
+            web.code
+                .shelf
+                .wait_workspace_change(rev, prev, Duration::from_millis(500));
+        if next_rev != rev || next_prev != prev {
+            rev = next_rev;
+            prev = next_prev;
+            let _ = notes.send(Note::Workspace);
         }
     }
 }
@@ -351,8 +377,10 @@ struct Reply {
     status: u16,
     mime: &'static str,
     body: Vec<u8>,
+    pre_gzip: Option<&'static [u8]>,
     cookie: Option<String>,
     etag: Option<&'static str>,
+    immutable: bool,
 }
 
 impl Reply {
@@ -361,13 +389,25 @@ impl Reply {
             status,
             mime: "application/json; charset=utf-8",
             body: serde_json::to_vec(value).unwrap_or_default(),
+            pre_gzip: None,
             cookie: None,
             etag: None,
+            immutable: false,
         }
     }
 
     fn error(status: u16, code: &str, text: &str) -> Self {
         Self::json(status, &json!({ "error": { "code": code, "text": text } }))
+    }
+
+    fn accepts_gzip(accept_encoding: &str) -> bool {
+        accept_encoding.split(',').any(|part| {
+            part.split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .eq_ignore_ascii_case("gzip")
+        })
     }
 
     fn is_compressible(&self) -> bool {
@@ -381,15 +421,13 @@ impl Reply {
     }
 
     fn maybe_gzip(mut self, accept_encoding: &str) -> (Self, bool) {
-        if !self.is_compressible()
-            || !accept_encoding.split(',').any(|part| {
-                part.split(';')
-                    .next()
-                    .unwrap_or("")
-                    .trim()
-                    .eq_ignore_ascii_case("gzip")
-            })
-        {
+        if self.status == 200 && Self::accepts_gzip(accept_encoding) {
+            if let Some(gz) = self.pre_gzip.take() {
+                self.body = gz.to_vec();
+                return (self, true);
+            }
+        }
+        if !self.is_compressible() || !Self::accepts_gzip(accept_encoding) {
             return (self, false);
         }
         let mut enc = GzEncoder::new(Vec::with_capacity(self.body.len() / 3), Compression::fast());
@@ -405,13 +443,14 @@ impl Reply {
     }
 
     async fn send(self, stream: &mut (impl AsyncWriteExt + Unpin)) -> std::io::Result<()> {
-        self.send_encoded(stream, "").await
+        self.send_encoded(stream, "", false).await
     }
 
     async fn send_encoded(
         self,
         stream: &mut (impl AsyncWriteExt + Unpin),
         accept_encoding: &str,
+        keep_alive: bool,
     ) -> std::io::Result<()> {
         let (this, gzipped) = self.maybe_gzip(accept_encoding);
         let reason = match this.status {
@@ -428,8 +467,13 @@ impl Reply {
             431 => "Request Header Fields Too Large",
             _ => "Error",
         };
+        let conn_hdr = if keep_alive {
+            "Connection: keep-alive\r\nKeep-Alive: timeout=15, max=64\r\n"
+        } else {
+            "Connection: close\r\n"
+        };
         let mut head = format!(
-            "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\nContent-Length: {}\r\n{SECURITY_HEADERS}",
+            "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\nContent-Length: {}\r\n{SECURITY_HEADERS}{conn_hdr}",
             this.status,
             this.mime,
             this.body.len()
@@ -438,6 +482,11 @@ impl Reply {
             head.push_str("Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n");
         }
         match this.etag {
+            Some(tag) if this.immutable => {
+                head.push_str(&format!(
+                    "Cache-Control: public, max-age=31536000, immutable\r\nETag: \"{tag}\"\r\n"
+                ));
+            }
             Some(tag) => {
                 head.push_str(&format!("Cache-Control: no-cache\r\nETag: \"{tag}\"\r\n"));
             }
@@ -457,7 +506,10 @@ impl Reply {
             stream.write_all(head.as_bytes()).await?;
             stream.write_all(&this.body).await?;
             stream.flush().await?;
-            stream.shutdown().await
+            if !keep_alive {
+                stream.shutdown().await?;
+            }
+            Ok(())
         })
         .await
         .map_err(|_| std::io::Error::from(std::io::ErrorKind::TimedOut))?
@@ -602,99 +654,131 @@ async fn handle(
     arrived: (Seat, Seat),
 ) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream);
-    let head = timeout(HEAD_TIME, read_head(&mut reader))
-        .await
-        .map_err(|_| std::io::Error::from(std::io::ErrorKind::TimedOut))??;
-    let request = match head {
-        Head::Complete(request) => request,
-        Head::Gone => return Ok(()),
-        Head::TooLarge => {
-            let reply = Reply::error(431, "TOO_LARGE", "This request is too large.");
-            return reply.send(&mut reader.into_inner()).await;
-        }
-    };
-    // Whoever sent a whole request makes room at the door.
-    let from_teams = request.path.strip_prefix("/in/teams/");
-    let device = request
-        .cookie(&web.cookie_name())
-        .and_then(|cookie| web.device(cookie));
-    let place = match &device {
-        _ if from_teams.is_some() => places.take("teams".into(), MAX_TEAMS),
-        Some(device) if request.path == "/api/events" => {
-            places.take(format!("page {}", device.id), MAX_PAGES)
-        }
-        Some(device) => places.take(format!("call {}", device.id), MAX_CALLS),
-        None => places.take("stranger".into(), MAX_STRANGERS),
-    };
-    drop(arrived);
-    let Some(_seat) = place else {
-        let reply = Reply::error(503, "BUSY", "Too many open pages. Close some of them.");
-        return reply.send(&mut reader.into_inner()).await;
-    };
-    if let Some(id) = from_teams {
-        return call_from_teams(reader, web, &request, id.to_owned()).await;
-    }
-    if !web.is_our_name(request.header("host")) {
-        let reply = Reply::error(
-            421,
-            "WRONG_NAME",
-            "This name is not set as the address of this page. The owner can change that in the editor.",
-        );
-        return reply.send(&mut reader.into_inner()).await;
-    }
-    if !request.path.starts_with("/api/") {
-        let ae = request.header("accept-encoding").to_owned();
-        return static_file(&request)
-            .send_encoded(&mut reader.into_inner(), &ae)
-            .await;
-    }
-    let post = request.method == "POST";
-    if !post && request.method != "GET" {
-        let reply = Reply::error(405, "METHOD", "Not supported.");
-        return reply.send(&mut reader.into_inner()).await;
-    }
-    if post && !request.is_from_our_page() {
-        let reply = Reply::error(403, "ORIGIN", "This request came from another web page.");
-        return reply.send(&mut reader.into_inner()).await;
-    }
-    let pairing = post && request.path == "/api/pair";
-    if device.is_none() && !pairing {
-        let reply = Reply::error(401, "NOT_PAIRED", "This device is not paired.");
-        return reply.send(&mut reader.into_inner()).await;
-    }
-    if let (Some(device), "/api/events") = (&device, request.path.as_str()) {
-        let chat = request.query.get("chat").cloned();
-        return follow(reader.into_inner(), web, notes, device.clone(), chat).await;
-    }
-    let limit = if request.path.ends_with("/files") && device.as_ref().is_some_and(Device::is_owner)
-    {
-        MAX_FILE
-    } else {
-        MAX_BODY
-    };
-    let time = if limit == MAX_FILE {
-        BODY_TIME
-    } else {
-        HEAD_TIME
-    };
-    let body = match read_body(&mut reader, &request, limit, time).await? {
-        Ok(body) => body,
-        Err(reply) => return reply.send(&mut reader.into_inner()).await,
-    };
-    let ae = request.header("accept-encoding").to_owned();
-    let reply = tokio::task::spawn_blocking(move || {
-        // The owner may have removed the device, or taken a chat back, while the request came in.
-        let device = device.and_then(|device| web.still_there(&device.id));
-        let answered = match device {
-            _ if pairing => pair(&web, from, &request, &body),
-            Some(device) => api(&web, &device, &request, body),
-            None => return Reply::error(401, "NOT_PAIRED", "This device is not paired."),
+    let mut arrived = Some(arrived);
+    for served in 0..MAX_KEEPALIVE_REQS {
+        let wait = if served == 0 {
+            HEAD_TIME
+        } else {
+            KEEPALIVE_IDLE
         };
-        answered.unwrap_or_else(|reply| reply)
-    })
-    .await
-    .unwrap_or_else(|_| Reply::error(500, "INTERNAL", "Something went wrong on the hub."));
-    reply.send_encoded(&mut reader.into_inner(), &ae).await
+        let head = match timeout(wait, read_head(&mut reader)).await {
+            Ok(Ok(head)) => head,
+            Ok(Err(e)) => return Err(e),
+            Err(_) if served > 0 => return Ok(()),
+            Err(_) => return Err(std::io::Error::from(std::io::ErrorKind::TimedOut)),
+        };
+        let request = match head {
+            Head::Complete(request) => request,
+            Head::Gone => return Ok(()),
+            Head::TooLarge => {
+                let reply = Reply::error(431, "TOO_LARGE", "This request is too large.");
+                return reply.send(reader.get_mut()).await;
+            }
+        };
+        let wants_keep_alive = served + 1 < MAX_KEEPALIVE_REQS
+            && request
+                .header("connection")
+                .split(',')
+                .any(|part| part.trim().eq_ignore_ascii_case("keep-alive"));
+        // Whoever sent a whole request makes room at the door.
+        let from_teams = request.path.strip_prefix("/in/teams/");
+        let device = request
+            .cookie(&web.cookie_name())
+            .and_then(|cookie| web.device(cookie));
+        let place = match &device {
+            _ if from_teams.is_some() => places.take("teams".into(), MAX_TEAMS),
+            Some(device) if request.path == "/api/events" => {
+                places.take(format!("page {}", device.id), MAX_PAGES)
+            }
+            Some(device) => places.take(format!("call {}", device.id), MAX_CALLS),
+            None => places.take("stranger".into(), MAX_STRANGERS),
+        };
+        arrived.take();
+        let Some(_seat) = place else {
+            let reply = Reply::error(503, "BUSY", "Too many open pages. Close some of them.");
+            return reply.send(reader.get_mut()).await;
+        };
+        if let Some(id) = from_teams {
+            return call_from_teams(reader, web, &request, id.to_owned()).await;
+        }
+        if !web.is_our_name(request.header("host")) {
+            let reply = Reply::error(
+                421,
+                "WRONG_NAME",
+                "This name is not set as the address of this page. The owner can change that in the editor.",
+            );
+            return reply.send(reader.get_mut()).await;
+        }
+        if !request.path.starts_with("/api/") {
+            if request.method != "GET" {
+                let reply = Reply::error(405, "METHOD", "Not supported.");
+                return reply.send(reader.get_mut()).await;
+            }
+            let has_body_headers = !request.header("content-length").is_empty()
+                || !request.header("transfer-encoding").is_empty();
+            let ae = request.header("accept-encoding").to_owned();
+            let reply = static_file(&request);
+            let keep = wants_keep_alive && !has_body_headers && reply.status < 400;
+            reply.send_encoded(reader.get_mut(), &ae, keep).await?;
+            if !keep {
+                return Ok(());
+            }
+            continue;
+        }
+        let post = request.method == "POST";
+        if !post && request.method != "GET" {
+            let reply = Reply::error(405, "METHOD", "Not supported.");
+            return reply.send(reader.get_mut()).await;
+        }
+        if post && !request.is_from_our_page() {
+            let reply = Reply::error(403, "ORIGIN", "This request came from another web page.");
+            return reply.send(reader.get_mut()).await;
+        }
+        let pairing = post && request.path == "/api/pair";
+        if device.is_none() && !pairing {
+            let reply = Reply::error(401, "NOT_PAIRED", "This device is not paired.");
+            return reply.send(reader.get_mut()).await;
+        }
+        if let (Some(device), "/api/events") = (&device, request.path.as_str()) {
+            let chat = request.query.get("chat").cloned();
+            return follow(reader.into_inner(), web, notes, device.clone(), chat).await;
+        }
+        let limit =
+            if request.path.ends_with("/files") && device.as_ref().is_some_and(Device::is_owner) {
+                MAX_FILE
+            } else {
+                MAX_BODY
+            };
+        let time = if limit == MAX_FILE {
+            BODY_TIME
+        } else {
+            HEAD_TIME
+        };
+        let body = match read_body(&mut reader, &request, limit, time).await? {
+            Ok(body) => body,
+            Err(reply) => return reply.send(reader.get_mut()).await,
+        };
+        let ae = request.header("accept-encoding").to_owned();
+        let web_call = Arc::clone(&web);
+        let reply = tokio::task::spawn_blocking(move || {
+            // The owner may have removed the device, or taken a chat back, while the request came in.
+            let device = device.and_then(|device| web_call.still_there(&device.id));
+            let answered = match device {
+                _ if pairing => pair(&web_call, from, &request, &body),
+                Some(device) => api(&web_call, &device, &request, body),
+                None => return Reply::error(401, "NOT_PAIRED", "This device is not paired."),
+            };
+            answered.unwrap_or_else(|reply| reply)
+        })
+        .await
+        .unwrap_or_else(|_| Reply::error(500, "INTERNAL", "Something went wrong on the hub."));
+        let keep = wants_keep_alive && reply.status < 400;
+        reply.send_encoded(reader.get_mut(), &ae, keep).await?;
+        if !keep {
+            return Ok(());
+        }
+    }
+    Ok(())
 }
 
 fn static_file(request: &Request) -> Reply {
@@ -705,16 +789,21 @@ fn static_file(request: &Request) -> Reply {
         "/" => "/index.html",
         path => path,
     };
-    let Some((_, mime, tag, body)) = ASSETS.iter().find(|(name, ..)| *name == path) else {
+    let Some((_, mime, tag, body, pre_gzip)) = ASSETS.iter().find(|(name, ..)| *name == path)
+    else {
         return Reply::error(404, "NOT_FOUND", "Not found.");
     };
     let known = request.header("if-none-match").trim_matches('"') == *tag;
+    let immutable =
+        path != "/index.html" && request.query.get("v").is_some_and(|v| v.as_str() == *tag);
     Reply {
         status: if known { 304 } else { 200 },
         mime,
         body: if known { Vec::new() } else { body.to_vec() },
+        pre_gzip: if known { None } else { *pre_gzip },
         cookie: None,
         etag: Some(tag),
+        immutable,
     }
 }
 
@@ -917,6 +1006,81 @@ fn api(web: &HubWeb, device: &Device, request: &Request, body: Vec<u8>) -> Resul
         (true, "/api/chats") => {
             owner()?;
             return new_chat(web, device, read(&body)?);
+        }
+        (false, "/api/workspace") => {
+            owner()?;
+            let chat = request.query.get("chat").map(String::as_str);
+            return Ok(Reply::json(
+                200,
+                &web.code.shelf.workspace_web_snapshot(chat, &device.id),
+            ));
+        }
+        (true, "/api/workspace/queue") => {
+            owner()?;
+            let patch: QueuePatch = read(&body)?;
+            let mirror_chat = patch.chat_id.clone();
+            let mirror_paused = patch.paused;
+            let mirror_remove: Vec<String> = patch
+                .turns
+                .iter()
+                .filter(|t| t.deleted)
+                .map(|t| t.id.clone())
+                .collect();
+            let mirror_edit: BTreeMap<String, String> = patch
+                .turns
+                .iter()
+                .filter(|t| !t.deleted && !t.text.is_empty())
+                .map(|t| (t.id.clone(), t.text.clone()))
+                .collect();
+            let out = web.code.shelf.workspace_put(WorkspacePut {
+                computer: device.id.clone(),
+                device: device.name.clone(),
+                queues: vec![patch],
+                ..WorkspacePut::default()
+            })?;
+            // Also mirror queue mutations onto hub-hosted chats when present.
+            if web.chats.exists(&mirror_chat).unwrap_or(false)
+                && (mirror_paused.is_some() || !mirror_remove.is_empty() || !mirror_edit.is_empty())
+            {
+                let _ = web.chats.update(UpdateParams {
+                    chat_id: mirror_chat,
+                    paused: mirror_paused,
+                    remove: (!mirror_remove.is_empty()).then_some(mirror_remove),
+                    edit: (!mirror_edit.is_empty()).then_some(mirror_edit),
+                    ..UpdateParams::default()
+                });
+            }
+            return Ok(Reply::json(200, &out));
+        }
+        (true, "/api/workspace/draft") => {
+            owner()?;
+            let patch: DraftPatch = read(&body)?;
+            return done(web.code.shelf.workspace_put(WorkspacePut {
+                computer: device.id.clone(),
+                device: device.name.clone(),
+                drafts: vec![patch],
+                ..WorkspacePut::default()
+            }));
+        }
+        (true, "/api/workspace/scheduler") => {
+            owner()?;
+            let patch: SchedulerPatch = read(&body)?;
+            return done(web.code.shelf.workspace_put(WorkspacePut {
+                computer: device.id.clone(),
+                device: device.name.clone(),
+                scheduler: Some(patch),
+                ..WorkspacePut::default()
+            }));
+        }
+        (true, "/api/workspace/presence") => {
+            owner()?;
+            let patch: PresencePatch = read(&body)?;
+            return done(web.code.shelf.workspace_put(WorkspacePut {
+                computer: device.id.clone(),
+                device: device.name.clone(),
+                presence: Some(patch),
+                ..WorkspacePut::default()
+            }));
         }
         _ => {}
     }
@@ -1434,6 +1598,7 @@ struct Page {
     shown: Option<Value>,
     list: Option<Value>,
     now: Option<Value>,
+    workspace: Option<Value>,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -1443,6 +1608,7 @@ struct Due {
     now: bool,
     chat: bool,
     live: bool,
+    workspace: bool,
 }
 
 impl Page {
@@ -1453,6 +1619,16 @@ impl Page {
             out.push_str(&format!("event: {name}\ndata: {value}\n\n"));
         };
         self.device = web.still_there(&self.device.id)?;
+        if due.workspace && self.device.is_owner() {
+            let ws = web
+                .code
+                .shelf
+                .workspace_web_snapshot(self.chat.as_deref(), &self.device.id);
+            if self.workspace.as_ref() != Some(&ws) {
+                add("workspace", &ws);
+                self.workspace = Some(ws);
+            }
+        }
         if due.list {
             let list = list_view(web, &self.device);
             if self.list.as_ref() != Some(&list) {
@@ -1518,7 +1694,7 @@ async fn follow(
         .write_all(
             format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\n\
-                 Cache-Control: no-store\r\nX-Accel-Buffering: no\r\n{SECURITY_HEADERS}\r\nretry: 1500\n\n"
+                 Cache-Control: no-store\r\nX-Accel-Buffering: no\r\nConnection: close\r\n{SECURITY_HEADERS}\r\nretry: 1500\n\n"
             )
             .as_bytes(),
         )
@@ -1531,12 +1707,14 @@ async fn follow(
         shown: None,
         list: None,
         now: None,
+        workspace: None,
     };
     let mut due = Due {
         list: true,
         now: true,
         chat: true,
         live: true,
+        workspace: true,
     };
     let mut last = Instant::now();
     let mut looked = Instant::now();
@@ -1559,12 +1737,15 @@ async fn follow(
                         due.now |= page.chat.is_none();
                         due.live |= page.chat.as_deref() == Some(&*id);
                     }
+                    Ok(Note::Workspace) => {
+                        due.workspace = true;
+                    }
                     Ok(Note::All) | Err(broadcast::error::RecvError::Lagged(_)) => {
-                        due = Due { list: true, now: true, chat: true, live: true };
+                        due = Due { list: true, now: true, chat: true, live: true, workspace: true };
                     }
                     Err(broadcast::error::RecvError::Closed) => return Ok(()),
                 }
-                wait = if due.chat || due.live {
+                wait = if due.chat || due.live || due.workspace {
                     FLUSH.saturating_sub(looked.elapsed())
                 } else if due.list || due.now {
                     last_list.map_or(Duration::ZERO, |at| LIST_FLUSH.saturating_sub(at.elapsed()))

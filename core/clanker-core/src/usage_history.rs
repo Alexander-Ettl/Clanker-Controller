@@ -470,7 +470,9 @@ pub fn extract_chat_records(
     let mut agy_rise = AgyRiser::default();
 
     for (reply_index, entry) in messages.iter().enumerate() {
-        if entry.get("role").and_then(Value::as_str) != Some("assistant") {
+        if entry.get("role").and_then(Value::as_str) != Some("assistant")
+            || entry.get("elsewhere").is_some()
+        {
             continue;
         }
         let provider = entry
@@ -1394,6 +1396,7 @@ struct UsageMsgFile {
     usage: Option<Value>,
     api_cost: Option<UsageApiCostFile>,
     clanker_overhead: Option<Value>,
+    elsewhere: Option<Value>,
 }
 
 fn extract_usage_file_records(
@@ -1469,7 +1472,7 @@ fn extract_usage_file_records(
     let mut agy_rise = AgyRiser::default();
 
     for (reply_index, entry) in messages.iter().enumerate() {
-        if entry.role.as_deref() != Some("assistant") {
+        if entry.role.as_deref() != Some("assistant") || entry.elsewhere.is_some() {
             continue;
         }
         let provider = entry

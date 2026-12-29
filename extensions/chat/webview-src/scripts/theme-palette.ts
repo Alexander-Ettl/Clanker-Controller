@@ -60,25 +60,26 @@
   }
 
   function fallbackSyntaxTheme(light = false): ClankerSyntaxTheme {
+    // Authentic VS Code Dark+ / Light+ token palette (contrast-checked by tuneSyntaxTheme against --code-bg).
     const p = light
-      ? { bg: '#f4f5f8', fg: '#121212', comment: '#55524b', keyword: '#b83c0f', string: '#1d6e43', number: '#7d5600', func: '#4a3ec4', type: '#0f659e', prop: '#944428', regex: '#086972', red: '#b52e12' }
-      : { bg: '#111318', fg: '#eeebe3', comment: '#9d998e', keyword: '#ff703d', string: '#4cc38a', number: '#e0b040', func: '#958af3', type: '#4fb0eb', prop: '#e09579', regex: '#4fd1db', red: '#ff6b4a' };
+      ? { bg: '#f4f5f8', fg: '#1f1f1f', comment: '#008000', control: '#af00db', storage: '#0000ff', string: '#a31515', number: '#098658', func: '#795e26', type: '#267f99', variable: '#001080', prop: '#0451a5', selector: '#800000', regex: '#811f3f', red: '#cd3131' }
+      : { bg: '#111318', fg: '#d4d4d4', comment: '#6a9955', control: '#c586c0', storage: '#569cd6', string: '#ce9178', number: '#b5cea8', func: '#dcdcaa', type: '#4ec9b0', variable: '#9cdcfe', prop: '#9cdcfe', selector: '#d7ba7d', regex: '#d16969', red: '#f44747' };
     const r = (scope: string[], foreground: string, fontStyle?: string): ClankerSyntaxThemeRule => ({ scope, settings: { foreground, ...(fontStyle ? { fontStyle } : {}) } });
     return {
       type: light ? 'light' : 'dark', bg: p.bg, fg: p.fg,
       tokenColors: [
         r(['comment', 'punctuation.definition.comment'], p.comment, 'italic'),
-        r(['keyword', 'storage', 'storage.type', 'keyword.control', 'keyword.operator.new', 'keyword.operator.expression', 'variable.language.this'], p.keyword),
-        r(['string', 'punctuation.definition.string', 'string.template', 'markup.inline.raw'], p.string),
-        r(['constant.numeric', 'constant.language', 'constant.character', 'support.constant'], p.number),
+        r(['keyword.control', 'keyword.operator.new', 'keyword.operator.expression', 'keyword.operator.logical', 'keyword.other.unit', 'punctuation.definition.template-expression'], p.control),
+        r(['keyword', 'storage', 'storage.type', 'storage.modifier', 'constant.language', 'variable.language.this', 'entity.name.tag'], p.storage),
+        r(['string', 'punctuation.definition.string', 'string.template', 'markup.inline.raw', 'meta.attribute-selector'], p.string),
+        r(['constant.numeric', 'constant.character', 'support.constant'], p.number),
         r(['entity.name.function', 'support.function', 'meta.function-call entity.name.function', 'meta.method-call'], p.func),
-        r(['entity.name.type', 'entity.name.class', 'support.type', 'support.class', 'entity.other.inherited-class', 'entity.name.namespace', 'support.type.property-name'], p.type),
-        r(['variable.other.property', 'variable.other.object.property', 'support.variable.property', 'meta.object-literal.key', 'entity.other.attribute-name'], p.prop),
-        r(['entity.name.tag', 'punctuation.definition.tag'], p.keyword),
+        r(['entity.name.type', 'entity.name.class', 'support.type', 'support.class', 'entity.other.inherited-class', 'entity.name.namespace'], p.type),
+        r(['variable', 'variable.other', 'variable.parameter', 'variable.other.property', 'variable.other.object.property', 'support.variable.property', 'meta.object-literal.key', 'support.type.property-name', 'entity.other.attribute-name'], p.prop),
+        r(['entity.other.attribute-name.class.css', 'entity.other.attribute-name.id.css', 'entity.other.attribute-name.pseudo-class.css', 'entity.name.tag.css'], p.selector),
         r(['string.regexp', 'constant.character.escape'], p.regex),
-        r(['variable.parameter'], p.fg, 'italic'),
-        r(['markup.heading', 'entity.name.section'], p.keyword, 'bold'),
-        r(['markup.inserted'], p.string), r(['markup.deleted', 'invalid', 'invalid.illegal'], p.red), r(['markup.changed'], p.number),
+        r(['markup.heading', 'entity.name.section'], p.storage, 'bold'),
+        r(['markup.inserted'], p.number), r(['markup.deleted', 'invalid', 'invalid.illegal'], p.red), r(['markup.changed'], p.storage),
       ],
     };
   }

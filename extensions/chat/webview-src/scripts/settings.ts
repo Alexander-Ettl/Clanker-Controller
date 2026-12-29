@@ -1,6 +1,6 @@
 /**
  * Chat Settings popup (opened from the launcher's gear). Ordered from daily essentials to advanced tools:
- * Accounts, Models, Auto-Routing, Skills, Appearance, Chats & Sound, Voice, Usage & Limits, Safety & Privacy, Remote, Developer.
+ * Accounts, Models, Auto-Routing, Skills, Knowledge, Appearance, Sidebar, Chats, Sound, Typing, Voice, Usage & Limits, Usage History, Safety & Privacy, Sync, Remote, Developer.
  */
 (function () {
   'use strict';
@@ -16,8 +16,8 @@
   const CLI_NAMES = Object.fromEntries(REGISTRY.map((provider) => [provider.id, provider.cli]));
   const PROVIDERS = REGISTRY.filter((provider) => !provider.isAcp).map((provider) => provider.id); // built-in CLIs shown under Your CLIs; custom ACP agents live in ACP v1 Agents below
 
-  // The same triangle as the Auto entry in the model picker (agent-icons.js).
-  const autoGlyph = () => (window.autoIcon ? window.autoIcon() : ICON.route);
+  // Monochrome 3-facet prism for Settings, matching the stroke weight of ICON.* while keeping the Auto triangle silhouette.
+  const autoGlyph = () => ICON.autoPrism;
   const svg = (paths) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
   const ICON = {
     sidebar: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2.2"/><path d="M10 2.5v11m2-7.5h.2M12 8h.2m-.2 2h.2"/></svg>',
@@ -52,6 +52,7 @@
     cube: svg('<path d="M8 1.8 13.5 5v6L8 14.2 2.5 11V5zM2.7 5.1 8 8.2l5.3-3.1M8 8.2v6"/>'),
     check: svg('<path d="m3.5 8.5 3 3 6-7"/>'),
     route: svg('<circle cx="4" cy="4" r="1.6"/><circle cx="12" cy="12" r="1.6"/><path d="M5.6 4h3.4a2.5 2.5 0 0 1 0 5H7a2.5 2.5 0 0 0 0 5h3.4"/>'),
+    autoPrism: svg('<path d="M3 2 13.6 8 3 14Z"/><path d="M6.55 8 3 2M6.55 8h7.05M6.55 8 3 14" stroke-width="1.15" opacity=".88"/>'),
     bolt: svg('<path d="M9 1.8 3.5 9H8l-1 5.2L12.5 7H8z"/>'),
     ext: svg('<path d="M9 3h4v4M13 3 7.5 8.5M11 9v3.5a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1H7"/>'),
     lock: svg('<rect x="3.5" y="7" width="9" height="6.5" rx="1.6"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/>'),
@@ -243,7 +244,7 @@
         </div>
       </section>
       <div class="cs-setup-step cs-setup-style" data-role="setupStyle" data-mode="recommended" hidden>
-        <p class="cs-note">1 of 4 · Preferences</p>
+        <p class="cs-note">1 of 5 · Preferences</p>
         <div class="cs-setup-hero"><h2>How would you like to start?</h2><p>Choose which optional integrations Clanker turns on.</p></div>
         <div class="cs-setup-mode pill-track" role="radiogroup" aria-label="Setup style" data-role="setupMode">
           <button type="button" role="radio" aria-checked="true" tabindex="0" data-mode="recommended"><span class="cs-mode-icon">${ICON.spark}</span><span class="cs-mode-copy"><span class="cs-mode-name">Recommended</span><span class="cs-mode-desc">On by default, opt out</span></span></button>
@@ -257,7 +258,7 @@
         <div class="cs-setup-footer"><button class="cs-btn is-quiet" data-role="setupStyleBack" type="button">Back</button><button class="cs-btn is-primary" data-role="setupStyleNext" type="button">${SETUP_MODES.recommended.next}</button></div>
       </div>
       <div class="cs-setup-step" data-role="setupConnections" hidden>
-      <p class="cs-note">2 of 4 · Accounts</p>
+      <p class="cs-note">2 of 5 · Accounts</p>
       <div class="cs-setup-hero"><h2>Which assistant do you use?</h2><p>Connect an account you already use. One is enough to start.</p></div>
       <div class="cs-setup-providers" data-role="setupProviders"></div>
       <div class="cs-setup-acp" data-role="setupAcpSection">
@@ -289,18 +290,59 @@
       </details>
       <div class="cs-setup-footer"><button class="cs-btn" data-role="setupConnectionsBack" type="button">Back</button><span class="cs-setup-footer-end"><button class="cs-btn is-quiet" data-role="setupLater" type="button">Set up later</button><button class="cs-btn is-primary" data-role="setupContinue" type="button" disabled>Next: favorite models</button></span></div></div>
       <div class="cs-setup-step cs-setup-models" data-role="setupModels" hidden>
-        <p class="cs-note">3 of 4 · Favorite models</p><h2>Choose your favorite models</h2>
+        <p class="cs-note">3 of 5 · Favorite models</p><h2>Choose your favorite models</h2>
         <p class="cs-note">Use the hearts to choose the models you want in your chat picker. You can change them later in Settings.</p>
         <div data-role="setupModelPicker"></div>
         <div class="cs-setup-footer"><button class="cs-btn" data-role="setupBack" type="button">Back</button><button class="cs-btn is-primary" data-role="setupNext" type="button">Next: optional settings</button></div>
       </div>
       <div class="cs-setup-step" data-role="setupOptions" hidden>
-        <p class="cs-note">4 of 4 · Optional settings</p>
+        <p class="cs-note">4 of 5 · Optional settings</p>
         <div class="cs-setup-hero"><h2 data-role="setupOptionsTitle">${SETUP_MODES.recommended.title}</h2><p data-role="setupOptionsLead">${SETUP_MODES.recommended.lead}</p></div>
         <div data-role="setupAuxiliaryModels"></div>
         <section class="cs-card cs-setup-options">${SETUP_OPTIONS.map(option => optionRow(option).replace('<span class="cs-title">', `<span class="cs-title"><span class="cs-impact-scope" data-scope="${SETUP_IMPACT[option[0]][0].toLowerCase().replace(/\W/g, '')}">${SETUP_IMPACT[option[0]][0]}</span>`)).join('')}</section>
-        <p class="cs-note cs-setup-tip"><strong>First chat.</strong> Pick a project, queue follow-ups or schedule them for later, and check remaining usage in the sidebar.</p>
-        <div class="cs-setup-footer"><button class="cs-btn" data-role="setupOptionsBack" type="button">Back</button><button class="cs-btn is-primary" data-role="setupFinish" type="button">Start chatting</button></div>
+        <div class="cs-setup-footer"><button class="cs-btn" data-role="setupOptionsBack" type="button">Back</button><button class="cs-btn is-primary" data-role="setupOptionsNext" type="button">Next: project folder</button></div>
+      </div>
+      <div class="cs-setup-step cs-setup-project" data-role="setupProject" hidden>
+        <p class="cs-note">5 of 5 · Project folder</p>
+        <div class="cs-setup-hero">
+          <h2>Where should Clanker work?</h2>
+          <p>Agents need a project folder to read and save files. Type a name and Clanker creates one for you, or pick an existing folder on your computer.</p>
+        </div>
+        <section class="cs-card cs-setup-project-ready" data-role="setupProjectReady" hidden>
+          <div class="cs-row">
+            <div class="cs-info">
+              <span class="cs-title" data-role="setupProjectReadyName">Project ready</span>
+              <span class="cs-desc" data-role="setupProjectReadyPath"></span>
+            </div>
+            <span class="cs-tag is-ok">Ready</span>
+          </div>
+        </section>
+        <section class="cs-card cs-setup-project-card" data-role="setupProjectForm">
+          <form class="ap-form" data-role="setupProjectCreateForm">
+            <label class="ap-field-label" for="cs-setup-project-name">Project name</label>
+            <div class="ap-input-row">
+              <input id="cs-setup-project-name" class="cs-field ap-name-input" type="text" maxlength="120" autocomplete="off" spellcheck="false" placeholder="e.g. App mockups, Website, Research…" data-role="setupProjectName">
+              <button class="cs-btn is-primary" type="submit" data-role="setupProjectCreate" disabled>Create</button>
+            </div>
+            <p class="ap-path-hint" data-role="setupProjectHint">Saved in Clanker Projects</p>
+          </form>
+          <div class="ap-divider"><span>or</span></div>
+          <button class="ap-folder-btn" type="button" data-role="setupProjectFolder">
+            <span class="ap-folder-ico" aria-hidden="true">${ICON.folder || '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4.2A1.2 1.2 0 0 1 3.2 3h3l1.4 1.5h5.2A1.2 1.2 0 0 1 14 5.7v6.1a1.2 1.2 0 0 1-1.2 1.2H3.2A1.2 1.2 0 0 1 2 11.8Z"/></svg>'}</span>
+            <span class="ap-folder-copy">
+              <span class="ap-folder-title">Choose existing folder…</span>
+              <span class="ap-folder-desc">Uses the folder’s name — rename anytime later</span>
+            </span>
+          </button>
+          <p class="cs-status cs-status-flush" role="status" data-role="setupProjectStatus"></p>
+        </section>
+        <div class="cs-setup-footer">
+          <button class="cs-btn" data-role="setupProjectBack" type="button">Back</button>
+          <span class="cs-setup-footer-end">
+            <button class="cs-btn is-quiet" data-role="setupProjectSkip" type="button">Skip for now</button>
+            <button class="cs-btn is-primary" data-role="setupFinish" type="button">Start chatting</button>
+          </span>
+        </div>
       </div>`;
     const $ = role => body.querySelector(`[data-role="${role}"]`);
     $('connectAll').addEventListener('click', () => vscode.postMessage({ type: 'connectAllClis' }));
@@ -338,13 +380,19 @@
     $('setupDemoNext').addEventListener('click', () => showStep('setupStyle'));
     $('setupStyleBack').addEventListener('click', showExample);
 
-    // Step 1: Recommended switches the options on (opt out in step 4); Custom leaves them as they are (opt in).
+    // Step 1: Recommended switches the options on (opt out in step 4) and sets detail level 2 (Clean); Custom leaves them as they are (opt in).
     // Only what this onboarding switched on is switched back off when someone returns and picks Custom.
     let mode = 'recommended';
     const appliedByRecommended = new Set();
+    let detailAppliedByRecommended = false;
+    let detailBeforeRecommended = null;
     const setOption = (key, type, enabled) => {
       $(key).setAttribute('aria-checked', String(enabled));
       vscode.postMessage({ type, enabled });
+    };
+    const setDetail = (level) => {
+      if (typeof window.setClankerDetailLevel === 'function') window.setClankerDetailLevel(level, { persist: true });
+      else vscode.postMessage({ type: 'setDetailLevel', level });
     };
     function renderMode() {
       const copy = SETUP_MODES[mode];
@@ -382,9 +430,21 @@
         if (mode === 'recommended' && !on) { setOption(key, type, true); appliedByRecommended.add(key); }
         if (mode === 'custom' && appliedByRecommended.has(key)) { if (on) setOption(key, type, false); appliedByRecommended.delete(key); }
       }
+      if (mode === 'recommended' && !detailAppliedByRecommended) {
+        const cur = Math.min(5, Math.max(1, Math.round(Number(document.body.dataset.detailLevel || window.DETAIL_LEVEL) || 2)));
+        if (cur !== 2) {
+          detailBeforeRecommended = cur;
+          setDetail(2);
+          detailAppliedByRecommended = true;
+        }
+      } else if (mode === 'custom' && detailAppliedByRecommended) {
+        if (detailBeforeRecommended != null) setDetail(detailBeforeRecommended);
+        detailAppliedByRecommended = false;
+        detailBeforeRecommended = null;
+      }
       showStep('setupConnections');
     });
-    const steps = ['setupWelcome', 'setupStyle', 'setupConnections', 'setupModels', 'setupOptions'];
+    const steps = ['setupWelcome', 'setupStyle', 'setupConnections', 'setupModels', 'setupOptions', 'setupProject'];
     function showStep(step) {
       for (const role of steps) $(role).hidden = role !== step;
       onModelsStep?.(step === 'setupModels' ? $('setupModelPicker') : null);
@@ -395,13 +455,88 @@
       heading.focus({ preventScroll: true });
       if (step === 'setupOptions' || step === 'setupStyle') vscode.postMessage({ type: 'requestFleet' });
       if (step === 'setupConnections') vscode.postMessage({ type: 'requestAcpAgents' });
+      if (step === 'setupProject') {
+        vscode.postMessage({ type: 'requestProject' });
+        if (!setupActiveProject) setTimeout(() => $('setupProjectName')?.focus(), 40);
+      }
     }
     $('setupConnectionsBack').addEventListener('click', () => showStep('setupStyle'));
     $('setupContinue').addEventListener('click', () => showStep('setupModels'));
     $('setupBack').addEventListener('click', () => showStep('setupConnections'));
     $('setupNext').addEventListener('click', () => showStep('setupOptions'));
     $('setupOptionsBack').addEventListener('click', () => showStep('setupModels'));
+    $('setupOptionsNext').addEventListener('click', () => showStep('setupProject'));
+    $('setupProjectBack').addEventListener('click', () => showStep('setupOptions'));
+    $('setupProjectSkip').addEventListener('click', onClose);
     $('setupFinish').addEventListener('click', onClose);
+
+    // Step 5: Project folder setup (1-step managed project by name, or 1-click existing folder).
+    let setupActiveProject = null;
+    let setupManagedRoot = 'Clanker Projects';
+    const setupProjInput = $('setupProjectName');
+    const setupProjCreate = $('setupProjectCreate');
+    const setupProjHint = $('setupProjectHint');
+    const setupProjFolder = $('setupProjectFolder');
+    const setupProjStatus = $('setupProjectStatus');
+    const updateSetupProjectHint = () => {
+      const raw = String(setupProjInput?.value || '').trim();
+      if (setupProjCreate) setupProjCreate.disabled = !raw;
+      if (setupProjHint) {
+        const clean = raw.replace(/[\x00-\x1f<>:"/\\|?*]+/g, ' ').replace(/\s+/g, ' ').trim();
+        setupProjHint.textContent = clean ? `Creates ${setupManagedRoot} / ${clean}` : `Creates a folder inside ${setupManagedRoot}`;
+      }
+    };
+    setupProjInput?.addEventListener('input', () => {
+      if (setupProjStatus) { setupProjStatus.textContent = ''; setupProjStatus.classList.remove('is-error'); }
+      updateSetupProjectHint();
+    });
+    $('setupProjectCreateForm')?.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const name = String(setupProjInput?.value || '').trim();
+      if (!name) return;
+      setupProjCreate.disabled = true;
+      setupProjFolder.disabled = true;
+      if (setupProjStatus) { setupProjStatus.textContent = 'Creating project…'; setupProjStatus.classList.remove('is-error'); }
+      vscode.postMessage({ type: 'createManagedProject', name });
+    });
+    setupProjFolder?.addEventListener('click', () => {
+      setupProjCreate.disabled = true;
+      setupProjFolder.disabled = true;
+      if (setupProjStatus) { setupProjStatus.textContent = 'Choose a folder…'; setupProjStatus.classList.remove('is-error'); }
+      vscode.postMessage({ type: 'addProject' });
+    });
+    const renderSetupProject = (projects = [], activeId = null, managedRoot = '') => {
+      if (managedRoot) setupManagedRoot = managedRoot;
+      const active = (projects || []).find((p) => p.id === activeId) || (projects || [])[0] || null;
+      setupActiveProject = active;
+      const readyCard = $('setupProjectReady');
+      if (readyCard) {
+        readyCard.hidden = !active;
+        if (active) {
+          $('setupProjectReadyName').textContent = active.name;
+          $('setupProjectReadyPath').textContent = active.root || 'Managed project folder';
+        }
+      }
+      const skipBtn = $('setupProjectSkip');
+      if (skipBtn) skipBtn.hidden = Boolean(active);
+      updateSetupProjectHint();
+    };
+    const onSetupProjectResult = (result) => {
+      if (setupProjFolder) setupProjFolder.disabled = false;
+      updateSetupProjectHint();
+      if (!result) return;
+      if (result.ok) {
+        if (setupProjInput) setupProjInput.value = '';
+        updateSetupProjectHint();
+        if (setupProjStatus) { setupProjStatus.textContent = ''; setupProjStatus.classList.remove('is-error'); }
+      } else if (result.cancelled) {
+        if (setupProjStatus) { setupProjStatus.textContent = ''; setupProjStatus.classList.remove('is-error'); }
+      } else if (result.error && setupProjStatus) {
+        setupProjStatus.textContent = result.error;
+        setupProjStatus.classList.add('is-error');
+      }
+    };
+    updateSetupProjectHint();
     for (const [key, type] of SETUP_OPTIONS) {
       bindOption($(key), type, vscode);
       // Switching one off in step 4 is the user's call: a later trip back to Custom must not touch it again.
@@ -531,6 +666,8 @@
         renderSetupAcp();
         syncSetupReady();
       },
+      projects: renderSetupProject,
+      addProjectResult: onSetupProjectResult,
       update(snapshot) {
         setupLastSnapshot = snapshot;
         const providers = snapshot.providers || {};
@@ -572,12 +709,14 @@
       <button class="cs-tab" role="tab" data-tab="knowledge" aria-selected="false" aria-label="Knowledge" title="Knowledge" type="button"><span class="cs-tab-icon" data-tint="knowledge">${ICON.openBook}</span><span class="cs-tab-copy"><span class="cs-tab-name">Knowledge</span><span class="cs-tab-meta" data-role="tabMetaKnowledge"></span></span></button>
       <button class="cs-tab" role="tab" data-tab="look" aria-selected="false" aria-label="Appearance" title="Appearance" type="button"><span class="cs-tab-icon" data-tint="look">${ICON.layers}</span><span class="cs-tab-copy"><span class="cs-tab-name">Appearance</span><span class="cs-tab-meta" data-role="tabMetaLook"></span></span></button>
       <button class="cs-tab" role="tab" data-tab="sidebar" aria-selected="false" aria-label="Sidebar" title="Sidebar" type="button"><span class="cs-tab-icon" data-tint="sidebar">${ICON.sidebar}</span><span class="cs-tab-copy"><span class="cs-tab-name">Sidebar</span></span></button>
-      <button class="cs-tab" role="tab" data-tab="chats" aria-selected="false" aria-label="Chats &amp; Sound" title="Chats &amp; Sound" type="button"><span class="cs-tab-icon" data-tint="chats">${ICON.chat}</span><span class="cs-tab-copy"><span class="cs-tab-name">Chats &amp; Sound</span><span class="cs-tab-meta" data-role="tabMetaChats"></span></span></button>
+      <button class="cs-tab" role="tab" data-tab="chats" aria-selected="false" aria-label="Chats" title="Chats" type="button"><span class="cs-tab-icon" data-tint="chats">${ICON.chat}</span><span class="cs-tab-copy"><span class="cs-tab-name">Chats</span><span class="cs-tab-meta" data-role="tabMetaChats"></span></span></button>
+      <button class="cs-tab" role="tab" data-tab="sound" aria-selected="false" aria-label="Sound" title="Sound" type="button"><span class="cs-tab-icon" data-tint="sound">${ICON.sound}</span><span class="cs-tab-copy"><span class="cs-tab-name">Sound</span><span class="cs-tab-meta" data-role="tabMetaSound"></span></span></button>
       <button class="cs-tab" role="tab" data-tab="typing" aria-selected="false" aria-label="Typing" title="Typing" type="button"><span class="cs-tab-icon" data-tint="typing">${ICON.keyboard}</span><span class="cs-tab-copy"><span class="cs-tab-name">Typing</span><span class="cs-tab-meta" data-role="tabMetaTyping"></span></span></button>
       <button class="cs-tab" role="tab" data-tab="voice" aria-selected="false" aria-label="Voice" title="Voice" type="button"><span class="cs-tab-icon" data-tint="voice">${ICON.mic}</span><span class="cs-tab-copy"><span class="cs-tab-name">Voice</span><span class="cs-tab-meta" data-role="tabMetaVoice"></span></span></button>
       <button class="cs-tab" role="tab" data-tab="usage" aria-selected="false" aria-label="Usage &amp; Limits" title="Usage &amp; Limits" type="button"><span class="cs-tab-icon" data-tint="usage">${ICON.gauge}</span><span class="cs-tab-copy"><span class="cs-tab-name">Usage &amp; Limits</span><span class="cs-tab-meta" data-role="tabMetaUsage"></span></span></button>
       <button class="cs-tab" role="tab" data-tab="usageHistory" aria-selected="false" aria-label="Usage History" title="Usage History" type="button"><span class="cs-tab-icon" data-tint="usageHistory">${ICON.chart}</span><span class="cs-tab-copy"><span class="cs-tab-name">Usage History</span><span class="cs-tab-meta" data-role="tabMetaUsageHistory"></span></span></button>
       <button class="cs-tab" role="tab" data-tab="safety" aria-selected="false" aria-label="Safety &amp; Privacy" title="Safety &amp; Privacy" type="button"><span class="cs-tab-icon" data-tint="safety">${ICON.shield}</span><span class="cs-tab-copy"><span class="cs-tab-name">Safety &amp; Privacy</span><span class="cs-tab-meta" data-role="tabMetaSafety"></span></span></button>
+      <button class="cs-tab" role="tab" data-tab="sync" aria-selected="false" aria-label="Sync" title="Sync" type="button"><span class="cs-tab-icon" data-tint="sync">${ICON.loop}</span><span class="cs-tab-copy"><span class="cs-tab-name">Sync</span><span class="cs-tab-meta" data-role="tabMetaSync"></span></span></button>
       <button class="cs-tab" role="tab" data-tab="remote" aria-selected="false" aria-label="Remote" title="Remote" type="button"><span class="cs-tab-icon" data-tint="remote">${ICON.tunnel}</span><span class="cs-tab-copy"><span class="cs-tab-name">Remote</span><span class="cs-tab-meta" data-role="tabMetaRemote"></span></span></button>
       <button class="cs-tab" role="tab" data-tab="developer" aria-selected="false" aria-label="Developer" title="Developer" type="button"><span class="cs-tab-icon" data-tint="developer">${ICON.terminal}</span><span class="cs-tab-copy"><span class="cs-tab-name">Developer</span><span class="cs-tab-meta" data-role="tabMetaDeveloper"></span></span></button>
     </div>
@@ -587,7 +726,7 @@
       <div class="cs-grp-slot" data-role="generalAccountsSlot"></div>
       <div class="cs-grp">
         <div class="cs-grp-head"><span class="cs-grp-title">Editor integration</span></div>
-        <section class="cs-card">${EDITOR_OPTIONS.map(optionRow).join('')}</section>
+        <section class="cs-card">${EDITOR_OPTIONS.filter((option) => option !== WORKSPACE_SYNC).map(optionRow).join('')}</section>
       </div>
       <div class="cs-grp" data-role="accountsUpdatesGrp">
         <div class="cs-grp-head"><span class="cs-grp-title">Automatic Updates</span></div>
@@ -635,20 +774,20 @@
             </div>
           </div>
           <div class="cs-row cs-row-wrap">
-            <div class="cs-info"><span class="cs-title">Content detail level</span><span class="cs-desc" data-role="detailLevelDesc">Level 3 (Balanced) — answers, media, thoughts, and the current tool steps. Also draggable live on the right sidebar.</span></div>
+            <div class="cs-info"><span class="cs-title">Content detail level</span><span class="cs-desc" data-role="detailLevelDesc">Level 2 (Clean) — default view with Update To-Dos checklists, the latest thought once it is newer than the last to-do update, and collapsed step summaries. Also draggable live on the right sidebar.</span></div>
             <div class="time-format-picker pill-track" data-role="detailLevelPills" role="radiogroup" aria-label="Content detail level">
               <button type="button" class="format-pill" data-detail="1" title="Minimal: answers, media & approvals only">1</button>
-              <button type="button" class="format-pill" data-detail="2" title="Clean: + checklists, latest thought & step summaries">2</button>
-              <button type="button" class="format-pill active" data-detail="3" title="Balanced (default): + thoughts & current steps">3</button>
+              <button type="button" class="format-pill active" data-detail="2" title="Clean (default): + checklists, latest thought & step summaries">2</button>
+              <button type="button" class="format-pill" data-detail="3" title="Balanced: + thoughts & current steps">3</button>
               <button type="button" class="format-pill" data-detail="4" title="Detailed: + unfolded steps & full metadata">4</button>
               <button type="button" class="format-pill" data-detail="5" title="Everything: + diagnostic & raw harness events">5</button>
             </div>
           </div>
           <div class="cs-row cs-row-wrap">
-            <div class="cs-info"><span class="cs-title">Ctrl+Enter while running</span><span class="cs-desc" data-role="ctrlEnterDesc">Sends a follow-up or side question without interrupting the active turn. Ctrl+Shift+Enter interrupts.</span></div>
+            <div class="cs-info"><span class="cs-title">Ctrl+Enter while running</span><span class="cs-desc" data-role="ctrlEnterDesc">Sends without interrupting — the AI answers questions inline, or silently pauses and pivots if you ask for a change. Ctrl+Shift+Enter always interrupts.</span></div>
             <div class="time-format-picker pill-track" data-role="ctrlEnterPills" role="radiogroup" aria-label="Ctrl+Enter while running">
-              <button type="button" class="format-pill active" data-ctrl-enter="steer" role="radio" aria-checked="true" title="Keep running commands alive and send a mid-turn steer or side question">Keep running</button>
-              <button type="button" class="format-pill" data-ctrl-enter="interrupt" role="radio" aria-checked="false" title="Stop the running turn first and start the new prompt immediately">Interrupt</button>
+              <button type="button" class="format-pill active" data-ctrl-enter="steer" role="radio" aria-checked="true" title="Send without interrupting; the AI answers questions inline or silently pivots on change requests">Keep running</button>
+              <button type="button" class="format-pill" data-ctrl-enter="interrupt" role="radio" aria-checked="false" title="Always stop the running turn first and start the new prompt immediately">Interrupt</button>
             </div>
           </div>
           <div class="cs-row">
@@ -748,7 +887,7 @@
     </div>
 
     <div class="cs-pane" data-pane="chats" role="tabpanel" hidden>
-      <div class="cs-pane-head"><h3 class="cs-pane-title">Chats &amp; Sound</h3><p class="cs-pane-sub">Chat naming, step display, folders, chimes, and volume.</p></div>
+      <div class="cs-pane-head"><h3 class="cs-pane-title">Chats</h3><p class="cs-pane-sub">Chat naming, step display, folders, and post-turn checks.</p></div>
       <div class="cs-grp">
         <div class="cs-grp-head"><span class="cs-grp-title">Chat Behavior</span></div>
         <section class="cs-card">
@@ -830,16 +969,43 @@
           <p class="cs-status cs-status-flush" data-role="postTurnStatus" role="status" aria-live="polite"></p>
         </section>
       </div>
+    </div>
+
+    <div class="cs-pane" data-pane="sound" role="tabpanel" hidden>
+      <div class="cs-pane-head"><h3 class="cs-pane-title">Sound</h3><p class="cs-pane-sub">Output volume, completion chimes, droid voice, and recording cues.</p></div>
       <div class="cs-grp">
-        <div class="cs-grp-head"><span class="cs-grp-title">Sound &amp; Audio</span></div>
+        <div class="cs-grp-head"><span class="cs-grp-title">Volume &amp; Playback</span></div>
         <section class="cs-card">
           <div class="cs-row">
-            <div class="cs-info"><span class="cs-title">Completion sound</span><span class="cs-desc">Play a chime when a reply finishes and nothing you queued is left to run. The notification while the IDE is in the background stays.</span></div>
+            <div class="cs-info"><span class="cs-title">Master volume</span><span class="cs-desc">Overall volume for Clanker audio players, chimes, and cues. Linked to the hover volume slider on every audio player.</span></div>
+            <div class="cs-slider"><input type="range" data-role="mediaVolume" min="0" max="100" step="1" value="100" aria-label="Master volume"><output data-role="mediaVolumeOut">100%</output></div>
+          </div>
+          <div class="cs-row">
+            <div class="cs-info"><span class="cs-title">Pause background media</span><span class="cs-desc">Pause music and videos while dictating, then resume when recording ends. Works with Windows media controls and Linux MPRIS players.</span></div>
+            <button class="cs-switch" data-role="soundPauseMedia" role="switch" aria-checked="true" aria-label="Pause background media" type="button"></button>
+          </div>
+        </section>
+      </div>
+      <div class="cs-grp">
+        <div class="cs-grp-head"><span class="cs-grp-title">Cues &amp; Chimes</span></div>
+        <section class="cs-card">
+          <div class="cs-row">
+            <div class="cs-info"><span class="cs-title">Completion sound</span><span class="cs-desc">Play a chime when a reply finishes and the queue is empty. Background IDE notices stay on.</span></div>
             <button class="cs-switch" data-role="completionSound" role="switch" aria-checked="true" aria-label="Completion sound" type="button"></button>
           </div>
           <div class="cs-row">
-            <div class="cs-info"><span class="cs-title">Volume</span><span class="cs-desc">Overall volume for Clanker Controller audio players, chimes, and cues. Linked to the hover volume slider on every audio player.</span></div>
-            <div class="cs-slider"><input type="range" data-role="mediaVolume" min="0" max="100" step="1" value="100" aria-label="Volume"><output data-role="mediaVolumeOut">100%</output></div>
+            <div class="cs-info"><span class="cs-title">Droid sounds</span><span class="cs-desc">Synthesized rising chirp when a turn ends, low falling warble on error. Generated in-window without audio files.</span></div>
+            <div class="cs-ractions">
+              <button class="cs-btn is-small is-quiet" data-role="testDroidSound" type="button">Test</button>
+              <button class="cs-switch" data-role="droidSounds" role="switch" aria-checked="false" aria-label="Droid sounds" type="button"></button>
+            </div>
+          </div>
+          <div class="cs-row">
+            <div class="cs-info"><span class="cs-title">Recording sounds</span><span class="cs-desc">Short rising tone when the microphone goes live and a falling tone when it stops.</span></div>
+            <div class="cs-ractions">
+              <button class="cs-btn is-small is-quiet" data-role="testVoiceSound" type="button">Test</button>
+              <button class="cs-switch" data-role="soundVoiceSounds" role="switch" aria-checked="true" aria-label="Recording sounds" type="button"></button>
+            </div>
           </div>
         </section>
       </div>
@@ -1048,6 +1214,18 @@
           </div>
           <div class="cs-uh-chart-wrap" data-role="uhChartWrap"></div>
           <div class="cs-uh-legend" data-role="uhLegend"></div>
+        </section>
+      </div>
+
+      <div class="cs-grp">
+        <section class="cs-card cs-uh-table-card cs-uh-machines-card" data-role="uhMachinesCard">
+          <div class="cs-uh-card-head">
+            <div class="cs-uh-card-title-wrap">
+              <span class="cs-uh-card-title" data-role="uhMachinesTitle">Token usage by machine</span>
+              <span class="cs-uh-readout" data-role="uhMachinesSub"></span>
+            </div>
+          </div>
+          <div class="cs-uh-table cs-uh-machines-table" data-role="uhMachinesTable"></div>
         </section>
       </div>
 
@@ -1301,7 +1479,16 @@
     </div>
 
     <div class="cs-pane" data-pane="developer" role="tabpanel" hidden>
-      <div class="cs-pane-head"><h3 class="cs-pane-title">Developer</h3><p class="cs-pane-sub">Event diagnostics, raw agent logs, JSON settings, and recovery.</p></div>
+      <div class="cs-pane-head"><h3 class="cs-pane-title">Developer</h3><p class="cs-pane-sub">Generative UI experiments, event diagnostics, raw agent logs, and recovery.</p></div>
+      <div class="cs-grp">
+        <div class="cs-grp-head"><span class="cs-grp-title">Experimental</span></div>
+        <section class="cs-card">
+          <div class="cs-row">
+            <div class="cs-info"><span class="cs-title">Let AI invent generative UI</span><span class="cs-desc">Encourages agents to design and render bespoke inline visuals from scratch inside Clanker’s zero-network sandbox (<code>clanker-widget</code>) instead of sticking to preset JSON blocks. Click <b>Promote</b> on any invention you love to turn it into a permanent Clanker block.</span></div>
+            <button class="cs-switch" data-role="experimentalFreeformUi" role="switch" aria-checked="false" aria-label="Let AI invent generative UI" type="button"></button>
+          </div>
+        </section>
+      </div>
       <div class="cs-grp">
         <div class="cs-grp-head"><span class="cs-grp-title">Diagnostics</span></div>
         <section class="cs-card">
@@ -1330,7 +1517,7 @@
             <button class="cs-btn is-small" data-role="openExternalSessions" type="button">Scan &amp; import…</button>
           </div>
           <div class="cs-row cs-row-wrap">
-            <div class="cs-info"><span class="cs-title">Recommended settings</span><span class="cs-desc">Apply recommendations to settings you haven’t set. This can enable editor shortcuts, open Clanker on startup, apply Linux memory limits, update idle CLIs, warm usage windows, and use Groq for missing chat titles when connected.</span></div>
+            <div class="cs-info"><span class="cs-title">Recommended settings</span><span class="cs-desc">Apply recommendations to settings you haven’t set. This can enable editor shortcuts, open Clanker on startup, apply Linux memory limits, update idle CLIs, warm usage windows, set Clean detail level (2), and use Groq for missing chat titles when connected.</span></div>
             <button class="cs-btn is-small" data-role="applyRecommendedSettings" type="button">Apply recommendations</button>
           </div>
           <p class="cs-status cs-status-flush" data-role="recommendedSettingsStatus" role="status" aria-live="polite"></p>
@@ -1496,7 +1683,7 @@
             <div class="voice-provider-picker pill-track" role="radiogroup" aria-label="Transcription backend">
               <button class="provider-pill active" data-provider="groq" type="button">Groq</button>
               <button class="provider-pill" data-provider="cloudflare" type="button">Cloudflare</button>
-              <button class="provider-pill" data-provider="custom" type="button">Custom</button>
+              <button class="provider-pill" data-provider="custom" type="button">Server</button>
               <button class="provider-pill" data-provider="local" type="button">Local</button>
             </div>
           </div>
@@ -1519,35 +1706,62 @@
           </div>
           <div class="cs-voice-custom" data-role="voiceCustomPanel" hidden>
             <div class="cs-row cs-row-wrap">
-              <div class="cs-info"><span class="cs-title">OpenAI-compatible base URL</span><span class="cs-desc">Works with OpenAI, Mistral, Together, Fireworks, OpenRouter, or local Ollama/faster-whisper servers.</span></div>
-              <input class="cs-field" data-role="customProviderUrl" type="url" placeholder="https://api.openai.com/v1" autocomplete="off" spellcheck="false" aria-label="Custom provider base URL">
-            </div>
-            <div class="cs-row cs-row-wrap">
-              <div class="cs-info"><span class="cs-title">API key</span><span class="cs-desc" data-role="customProviderKeyDesc">Stored in VS Code SecretStorage (optional for local loopback servers).</span></div>
-              <div class="cs-actions">
-                <input class="cs-field" data-role="customProviderKey" type="password" placeholder="Paste API key…" autocomplete="off" spellcheck="false" aria-label="Custom provider API key">
-                <button class="cs-btn is-quiet is-small" data-role="customProviderClearKey" type="button" hidden>Remove key</button>
+              <div class="cs-info">
+                <div class="cs-title-line"><span class="cs-title">Voice server</span><span class="cs-tag" data-role="customProviderTag">Not configured</span></div>
+                <span class="cs-desc">Paste an IP, host:port, or URL — port <code>8378</code>, <code>/v1</code>, and model are detected automatically.</span>
+              </div>
+              <div class="cs-actions cs-voice-connect-bar">
+                <input class="cs-field cs-voice-url-field" data-role="customProviderUrl" type="text" inputmode="url" placeholder="100.x.x.x:8378 or https://…" autocomplete="off" spellcheck="false" aria-label="Voice server address or URL">
+                <button class="cs-btn is-quiet is-small" data-role="customProviderScan" type="button" title="Scan this computer and paired Tailscale/LAN peers for a running voice server">Scan</button>
+                <button class="cs-btn is-primary is-small" data-role="customProviderConnect" type="button">Connect</button>
               </div>
             </div>
-            <div class="cs-row cs-row-wrap">
-              <div class="cs-info"><span class="cs-title">Models</span><span class="cs-desc">Audio transcription model &amp; optional cleanup/chat model.</span></div>
-              <div class="cs-actions">
-                <input class="cs-field" data-role="customProviderWhisper" type="text" placeholder="whisper-1" autocomplete="off" spellcheck="false" aria-label="Custom Whisper model">
-                <input class="cs-field" data-role="customProviderChat" type="text" placeholder="gpt-4o-mini" autocomplete="off" spellcheck="false" aria-label="Custom chat model">
-                <button class="cs-btn is-primary is-small" data-role="customProviderSave" type="button">Save</button>
-              </div>
-            </div>
+            <div class="cs-voice-discovered" data-role="voiceServerDiscovered" hidden></div>
             <p class="cs-status" data-role="customProviderStatus" role="status"></p>
+            <details class="cs-voice-advanced" data-role="voiceServerAdvanced">
+              <summary class="cs-voice-host-summary">Auth &amp; model overrides</summary>
+              <div class="cs-voice-advanced-body">
+                <div class="cs-row cs-row-wrap">
+                  <div class="cs-info"><span class="cs-title">Bearer token / API key</span><span class="cs-desc" data-role="customProviderKeyDesc">Optional on Tailscale/LAN. Stored in SecretStorage and synced to your devices.</span></div>
+                  <div class="cs-actions">
+                    <input class="cs-field" data-role="customProviderKey" type="password" placeholder="Optional token or API key…" autocomplete="new-password" data-1p-ignore data-lpignore="true" spellcheck="false" aria-label="Custom provider API key">
+                    <button class="cs-btn is-quiet is-small" data-role="customProviderClearKey" type="button" hidden>Remove key</button>
+                  </div>
+                </div>
+                <div class="cs-row cs-row-wrap">
+                  <div class="cs-info"><span class="cs-title">Model overrides</span><span class="cs-desc">Auto-detected on Connect. Override only if your server hosts multiple models.</span></div>
+                  <div class="cs-actions">
+                    <input class="cs-field" data-role="customProviderWhisper" type="text" placeholder="parakeet-tdt-0.6b-v3" autocomplete="off" spellcheck="false" aria-label="Custom transcription model">
+                    <input class="cs-field" data-role="customProviderChat" type="text" placeholder="Optional chat model" autocomplete="off" spellcheck="false" aria-label="Custom chat model">
+                    <button class="cs-btn is-quiet is-small" data-role="customProviderSave" type="button">Save overrides</button>
+                  </div>
+                </div>
+              </div>
+            </details>
+            <details class="cs-voice-host-guide">
+              <summary class="cs-voice-host-summary">Don&rsquo;t have a server yet? Host Parakeet on Unraid / Docker</summary>
+              <div class="cs-voice-host-body">
+                <p class="cs-voice-host-note">Runs <code>parakeet-tdt-0.6b-v3</code> once on port <code>8378</code> and caches the ~672 MB model in <code>/data</code> (map to <code>/mnt/user/appdata/clanker-voice</code> on Unraid). Bind to your Tailscale IP to keep it private.</p>
+                <div class="cs-voice-host-cmd">
+                  <code data-role="voiceServerDockerCmd">docker compose -f deploy/voice-server/docker-compose.yml up -d --build</code>
+                  <button class="cs-btn is-quiet is-small" data-role="voiceServerCopyDocker" type="button">Copy</button>
+                </div>
+                <div class="cs-voice-host-cmd">
+                  <code data-role="voiceServerNodeCmd">npm run voice:server -- --port 8378</code>
+                  <button class="cs-btn is-quiet is-small" data-role="voiceServerCopyNode" type="button">Copy</button>
+                </div>
+              </div>
+            </details>
           </div>
           <div class="cs-voice-local" data-role="voiceLocalPanel" hidden>
             <div class="cs-row">
               <div class="cs-info">
                 <div class="cs-title-line"><span class="cs-title">Local model</span><span class="cs-tag" data-role="voiceLocalTag">Not installed</span></div>
-                <span class="cs-desc" data-role="voiceLocalDesc">Nothing is bundled by default. Pick English-only or Multilingual and install on demand.</span>
+                <span class="cs-desc" data-role="voiceLocalDesc">Nothing is bundled by default. Pick a model below and install on demand.</span>
               </div>
             </div>
+            <div class="cs-vm-table" data-role="voiceLocalModel" role="radiogroup" aria-label="Local speech model"></div>
             <div class="cs-actions cs-voice-local-controls">
-              <select class="cs-select cs-voice-local-select" data-role="voiceLocalModel" aria-label="Local speech model"></select>
               <button class="cs-btn is-primary" data-role="voiceLocalInstall" type="button">Install &amp; download</button>
               <button class="cs-btn is-quiet" data-role="voiceLocalRemove" type="button" hidden>Remove model</button>
             </div>
@@ -1637,6 +1851,54 @@
       </div>
     </div>
 
+
+    <div class="cs-pane" data-pane="sync" role="tabpanel" hidden>
+      <div class="cs-pane-head"><h3 class="cs-pane-title">Sync</h3><p class="cs-pane-sub">Keep chats, settings, projects, and encrypted API keys synchronized across computers.</p></div>
+      <div class="cs-grp" data-role="syncHubGroup"></div>
+      <div class="cs-grp">
+        <div class="cs-grp-head"><span class="cs-grp-title">What Syncs</span></div>
+        <section class="cs-card" data-role="syncCategoriesCard">
+          <div class="cs-row">
+            <div class="cs-info"><span class="cs-title">Real-time settings &amp; workspace state</span><span class="cs-desc">Push and pull changes within seconds over your sync hub. Turn off on this computer to sync chats only.</span></div>
+            <button class="cs-switch" data-role="syncSettings" role="switch" aria-checked="true" aria-label="Real-time settings and workspace state" type="button"></button>
+          </div>
+          <div class="cs-row cs-row-sub" data-role="syncCatRowPreferences">
+            <div class="cs-info"><span class="cs-title">Preferences &amp; appearance</span><span class="cs-desc">Detail level, sound, appearance, sidebar, chat behavior, and 3D orientations.</span></div>
+            <button class="cs-switch" data-role="syncCatPreferences" data-sync-cat="preferences" role="switch" aria-checked="true" aria-label="Sync preferences and appearance" type="button"></button>
+          </div>
+          <div class="cs-row cs-row-sub" data-role="syncCatRowProjects">
+            <div class="cs-info"><span class="cs-title">Projects, folders &amp; pins</span><span class="cs-desc">Portable project list, project folders, chat folders, and pinned items.</span></div>
+            <button class="cs-switch" data-role="syncCatProjects" data-sync-cat="projects" role="switch" aria-checked="true" aria-label="Sync projects, folders and pins" type="button"></button>
+          </div>
+          <div class="cs-row cs-row-sub" data-role="syncCatRowComposer">
+            <div class="cs-info"><span class="cs-title">Composer, skills &amp; models</span><span class="cs-desc">Favorite models, per-model prompts, pinned skills, and composer layout.</span></div>
+            <button class="cs-switch" data-role="syncCatComposer" data-sync-cat="composer" role="switch" aria-checked="true" aria-label="Sync composer, skills and models" type="button"></button>
+          </div>
+          <div class="cs-row cs-row-sub" data-role="syncCatRowVoiceAndRefs">
+            <div class="cs-info"><span class="cs-title">Voice dictionary, routing &amp; references</span><span class="cs-desc">Custom dictation words, auto-routing rules, contacts, and knowledge links.</span></div>
+            <button class="cs-switch" data-role="syncCatVoiceAndRefs" data-sync-cat="voiceAndRefs" role="switch" aria-checked="true" aria-label="Sync voice dictionary, routing and references" type="button"></button>
+          </div>
+        </section>
+      </div>
+      <div class="cs-grp">
+        <div class="cs-grp-head"><span class="cs-grp-title">Code &amp; Usage</span></div>
+        <section class="cs-card">
+          <div class="cs-row">
+            <div class="cs-info"><span class="cs-title">Auto-apply clean uncommitted edits</span><span class="cs-desc">Automatically apply synced WIP edits when switching computers on a clean folder matching the same commit (with one-click Undo). Otherwise shows Apply and Worktree actions.</span></div>
+            <button class="cs-switch" data-role="autoSyncCleanWip" role="switch" aria-checked="true" aria-label="Auto-apply clean uncommitted edits" type="button"></button>
+          </div>
+          <div class="cs-row">
+            <div class="cs-info"><span class="cs-title">Usage history across machines</span><span class="cs-desc">Share compact 7d, 30d, and all-time token and spend totals per machine in Usage History.</span></div>
+            <button class="cs-switch" data-role="syncUsageHistory" role="switch" aria-checked="true" aria-label="Usage history across machines" type="button"></button>
+          </div>
+        </section>
+      </div>
+      <div class="cs-grp">
+        <div class="cs-grp-head"><span class="cs-grp-title">Local Workspace</span></div>
+        <section class="cs-card">${optionRow(WORKSPACE_SYNC)}</section>
+      </div>
+      <p class="cs-sync-boundary">Always local: provider sign-ins, SSH keys, Telegram tokens, private projects, microphone device, permission mode, verify command, and policy hooks never leave this computer.</p>
+    </div>
 
     <div class="cs-pane" data-pane="remote" role="tabpanel" hidden>
       <div class="cs-pane-head"><h3 class="cs-pane-title">Remote</h3><p class="cs-pane-sub">Run chats on your other computers, and reach your chats from your phone.</p></div>
@@ -2291,8 +2553,10 @@
       const progressWrap = decisionEl('decisionLocalProgress');
       progressWrap.hidden = !busy || !local.progress;
       if (busy && local.progress) {
-        const pct = typeof local.progress.percent === 'number' ? Math.max(4, Math.min(100, local.progress.percent)) : 35;
-        decisionEl('decisionLocalBar').style.width = `${pct}%`;
+        const bar = decisionEl('decisionLocalBar');
+        const determinate = typeof local.progress.percent === 'number' && Number.isFinite(local.progress.percent);
+        bar.classList.toggle('is-indeterminate', !determinate);
+        bar.style.width = determinate ? `${Math.max(2, Math.min(100, local.progress.percent))}%` : '';
         decisionEl('decisionLocalProgressLine').textContent = local.progress.message || 'Installing…';
       }
 
@@ -2731,7 +2995,24 @@
         <option value="qwen/qwen3.8-27b">Qwen 3.8 27B · Preview</option>
         <option value="openai/gpt-oss-20b">GPT-OSS 20B</option>
       </select>`);
-    apiProviders.append(localCard, $('groqAccount'), cloudflareSlot, hostedModel);
+    const COLAB_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4.54 9.46L2.19 7.1a6.93 6.93 0 0 0 0 9.79l2.36-2.36A3.59 3.59 0 0 1 4.54 9.46z" fill="#E8710A"/><path d="M2.19 7.1L4.54 9.46a3.59 3.59 0 0 1 5.08 0l1.71-2.93h.01l-.1-.08A6.93 6.93 0 0 0 2.19 7.1z" fill="#F9AB00"/><path d="M11.34 17.46l-1.72-2.93a3.59 3.59 0 0 1-5.08 0L2.19 16.9a6.93 6.93 0 0 0 9.05.64l.1-.08z" fill="#F9AB00"/><path d="M12 7.1a6.93 6.93 0 0 0 0 9.79l2.36-2.36a3.59 3.59 0 1 1 5.08-5.08L21.8 7.1A6.93 6.93 0 0 0 12 7.1z" fill="#F9AB00"/><path d="M21.81 7.1l-2.36 2.36a3.59 3.59 0 0 1-5.08 5.08L12 16.89a6.93 6.93 0 0 0 9.81-9.79z" fill="#E8710A"/></svg>';
+    const colabCard = el('details', 'cs-provider cs-api cs-colab', `
+      <summary class="cs-row">
+        <span class="cs-icon">${COLAB_ICON}<i class="cs-dot" data-role="colabDot"></i></span>
+        <div class="cs-info"><span class="cs-title-line"><span class="cs-title">Google Colab</span><code class="cs-ver">GPU</code></span><span class="cs-models" data-role="colabSub">Cloud GPUs · Parallel Blender rendering — sign in with Google</span></div>
+        <span class="cs-state" data-role="colabTag">Not signed in</span>${ICON.chevron}
+      </summary>
+      <p class="cs-provider-note" data-role="colabDesc">Sign in with one or more Google accounts to render Blender scenes in parallel on Colab GPUs. Credentials stay isolated per account — no terminal needed.</p>
+      <div class="cs-colab-list" data-role="colabList" hidden></div>
+      <div class="cs-actions cs-colab-actions">
+        <button class="cs-btn is-primary" data-role="colabSignIn" type="button">Sign in with Google</button>
+        <button class="cs-btn is-small" data-role="colabCheckUsage" type="button" hidden>${ICON.refresh}<span>Check usage</span></button>
+        <button class="cs-btn is-small" data-role="colabOpenUrl" type="button" hidden>Open browser again</button>
+        <button class="cs-btn is-small is-quiet" data-role="colabCopyUrl" type="button" hidden>Copy link</button>
+        <button class="cs-btn is-small is-quiet" data-role="colabCancel" type="button" hidden>Cancel</button>
+      </div>
+      <p class="cs-status" data-role="colabStatus" role="status"></p>`);
+    apiProviders.append(localCard, $('groqAccount'), cloudflareSlot, colabCard, hostedModel);
     apiGroup.append(apiProviders);
     const unifiedProvidersGroup = el('div', 'cs-grp cs-unified-providers', `
       <div class="cs-grp-head">
@@ -3153,7 +3434,7 @@
       if (cadProgLibraryEl.open) renderCadProgramLibrary(window.CAD_PROGRAM_ORIENTATIONS || {});
     });
     cadProgLibFilter?.addEventListener('input', () => renderCadProgramLibrary(window.CAD_PROGRAM_ORIENTATIONS || {}));
-    let currentDetail = Math.min(5, Math.max(1, Math.round(Number(window.DETAIL_LEVEL) || 3)));
+    let currentDetail = Math.min(5, Math.max(1, Math.round(Number(window.DETAIL_LEVEL) || 2)));
     const updateLookMeta = () => setTabMeta('tabMetaLook', `L${currentDetail}`);
     const permissionPills = stage.querySelectorAll('.permission-pill');
     const PERM_LABELS = { ask: 'Ask', auto: 'Auto', fullAccess: 'Full Access' };
@@ -3257,7 +3538,7 @@
       }
       if ((target === 'accounts' || target === 'models') && !modelsRequested) { modelsRequested = true; vscode.postMessage({ type: 'refreshModels' }); }
       if (target === 'models' || target === 'accounts') vscode.postMessage({ type: 'requestAcpAgents' });
-      if (target === 'accounts') vscode.postMessage({ type: 'requestCliConnections' });
+      if (target === 'accounts') { vscode.postMessage({ type: 'requestCliConnections' }); vscode.postMessage({ type: 'requestColabAccounts' }); }
       if (target === 'skills') vscode.postMessage({ type: 'modulesList' });
       if (target === 'safety') {
         vscode.postMessage({ type: 'secureRecipientsList' });
@@ -5574,15 +5855,19 @@
     const devPaneEl = stage.querySelector('[data-pane="developer"]');
     const useDevIsland = Boolean(devPaneEl && window.ClankerUi?.settingsDeveloper?.mount);
     let devIslandMounted = false;
-    let pendingDevFlags: { flagUnrenderedEvents: boolean; formattingLog: boolean } | null = null;
+    let pendingDevFlags: { flagUnrenderedEvents: boolean; formattingLog: boolean; experimentalFreeformUi: boolean } | null = null;
     let pendingDevSettingsFileResult: any = null;
     let pendingDevRepairResult: any = null;
     const ensureDevIsland = () => {
       if (!useDevIsland || devIslandMounted) return;
       devIslandMounted = true;
+      let devFlagOn = false;
+      let devFreeformOn = false;
+      const syncDevTabMeta = () => setTabMeta('tabMetaDeveloper', [devFreeformOn ? 'Freeform UI' : '', devFlagOn ? 'Flagging on' : ''].filter(Boolean).join(' · '));
       window.ClankerUi.settingsDeveloper.mount(devPaneEl, {
         postMessage: (msg) => vscode.postMessage(msg),
-        onFlagUnrenderedChange: (enabled) => setTabMeta('tabMetaDeveloper', enabled ? 'Flagging on' : ''),
+        onFlagUnrenderedChange: (enabled) => { devFlagOn = enabled; syncDevTabMeta(); },
+        onFreeformUiChange: (enabled) => { devFreeformOn = enabled; (window as any).CLANKER_FREEFORM_UI = enabled; syncDevTabMeta(); },
         resetIconHtml: ICON.reset,
         trashIconHtml: ICON.trash,
       });
@@ -5639,11 +5924,28 @@
       $('toggleTunnel').classList.toggle('is-primary', !live);
       $('toggleTunnel').disabled = connecting;
       setTabMeta('tabMetaRemote', configured || live ? (live ? 'Tunnel live' : 'Connected') : 'Off');
-      setTabMeta('tabMetaChats', services.completionSound === false ? 'Muted' : 'Sound on');
-      setTabMeta('tabMetaUsage', resetCreditsCount ? `${resetCreditsCount} reset${resetCreditsCount === 1 ? '' : 's'}` : (services.autoContinueOnLimit !== false ? 'Auto-continue' : 'Manual'));
-      setTabMeta('tabMetaDeveloper', services.flagUnrenderedEvents === true ? 'Flagging on' : '');
-
+      $('completionSound').setAttribute('aria-checked', String(services.completionSound !== false));
+      $('droidSounds').setAttribute('aria-checked', String(services.droidSounds === true));
+      syncMediaVolumeSetting(services.mediaVolume ?? window.CLANKER_VOLUME ?? 100);
       if (services.voice) voice(services.voice);
+      updateSoundTabMeta();
+      $('syncSettings').setAttribute('aria-checked', String(services.syncSettings !== false));
+      applySyncCategories(services.syncCategories, services.syncSettings !== false);
+      $('autoSyncCleanWip').setAttribute('aria-checked', String(services.autoSyncCleanWip !== false));
+      $('syncUsageHistory').setAttribute('aria-checked', String(services.syncUsageHistory !== false));
+      if (typeof services.syncChatsThrough === 'string') {
+        lastSyncThrough = services.syncChatsThrough;
+        updateSyncTabMeta();
+      }
+      setTabMeta('tabMetaChats', services.chatFolders === false ? 'Folders off' : '');
+      setTabMeta('tabMetaUsage', resetCreditsCount ? `${resetCreditsCount} reset${resetCreditsCount === 1 ? '' : 's'}` : (services.autoContinueOnLimit !== false ? 'Auto-continue' : 'Manual'));
+      const devMetaParts = [
+        services.experimentalFreeformUi === true ? 'Freeform UI' : '',
+        services.flagUnrenderedEvents === true ? 'Flagging on' : '',
+      ].filter(Boolean);
+      setTabMeta('tabMetaDeveloper', devMetaParts.join(' · '));
+      (window as any).CLANKER_FREEFORM_UI = services.experimentalFreeformUi === true;
+
       $('statusBar').setAttribute('aria-checked', String(Boolean(services.statusBar)));
       $('autoContinueOnLimit').setAttribute('aria-checked', String(services.autoContinueOnLimit !== false));
       for (const [key] of EDITOR_OPTIONS) $(key).setAttribute('aria-checked', String(services[key] === true));
@@ -5651,8 +5953,6 @@
       $('autoUpdateApps').setAttribute('aria-checked', String(services.autoUpdateApps === true));
       $('cliTelemetry').setAttribute('aria-checked', String(services.cliTelemetry !== false));
       $('confirmExternalLinks').setAttribute('aria-checked', String(services.confirmExternalLinks === true));
-      $('completionSound').setAttribute('aria-checked', String(services.completionSound !== false));
-      syncMediaVolumeSetting(services.mediaVolume ?? window.CLANKER_VOLUME ?? 100);
       syncAutoCompactThreshold(services.autoCompactThresholdPercent ?? 90);
       $('resetNotifications').setAttribute('aria-checked', String(services.resetNotifications !== false));
       showChatIconMode(services.workContextIcons === true);
@@ -5664,17 +5964,19 @@
         const nextFlags = {
           flagUnrenderedEvents: services.flagUnrenderedEvents === true,
           formattingLog: services.formattingLog === true,
+          experimentalFreeformUi: services.experimentalFreeformUi === true,
         };
         if (devIslandMounted) window.ClankerUi.settingsDeveloper.setFlags(nextFlags);
         else pendingDevFlags = nextFlags;
       } else {
         $('flagUnrenderedEvents').setAttribute('aria-checked', String(services.flagUnrenderedEvents === true));
         $('formattingLog').setAttribute('aria-checked', String(services.formattingLog === true));
+        $('experimentalFreeformUi')?.setAttribute('aria-checked', String(services.experimentalFreeformUi === true));
       }
       renderSystemPrompt(services.systemPrompt);
       renderPromptInjections(services.promptInjections, services.systemPrompt);
       renderFormattingPrompt(services.formattingPrompt);
-      syncDetailSetting(services.detailLevel ?? window.DETAIL_LEVEL ?? 3);
+      syncDetailSetting(services.detailLevel ?? window.DETAIL_LEVEL ?? 2);
       $('railProjectFolders').setAttribute('aria-checked', String((services.rail ?? window.RAIL_LIMITS)?.projectFolders !== false));
       if (services.rail) for (const [key, value] of [['railProjects', services.rail.projects], ['railChats', services.rail.chats]]) setRailSelect($(key), value);
       renderWarmup(services.sessionWarmup);
@@ -5851,19 +6153,122 @@
       $('confirmExternalLinks').setAttribute('aria-checked', String(enabled));
       vscode.postMessage({ type: 'setConfirmExternalLinks', enabled });
     });
+    const mediaVolInput = $('mediaVolume');
+    const mediaVolOut = $('mediaVolumeOut');
+    let lastSyncThrough = '';
+    function updateSoundTabMeta() {
+      const vol = Number(mediaVolInput?.value ?? window.CLANKER_VOLUME ?? 100);
+      const anyOn = $('completionSound')?.getAttribute('aria-checked') !== 'false'
+        || $('droidSounds')?.getAttribute('aria-checked') === 'true'
+        || $('soundVoiceSounds')?.getAttribute('aria-checked') !== 'false';
+      setTabMeta('tabMetaSound', vol <= 0 || !anyOn ? 'Muted' : `${Math.round(vol)}%`);
+    }
+    function auditionSound(kind) {
+      const vol = Math.max(0, Math.min(100, Number(mediaVolInput?.value ?? window.CLANKER_VOLUME ?? 100)));
+      if (vol <= 0) return;
+      if (kind === 'droid' && typeof window.playDroid === 'function') { window.playDroid('done'); return; }
+      if (kind === 'voice' && typeof window.playMicCue === 'function') { window.playMicCue('start'); return; }
+      try {
+        const ctx = new AudioContext();
+        const now = ctx.currentTime;
+        const notes = kind === 'droid'
+          ? [[900, 1300, 0, 0.09, 'triangle', 0.07], [1200, 1800, 0.1, 0.09, 'triangle', 0.07], [1700, 2400, 0.2, 0.16, 'triangle', 0.07]]
+          : [[660, 660, 0, 0.08, 'sine', 0.12], [990, 990, 0.09, 0.11, 'sine', 0.12]];
+        for (const [from, to, start, len, type, peak] of notes) {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = type as OscillatorType;
+          osc.frequency.setValueAtTime(from as number, now + (start as number));
+          if (to !== from) osc.frequency.exponentialRampToValueAtTime(to as number, now + (start as number) + (len as number));
+          gain.gain.setValueAtTime(0.0001, now + (start as number));
+          gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, (peak as number) * (vol / 100)), now + (start as number) + 0.012);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + (start as number) + (len as number));
+          osc.connect(gain).connect(ctx.destination);
+          osc.start(now + (start as number));
+          osc.stop(now + (start as number) + (len as number) + 0.02);
+        }
+        setTimeout(() => void ctx.close().catch(() => {}), 550);
+      } catch { /* no audio device */ }
+    }
     $('completionSound').addEventListener('click', () => {
       const enabled = $('completionSound').getAttribute('aria-checked') !== 'true';
       $('completionSound').setAttribute('aria-checked', String(enabled));
-      setTabMeta('tabMetaChats', enabled ? 'Sound on' : 'Muted');
+      updateSoundTabMeta();
       vscode.postMessage({ type: 'setCompletionSound', enabled });
     });
-    const mediaVolInput = $('mediaVolume');
-    const mediaVolOut = $('mediaVolumeOut');
+    $('droidSounds').addEventListener('click', () => {
+      const enabled = $('droidSounds').getAttribute('aria-checked') !== 'true';
+      $('droidSounds').setAttribute('aria-checked', String(enabled));
+      updateSoundTabMeta();
+      vscode.postMessage({ type: 'setDroidSounds', enabled });
+      if (enabled) auditionSound('droid');
+    });
+    $('testDroidSound').addEventListener('click', () => auditionSound('droid'));
+    $('testVoiceSound').addEventListener('click', () => auditionSound('voice'));
+    $('soundVoiceSounds').addEventListener('click', () => {
+      const on = $('soundVoiceSounds').getAttribute('aria-checked') !== 'true';
+      $('soundVoiceSounds').setAttribute('aria-checked', String(on));
+      $('voiceSounds').setAttribute('aria-checked', String(on));
+      updateSoundTabMeta();
+      vscode.postMessage({ type: 'setVoiceSounds', enabled: on });
+    });
+    $('soundPauseMedia').addEventListener('click', () => {
+      const on = $('soundPauseMedia').getAttribute('aria-checked') !== 'true';
+      $('soundPauseMedia').setAttribute('aria-checked', String(on));
+      $('voicePauseMedia').setAttribute('aria-checked', String(on));
+      voiceState = { ...voiceState, pauseMedia: on };
+      vscode.postMessage({ type: 'setVoicePauseMedia', enabled: on });
+    });
+    const SYNC_CAT_PAIRS: [string, string, string][] = [
+      ['preferences', 'syncCatPreferences', 'syncCatRowPreferences'],
+      ['projects', 'syncCatProjects', 'syncCatRowProjects'],
+      ['composer', 'syncCatComposer', 'syncCatRowComposer'],
+      ['voiceAndRefs', 'syncCatVoiceAndRefs', 'syncCatRowVoiceAndRefs'],
+    ];
+    function applySyncCategories(cats, masterOn) {
+      const src = (cats && typeof cats === 'object') ? cats : {};
+      for (const [cat, swRole, rowRole] of SYNC_CAT_PAIRS) {
+        const sw = $(swRole);
+        const row = $(rowRole);
+        if (sw) {
+          sw.setAttribute('aria-checked', String(src[cat] !== false));
+          sw.disabled = !masterOn;
+        }
+        if (row) row.classList.toggle('is-muted', !masterOn);
+      }
+    }
+    $('syncSettings').addEventListener('click', () => {
+      const enabled = $('syncSettings').getAttribute('aria-checked') !== 'true';
+      $('syncSettings').setAttribute('aria-checked', String(enabled));
+      const cur: Record<string, boolean> = {};
+      for (const [cat, swRole] of SYNC_CAT_PAIRS) cur[cat] = $(swRole)?.getAttribute('aria-checked') !== 'false';
+      applySyncCategories(cur, enabled);
+      vscode.postMessage({ type: 'setSyncSettings', enabled });
+    });
+    for (const [cat, swRole] of SYNC_CAT_PAIRS) {
+      $(swRole).addEventListener('click', () => {
+        if ($('syncSettings').getAttribute('aria-checked') !== 'true') return;
+        const enabled = $(swRole).getAttribute('aria-checked') !== 'true';
+        $(swRole).setAttribute('aria-checked', String(enabled));
+        vscode.postMessage({ type: 'setSyncCategory', category: cat, enabled });
+      });
+    }
+    $('autoSyncCleanWip').addEventListener('click', () => {
+      const enabled = $('autoSyncCleanWip').getAttribute('aria-checked') !== 'true';
+      $('autoSyncCleanWip').setAttribute('aria-checked', String(enabled));
+      vscode.postMessage({ type: 'setAutoSyncCleanWip', enabled });
+    });
+    $('syncUsageHistory').addEventListener('click', () => {
+      const enabled = $('syncUsageHistory').getAttribute('aria-checked') !== 'true';
+      $('syncUsageHistory').setAttribute('aria-checked', String(enabled));
+      vscode.postMessage({ type: 'setSyncUsageHistory', enabled });
+    });
     function syncMediaVolumeSetting(vol) {
       const n = Number(vol);
       const next = Number.isFinite(n) ? Math.min(100, Math.max(0, Math.round(n))) : 100;
       if (mediaVolInput) mediaVolInput.value = String(next);
       if (mediaVolOut) mediaVolOut.textContent = `${next}%`;
+      updateSoundTabMeta();
     }
     mediaVolInput?.addEventListener('input', () => {
       const v = Number(mediaVolInput.value);
@@ -5955,14 +6360,14 @@
     });
     const DETAIL_DESC = {
       1: 'Level 1 (Minimal) — answers, current Update To-Dos progress, media, and approvals only.',
-      2: 'Level 2 (Clean) — + Update To-Dos checklists, the latest thought once it is newer than the last to-do update, and collapsed step summaries.',
-      3: 'Level 3 (Balanced) — default view with the current thought and active steps; earlier thoughts and steps roll into a single collapsed step count.',
-      4: 'Level 4 (Detailed) — unfolds step bundles and shows full durations, counts, and model chips.',
+      2: 'Level 2 (Clean) — default view with Update To-Dos checklists, the latest thought once it is newer than the last to-do update, and collapsed step summaries.',
+      3: 'Level 3 (Balanced) — + current thought and active steps; earlier thoughts and steps roll into a single collapsed step count.',
+      4: 'Level 4 (Detailed) — unfolds step bundles and shows full durations, token context, counts, and model chips.',
       5: 'Level 5 (Everything) — unfiltered diagnostic view including raw/flagged provider events.',
     };
     const detailPills = [...stage.querySelectorAll('[data-detail]')];
     function syncDetailSetting(level) {
-      const lvl = Math.min(5, Math.max(1, Math.round(Number(level) || 3)));
+      const lvl = Math.min(5, Math.max(1, Math.round(Number(level) || 2)));
       currentDetail = lvl;
       updateLookMeta();
       for (const pill of detailPills) {
@@ -5971,7 +6376,7 @@
         pill.setAttribute('aria-checked', String(active));
       }
       const desc = $('detailLevelDesc');
-      if (desc) desc.textContent = DETAIL_DESC[lvl] || DETAIL_DESC[3];
+      if (desc) desc.textContent = DETAIL_DESC[lvl] || DETAIL_DESC[2];
     }
     for (const pill of detailPills) {
       pill.addEventListener('click', () => {
@@ -5981,10 +6386,10 @@
       });
     }
     window.addEventListener('clanker-detail-changed', (ev) => syncDetailSetting(ev.detail?.level));
-    syncDetailSetting(window.DETAIL_LEVEL ?? 3);
+    syncDetailSetting(window.DETAIL_LEVEL ?? 2);
     const CTRL_ENTER_DESC = {
-      steer: 'Sends a follow-up or side question without interrupting the active turn. Ctrl+Shift+Enter interrupts.',
-      interrupt: 'Stops the running turn first and starts your new prompt immediately. Ctrl+Shift+Enter keeps it running.',
+      steer: 'Sends without interrupting — the AI answers questions inline, or silently pauses and pivots if you ask for a change. Ctrl+Shift+Enter always interrupts.',
+      interrupt: 'Always stops the running turn first and starts your new prompt immediately. Ctrl+Shift+Enter keeps it running.',
     };
     const ctrlEnterPills = [...stage.querySelectorAll('[data-ctrl-enter]')];
     function syncCtrlEnterSetting(mode) {
@@ -6033,8 +6438,17 @@
       $('flagUnrenderedEvents').addEventListener('click', () => {
         const enabled = $('flagUnrenderedEvents').getAttribute('aria-checked') !== 'true';
         $('flagUnrenderedEvents').setAttribute('aria-checked', String(enabled));
-        setTabMeta('tabMetaDeveloper', enabled ? 'Flagging on' : '');
+        const freeformOn = $('experimentalFreeformUi')?.getAttribute('aria-checked') === 'true';
+        setTabMeta('tabMetaDeveloper', [freeformOn ? 'Freeform UI' : '', enabled ? 'Flagging on' : ''].filter(Boolean).join(' · '));
         vscode.postMessage({ type: 'setFlagUnrenderedEvents', enabled });
+      });
+      $('experimentalFreeformUi')?.addEventListener('click', () => {
+        const enabled = $('experimentalFreeformUi').getAttribute('aria-checked') !== 'true';
+        $('experimentalFreeformUi').setAttribute('aria-checked', String(enabled));
+        (window as any).CLANKER_FREEFORM_UI = enabled;
+        const flagOn = $('flagUnrenderedEvents').getAttribute('aria-checked') === 'true';
+        setTabMeta('tabMetaDeveloper', [enabled ? 'Freeform UI' : '', flagOn ? 'Flagging on' : ''].filter(Boolean).join(' · '));
+        vscode.postMessage({ type: 'setExperimentalFreeformUi', enabled });
       });
     }
     for (const pill of chatIconPills) {
@@ -6051,6 +6465,7 @@
     $('chatFolders').addEventListener('click', () => {
       const enabled = $('chatFolders').getAttribute('aria-checked') !== 'true';
       $('chatFolders').setAttribute('aria-checked', String(enabled));
+      setTabMeta('tabMetaChats', enabled ? '' : 'Folders off');
       vscode.postMessage({ type: 'setChatFolders', enabled });
     });
     $('sessionWarmup').addEventListener('click', () => {
@@ -6153,18 +6568,31 @@
     const PROVIDER_TEXT = {
       groq: 'Fast cloud transcription via Groq (spills to Cloudflare or Custom if rate-limited).',
       cloudflare: 'Cloud transcription via Cloudflare Workers AI (Whisper Turbo or Deepgram Nova-3), reusing your Cloudflare credentials.',
-      custom: 'Any OpenAI-compatible transcription & cleanup endpoint (OpenAI, Mistral, Together, local server).',
+      custom: 'Stream audio to your own self-hosted Parakeet server (Unraid / Docker / home PC) or any OpenAI-compatible endpoint.',
       local: 'Private on-device transcription with Whisper or NVIDIA Parakeet. With Parakeet, text appears while you speak, unless you choose Format with LLM.',
     };
+    const DEFAULT_LOCAL_MODEL_ID = 'parakeet-tdt-0.6b-v3';
     const FALLBACK_LOCAL_MODELS = [
-      { id: 'base.en', label: 'Base · Fast', group: 'english', sizeMb: 60, ramGb: 0.3, description: 'Quick English transcription with low memory use.' },
-      { id: 'small.en', label: 'Small · Balanced', group: 'english', sizeMb: 190, ramGb: 0.5, description: 'Recommended English default: accurate and light on RAM.' },
-      { id: 'medium.en', label: 'Medium · Accurate', group: 'english', sizeMb: 539, ramGb: 1.5, description: 'Higher English accuracy; needs ~1.5 GB free RAM.' },
-      { id: 'parakeet-unified-en-0.6b', label: 'NVIDIA Parakeet Unified', group: 'english', sizeMb: 663, ramGb: 1.3, description: 'NVIDIA’s English model with punctuation. Your dictionary only helps with Format with LLM.' },
-      { id: 'small', label: 'Small · Fast', group: 'multilingual', sizeMb: 190, ramGb: 0.5, description: 'Multilingual (auto-detects 90+ languages) with modest RAM use.' },
-      { id: 'large-v3-turbo', label: 'Large v3 Turbo · Best', group: 'multilingual', sizeMb: 574, ramGb: 1.6, description: 'Best local multilingual quality; needs ~1.6 GB free RAM.' },
-      { id: 'parakeet-tdt-0.6b-v3', label: 'NVIDIA Parakeet TDT v3', group: 'multilingual', sizeMb: 672, ramGb: 1.3, description: 'Detects 25 European languages, with punctuation. Your dictionary only helps with Format with LLM.' },
+      { id: 'parakeet-tdt-0.6b-v3', label: 'NVIDIA Parakeet v3', group: 'multilingual', languages: '25 European', engine: 'sherpa', recommended: true, quality: 5, speed: 5, footprint: 3, sizeMb: 672, ramGb: 1.3, description: 'Recommended default: fast live dictation across 25 European languages with punctuation and live dictionary correction.' },
+      { id: 'parakeet-unified-en-0.6b', label: 'NVIDIA Parakeet EN', group: 'english', languages: 'English only', engine: 'sherpa', quality: 5, speed: 5, footprint: 3, sizeMb: 663, ramGb: 1.3, description: 'NVIDIA’s English-only model with punctuation, live dictation, and live dictionary correction.' },
+      { id: 'large-v3-turbo', label: 'Whisper Large v3 Turbo', group: 'multilingual', languages: '99+ global', quality: 4, speed: 3, footprint: 4, sizeMb: 574, ramGb: 1.6, description: 'Broadest language coverage (99+ languages) with custom voice dictionary prompting.' },
+      { id: 'small', label: 'Whisper Small', group: 'multilingual', languages: '99+ global', quality: 3, speed: 4, footprint: 1, sizeMb: 190, ramGb: 0.5, description: 'Lightweight multilingual fallback for low-RAM machines (~0.5 GB free RAM).' },
     ];
+    const STAR_SVG = '<svg viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M6 1.1l1.48 3 3.31.48-2.4 2.34.57 3.3L6 8.66l-2.96 1.56.57-3.3-2.4-2.34 3.31-.48L6 1.1z"/></svg>';
+    const renderStars = (score: number, label: string) => {
+      const n = Math.max(1, Math.min(5, Math.round(Number(score) || 3)));
+      let out = `<span class="cs-vm-stars" title="${label}: ${n}/5" aria-label="${label} ${n} of 5">`;
+      for (let i = 1; i <= 5; i++) out += `<i class="cs-vm-star${i <= n ? ' is-on' : ''}">${STAR_SVG}</i>`;
+      return `${out}</span>`;
+    };
+    const renderFootprint = (footprint: number, sizeMb: number, ramGb: number) => {
+      const n = Math.max(1, Math.min(5, Math.round(Number(footprint) || (ramGb >= 1.5 ? 4 : ramGb >= 1.0 ? 3 : ramGb >= 0.5 ? 2 : 1))));
+      const level = n <= 1 ? 'Light' : n <= 2 ? 'Low' : n <= 3 ? 'Moderate' : 'Higher';
+      let dots = `<span class="cs-vm-dots is-lvl-${n}" title="Resource usage: ${level} (~${sizeMb} MB disk, ~${ramGb} GB RAM)" aria-hidden="true">`;
+      for (let i = 1; i <= 5; i++) dots += `<i class="${i <= n ? 'is-on' : ''}"></i>`;
+      dots += '</span>';
+      return `${dots}<span class="cs-vm-size-meta">${sizeMb} MB · ${ramGb} GB</span>`;
+    };
     const HOTKEY_HINT = 'Press the keys. Esc cancels, Backspace clears.';
     const GROQ_INTRO = 'Paste an API key to connect your account.';
     let voiceState = null;
@@ -6459,45 +6887,79 @@
       $('customProviderClearKey').hidden = !cp.hasKey;
       $('customProviderKeyDesc').textContent = cp.hasKey
         ? `Saved in SecretStorage (${cp.maskedKey}). Leave blank to keep the saved key.`
-        : 'Stored in VS Code SecretStorage (optional for local loopback servers).';
+        : 'Optional on Tailscale/LAN. Stored in SecretStorage and synced to your devices.';
+      if ($('customProviderTag') && !$('customProviderTag').dataset.tested) {
+        const isParakeet = String(cp.whisperModel || '').toLowerCase().startsWith('parakeet');
+        setTag($('customProviderTag'), cp.baseUrl ? 'ok' : '', cp.baseUrl ? (isParakeet ? 'Parakeet server' : 'Configured') : 'Not configured');
+      }
+      if (provider === 'custom' && !voiceServerScannedOnce) {
+        voiceServerScannedOnce = true;
+        vscode.postMessage({ type: 'discoverCustomProviders' });
+      }
+      if (lastDiscoveredVoiceServers.length) renderDiscoveredVoiceServers(lastDiscoveredVoiceServers);
       $('voiceGroqModel').value = state.groqModel === 'whisper-large-v3' ? 'whisper-large-v3' : 'whisper-large-v3-turbo';
 
       const local = state.localStt || {};
       const models = Array.isArray(local.models) && local.models.length ? local.models : FALLBACK_LOCAL_MODELS;
-      const selectedId = state.localModel || local.selectedModel || 'small.en';
-      const select = $('voiceLocalModel');
-      const sig = JSON.stringify(models.map((m) => [m.id, Boolean(m.installed)]));
-      if (select.dataset.sig !== sig) {
-        select.dataset.sig = sig;
-        const groups = [
-          ['English only', models.filter((m) => m.group === 'english')],
-          ['Multilingual', models.filter((m) => m.group === 'multilingual')],
-        ];
-        select.replaceChildren(...groups.map(([label, entries]) => {
-          const group = document.createElement('optgroup');
-          group.label = label;
-          for (const entry of entries) {
-            const option = document.createElement('option');
-            option.value = entry.id;
-            option.textContent = `${entry.label} (~${entry.sizeMb} MB, ~${entry.ramGb} GB RAM)${entry.installed ? ' · Installed' : ''}`;
-            group.append(option);
-          }
-          return group;
-        }));
+      const requestedId = state.localModel || local.selectedModel || DEFAULT_LOCAL_MODEL_ID;
+      const chosen = models.find((entry) => entry.id === requestedId) || models[0];
+      const selectedId = chosen?.id || DEFAULT_LOCAL_MODEL_ID;
+      const table = $('voiceLocalModel');
+      const busy = Boolean(local.busy);
+      const sig = JSON.stringify([selectedId, busy, models.map((m) => [m.id, m.label, Boolean(m.installed), Boolean(m.recommended), m.quality, m.speed, m.footprint, m.sizeMb, m.ramGb])]);
+      table.dataset.selected = selectedId;
+      if (table.dataset.sig !== sig) {
+        table.dataset.sig = sig;
+        const head = document.createElement('div');
+        head.className = 'cs-vm-head';
+        head.setAttribute('aria-hidden', 'true');
+        head.innerHTML = '<span>Model</span><span>Quality</span><span>Speed</span><span class="cs-vm-col-right">Size &amp; RAM</span>';
+        const rows = models.map((entry) => {
+          const fallbackMeta = FALLBACK_LOCAL_MODELS.find((m) => m.id === entry.id);
+          const quality = entry.quality ?? fallbackMeta?.quality ?? 3;
+          const speed = entry.speed ?? fallbackMeta?.speed ?? 3;
+          const footprint = entry.footprint ?? fallbackMeta?.footprint ?? (entry.ramGb >= 1.5 ? 4 : entry.ramGb >= 1.0 ? 3 : 1);
+          const langs = entry.languages || fallbackMeta?.languages || (entry.group === 'english' ? 'English only' : 'Multilingual');
+          const modeNote = (entry.engine || fallbackMeta?.engine) === 'sherpa' ? 'Live' : entry.id === 'small' ? 'Light' : 'Dictionary';
+          const isSelected = entry.id === selectedId;
+          const row = document.createElement('button');
+          row.type = 'button';
+          row.className = `cs-vm-row${isSelected ? ' is-selected' : ''}${entry.installed ? ' is-installed' : ''}`;
+          row.setAttribute('role', 'radio');
+          row.setAttribute('aria-checked', isSelected ? 'true' : 'false');
+          row.dataset.modelId = entry.id;
+          row.tabIndex = isSelected ? 0 : -1;
+          row.disabled = busy;
+          const badges = [
+            entry.recommended || fallbackMeta?.recommended ? '<span class="cs-vm-badge is-rec">Default</span>' : '',
+            entry.installed ? '<span class="cs-vm-badge is-inst">Installed</span>' : '',
+          ].filter(Boolean).join('');
+          row.innerHTML =
+            `<span class="cs-vm-name-cell">` +
+              `<span class="cs-vm-radio" aria-hidden="true"></span>` +
+              `<span class="cs-vm-name-body">` +
+                `<span class="cs-vm-title-row"><span class="cs-vm-name"></span>${badges}</span>` +
+                `<span class="cs-vm-sub"></span>` +
+              `</span>` +
+            `</span>` +
+            `<span class="cs-vm-meter-cell">${renderStars(quality, 'Quality')}</span>` +
+            `<span class="cs-vm-meter-cell">${renderStars(speed, 'Speed')}</span>` +
+            `<span class="cs-vm-size-cell">${renderFootprint(footprint, entry.sizeMb, entry.ramGb)}</span>`;
+          row.querySelector('.cs-vm-name')!.textContent = entry.label;
+          row.querySelector('.cs-vm-sub')!.textContent = `${langs} · ${modeNote}`;
+          return row;
+        });
+        table.replaceChildren(head, ...rows);
       }
-      select.value = selectedId;
-      select.disabled = Boolean(local.busy);
 
-      const chosen = models.find((entry) => entry.id === selectedId) || models[0];
       const runtimeReady = Boolean(local.runtime?.installed);
       const modelReady = Boolean(chosen?.installed);
       const ready = runtimeReady && modelReady;
-      const busy = Boolean(local.busy);
 
       setTag($('voiceLocalTag'), busy ? '' : ready ? 'ok' : '', busy ? 'Installing…' : ready ? 'Ready' : runtimeReady ? 'Model needed' : 'Not installed');
       $('voiceLocalDesc').textContent = chosen
-        ? `${chosen.description} (${chosen.group === 'english' ? 'English only' : 'Multilingual'} · ~${chosen.sizeMb} MB disk, ~${chosen.ramGb} GB RAM).`
-        : 'Pick English-only or Multilingual and install on demand.';
+        ? chosen.description
+        : 'Pick a local speech model and install on demand.';
 
       const installBtn = $('voiceLocalInstall');
       installBtn.hidden = ready && !busy;
@@ -6511,8 +6973,10 @@
       const progressWrap = $('voiceLocalProgress');
       progressWrap.hidden = !busy || !local.progress;
       if (busy && local.progress) {
-        const pct = typeof local.progress.percent === 'number' ? Math.max(4, Math.min(100, local.progress.percent)) : 35;
-        $('voiceLocalBar').style.width = `${pct}%`;
+        const bar = $('voiceLocalBar');
+        const determinate = typeof local.progress.percent === 'number' && Number.isFinite(local.progress.percent);
+        bar.classList.toggle('is-indeterminate', !determinate);
+        bar.style.width = determinate ? `${Math.max(2, Math.min(100, local.progress.percent))}%` : '';
         $('voiceLocalProgressLine').textContent = local.progress.message || 'Installing…';
       }
 
@@ -6742,7 +7206,10 @@
       renderHotkeyConflicts();
       renderProbeUi();
       $('voiceSounds').setAttribute('aria-checked', String(state.sounds));
+      $('soundVoiceSounds').setAttribute('aria-checked', String(state.sounds));
       $('voicePauseMedia').setAttribute('aria-checked', String(state.pauseMedia !== false));
+      $('soundPauseMedia').setAttribute('aria-checked', String(state.pauseMedia !== false));
+      updateSoundTabMeta();
       renderMics();
       renderVoiceEngine(state);
       renderGroq(state.groq);
@@ -6843,11 +7310,14 @@
     $('voiceSounds').addEventListener('click', () => {
       const on = $('voiceSounds').getAttribute('aria-checked') !== 'true';
       $('voiceSounds').setAttribute('aria-checked', String(on));
+      $('soundVoiceSounds').setAttribute('aria-checked', String(on));
+      updateSoundTabMeta();
       vscode.postMessage({ type: 'setVoiceSounds', enabled: on });
     });
     $('voicePauseMedia').addEventListener('click', () => {
       const on = $('voicePauseMedia').getAttribute('aria-checked') !== 'true';
       $('voicePauseMedia').setAttribute('aria-checked', String(on));
+      $('soundPauseMedia').setAttribute('aria-checked', String(on));
       voiceState = { ...voiceState, pauseMedia: on };
       vscode.postMessage({ type: 'setVoicePauseMedia', enabled: on });
     });
@@ -6868,10 +7338,72 @@
         vscode.postMessage({ type: 'setVoiceProvider', provider });
       });
     }
+    let voiceServerScannedOnce = false;
+    let lastDiscoveredVoiceServers = [];
+    const renderDiscoveredVoiceServers = (servers) => {
+      lastDiscoveredVoiceServers = Array.isArray(servers) ? servers : [];
+      const box = $('voiceServerDiscovered');
+      if (!box) return;
+      if (!lastDiscoveredVoiceServers.length) {
+        box.hidden = true;
+        box.replaceChildren();
+        return;
+      }
+      const activeUrl = ($('customProviderUrl')?.value || voiceState?.customProvider?.baseUrl || '').trim().replace(/\/+$/, '');
+      const nodes = lastDiscoveredVoiceServers.map((srv) => {
+        const row = document.createElement('div');
+        const isCurrent = Boolean(activeUrl && srv.baseUrl.replace(/\/+$/, '') === activeUrl);
+        row.className = `cs-voice-found-row${isCurrent ? ' is-current' : ''}`;
+        const hostAddr = srv.baseUrl.replace(/^https?:\/\//, '').replace(/\/v1$/, '');
+        const info = document.createElement('div');
+        info.className = 'cs-voice-found-info';
+        const dot = document.createElement('span');
+        dot.className = `cs-voice-found-dot${srv.ready ? ' is-ready' : ''}`;
+        const text = document.createElement('div');
+        text.className = 'cs-voice-found-text';
+        const top = document.createElement('div');
+        top.className = 'cs-voice-found-top';
+        const name = document.createElement('span');
+        name.className = 'cs-voice-found-name';
+        name.textContent = srv.hostLabel || hostAddr;
+        const model = document.createElement('span');
+        model.className = 'cs-voice-found-model';
+        model.textContent = srv.label || 'Voice Server';
+        top.append(name, model);
+        const sub = document.createElement('span');
+        sub.className = 'cs-voice-found-meta';
+        sub.textContent = hostAddr;
+        text.append(top, sub);
+        info.append(dot, text);
+        const right = document.createElement('div');
+        right.className = 'cs-voice-found-right';
+        if (typeof srv.latencyMs === 'number') {
+          const ping = document.createElement('span');
+          ping.className = 'cs-voice-found-ping';
+          ping.textContent = `${srv.latencyMs} ms`;
+          right.append(ping);
+        }
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = isCurrent ? 'cs-btn is-quiet is-small cs-voice-found-active' : 'cs-btn is-primary is-small';
+        btn.textContent = isCurrent ? 'Connected' : 'Use';
+        btn.disabled = isCurrent;
+        btn.addEventListener('click', () => {
+          $('customProviderUrl').value = srv.baseUrl;
+          if (srv.model) $('customProviderWhisper').value = srv.model;
+          connectCustomProvider(srv.baseUrl);
+        });
+        right.append(btn);
+        row.append(info, right);
+        return row;
+      });
+      box.replaceChildren(...nodes);
+      box.hidden = false;
+    };
     const saveCustomProvider = () => {
       $('customProviderSave').disabled = true;
       $('customProviderStatus').className = 'cs-status';
-      $('customProviderStatus').textContent = 'Saving custom provider…';
+      $('customProviderStatus').textContent = 'Saving overrides…';
       vscode.postMessage({
         type: 'saveCustomProvider',
         baseUrl: $('customProviderUrl').value,
@@ -6880,10 +7412,60 @@
         chatModel: $('customProviderChat').value,
       });
     };
+    const connectCustomProvider = (overrideUrl?: string) => {
+      const url = typeof overrideUrl === 'string' ? overrideUrl : $('customProviderUrl').value;
+      if ($('customProviderConnect')) $('customProviderConnect').disabled = true;
+      if ($('customProviderSave')) $('customProviderSave').disabled = true;
+      $('customProviderStatus').className = 'cs-status';
+      $('customProviderStatus').textContent = 'Connecting to voice server…';
+      vscode.postMessage({
+        type: 'testCustomProvider',
+        baseUrl: url,
+        apiKey: $('customProviderKey').value,
+        whisperModel: $('customProviderWhisper').value,
+        chatModel: $('customProviderChat').value,
+        autoSave: true,
+      });
+    };
+    const scanVoiceServers = () => {
+      const btn = $('customProviderScan');
+      if (btn) { btn.disabled = true; btn.textContent = 'Scanning…'; }
+      $('customProviderStatus').className = 'cs-status';
+      $('customProviderStatus').textContent = 'Scanning this computer and paired devices on port 8378…';
+      vscode.postMessage({ type: 'discoverCustomProviders' });
+    };
     $('customProviderSave').addEventListener('click', saveCustomProvider);
+    $('customProviderConnect')?.addEventListener('click', () => connectCustomProvider());
+    $('customProviderScan')?.addEventListener('click', scanVoiceServers);
+    $('customProviderUrl')?.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        connectCustomProvider();
+      }
+    });
+    $('customProviderKey')?.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        connectCustomProvider();
+      }
+    });
     $('customProviderClearKey').addEventListener('click', () => {
       vscode.postMessage({ type: 'clearCustomProviderKey' });
     });
+    const wireCopyCmd = (btnRole: string, codeRole: string) => {
+      const btn = $(btnRole);
+      const code = $(codeRole);
+      if (!btn || !code) return;
+      btn.addEventListener('click', () => {
+        const text = code.textContent || '';
+        if (navigator.clipboard?.writeText) void navigator.clipboard.writeText(text).catch(() => {});
+        const prev = btn.textContent;
+        btn.textContent = 'Copied';
+        setTimeout(() => { btn.textContent = prev; }, 1400);
+      });
+    };
+    wireCopyCmd('voiceServerCopyDocker', 'voiceServerDockerCmd');
+    wireCopyCmd('voiceServerCopyNode', 'voiceServerNodeCmd');
     $('voiceGroqModel').addEventListener('change', () => {
       const model = $('voiceGroqModel').value;
       voiceState = { ...(voiceState || {}), groqModel: model };
@@ -6894,18 +7476,37 @@
       voiceState = { ...(voiceState || {}), cloudflareModel: model };
       vscode.postMessage({ type: 'setVoiceCloudflareModel', model });
     });
-    $('voiceLocalModel').addEventListener('change', () => {
-      const model = $('voiceLocalModel').value;
+    const selectLocalModel = (model: string) => {
+      if (!model || voiceState?.localStt?.busy) return;
       voiceState = { ...(voiceState || {}), localModel: model };
       renderVoiceEngine(voiceState);
       vscode.postMessage({ type: 'setVoiceLocalModel', model });
+    };
+    $('voiceLocalModel').addEventListener('click', (event) => {
+      const row = (event.target as HTMLElement)?.closest?.('.cs-vm-row') as HTMLElement | null;
+      if (row?.dataset.modelId) selectLocalModel(row.dataset.modelId);
+    });
+    $('voiceLocalModel').addEventListener('keydown', (event) => {
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Home' && event.key !== 'End') return;
+      const rows: HTMLButtonElement[] = [...$('voiceLocalModel').querySelectorAll('.cs-vm-row:not(:disabled)')];
+      if (!rows.length) return;
+      const current = rows.findIndex((row) => row.dataset.modelId === $('voiceLocalModel').dataset.selected);
+      const nextIndex = event.key === 'Home' ? 0
+        : event.key === 'End' ? rows.length - 1
+          : (current + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length;
+      event.preventDefault();
+      const target = rows[nextIndex];
+      if (target?.dataset.modelId) {
+        selectLocalModel(target.dataset.modelId);
+        ($('voiceLocalModel').querySelector(`.cs-vm-row[data-model-id="${CSS.escape(target.dataset.modelId)}"]`) as HTMLElement | null)?.focus();
+      }
     });
     $('voiceLocalInstall').addEventListener('click', () => {
-      const model = $('voiceLocalModel').value || 'small.en';
+      const model = $('voiceLocalModel').dataset.selected || DEFAULT_LOCAL_MODEL_ID;
       vscode.postMessage({ type: 'installLocalStt', model });
     });
     $('voiceLocalRemove').addEventListener('click', () => {
-      const model = $('voiceLocalModel').value || 'small.en';
+      const model = $('voiceLocalModel').dataset.selected || DEFAULT_LOCAL_MODEL_ID;
       vscode.postMessage({ type: 'removeLocalSttModel', model });
     });
 
@@ -7011,6 +7612,132 @@
         panel.querySelector<HTMLElement>('[data-act="cancel"]').focus({ preventScroll: true });
       });
     }
+    let colabState: any = null;
+    function renderColab(data: any) {
+      if (!data) return;
+      colabState = data;
+      const accounts = Array.isArray(data.accounts) ? data.accounts : [];
+      const count = accounts.length;
+      const signingIn = Boolean(data.signingIn);
+      const installing = Boolean(data.installing);
+      const checking = Boolean(data.checking);
+      const busyNow = signingIn || installing;
+      const totalCcu = accounts.reduce((sum: number, a: any) => sum + (typeof a.usage?.balance === 'number' ? a.usage.balance : 0), 0);
+      const hasBalance = accounts.some((a: any) => typeof a.usage?.balance === 'number');
+
+      const tag = $('colabTag');
+      if (installing) { tag.textContent = 'Installing…'; tag.className = 'cs-state'; }
+      else if (signingIn) { tag.textContent = 'Signing in…'; tag.className = 'cs-state'; }
+      else if (count > 0) { tag.textContent = `${count} account${count === 1 ? '' : 's'}`; tag.className = 'cs-state is-ok'; }
+      else { tag.textContent = 'Not signed in'; tag.className = 'cs-state is-warn'; }
+
+      const dot = $('colabDot');
+      if (dot) dot.className = `cs-dot ${count > 0 ? 'is-ok' : 'is-warn'}`;
+
+      const sub = $('colabSub');
+      if (sub) {
+        sub.textContent = count > 0
+          ? `${count} Google account${count === 1 ? '' : 's'}${hasBalance ? ` · ${totalCcu.toFixed(1).replace(/\.0$/, '')} CCU` : ''} · Parallel GPU rendering`
+          : 'Cloud GPUs · Parallel Blender rendering — sign in with Google';
+      }
+
+      const listEl = $('colabList');
+      listEl.hidden = count === 0;
+      if (count > 0) {
+        listEl.replaceChildren(...accounts.map((acct: any) => {
+          const row = document.createElement('div');
+          row.className = 'cs-colab-row';
+          row.dataset.account = acct.name;
+          const info = document.createElement('div');
+          info.className = 'cs-colab-info';
+          const primary = document.createElement('span');
+          primary.className = 'cs-colab-email';
+          primary.textContent = acct.email || acct.name;
+          info.append(primary);
+          if (acct.email && acct.name && acct.email !== acct.name) {
+            const slug = document.createElement('span');
+            slug.className = 'cs-colab-slug';
+            slug.textContent = acct.name;
+            info.append(slug);
+          }
+          const meta = document.createElement('div');
+          meta.className = 'cs-colab-meta';
+          if (acct.usage && (typeof acct.usage.balance === 'number' || typeof acct.usage.activeAssignments === 'number')) {
+            const pill = document.createElement('span');
+            pill.className = `cs-colab-usage${acct.usage.activeAssignments ? ' is-active' : ''}`;
+            const parts: string[] = [];
+            if (typeof acct.usage.balance === 'number') parts.push(`${acct.usage.balance.toFixed(1).replace(/\.0$/, '')} CCU`);
+            if (typeof acct.usage.activeAssignments === 'number') {
+              parts.push(acct.usage.activeAssignments > 0 ? `${acct.usage.activeAssignments} GPU active` : 'Idle');
+            }
+            pill.textContent = parts.join(' · ');
+            meta.append(pill);
+          }
+          const reauthBtn = document.createElement('button');
+          reauthBtn.type = 'button';
+          reauthBtn.className = 'cs-btn is-small is-quiet';
+          reauthBtn.textContent = 'Re-sign in';
+          reauthBtn.disabled = busyNow;
+          reauthBtn.addEventListener('click', () => vscode.postMessage({ type: 'colabSignIn', name: acct.name }));
+          const rmBtn = document.createElement('button');
+          rmBtn.type = 'button';
+          rmBtn.className = 'cs-btn is-small is-quiet is-danger';
+          rmBtn.textContent = 'Remove';
+          rmBtn.disabled = busyNow;
+          rmBtn.addEventListener('click', () => vscode.postMessage({ type: 'colabRemoveAccount', name: acct.name }));
+          meta.append(reauthBtn, rmBtn);
+          row.append(info, meta);
+          return row;
+        }));
+      } else {
+        listEl.replaceChildren();
+      }
+
+      const signInBtn = $('colabSignIn');
+      signInBtn.disabled = busyNow;
+      signInBtn.textContent = installing
+        ? 'Installing Colab CLI…'
+        : signingIn
+          ? 'Waiting for Google…'
+          : count > 0
+            ? 'Add Google account'
+            : 'Sign in with Google';
+
+      const checkBtn = $('colabCheckUsage');
+      checkBtn.hidden = count === 0 || busyNow;
+      checkBtn.disabled = checking || busyNow;
+      checkBtn.querySelector('span').textContent = checking ? 'Checking…' : 'Check usage';
+
+      $('colabOpenUrl').hidden = !signingIn || !data.authUrl;
+      $('colabCopyUrl').hidden = !signingIn || !data.authUrl;
+      $('colabCancel').hidden = !signingIn;
+
+      const status = $('colabStatus');
+      if (data.error) {
+        status.className = 'cs-status is-error';
+        status.textContent = data.error;
+      } else if (data.status) {
+        status.className = `cs-status${!busyNow && count > 0 ? ' is-ok' : ''}`;
+        status.textContent = data.status;
+      } else {
+        status.className = 'cs-status';
+        status.textContent = '';
+      }
+    }
+    $('colabSignIn').addEventListener('click', () => vscode.postMessage({ type: 'colabSignIn' }));
+    $('colabCancel').addEventListener('click', () => vscode.postMessage({ type: 'colabCancelSignIn' }));
+    $('colabOpenUrl').addEventListener('click', () => vscode.postMessage({ type: 'colabOpenAuthUrl' }));
+    $('colabCopyUrl').addEventListener('click', () => {
+      vscode.postMessage({ type: 'colabCopyAuthUrl' });
+      const status = $('colabStatus');
+      status.className = 'cs-status is-ok';
+      status.textContent = 'Sign-in link copied to clipboard.';
+    });
+    $('colabCheckUsage').addEventListener('click', () => {
+      if (colabState) renderColab({ ...colabState, checking: true });
+      vscode.postMessage({ type: 'colabCheckUsage' });
+    });
+
     function groqResult({ action, ok, error }) {
       if (action === 'save') {
         $('groqSave').disabled = false;
@@ -7022,17 +7749,65 @@
         groqStatus(ok ? '' : `Could not check: ${error}`, ok ? '' : 'error');
       }
     }
-    function customProviderResult({ action, ok, error }) {
-      $('customProviderSave').disabled = false;
+    function customProviderDiscovered({ servers }) {
+      const btn = $('customProviderScan');
+      const wasManual = Boolean(btn?.disabled);
+      if (btn) { btn.disabled = false; btn.textContent = 'Scan'; }
+      renderDiscoveredVoiceServers(servers);
+      if (wasManual) {
+        const el = $('customProviderStatus');
+        if (Array.isArray(servers) && servers.length) {
+          el.className = 'cs-status is-ok';
+          el.textContent = `Found ${servers.length} running voice server${servers.length === 1 ? '' : 's'}. Click Use to connect.`;
+        } else {
+          el.className = 'cs-status';
+          el.textContent = 'No voice server responded on localhost or paired peers (port 8378). Paste its address above.';
+        }
+      }
+    }
+    function customProviderResult({ action, ok, error, latencyMs, model, label, normalizedBaseUrl, engine, needsAuth, saved }) {
+      if ($('customProviderSave')) $('customProviderSave').disabled = false;
+      if ($('customProviderConnect')) $('customProviderConnect').disabled = false;
       const el = $('customProviderStatus');
+      const tag = $('customProviderTag');
       if (action === 'clear') {
         el.className = 'cs-status is-ok';
         el.textContent = 'Saved API key removed.';
         return;
       }
+      if (action === 'connect' || action === 'test') {
+        if (tag) tag.dataset.tested = '1';
+        if (ok) {
+          if (normalizedBaseUrl && $('customProviderUrl')) $('customProviderUrl').value = normalizedBaseUrl;
+          const whisperInput = $('customProviderWhisper');
+          if (model && whisperInput && (!whisperInput.value.trim() || whisperInput.value.trim() === 'whisper-1')) {
+            whisperInput.value = model;
+          }
+          if (saved) $('customProviderKey').value = '';
+          const detail = [label || model || 'Connected', typeof latencyMs === 'number' ? `${latencyMs} ms` : ''].filter(Boolean).join(' · ');
+          if (tag) setTag(tag, 'ok', engine === 'parakeet' ? `Connected · ${label || 'Parakeet'}` : 'Connected');
+          el.className = 'cs-status is-ok';
+          el.textContent = saved ? `Connected & saved (${detail}).` : `Connected (${detail}).`;
+          if (lastDiscoveredVoiceServers.length) renderDiscoveredVoiceServers(lastDiscoveredVoiceServers);
+        } else {
+          if (tag) setTag(tag, 'err', needsAuth ? 'Auth required' : 'Unreachable');
+          el.className = 'cs-status is-error';
+          el.textContent = error || 'Could not reach voice server.';
+          if (needsAuth) {
+            const adv = $('voiceServerAdvanced') as HTMLDetailsElement | null;
+            if (adv) adv.open = true;
+            $('customProviderKey')?.focus();
+          }
+        }
+        return;
+      }
       el.className = `cs-status${ok ? ' is-ok' : ' is-error'}`;
-      el.textContent = ok ? 'Custom provider saved.' : (error || 'Could not save custom provider.');
-      if (ok) $('customProviderKey').value = '';
+      el.textContent = ok ? 'Voice server overrides saved.' : (error || 'Could not save server settings.');
+      if (ok) {
+        if (normalizedBaseUrl && $('customProviderUrl')) $('customProviderUrl').value = normalizedBaseUrl;
+        $('customProviderKey').value = '';
+        if (tag) delete tag.dataset.tested;
+      }
     }
     function localSpeech(state) {
       const stt = state?.localStt;
@@ -7353,18 +8128,33 @@
     $('dictAI').addEventListener('click', () => vscode.postMessage({ type: 'voiceDictionaryWithAI' }));
     $('dictClearScanned').addEventListener('click', () => vscode.postMessage({ type: 'voiceDictionaryClearScanned', ...(dictScope === SCOPE_ALL ? {} : { projectId: dictScope }) }));
 
-    // ---------- Computers a chat can run on ----------
+    // ---------- Computers a chat can run on & Sync hub ----------
     let computersMounted = false;
+    let syncMounted = false;
     let computersPayload = null;
+    function updateSyncTabMeta() {
+      const through = computersPayload?.chats?.through ?? lastSyncThrough ?? '';
+      if (!through) { setTabMeta('tabMetaSync', 'Off'); return; }
+      if (through === 'local') { setTabMeta('tabMetaSync', 'This computer'); return; }
+      const node = computersPayload?.nodes?.find((n) => n.id === through);
+      setTabMeta('tabMetaSync', node?.label || 'Hub on');
+    }
     deferPaneRender('remote', 'mountComputers', () => {
       if (computersMounted || !window.ClankerSettingsComputers) return;
       computersMounted = true;
       if (computersPayload) window.ClankerSettingsComputers.updateSettingsComputers(computersPayload);
-      window.ClankerSettingsComputers.mountSettingsComputers($('computersGroup'), { postMessage: (msg) => vscode.postMessage(msg) });
+      window.ClankerSettingsComputers.mountSettingsComputers($('computersGroup'), { postMessage: (msg) => vscode.postMessage(msg), openTab: showTab });
+    });
+    deferPaneRender('sync', 'mountSync', () => {
+      if (syncMounted || !window.ClankerSettingsComputers?.mountSettingsSync) return;
+      syncMounted = true;
+      if (computersPayload) window.ClankerSettingsComputers.updateSettingsComputers(computersPayload);
+      window.ClankerSettingsComputers.mountSettingsSync($('syncHubGroup'), { postMessage: (msg) => vscode.postMessage(msg), openTab: showTab });
     });
     function remoteNodes(payload) {
       computersPayload = payload;
-      if (computersMounted) window.ClankerSettingsComputers.updateSettingsComputers(payload);
+      updateSyncTabMeta();
+      if (computersMounted || syncMounted) window.ClankerSettingsComputers.updateSettingsComputers(payload);
     }
 
     // ---------- Mobile Continuity Local Gateway (SERVER-01) ----------
@@ -8340,6 +9130,126 @@
       }
     }
 
+    const UH_MACHINE_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.25" y="3" width="11.5" height="8" rx="1.5"/><path d="M1 13h14"/></svg>';
+    function platformLabel(raw: string): string {
+      const p = String(raw || '').toLowerCase();
+      if (p.startsWith('win')) return 'Windows';
+      if (p.startsWith('darwin') || p.includes('mac')) return 'macOS';
+      if (p.startsWith('linux')) return 'Linux';
+      return raw ? raw : 'Computer';
+    }
+
+    function renderUhMachinesTable(data) {
+      const container = $('uhMachinesTable');
+      const title = $('uhMachinesTitle');
+      const sub = $('uhMachinesSub');
+      if (!container || !title || !sub) return;
+      container.replaceChildren();
+
+      const machines = Array.isArray(data?.byMachine) ? data.byMachine : [];
+      const syncEnabled = Boolean(data?.syncInfo?.enabled);
+      title.textContent = machines.length > 1 ? `Token usage by machine (${machines.length})` : 'Token usage by machine';
+      sub.textContent = machines.length > 1
+        ? `Synced across ${machines.length} machines · totals combined above`
+        : syncEnabled
+          ? 'Synced with hub · open Clanker on your other machines to include their usage'
+          : 'This computer only · set Chat Sync in Remote to combine machines';
+
+      if (!machines.length) {
+        const empty = document.createElement('div');
+        empty.className = 'cs-uh-empty';
+        empty.textContent = 'No machine token usage in this time range.';
+        container.append(empty);
+        return;
+      }
+
+      const maxTotal = Math.max(...machines.map((m) => m.total || 0), 1);
+      const header = document.createElement('div');
+      header.className = 'cs-uh-row cs-uh-machine-row is-head';
+      header.innerHTML = '<span>Machine</span><span class="is-num">Tokens</span><span class="is-num">Share</span><span class="is-num">API cost</span>';
+      container.append(header);
+
+      for (const item of machines) {
+        const row = document.createElement('div');
+        row.className = `cs-uh-row cs-uh-machine-row${item.current ? ' is-current' : ''}`;
+        const breakdownTip = `Input ${fmtTokens(item.input)} · Output ${fmtTokens(item.output)} · Cache ${fmtTokens(item.cache)}`;
+        row.title = `${item.device} — ${breakdownTip}`;
+
+        const cell = document.createElement('div');
+        cell.className = 'cs-uh-proj-cell';
+
+        const ico = document.createElement('span');
+        ico.className = 'cs-uh-machine-icon';
+        ico.innerHTML = UH_MACHINE_SVG;
+
+        const bodyCol = document.createElement('div');
+        bodyCol.className = 'cs-uh-proj-body';
+
+        const nameRow = document.createElement('div');
+        nameRow.className = 'cs-uh-machine-name-row';
+        const lbl = document.createElement('span');
+        lbl.className = 'cs-uh-name';
+        lbl.textContent = item.device || item.computer || 'Computer';
+        nameRow.append(lbl);
+        if (item.current) {
+          const badge = document.createElement('span');
+          badge.className = 'cs-uh-machine-badge';
+          badge.textContent = 'This PC';
+          nameRow.append(badge);
+        }
+
+        const metaRow = document.createElement('div');
+        metaRow.className = 'cs-uh-proj-meta';
+        const counts = document.createElement('span');
+        counts.className = 'cs-uh-sub';
+        const tCount = item.turns || 0;
+        const cCount = item.chats || 0;
+        counts.textContent = `${platformLabel(item.platform)} · ${tCount.toLocaleString()} ${tCount === 1 ? 'turn' : 'turns'} · ${cCount} ${cCount === 1 ? 'chat' : 'chats'}`;
+        metaRow.append(counts);
+
+        const barTrack = document.createElement('div');
+        barTrack.className = 'cs-uh-micro-bar';
+        barTrack.title = breakdownTip;
+        const widthPct = item.total > 0 ? Math.max(2, (item.total / maxTotal) * 100) : 0;
+        const denom = Math.max(1, item.total || 0);
+        for (const [val, color] of [
+          [item.input || 0, UH_TYPE_COLORS.input],
+          [item.output || 0, UH_TYPE_COLORS.output],
+          [item.cache || 0, UH_TYPE_COLORS.cache],
+        ]) {
+          if (!val || !widthPct) continue;
+          const seg = document.createElement('span');
+          seg.style.width = `${((val / denom) * widthPct).toFixed(2)}%`;
+          seg.style.background = color;
+          barTrack.append(seg);
+        }
+
+        bodyCol.append(nameRow, metaRow, barTrack);
+        cell.append(ico, bodyCol);
+
+        const tokCell = document.createElement('div');
+        tokCell.className = 'cs-uh-metric-cell';
+        const tokMain = document.createElement('span');
+        tokMain.className = 'is-total';
+        tokMain.textContent = fmtTokens(item.total);
+        const tokSub = document.createElement('span');
+        tokSub.className = 'cs-uh-metric-sub';
+        tokSub.textContent = `${fmtTokens(item.input)} in · ${fmtTokens(item.output)} out`;
+        tokCell.append(tokMain, tokSub);
+
+        const shareCell = document.createElement('span');
+        shareCell.className = 'is-num cs-uh-share';
+        shareCell.textContent = item.total > 0 ? `${Math.round((item.share || 0) * 100)}%` : '0%';
+
+        const costCell = document.createElement('span');
+        costCell.className = 'is-num';
+        costCell.textContent = item.usd > 0 ? fmtCost(item.usd) : '—';
+
+        row.append(cell, tokCell, shareCell, costCell);
+        container.append(row);
+      }
+    }
+
     function renderUhProjectsTable(data) {
       const container = $('uhProjectsTable');
       const title = $('uhProjectsTitle');
@@ -8531,8 +9441,10 @@
 
       $('uhTotalTokens').textContent = fmtTokens(t.total);
       const quantity = (n: number, label: string) => `${n.toLocaleString()} ${label}${n === 1 ? '' : 's'}`;
+      const machineCount = Array.isArray(data.byMachine) ? data.byMachine.length : 0;
       $('uhTotalTurns').textContent = [quantity(t.turns || 0, 'turn'), quantity(t.chats || 0, 'chat'),
-        ...(activeProjCount ? [quantity(activeProjCount, 'project')] : [])].join(' · ');
+        ...(activeProjCount ? [quantity(activeProjCount, 'project')] : []),
+        ...(machineCount > 1 ? [quantity(machineCount, 'machine')] : [])].join(' · ');
 
       const splitBar = $('uhSplitBar');
       splitBar.replaceChildren();
@@ -8567,6 +9479,7 @@
 
       renderUhOverhead(data);
       renderUhChart(data);
+      renderUhMachinesTable(data);
       renderUhProjectCharts(data);
       renderUhProjectsTable(data);
 
@@ -11553,7 +12466,7 @@
       if (msg?.error) probeState.error = msg.error;
       renderProbeUi();
     };
-    return { modules, typingPrefs, fleet, resets, quotas, cliStatus, cliConnections, geminiApiKeyError, geminiApiKeyRefreshed, showTab, syncSidebarControls, voice, hotkeyConflicts, hotkeyProbeHit, hotkeyProbeEnded, micDevices, micTestState, micTestChunk, stopMicTest, projectIcons, postTurnSettings, focusPostTurn, remoteGateway, remoteNodes, acpAgents, acpProbeResult, skills, skillEntry, openSkill, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, videoPresets, videoHarnessDocResult, videoRoutineInstalled, voiceDictionary, groqResult, customProviderResult, settingsFileResult, repairResult, routingResult, apiValue, usageHistory, secureRecipientsList, secureRecipientsError, secureKeygenResult, secureDecryptFilePicked, secureDecryptResult, clearSecureDialogs, secretDropState, secretDropError, policyHook: renderPolicyHook,
+    return { modules, typingPrefs, fleet, resets, quotas, cliStatus, cliConnections, colab: renderColab, geminiApiKeyError, geminiApiKeyRefreshed, showTab, syncSidebarControls, voice, hotkeyConflicts, hotkeyProbeHit, hotkeyProbeEnded, micDevices, micTestState, micTestChunk, stopMicTest, projectIcons, postTurnSettings, focusPostTurn, remoteGateway, remoteNodes, acpAgents, acpProbeResult, skills, skillEntry, openSkill, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, videoPresets, videoHarnessDocResult, videoRoutineInstalled, voiceDictionary, groqResult, customProviderResult, customProviderDiscovered, settingsFileResult, repairResult, routingResult, apiValue, usageHistory, secureRecipientsList, secureRecipientsError, secureKeygenResult, secureDecryptFilePicked, secureDecryptResult, clearSecureDialogs, secretDropState, secretDropError, policyHook: renderPolicyHook,
       localDecision(payload) {
         if (!payload) return;
         renderDecisionEngine({

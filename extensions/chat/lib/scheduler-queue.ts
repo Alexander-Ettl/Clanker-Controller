@@ -93,6 +93,10 @@ interface ScheduledTask {
   interruptedAt?: string;
   interruptedReason?: string;
   editing?: boolean;
+  ownerComputer?: string;
+  ownerDevice?: string;
+  syncedUpdatedAt?: number;
+  syncedAttachments?: Array<{ name: string; size?: number; mimeType?: string; originDevice?: string }>;
 }
 
 interface EnqueueTaskInput {
@@ -126,6 +130,8 @@ interface SchedulerQueueOptions {
   workspaceDir?: string;
   sessionDir?: string;
   keepAwake?: KeepAwakeFn | null;
+  computerId?: () => string;
+  deviceName?: () => string;
 }
 
 interface ModelChangeInput {
@@ -218,8 +224,13 @@ class SchedulerQueue {
   writeTail: Promise<unknown>;
   draftFiles: Map<string, string>;
   guard?: () => void;
+  getComputerId?: () => string;
+  getDeviceName?: () => string;
+  orderUpdatedAt: number;
+  syncTombstones: Map<string, number>;
+  _cachedComputerId?: string;
 
-  constructor({ workspaceDir = process.cwd(), sessionDir, keepAwake = null }: SchedulerQueueOptions = {}) {
+  constructor({ workspaceDir = process.cwd(), sessionDir, keepAwake = null, computerId, deviceName }: SchedulerQueueOptions = {}) {
     this.keepAwake = keepAwake; this.awake = null; this.disposed = false;
     this.workspaceDir = path.resolve(workspaceDir);
     this.sessionDir = path.resolve(sessionDir || path.join(this.workspaceDir, '.clanker', 'session'));
@@ -229,6 +240,23 @@ class SchedulerQueue {
     this.loaded = false;
     this.writeTail = Promise.resolve();
     this.draftFiles = new Map();
+    this.getComputerId = computerId;
+    this.getDeviceName = deviceName;
+    this.orderUpdatedAt = 0;
+    this.syncTombstones = new Map();
+  }
+
+  localComputerId(): string {
+    const fromFn = this.getComputerId?.();
+    if (fromFn) return fromFn;
+    if (this._cachedComputerId !== undefined) return this._cachedComputerId;
+    try {
+      const raw = require('node:fs').readFileSync(path.join(this.sessionDir, 'chat-sync', 'computer'), 'utf8').trim();
+      this._cachedComputerId = raw || '';
+    } catch {
+      this._cachedComputerId = '';
+    }
+    return this._cachedComputerId || '';
   }
 
   /** Windows can refuse a read (EPERM/EBUSY) while an indexer or sync client holds the file; that passes in moments. */
@@ -321,6 +349,8 @@ class SchedulerQueue {
       const attachmentDir = path.join(this.stagingDir, id, 'attachments');
       const attachments = await this.stageAttachments(rawAttachments, attachmentDir);
       const isAuto = task.model === 'auto' || task.modelId === 'auto';
+      const ownerComputer = this.localComputerId();
+      const ownerDevice = this.getDeviceName?.() || '';
       const scheduled: ScheduledTask = {
         id,
         model: isAuto ? 'auto' : String(task.model),
@@ -343,6 +373,9 @@ class SchedulerQueue {
         ...(dispatchTrigger === 'quota-reset' && task.manual === true ? { manual: true } : {}),
         ...(task.pauseBefore === true ? { pauseBefore: true } : {}),
         ...(recurrence ? { recurrence } : {}),
+        ...(ownerComputer ? { ownerComputer } : {}),
+        ...(ownerDevice ? { ownerDevice } : {}),
+        syncedUpdatedAt: Date.now(),
         status: 'pending',
         retryCount: 0,
         createdAt: new Date().toISOString(),
@@ -407,6 +440,7 @@ class SchedulerQueue {
           task.dispatchTrigger = 'fixed-time'; task.dispatchTime = new Date().toISOString();
           delete task.notBefore; delete task.resetWindow; delete task.retryAfter; delete task.fromLimit;
         }
+        task.syncedUpdatedAt = Date.now();
         applied++;
       }
       if (applied) await this.persist();
@@ -423,6 +457,24 @@ class SchedulerQueue {
       if (moving.length < 2) return false;
       const slots = this.tasks.map((task, index) => (moving.includes(task) ? index : -1)).filter((index) => index >= 0);
       slots.forEach((slot, i) => { this.tasks[slot] = moving[i]; });
+      this.orderUpdatedAt = Date.now();
+      await this.persist();
+      return true;
+    });
+  }
+
+  /** Merges remote synced scheduled tasks (LWW + tombstones) while preserving local staged attachments. */
+  async mergeSynced(remoteSched: unknown): Promise<boolean> {
+    await this.load();
+    const { mergeSchedulerTasks } = require('./live-workspace-sync.ts');
+    return this.withWrite(async () => {
+      const res = mergeSchedulerTasks(this.tasks, remoteSched, {
+        localOrderAt: this.orderUpdatedAt,
+        tombstones: this.syncTombstones,
+      });
+      if (!res.changed) return false;
+      this.tasks = res.tasks as ScheduledTask[];
+      this.orderUpdatedAt = res.orderAt;
       await this.persist();
       return true;
     });
@@ -432,7 +484,8 @@ class SchedulerQueue {
     await this.load();
     if (!MODELS.has(model)) return null;
     const now = Date.now();
-    const task = this.tasks.find((item) => item.status === 'pending' && item.model === model && isDue(item, now) && (!item.chatId || firstPrompt({}, this.tasks.filter(other => other.chatId === item.chatId))?.id === item.id));
+    const localComp = this.localComputerId();
+    const task = this.tasks.find((item) => item.status === 'pending' && ownedHere(item, localComp) && item.model === model && isDue(item, now) && (!item.chatId || firstPrompt({}, this.tasks.filter(other => other.chatId === item.chatId))?.id === item.id));
     return task ? copyTask(task) : null;
   }
 
@@ -588,6 +641,7 @@ class SchedulerQueue {
       const task = this.tasks.find((item) => item.id === taskIdValue);
       if (!task) return false;
       await mutate(task);
+      task.syncedUpdatedAt = Date.now();
       await this.persist();
       return true;
     });
@@ -787,4 +841,10 @@ function firstPrompt(state: FirstPromptState = {}, tasks: ScheduledTask[] = []):
   return combined.sort((a, b) => (rank.get(a.id) ?? 1e9) - (rank.get(b.id) ?? 1e9))[0];
 }
 
-module.exports = { SchedulerQueue, normalizeRecurrence, isDue, resetObserved, freedBySwitch, firstPrompt, MAX_QUEUE_SIZE, MAX_ATTACHMENT_BYTES, ACTIVE_STATUSES: [...ACTIVE] };
+/** True when this machine is allowed to auto-dispatch `task` (unowned, created from phone/hub-web, or owned here). */
+function ownedHere(task: ScheduledTask | null | undefined, localComputer?: string): boolean {
+  if (!task?.ownerComputer || !localComputer) return true;
+  return task.ownerComputer === localComputer;
+}
+
+module.exports = { SchedulerQueue, normalizeRecurrence, isDue, ownedHere, resetObserved, freedBySwitch, firstPrompt, MAX_QUEUE_SIZE, MAX_ATTACHMENT_BYTES, ACTIVE_STATUSES: [...ACTIVE] };

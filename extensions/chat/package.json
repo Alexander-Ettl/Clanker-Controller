@@ -2,7 +2,7 @@
     "name": "ai-chat-panel",
     "displayName": "Clanker Controller",
     "description": "One chat for Claude Code, Codex, Gemini, GitHub Copilot, Grok and any ACP agent in VS Code and Antigravity IDE. Usage-aware scheduling, parallel worktrees, Routines, undo, CAD and GitHub Stage, and voice.",
-    "version": "0.7.3",
+    "version": "0.7.4",
     "publisher": "local",
     "license": "MPL-2.0",
     "repository": {
@@ -88,7 +88,9 @@
             { "command": "aiChatPanel.shareChat", "title": "Clanker: Share Chat" },
             { "command": "aiChatPanel.importChatShare", "title": "Clanker: Open Shared Chat" },
             { "command": "aiChatPanel.openChatFromComputer", "title": "Clanker: Open Chat from Another Computer…" },
+            { "command": "aiChatPanel.syncApiKeyVault", "title": "Clanker: Sync Encrypted API Key Vault…" },
             { "command": "aiChatPanel.runRoutine", "title": "Clanker: Run Routine…" },
+            { "command": "aiChatPanel.claude3dBuilds", "title": "Clanker: Open Claude 3D Builds & Watch Downloads…" },
             { "command": "aiChatPanel.focusActiveActivity", "title": "Clanker: Focus Running or Pending Chat" },
             { "command": "aiChatPanel.compactContext", "title": "Clanker: Compact Context Now" },
             { "command": "aiChatPanel.jumpToWaitingAgent", "title": "Clanker: Jump to Waiting Agent" },
@@ -504,8 +506,8 @@
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 5,
-                    "default": 3,
-                    "markdownDescription": "Real-time content detail cutoff for the chat transcript: `1` Minimal (answers, media & approvals only), `2` Clean (+ checklists, the latest thought after the last steps update & collapsed step counts), `3` Balanced (default: + thoughts & tool cards), `4` Detailed (+ unfolded steps & metadata), `5` Everything (+ diagnostic & flagged unrendered events). Also draggable live from the right rail."
+                    "default": 2,
+                    "markdownDescription": "Real-time content detail cutoff for the chat transcript: `1` Minimal (answers, media & approvals only), `2` Clean (default: + checklists, the latest thought after the last steps update & collapsed step counts), `3` Balanced (+ thoughts & tool cards), `4` Detailed (+ unfolded steps & metadata), `5` Everything (+ diagnostic & flagged unrendered events). Also draggable live from the right rail."
                 },
                 "aiChatPanel.openFailedToolCards": {
                     "type": "boolean",
@@ -552,7 +554,7 @@
                     "enum": ["steer", "interrupt"],
                     "default": "steer",
                     "scope": "application",
-                    "markdownDescription": "What `Ctrl+Enter` (and **Send Now** on queued prompts) does while a turn is already running. **steer** (default) sends your follow-up or side question without interrupting the active turn or its running commands. **interrupt** stops the running turn first and starts your new prompt immediately. `Ctrl+Shift+Enter` always runs the opposite mode."
+                    "markdownDescription": "What `Ctrl+Enter` (and **Send Now** on queued prompts) does while a turn is already running. **steer** (default) sends your message without interrupting — the AI answers questions inline while keeping work running, or silently pauses and pivots if you ask for a change. **interrupt** always stops the running turn first and starts your new prompt immediately. `Ctrl+Shift+Enter` always runs the opposite mode."
                 },
                 "aiChatPanel.glassRendering": {
                     "type": "string",
@@ -614,7 +616,43 @@
                     "type": "string",
                     "default": "",
                     "scope": "machine",
-                    "markdownDescription": "Keeps your messages and the agents' answers the same on all your computers through one of them. Set in Chat Settings > Remote on every computer that takes part. Empty: off."
+                    "markdownDescription": "Keeps your messages and the agents' answers the same on all your computers through one of them. Set in Chat Settings > Sync on every computer that takes part. Empty: off."
+                },
+                "aiChatPanel.syncSettings": {
+                    "type": "boolean",
+                    "default": true,
+                    "scope": "machine",
+                    "markdownDescription": "Keep Clanker settings (detail level, appearance, models, voice, CAD, etc.) synchronized in near-real-time across computers sharing a hub via `syncChatsThrough`. Machine-local and security settings stay local."
+                },
+                "aiChatPanel.syncCategories": {
+                    "type": "object",
+                    "default": {
+                        "preferences": true,
+                        "projects": true,
+                        "composer": true,
+                        "voiceAndRefs": true
+                    },
+                    "scope": "machine",
+                    "additionalProperties": false,
+                    "properties": {
+                        "preferences": { "type": "boolean", "default": true, "markdownDescription": "Sync appearance, detail level, sound, sidebar, chat behavior, and 3D orientation settings." },
+                        "projects": { "type": "boolean", "default": true, "markdownDescription": "Sync portable project list, project folders, chat folders, and pinned items." },
+                        "composer": { "type": "boolean", "default": true, "markdownDescription": "Sync favorite models, per-model prompts, pinned skills, and composer layout." },
+                        "voiceAndRefs": { "type": "boolean", "default": true, "markdownDescription": "Sync voice dictionary, auto-routing rules, contacts, and knowledge links." }
+                    },
+                    "markdownDescription": "Per-machine category switches controlling which settings and state groups synchronize when `syncSettings` is enabled."
+                },
+                "aiChatPanel.syncUsageHistory": {
+                    "type": "boolean",
+                    "default": true,
+                    "scope": "machine",
+                    "markdownDescription": "Share compact 7d/30d/all usage history totals (tokens and spend per machine) across computers sharing a hub."
+                },
+                "aiChatPanel.autoSyncCleanWip": {
+                    "type": "boolean",
+                    "default": true,
+                    "scope": "application",
+                    "markdownDescription": "Automatically apply synced uncommitted edits from another computer when switching to a chat if this folder is clean and on the matching commit (with one-click Undo). When dirty or on another commit, shows one-click Apply and Open in worktree actions instead."
                 },
                 "aiChatPanel.boundedHandoff": {
                     "type": "boolean",
@@ -697,6 +735,12 @@
                     "scope": "application",
                     "default": false,
                     "markdownDescription": "Show a compact inline flag in chat whenever a provider CLI sends an event, content block, or tool parameter shape that Clanker does not render yet. Unique structural shapes (keys and types only, never file contents or prompts) are always recorded locally in unrendered-events.json and the Logs popup."
+                },
+                "aiChatPanel.experimentalFreeformUi": {
+                    "type": "boolean",
+                    "scope": "application",
+                    "default": false,
+                    "markdownDescription": "Developer lab toggle: encourage AI agents to invent bespoke inline generative UI renderers from scratch inside Clanker's zero-network sandbox (`clanker-widget` HTML/CSS/JS) whenever a custom visual communicates better than built-in templates, with a 1-click Promote button to turn great inventions into permanent Clanker blocks."
                 },
                 "aiChatPanel.sessionWarmup": {
                     "type": "boolean",
@@ -895,9 +939,9 @@
                 },
                 "aiChatPanel.voiceLocalModel": {
                     "type": "string",
-                    "enum": ["base.en", "small.en", "medium.en", "parakeet-unified-en-0.6b", "small", "large-v3-turbo", "parakeet-tdt-0.6b-v3"],
-                    "default": "small.en",
-                    "markdownDescription": "On-device speech model used when `aiChatPanel.voiceProvider` is `local`. English only: Whisper `*.en` and `parakeet-unified-en-0.6b`. Multilingual: Whisper `small` and `large-v3-turbo`, and `parakeet-tdt-0.6b-v3` (25 European languages). Downloaded on demand outside this workspace."
+                    "enum": ["parakeet-tdt-0.6b-v3", "parakeet-unified-en-0.6b", "large-v3-turbo", "small"],
+                    "default": "parakeet-tdt-0.6b-v3",
+                    "markdownDescription": "On-device speech model used when `aiChatPanel.voiceProvider` is `local`. Default `parakeet-tdt-0.6b-v3` (NVIDIA Parakeet v3, 25 European languages, live streaming); `parakeet-unified-en-0.6b` (English only, live streaming); Whisper `large-v3-turbo` and `small` (99+ languages, custom dictionary prompting). Downloaded on demand outside this workspace."
                 },
                 "aiChatPanel.typingAssist": {
                     "type": "object",

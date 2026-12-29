@@ -74,19 +74,19 @@ class RemoteLink extends EventEmitter {
   }
 
   /** The connected client. Several callers share one attempt. */
-  ready(): Promise<any> {
+  ready(force = false): Promise<any> {
     if (this.closed) return Promise.reject(linkError('This connection was closed.'));
     if (this.client?.isReady) return Promise.resolve(this.client);
-    this.opening ??= this.connect().finally(() => { this.opening = null; });
+    this.opening ??= this.connect(force).finally(() => { this.opening = null; });
     return this.opening;
   }
 
-  async connect(): Promise<any> {
+  async connect(force = false): Promise<any> {
     if (this.retryTimer) { clearTimeout(this.retryTimer); this.retryTimer = null; }
     this.setState('connecting');
     let client: any = null;
     try {
-      const open = await this.nodes.call('clanker/nodes.open', { nodeId: this.nodeId });
+      const open = await this.nodes.call('clanker/nodes.open', force ? { nodeId: this.nodeId, force: true } : { nodeId: this.nodeId });
       client = this.nodes.makeClient({ endpoint: open.endpoint, token: open.token, connectTimeoutMs: 5_000, authTimeoutMs: LINK_TIMEOUT_MS, ownsDaemon: false });
       client.keepOpen = true;
       client.on('hubChanged', (change: Json) => this.watchers.get(String(change.chatId))?.onChanged(change));
@@ -179,9 +179,12 @@ class RemoteLink extends EventEmitter {
     this.restSoon();
   }
 
-  retryNow(): Promise<any> {
+  async retryNow(): Promise<any> {
     this.attempts = 0;
-    return this.ready();
+    if (this.opening) {
+      try { return await this.opening; } catch { /* retry forced below if an earlier background attempt hit cooldown */ }
+    }
+    return this.ready(true);
   }
 
   close(): void {

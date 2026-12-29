@@ -280,7 +280,7 @@ async function blendToGlb(blendPath: string, { limit = 64 * 1048576, signal = nu
   if (!stat.isFile()) throw new Error('3D file not found.');
   if (stat.size > limit) throw new Error(`${path.basename(resolved)} exceeds the preview size limit.`);
 
-  const tag = crypto.createHash('sha1').update(`glb-v5:${resolved}:${stat.size}:${stat.mtimeMs}`).digest('hex').slice(0, 16);
+  const tag = crypto.createHash('sha1').update(`glb-v6:${resolved}:${stat.ino || 0}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs || 0}`).digest('hex').slice(0, 16);
   const outPath = path.join(cacheRoot(), `${tag}.glb`);
   try {
     const cached = await fsp.stat(outPath);
@@ -293,7 +293,7 @@ async function blendToGlb(blendPath: string, { limit = 64 * 1048576, signal = nu
   const exportScript = `
 import array, itertools, json, math, os, struct, sys, tempfile, time
 import bpy
-from mathutils import Matrix
+from mathutils import Matrix, Vector
 
 # Self-contained GLB for Clanker's 3D viewer (Blender's own exporter needs numpy, which distro builds lack).
 # Keeps split normals, UVs, image textures, authored polygon edges, cameras, object motion and skeletons. All bulk
@@ -564,6 +564,29 @@ def skin_weights(obj, me, arm):
     return joints, weights
 
 exported = []
+scene_focus_raw = scene.get("clanker_focus")
+if isinstance(scene_focus_raw, str):
+    scene_focus_names = {s.strip().lower() for s in scene_focus_raw.split(",") if s.strip()}
+elif scene_focus_raw is not None:
+    try:
+        scene_focus_names = {str(s).strip().lower() for s in scene_focus_raw if str(s).strip()}
+    except TypeError:
+        scene_focus_names = set()
+else:
+    scene_focus_names = set()
+
+def is_explicit_focus(obj):
+    if bool(obj.get("clanker_focus", False)):
+        return True
+    if not scene_focus_names:
+        return False
+    if obj.name.lower() in scene_focus_names:
+        return True
+    for col in getattr(obj, "users_collection", ()):
+        if col.name.lower() in scene_focus_names:
+            return True
+    return False
+
 for obj in scene.objects:
     if obj.type != "MESH" or obj.hide_render or obj.hide_viewport:
         continue
@@ -655,7 +678,10 @@ for obj in scene.objects:
         meshes_json.append({"name": obj.name, "primitives": primitives})
         node = {"name": obj.name, "mesh": len(meshes_json) - 1}
         # Geometry is baked in world space; engine scenes need the matrix it was baked with.
-        node["extras"] = {"clankerWorld": [float(xf[r][c]) for c in range(4) for r in range(4)], "clankerChild": bool(obj.parent)}
+        node_extras = {"clankerWorld": [float(xf[r][c]) for c in range(4) for r in range(4)], "clankerChild": bool(obj.parent)}
+        if is_explicit_focus(obj):
+            node_extras["clankerFocus"] = True
+        node["extras"] = node_extras
         nodes_json.append(node)
         if "JOINTS_0" in attributes:
             node["skin"] = rigs[skinned[obj]]["skin"]
@@ -688,7 +714,28 @@ if meshes_json:
         else:
             angle = cam.angle_y if cam.sensor_fit == "VERTICAL" else cam.angle
             cameras_json.append({"type": "perspective", "perspective": {"yfov": 2 * math.atan(math.tan(angle / 2) * ratio), "znear": cam.clip_start, "zfar": cam.clip_end}})
-        nodes_json.append({"name": obj.name, "camera": len(cameras_json) - 1, "matrix": flat(TO_Y_UP @ obj.matrix_world.normalized())})
+        cam_extras = {"clankerActive": bool(obj == scene.camera)}
+        track_target = None
+        for con in getattr(obj, "constraints", ()):
+            if con.type in ("TRACK_TO", "DAMPED_TRACK", "LOCKED_TRACK") and not getattr(con, "mute", False) and getattr(con, "target", None) is not None:
+                track_target = con.target
+                break
+        dof = getattr(cam, "dof", None)
+        dof_target = getattr(dof, "focus_object", None) if (dof and getattr(dof, "use_dof", False)) else None
+        focus_obj = track_target or dof_target
+        if focus_obj is not None:
+            tgt_yup = TO_Y_UP @ focus_obj.matrix_world.translation
+            cam_extras["clankerTarget"] = [float(tgt_yup.x), float(tgt_yup.y), float(tgt_yup.z)]
+            if focus_obj.type == "MESH":
+                cam_extras["clankerTargetName"] = focus_obj.name
+        dof_dist = float(getattr(dof, "focus_distance", 0.0) or 0.0) if dof else 0.0
+        if dof_dist > 0.0 and (getattr(dof, "use_dof", False) or abs(dof_dist - 10.0) > 1e-3):
+            cam_extras["clankerFocusDistance"] = dof_dist
+        loc = obj.matrix_world.translation
+        rot = obj.matrix_world.to_euler("XYZ")
+        if focus_obj is None and not getattr(obj, "constraints", ()) and (loc - Vector((7.358891, -6.925791, 4.958309))).length < 0.05 and abs(math.degrees(rot.x) - 63.559) < 0.5 and abs(math.degrees(rot.z) - 46.692) < 0.5:
+            cam_extras["clankerDefaultCamera"] = True
+        nodes_json.append({"name": obj.name, "camera": len(cameras_json) - 1, "matrix": flat(TO_Y_UP @ obj.matrix_world.normalized()), "extras": cam_extras})
 
 # ---------- motion ----------
 # One clip for the scene as saved, plus one per extra action of a single skeleton (idle, walk, run ...).

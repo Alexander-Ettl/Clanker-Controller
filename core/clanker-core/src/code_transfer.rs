@@ -373,14 +373,44 @@ pub fn head_commit(root: &Path) -> Option<String> {
 pub fn folder_state(dir: &Path) -> Option<serde_json::Value> {
     let root = repo_root(dir).ok()?;
     let commit = head_commit(&root);
-    let changed = git(
+    let raw = git_with(
         &root,
-        &["status", "--porcelain", "--untracked-files=normal"],
+        &["status", "--porcelain", "-z", "--untracked-files=normal"],
+        &[],
+        None,
     )
     .ok()?;
+    let mut tracked: Vec<String> = Vec::new();
+    let mut untracked: Vec<String> = Vec::new();
+    let mut iter = raw.split('\0');
+    while let Some(entry) = iter.next() {
+        if entry.len() < 4 || entry.as_bytes()[2] != b' ' {
+            continue;
+        }
+        let xy = entry.as_bytes();
+        let path = entry[3..].to_owned();
+        if matches!(xy[0], b'R' | b'C') || matches!(xy[1], b'R' | b'C') {
+            let _ = iter.next(); // porcelain -z follows renames/copies with the original path
+        }
+        if xy[0] == b'?' && xy[1] == b'?' {
+            untracked.push(path);
+        } else {
+            tracked.push(path);
+        }
+    }
+    let tracked_changed = tracked.len();
+    let untracked_changed = untracked.len();
+    let changed = tracked_changed + untracked_changed;
+    let mut files: Vec<String> = Vec::with_capacity(changed.min(12));
+    for path in tracked.into_iter().chain(untracked).take(12) {
+        files.push(path);
+    }
     Some(serde_json::json!({
         "branch": git(&root, &["branch", "--show-current"]).ok().filter(|b| !b.is_empty()),
-        "changed": changed.lines().count(),
+        "changed": changed,
+        "trackedChanged": tracked_changed,
+        "untrackedChanged": untracked_changed,
+        "files": files,
         "commit": commit,
     }))
 }

@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -41,6 +41,14 @@ const POOL_IDLE_TTL: Duration = Duration::from_secs(180);
 /// If the clock on the wall is further than this, the computer slept.
 const SLEPT: Duration = Duration::from_secs(5);
 const MAX_POOLED_PER_NODE: usize = 2;
+/// Exponential cooldown steps after an unreachable/auth/host-key/missing-binary SSH failure.
+const COOLDOWN_STEPS: &[Duration] = &[
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+    Duration::from_secs(120),
+];
 static SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub const ERR_UNKNOWN_NODE: &str = "NODE_UNKNOWN";
@@ -822,6 +830,197 @@ impl PooledEntry {
     }
 }
 
+fn is_circuit_error(code: &str) -> bool {
+    matches!(
+        code,
+        ERR_UNREACHABLE | ERR_HOST_KEY | ERR_SSH_AUTH | ERR_NOT_INSTALLED
+    )
+}
+
+#[derive(Debug, Clone)]
+struct UnreachableEntry {
+    error: RpcError,
+    fails: u32,
+    until: Instant,
+}
+
+struct InflightState {
+    done: bool,
+    outcome: Option<Result<(), RpcError>>,
+}
+
+struct InflightSlot {
+    state: Mutex<InflightState>,
+    cvar: Condvar,
+}
+
+impl InflightSlot {
+    fn new() -> Self {
+        Self {
+            state: Mutex::new(InflightState {
+                done: false,
+                outcome: None,
+            }),
+            cvar: Condvar::new(),
+        }
+    }
+
+    fn finish(&self, outcome: Result<(), RpcError>) {
+        let mut guard = lock(&self.state);
+        guard.outcome = Some(outcome);
+        guard.done = true;
+        self.cvar.notify_all();
+    }
+
+    fn wait(&self) -> Result<(), RpcError> {
+        let mut guard = lock(&self.state);
+        while !guard.done {
+            guard = self.cvar.wait(guard).unwrap_or_else(|p| p.into_inner());
+        }
+        guard
+            .outcome
+            .clone()
+            .unwrap_or_else(|| Err(RpcError::new(ERR_LINK, "connect attempt aborted")))
+    }
+}
+
+#[derive(Default)]
+struct GateState {
+    unreachable: HashMap<String, UnreachableEntry>,
+    inflight: HashMap<String, Arc<InflightSlot>>,
+}
+
+/// Per-node circuit breaker and single-flight connect deduplication so an offline hub never
+/// causes an SSH process-spawn storm across concurrent sync subsystems.
+struct ConnectGate {
+    state: Mutex<GateState>,
+    cooldown_steps: Vec<Duration>,
+}
+
+impl ConnectGate {
+    fn new(cooldown_steps: Vec<Duration>) -> Self {
+        Self {
+            state: Mutex::new(GateState::default()),
+            cooldown_steps,
+        }
+    }
+
+    fn clear(&self, id: &str) {
+        lock(&self.state).unreachable.remove(id);
+    }
+
+    fn clear_all(&self) {
+        lock(&self.state).unreachable.clear();
+    }
+
+    fn cooldown_for(&self, fails: u32) -> Duration {
+        if self.cooldown_steps.is_empty() {
+            return Duration::ZERO;
+        }
+        let idx = (fails.saturating_sub(1) as usize).min(self.cooldown_steps.len() - 1);
+        self.cooldown_steps[idx]
+    }
+
+    fn open_link(
+        &self,
+        node: &NodeRecord,
+        mut take_pooled: impl FnMut() -> Option<NodeLink>,
+    ) -> Result<NodeLink, RpcError> {
+        if node.id == LOCAL_NODE {
+            return NodeLink::open(node);
+        }
+        loop {
+            enum Action {
+                Connect(Arc<InflightSlot>),
+                Wait(Arc<InflightSlot>),
+            }
+            let action = {
+                let mut state = lock(&self.state);
+                if let Some(entry) = state.unreachable.get(&node.id) {
+                    if Instant::now() < entry.until {
+                        return Err(entry.error.clone());
+                    }
+                }
+                if let Some(existing) = state.inflight.get(&node.id) {
+                    Action::Wait(Arc::clone(existing))
+                } else {
+                    let slot = Arc::new(InflightSlot::new());
+                    state.inflight.insert(node.id.clone(), Arc::clone(&slot));
+                    Action::Connect(slot)
+                }
+            };
+
+            match action {
+                Action::Wait(slot) => {
+                    // If the in-flight connect failed, fail fast with its exact cached error without spawning SSH.
+                    slot.wait()?;
+                    // The leader succeeded: try reusing a freshly pooled link first; otherwise loop to connect.
+                    if let Some(link) = take_pooled() {
+                        return Ok(link);
+                    }
+                }
+                Action::Connect(slot) => {
+                    struct Cleanup<'a> {
+                        gate: &'a ConnectGate,
+                        id: String,
+                        slot: Arc<InflightSlot>,
+                        finished: bool,
+                    }
+                    impl Drop for Cleanup<'_> {
+                        fn drop(&mut self) {
+                            if !self.finished {
+                                lock(&self.gate.state).inflight.remove(&self.id);
+                                self.slot
+                                    .finish(Err(RpcError::new(ERR_LINK, "connect interrupted")));
+                            }
+                        }
+                    }
+                    let mut cleanup = Cleanup {
+                        gate: self,
+                        id: node.id.clone(),
+                        slot: Arc::clone(&slot),
+                        finished: false,
+                    };
+
+                    let res = NodeLink::open(node);
+                    let outcome = match &res {
+                        Ok(_) => {
+                            let mut state = lock(&self.state);
+                            state.inflight.remove(&node.id);
+                            state.unreachable.remove(&node.id);
+                            Ok(())
+                        }
+                        Err(err) => {
+                            let mut state = lock(&self.state);
+                            state.inflight.remove(&node.id);
+                            if is_circuit_error(&err.code) {
+                                let prev_fails = state
+                                    .unreachable
+                                    .get(&node.id)
+                                    .map_or(0, |entry| entry.fails);
+                                let fails = prev_fails.saturating_add(1);
+                                let delay = self.cooldown_for(fails);
+                                state.unreachable.insert(
+                                    node.id.clone(),
+                                    UnreachableEntry {
+                                        error: err.clone(),
+                                        fails,
+                                        until: Instant::now() + delay,
+                                    },
+                                );
+                            }
+                            Err(err.clone())
+                        }
+                    };
+                    cleanup.finished = true;
+                    slot.finish(outcome);
+                    return res;
+                }
+            }
+        }
+    }
+}
+
 pub struct NodeBroker {
     file: PathBuf,
     write: Mutex<()>,
@@ -829,6 +1028,7 @@ pub struct NodeBroker {
     pool: Mutex<HashMap<String, Vec<PooledEntry>>>,
     pool_gen: AtomicU64,
     connections: Arc<AtomicUsize>,
+    gate: Arc<ConnectGate>,
 }
 
 impl Default for NodeBroker {
@@ -852,6 +1052,10 @@ struct NodesFile {
 
 impl NodeBroker {
     pub fn new(file: PathBuf) -> Self {
+        Self::with_cooldown_steps(file, COOLDOWN_STEPS.to_vec())
+    }
+
+    fn with_cooldown_steps(file: PathBuf, cooldown_steps: Vec<Duration>) -> Self {
         Self {
             file,
             write: Mutex::new(()),
@@ -859,6 +1063,7 @@ impl NodeBroker {
             pool: Mutex::new(HashMap::new()),
             pool_gen: AtomicU64::new(0),
             connections: Arc::new(AtomicUsize::new(0)),
+            gate: Arc::new(ConnectGate::new(cooldown_steps)),
         }
     }
 
@@ -986,17 +1191,19 @@ impl NodeBroker {
         {
             let (stop, node) = (Arc::clone(&stop), node.clone());
             let connections = Arc::clone(&self.connections);
+            let gate = Arc::clone(&self.gate);
             thread::Builder::new()
                 .name("clankerd-node".into())
                 .spawn(move || {
                     while let Ok(Some(conn)) = listener.accept(&stop) {
                         let (node, token) = (node.clone(), token.clone());
                         let connections = Arc::clone(&connections);
+                        let gate = Arc::clone(&gate);
                         let _ = thread::Builder::new()
                             .name("clankerd-node-conn".into())
                             .spawn(move || {
                                 connections.fetch_add(1, Ordering::SeqCst);
-                                serve(conn, &node, &token);
+                                serve(conn, &node, &token, &gate);
                                 connections.fetch_sub(1, Ordering::SeqCst);
                             });
                     }
@@ -1015,16 +1222,37 @@ impl NodeBroker {
     }
 
     pub fn connect(&self, id: &str) -> Result<NodeLink, RpcError> {
-        NodeLink::open(&self.get(id)?)
+        let node = self.get(id)?;
+        self.gate.open_link(&node, || None)
+    }
+
+    pub fn clear_unreachable(&self, id: &str) {
+        self.gate.clear(id);
     }
 
     pub fn drop_pooled(&self, id: &str) {
         self.pool_gen.fetch_add(1, Ordering::SeqCst);
         lock(&self.pool).remove(id);
+        self.gate.clear(id);
+    }
+
+    fn take_pooled(&self, id: &str, node: &NodeRecord) -> Option<NodeLink> {
+        let mut pool = lock(&self.pool);
+        // Sweep expired entries across all nodes opportunistically.
+        for entries in pool.values_mut() {
+            entries.retain(PooledEntry::is_fresh);
+        }
+        pool.get_mut(id).and_then(|entries| {
+            let pos = entries.iter().rposition(|e| &e.node == node)?;
+            let link = entries.remove(pos).link;
+            link.set_pooled(false);
+            Some(link)
+        })
     }
 
     /// Borrows a warm connection to `id` (or opens a new one), returning it to the pool when healthy.
     /// If a pooled connection died while idle, transparently reconnects once and retries `f`.
+    /// Respects the per-node unreachable circuit breaker and single-flight connect deduplication.
     pub fn with_link<T>(
         &self,
         id: &str,
@@ -1032,31 +1260,20 @@ impl NodeBroker {
     ) -> Result<T, RpcError> {
         let gen = self.pool_gen.load(Ordering::SeqCst);
         let node = self.get(id)?;
-        let pooled = {
-            let mut pool = lock(&self.pool);
-            // Sweep expired entries across all nodes opportunistically.
-            for entries in pool.values_mut() {
-                entries.retain(PooledEntry::is_fresh);
-            }
-            pool.get_mut(id).and_then(|entries| {
-                let pos = entries.iter().rposition(|e| e.node == node)?;
-                Some(entries.remove(pos).link)
-            })
-        };
+        let pooled = self.take_pooled(id, &node);
         let is_transport_err = |e: &RpcError| e.code == ERR_UNREACHABLE || e.code == ERR_LINK;
         let (link, result) = if let Some(mut link) = pooled {
-            link.set_pooled(false);
             match f(&mut link) {
                 Err(ref e) if is_transport_err(e) => {
                     drop(link);
-                    let mut fresh = NodeLink::open(&node)?;
+                    let mut fresh = self.gate.open_link(&node, || self.take_pooled(id, &node))?;
                     let res = f(&mut fresh);
                     (fresh, res)
                 }
                 res => (link, res),
             }
         } else {
-            let mut fresh = NodeLink::open(&node)?;
+            let mut fresh = self.gate.open_link(&node, || self.take_pooled(id, &node))?;
             let res = f(&mut fresh);
             (fresh, res)
         };
@@ -1092,6 +1309,7 @@ impl NodeBroker {
         self.pool_gen.fetch_add(1, Ordering::SeqCst);
         lock(&self.open).clear();
         lock(&self.pool).clear();
+        self.gate.clear_all();
     }
 }
 
@@ -1101,7 +1319,7 @@ fn reply(conn: &mut Conn, env: &Envelope) -> bool {
     conn.write_all(&bytes).and_then(|()| conn.flush()).is_ok()
 }
 
-fn serve(mut conn: Conn, node: &NodeRecord, token: &Token) {
+fn serve(mut conn: Conn, node: &NodeRecord, token: &Token, gate: &ConnectGate) {
     let Ok(read_half) = conn.try_clone() else {
         return;
     };
@@ -1129,7 +1347,7 @@ fn serve(mut conn: Conn, node: &NodeRecord, token: &Token) {
             return;
         }
     };
-    match NodeLink::open(node) {
+    match gate.open_link(node, || None) {
         Ok(link) => {
             let mut welcome = link.welcome.clone();
             if let Some(map) = welcome.as_object_mut() {
@@ -1262,5 +1480,111 @@ mod tests {
         assert!(broker.remove(&saved.id).unwrap() && !broker.remove(&saved.id).unwrap());
         assert_eq!(broker.open("node-x").unwrap_err().code, ERR_UNKNOWN_NODE);
         let _ = fs::remove_file(file);
+    }
+
+    #[test]
+    fn broker_circuit_breaker_and_single_flight_prevent_ssh_spawn_storm() {
+        let dir = std::env::temp_dir().join(format!(
+            "clanker-nodes-cb-{}-{}",
+            std::process::id(),
+            now_unix_ms()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let counter_file = dir.join("spawns.log");
+
+        // Cross-platform fake SSH executable that logs 1 line per invocation, sleeps briefly, and fails unreachable.
+        #[cfg(windows)]
+        let fake_ssh = {
+            let script = dir.join("fake-ssh.cmd");
+            let body = format!(
+                "@echo off\r\necho x>>\"{}\"\r\nping -n 1 -w 120 127.0.0.1 >nul 2>&1\r\necho ssh: connect to host hub port 22: Connection refused 1>&2\r\nexit /b 255\r\n",
+                counter_file.display()
+            );
+            fs::write(&script, body).unwrap();
+            script
+        };
+        #[cfg(not(windows))]
+        let fake_ssh = {
+            use std::os::unix::fs::PermissionsExt;
+            let script = dir.join("fake-ssh.sh");
+            let body = format!(
+                "#!/bin/sh\necho x >> \"{}\"\nsleep 0.12\necho 'ssh: connect to host hub port 22: Connection refused' >&2\nexit 255\n",
+                counter_file.display()
+            );
+            fs::write(&script, body).unwrap();
+            fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+            script
+        };
+
+        struct EnvRestore(Option<std::ffi::OsString>);
+        impl Drop for EnvRestore {
+            fn drop(&mut self) {
+                match &self.0 {
+                    Some(val) => std::env::set_var(SSH_ENV, val),
+                    None => std::env::remove_var(SSH_ENV),
+                }
+            }
+        }
+        let _restore = EnvRestore(std::env::var_os(SSH_ENV));
+        std::env::set_var(SSH_ENV, &fake_ssh);
+
+        let spawn_count = || -> usize {
+            fs::read_to_string(&counter_file)
+                .map(|s| s.lines().count())
+                .unwrap_or(0)
+        };
+
+        let broker = Arc::new(NodeBroker::with_cooldown_steps(
+            dir.join("nodes.json"),
+            vec![Duration::from_secs(60)],
+        ));
+        let saved = broker.save(node("hub")).unwrap();
+
+        // 1. Single-flight: 4 concurrent callers share ONE SSH spawn when the hub is offline.
+        let mut handles = Vec::new();
+        for _ in 0..4 {
+            let b = Arc::clone(&broker);
+            let id = saved.id.clone();
+            handles.push(thread::spawn(move || b.with_link(&id, |_| Ok(()))));
+        }
+        for h in handles {
+            let err = h.join().unwrap().unwrap_err();
+            assert_eq!(err.code, ERR_UNREACHABLE);
+        }
+        assert_eq!(
+            spawn_count(),
+            1,
+            "4 concurrent callers must coalesce into 1 SSH spawn"
+        );
+
+        // 2. Cooldown fail-fast: repeated calls during cooldown spawn ZERO SSH processes.
+        for _ in 0..5 {
+            let err = broker.with_link(&saved.id, |_| Ok(())).unwrap_err();
+            assert_eq!(err.code, ERR_UNREACHABLE);
+        }
+        assert_eq!(
+            spawn_count(),
+            1,
+            "calls during unreachable cooldown must fail fast without spawning SSH"
+        );
+
+        // 3. Explicit clear_unreachable (used by nodes.check) resets cooldown immediately.
+        broker.clear_unreachable(&saved.id);
+        let err = broker.with_link(&saved.id, |_| Ok(())).unwrap_err();
+        assert_eq!(err.code, ERR_UNREACHABLE);
+        assert_eq!(spawn_count(), 2, "nodes.check must bypass cooldown once");
+
+        // Still in cooldown again right after the failed check.
+        let err = broker.with_link(&saved.id, |_| Ok(())).unwrap_err();
+        assert_eq!(err.code, ERR_UNREACHABLE);
+        assert_eq!(spawn_count(), 2);
+
+        // 4. Explicit nodes.save resets cooldown immediately.
+        broker.save(saved.clone()).unwrap();
+        let err = broker.with_link(&saved.id, |_| Ok(())).unwrap_err();
+        assert_eq!(err.code, ERR_UNREACHABLE);
+        assert_eq!(spawn_count(), 3, "nodes.save must reset cooldown");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -20,9 +20,14 @@ const os = require('node:os');
 const path = require('node:path');
 const { MediaPause } = require('./media-pause.cts');
 
-// "Recording" is declared when ffmpeg delivers its first audio, which is when the device is really open and the start
+// "Recording" is declared when capture delivers its first audio, which is when the device is really open and the start
 // cue is honest. A device that opens but never delivers rejects after this long so the UI never fakes a live mic.
 const STARTUP_TIMEOUT_MS = 2500;
+// macOS capture (CoreAudio or AVFoundation) may trigger the first-run TCC Microphone permission dialog; real open failures still reject on exit.
+const MAC_STARTUP_TIMEOUT_MS = 12000;
+const MAC_FFMPEG_FALLBACKS = ['/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/opt/local/bin/ffmpeg'];
+const MAC_MIC_PERMISSION_RE = /permission is denied|not authorized|authorization.*(?:denied|restricted)|operation not permitted|permission denied|\btcc\b/i;
+const MAC_MIC_PERMISSION_MESSAGE = 'Microphone permission is denied on macOS. Allow Visual Studio Code under System Settings > Privacy & Security > Microphone, then try again.';
 // DirectShow's default device buffer is ~500 ms and delays the first sample by that much; 50 ms lets it through at once.
 const DSHOW_BUFFER_MS = 50;
 // The PulseAudio/PipeWire equivalent: smaller fragments reduce first-sample latency and deliver 60 Hz meter updates.
@@ -64,6 +69,67 @@ function parsePulseSources(json) {
   if (!Array.isArray(list)) return [];
   return list.filter((source) => source && source.name && !String(source.name).endsWith('.monitor') && !source.monitor_of_sink)
     .map((source) => ({ id: String(source.name), label: String(source.description || source.name) }));
+}
+
+function resolveFfmpegBinary(configured, platform = process.platform, existsSync = fs.existsSync) {
+  const value = String(configured || '').trim();
+  if (value && value !== 'ffmpeg') return value;
+  if (platform === 'darwin') {
+    for (const candidate of MAC_FFMPEG_FALLBACKS) {
+      try { if (existsSync(candidate)) return candidate; } catch {}
+    }
+  }
+  return 'ffmpeg';
+}
+
+function formatFfmpegMissingMessage(platform) {
+  if (platform === 'darwin') {
+    return 'ffmpeg is not installed (checked PATH, /opt/homebrew/bin/ffmpeg, /usr/local/bin/ffmpeg, /opt/local/bin/ffmpeg). Install it with "brew install ffmpeg" and try again.';
+  }
+  if (platform === 'win32') {
+    return 'ffmpeg is not installed or not in PATH. Install it (e.g. "winget install Gyan.FFmpeg") and restart VS Code.';
+  }
+  return 'ffmpeg is not installed. Install it with your package manager (e.g. "sudo apt install ffmpeg") and try again.';
+}
+
+function isMacPermissionFailure(platform, text) {
+  return platform === 'darwin' && MAC_MIC_PERMISSION_RE.test(String(text || ''));
+}
+
+function formatCaptureFailure({ platform, tool, device, error = null, stderr = '', code = null, timedOut = false, startupTimeoutMs = STARTUP_TIMEOUT_MS }) {
+  const errText = String(error?.message || '');
+  const trimmedStderr = String(stderr || '').trim();
+  if (tool === 'ffmpeg' && (error?.code === 'ENOENT' || /\bENOENT\b/i.test(errText))) {
+    return formatFfmpegMissingMessage(platform);
+  }
+  if (isMacPermissionFailure(platform, trimmedStderr) || isMacPermissionFailure(platform, errText)) {
+    return MAC_MIC_PERMISSION_MESSAGE;
+  }
+  if (timedOut) {
+    const hint = platform === 'darwin'
+      ? '. Check macOS System Settings > Privacy & Security > Microphone for Visual Studio Code.'
+      : '';
+    return `Could not open microphone "${device}": no audio received within ${startupTimeoutMs}ms${hint}`;
+  }
+  const detail = errText || trimmedStderr.split(/\r?\n/).pop() || `${tool} exited with code ${code}`;
+  return `Could not open microphone "${device}": ${detail}`;
+}
+
+/** Parses JSON from `clankerd audio-devices`: `{ defaultId, devices: [{ id, label }], permission }`. */
+function parseNativeAudioDevices(json) {
+  let parsed;
+  try { parsed = JSON.parse(String(json || '')); } catch { return { defaultId: '', devices: [], permission: '' }; }
+  if (!parsed || typeof parsed !== 'object') return { defaultId: '', devices: [], permission: '' };
+  const devices = Array.isArray(parsed.devices)
+    ? parsed.devices
+      .filter((d) => d && typeof d.id === 'string' && d.id.trim())
+      .map((d) => ({ id: String(d.id), label: String(d.label || d.id) }))
+    : [];
+  return {
+    defaultId: typeof parsed.defaultId === 'string' ? parsed.defaultId : '',
+    devices,
+    permission: typeof parsed.permission === 'string' ? parsed.permission : '',
+  };
 }
 
 /** `[1] Name` lines under "AVFoundation audio devices:" from `ffmpeg -f avfoundation -list_devices true -i ""`. */
@@ -233,12 +299,16 @@ class AudioCaptureError extends Error {
 }
 
 class VoiceCapture {
-  constructor({ config, spawnImpl, onVolume, mediaControl, defaultMicImpl, platform = process.platform, stopGraceMs = 5000, killGraceMs = 2000, startupTimeoutMs = STARTUP_TIMEOUT_MS } = {}) {
+  constructor({ config, spawnImpl, onVolume, mediaControl, defaultMicImpl, nativeCaptureBin = null, existsSync = fs.existsSync, platform = process.platform, stopGraceMs = 5000, killGraceMs = 2000, startupTimeoutMs } = {}) {
     this.platform = platform;
     this.stopGraceMs = stopGraceMs; // 'q' gets this long before SIGTERM, which gets killGraceMs before SIGKILL
     this.killGraceMs = killGraceMs;
-    this.startupTimeoutMs = startupTimeoutMs;
-    this.ids = new Map(); // label shown to the user -> the id ffmpeg opens (Linux and macOS only)
+    this.customStartupTimeout = startupTimeoutMs !== undefined;
+    this.startupTimeoutMs = startupTimeoutMs ?? STARTUP_TIMEOUT_MS;
+    this.nativeCaptureBin = nativeCaptureBin;
+    this.existsSync = existsSync;
+    this.nativeMacDefaultId = '';
+    this.ids = new Map(); // label shown to the user -> the id capture opens (Linux and macOS only)
     this.config = config || loadVoiceRouterConfig();
     this.spawn = spawnImpl || spawn;
     this.onVolume = onVolume || null; // ({ rms, peak }) about every 16ms while recording
@@ -256,10 +326,35 @@ class VoiceCapture {
     this.device = null;
     this.resolving = null; // the device probe in flight, if any
     this.preferred = ''; // the microphone chosen in Settings > Voice; empty falls back to daemon.config.json, then the first device
-    this.exit = null; // { code, stderr } once the current ffmpeg process has exited
+    this.exit = null; // { code, stderr } once the current capture process has exited
     this.media = mediaControl || new MediaPause({ platform });
     this.customDefaultMic = Boolean(defaultMicImpl);
-    this.readDefaultMic = defaultMicImpl || (platform === 'linux' ? () => this.readPulseDefault() : spawnImpl ? async () => '' : readWindowsDefaultMic); // pactl goes through the injected spawn; a faked ffmpeg means no real Windows to ask
+    this.readDefaultMic = defaultMicImpl || (
+      platform === 'linux'
+        ? () => this.readPulseDefault()
+        : platform === 'darwin'
+          ? () => this.readMacDefault()
+          : spawnImpl ? async () => '' : readWindowsDefaultMic
+    ); // pactl and clankerd go through the injected spawn; a faked ffmpeg means no real Windows to ask
+  }
+
+  resolveNativeCaptureBin() {
+    if (!this.nativeCaptureBin) return null;
+    try {
+      const resolved = typeof this.nativeCaptureBin === 'function' ? this.nativeCaptureBin() : this.nativeCaptureBin;
+      return typeof resolved === 'string' && resolved.trim() ? resolved.trim() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  usesNativeMacCapture() {
+    return this.platform === 'darwin' && Boolean(this.resolveNativeCaptureBin());
+  }
+
+  effectiveStartupTimeoutMs() {
+    if (this.customStartupTimeout) return this.startupTimeoutMs;
+    return this.platform === 'darwin' ? MAC_STARTUP_TIMEOUT_MS : this.startupTimeoutMs;
   }
 
   isRecording() {
@@ -270,7 +365,7 @@ class VoiceCapture {
     return this.monitorProcess !== null || this.monitorStarting !== null;
   }
 
-  ffmpeg() { return this.config.ffmpegPath || 'ffmpeg'; }
+  ffmpeg() { return resolveFfmpegBinary(this.config.ffmpegPath, this.platform, this.existsSync); }
 
   /** Runs a command and resolves with its stdout and stderr; never rejects (a missing tool is just empty output). */
   capture(command, args) {
@@ -287,12 +382,20 @@ class VoiceCapture {
     });
   }
 
-  /** Display names of the capture devices. On Linux and macOS this also remembers the id ffmpeg needs for each. */
+  /** Display names of the capture devices. On Linux and macOS this also remembers the id capture opens for each. */
   async listAudioDevices() {
     if (this.platform === 'win32') return parseDshowAudioDevices((await this.capture(this.ffmpeg(), ['-hide_banner', '-list_devices', 'true', '-f', 'dshow', '-i', 'dummy'])).err);
-    const found = this.platform === 'darwin'
-      ? parseAvfoundationAudioDevices((await this.capture(this.ffmpeg(), ['-hide_banner', '-f', 'avfoundation', '-list_devices', 'true', '-i', ''])).err)
-      : parsePulseSources((await this.capture('pactl', ['--format=json', 'list', 'sources'])).out);
+    let found;
+    this.nativeMacDefaultId = '';
+    if (this.usesNativeMacCapture()) {
+      const report = parseNativeAudioDevices((await this.capture(this.resolveNativeCaptureBin(), ['audio-devices'])).out);
+      found = report.devices;
+      this.nativeMacDefaultId = report.defaultId;
+    } else if (this.platform === 'darwin') {
+      found = parseAvfoundationAudioDevices((await this.capture(this.ffmpeg(), ['-hide_banner', '-f', 'avfoundation', '-list_devices', 'true', '-i', ''])).err);
+    } else {
+      found = parsePulseSources((await this.capture('pactl', ['--format=json', 'list', 'sources'])).out);
+    }
     this.ids = new Map();
     for (const { id, label } of found) this.ids.set(this.ids.has(label) ? `${label} (${id})` : label, id); // two identical names stay apart
     return [...this.ids.keys()];
@@ -309,21 +412,28 @@ class VoiceCapture {
     return name ? [...this.ids].find(([, id]) => id === name)?.[0] || '' : '';
   }
 
+  /** The label of the macOS CoreAudio default input via `clankerd audio-devices`, or '' when unavailable. */
+  async readMacDefault() {
+    if (!this.usesNativeMacCapture()) return '';
+    const report = parseNativeAudioDevices((await this.capture(this.resolveNativeCaptureBin(), ['audio-devices'])).out);
+    this.nativeMacDefaultId = report.defaultId;
+    return report.defaultId ? [...this.ids].find(([, id]) => id === report.defaultId)?.[0] || '' : '';
+  }
+
   /** Choose the microphone for the next recording (empty: automatic). */
   setPreferred(name) {
     this.preferred = String(name || '');
     this.device = null;
   }
 
-  /** The chosen mic if this machine has it. Automatic: the Windows default input, else the configured one, else the first capture device (cached). */
+  /** The chosen mic if this machine has it. Automatic: the system default input, else the configured one, else the first capture device (cached). */
   async resolveDevice(refresh = false) {
-    // Linux asks pactl (cheap), so Automatic notices a headset plugged in or switched to since the last recording.
+    // Linux (pactl) and native macOS (CoreAudio) probes are cheap, so Automatic notices headsets plugged in since the last recording.
     // Windows lists devices through an ffmpeg launch, so it keeps the cached answer.
-    const followsSystem = this.platform === 'linux' && !this.preferred;
+    const followsSystem = (this.platform === 'linux' || this.usesNativeMacCapture()) && !this.preferred;
     if (this.device && !refresh && !followsSystem) return this.device;
     if (this.device && !refresh && this.devices?.length) {
-      // Only the default's name is asked (~10 ms); the whole device list (a second pactl call, ~40 ms) is read again
-      // only when the default is something this machine had not listed. This sits on the path between the click and the start cue.
+      // Only the default's name is asked (~5-10 ms); the full device list is refreshed only if the default is newly plugged in.
       const current = await Promise.resolve(this.readDefaultMic()).catch(() => '');
       if (current && this.devices.includes(current)) { this.device = current; return current; }
     }
@@ -334,7 +444,7 @@ class VoiceCapture {
     return this.device;
   }
 
-  /** The capture devices, and which one Automatic means: the Windows default, else daemon.config.json's, else the first. */
+  /** The capture devices, and which one Automatic means: the system default, else daemon.config.json's, else the first. */
   async probe() {
     let devices;
     let defaultName;
@@ -342,6 +452,9 @@ class VoiceCapture {
       let rawDefault;
       [devices, rawDefault] = await Promise.all([this.listAudioDevices(), this.readPulseDefaultRaw().catch(() => '')]);
       defaultName = rawDefault ? [...this.ids].find(([, id]) => id === rawDefault)?.[0] || '' : '';
+    } else if (this.usesNativeMacCapture() && !this.customDefaultMic) {
+      devices = await this.listAudioDevices();
+      defaultName = this.nativeMacDefaultId ? [...this.ids].find(([, id]) => id === this.nativeMacDefaultId)?.[0] || '' : '';
     } else {
       devices = await this.listAudioDevices();
       defaultName = await Promise.resolve(this.readDefaultMic()).catch(() => '');
@@ -379,15 +492,29 @@ class VoiceCapture {
     return this.starting;
   }
 
+  /** Builds the capture binary and CLI arguments for recording or live monitoring. */
+  captureCommand(device, { monitor = false } = {}) {
+    if (this.usesNativeMacCapture()) {
+      const bin = this.resolveNativeCaptureBin();
+      const id = device && device !== SYSTEM_DEFAULT ? this.ids.get(device) : null;
+      const args = monitor
+        ? ['audio-capture', '--monitor', ...(id ? ['--device', id] : [])]
+        : ['audio-capture', '--dir', this.dir, '--segment-seconds', String(SEGMENT_SECONDS), ...(id ? ['--device', id] : [])];
+      return { cmd: bin, args, tool: 'clankerd' };
+    }
+    const args = monitor
+      ? ['-loglevel', 'error', ...this.inputArgs(device), '-f', 's16le', '-ar', String(MONITOR_SAMPLE_RATE), '-ac', '1', '-flush_packets', '1', 'pipe:1']
+      // P17-ZA: a second output taps raw PCM to stdout for the composer's level meter.
+      : ['-y', '-loglevel', 'error', ...this.inputArgs(device), '-ar', '16000', '-ac', '1', '-f', 'segment', '-segment_time', String(SEGMENT_SECONDS), '-segment_format', 'wav', path.join(this.dir, 'seg-%03d.wav'), '-f', 's16le', '-ar', '16000', '-ac', '1', '-flush_packets', '1', 'pipe:1'];
+    return { cmd: this.ffmpeg(), args, tool: 'ffmpeg' };
+  }
+
   async spawnCapture(device) {
     this.exit = null;
     let stderr = '';
-    const proc = this.spawn(
-      this.ffmpeg(),
-      // P17-ZA: a second output taps raw PCM to stdout for the composer's level meter.
-      ['-y', '-loglevel', 'error', ...this.inputArgs(device), '-ar', '16000', '-ac', '1', '-f', 'segment', '-segment_time', String(SEGMENT_SECONDS), '-segment_format', 'wav', path.join(this.dir, 'seg-%03d.wav'), '-f', 's16le', '-ar', '16000', '-ac', '1', '-flush_packets', '1', 'pipe:1'],
-      { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true },
-    );
+    const { cmd, args, tool } = this.captureCommand(device, { monitor: false });
+    const startupTimeoutMs = this.effectiveStartupTimeoutMs();
+    const proc = this.spawn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     this.process = proc;
     proc.stderr?.on('data', (chunk) => { stderr = (stderr + chunk.toString('utf8')).slice(-2000); });
     // Always drained (a full pipe would stall ffmpeg); levels go out at up to 60 Hz.
@@ -427,7 +554,10 @@ class VoiceCapture {
     });
     proc.stdin?.on('error', () => {});
 
-    const failure = (reason) => new AudioCaptureError(`Could not open microphone "${device}": ${reason}`, { device, devices: this.devices || [], stderr: stderr.trim() });
+    const failure = (opts) => new AudioCaptureError(
+      formatCaptureFailure({ platform: this.platform, tool, device, stderr, startupTimeoutMs, ...opts }),
+      { device, devices: this.devices || [], stderr: stderr.trim() },
+    );
     const killHung = () => {
       try { if (proc.exitCode === null && proc.signalCode === null) proc.kill(); } catch {}
       const hard = setTimeout(() => {
@@ -446,19 +576,19 @@ class VoiceCapture {
       };
       const timer = setTimeout(() => {
         killHung();
-        done(reject, failure(`no audio received within ${this.startupTimeoutMs}ms`));
-      }, this.startupTimeoutMs);
+        done(reject, failure({ timedOut: true }));
+      }, startupTimeoutMs);
       onFirstAudio = () => done(resolve);
       proc.once('error', (error) => {
         if (this.process === proc) this.media.resume();
-        done(reject, failure(error.message));
+        done(reject, failure({ error }));
       });
       proc.once('exit', (code) => {
         if (this.process === proc) {
           this.media.resume();
           this.exit = { code, stderr: stderr.trim() };
         }
-        done(reject, failure(stderr.trim().split(/\r?\n/).pop() || `ffmpeg exited with code ${code}`));
+        done(reject, failure({ code }));
       });
     }).catch((error) => {
       if (this.process === proc) this.process = null;
@@ -479,8 +609,13 @@ class VoiceCapture {
       await this.spawnCapture(device);
       return device;
     } catch (error) {
-      // On Linux a cached or freshly disconnected Pulse/PipeWire source can fail or stall; fall back once to `default`.
-      if (this.platform === 'linux' && device !== SYSTEM_DEFAULT) {
+      // On Linux or native macOS a cached or freshly disconnected mic can fail or stall; fall back once to `default`
+      // unless macOS explicitly denied Microphone permission.
+      const canFallbackDefault = (this.platform === 'linux' || this.usesNativeMacCapture())
+        && device !== SYSTEM_DEFAULT
+        && !isMacPermissionFailure(this.platform, error?.message)
+        && !isMacPermissionFailure(this.platform, error?.stderr);
+      if (canFallbackDefault) {
         try {
           await this.spawnCapture(SYSTEM_DEFAULT);
           this.device = SYSTEM_DEFAULT;
@@ -535,14 +670,12 @@ class VoiceCapture {
     });
   }
 
-  /** Spawns ffmpeg in live PCM-only mode (no disk writes) for Settings > Voice mic loopback testing. */
+  /** Spawns capture in live PCM-only mode (no disk writes) for Settings > Voice mic loopback testing. */
   async spawnMonitor(device, { onChunk, onError } = {}) {
     let stderr = '';
-    const proc = this.spawn(
-      this.ffmpeg(),
-      ['-loglevel', 'error', ...this.inputArgs(device), '-f', 's16le', '-ar', String(MONITOR_SAMPLE_RATE), '-ac', '1', '-flush_packets', '1', 'pipe:1'],
-      { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true },
-    );
+    const { cmd, args, tool } = this.captureCommand(device, { monitor: true });
+    const startupTimeoutMs = this.effectiveStartupTimeoutMs();
+    const proc = this.spawn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     this.monitorProcess = proc;
     this.monitorStopping = false;
     proc.stderr?.on('data', (chunk) => { stderr = (stderr + chunk.toString('utf8')).slice(-2000); });
@@ -564,7 +697,10 @@ class VoiceCapture {
     });
     proc.stdin?.on('error', () => {});
 
-    const failure = (reason) => new AudioCaptureError(`Could not open microphone "${device}": ${reason}`, { device, devices: this.devices || [], stderr: stderr.trim() });
+    const failure = (opts) => new AudioCaptureError(
+      formatCaptureFailure({ platform: this.platform, tool, device, stderr, startupTimeoutMs, ...opts }),
+      { device, devices: this.devices || [], stderr: stderr.trim() },
+    );
     const killHung = () => {
       try { if (proc.exitCode === null && proc.signalCode === null) proc.kill(); } catch {}
       const hard = setTimeout(() => {
@@ -583,16 +719,16 @@ class VoiceCapture {
       };
       const timer = setTimeout(() => {
         killHung();
-        done(reject, failure(`no audio received within ${this.startupTimeoutMs}ms`));
-      }, this.startupTimeoutMs);
+        done(reject, failure({ timedOut: true }));
+      }, startupTimeoutMs);
       onFirstAudio = () => { started = true; done(resolve); };
       proc.once('error', (error) => {
         if (this.monitorProcess === proc) {
           this.monitorProcess = null;
           this.monitorDevice = null;
-          if (started && !this.monitorStopping) onError?.(failure(error.message));
+          if (started && !this.monitorStopping) onError?.(failure({ error }));
         }
-        done(reject, failure(error.message));
+        done(reject, failure({ error }));
       });
       proc.once('exit', (code) => {
         const wasCurrent = this.monitorProcess === proc;
@@ -600,9 +736,8 @@ class VoiceCapture {
           this.monitorProcess = null;
           this.monitorDevice = null;
         }
-        const reason = stderr.trim().split(/\r?\n/).pop() || `ffmpeg exited with code ${code}`;
-        if (started && wasCurrent && !this.monitorStopping && code !== 0) onError?.(failure(reason));
-        done(reject, failure(reason));
+        if (started && wasCurrent && !this.monitorStopping && code !== 0) onError?.(failure({ code }));
+        done(reject, failure({ code }));
       });
     }).catch((error) => {
       if (this.monitorProcess === proc) { this.monitorProcess = null; this.monitorDevice = null; }
@@ -637,7 +772,11 @@ class VoiceCapture {
         return target;
       } catch (error) {
         if (gen !== this.monitorGen) return null;
-        if (this.platform === 'linux' && target !== SYSTEM_DEFAULT) {
+        const canFallbackDefault = (this.platform === 'linux' || this.usesNativeMacCapture())
+          && target !== SYSTEM_DEFAULT
+          && !isMacPermissionFailure(this.platform, error?.message)
+          && !isMacPermissionFailure(this.platform, error?.stderr);
+        if (canFallbackDefault) {
           try {
             await this.spawnMonitor(SYSTEM_DEFAULT, { onChunk, onError });
             if (gen !== this.monitorGen) { await this.stopMonitor(); return null; }
@@ -709,4 +848,4 @@ class VoiceCapture {
   }
 }
 
-module.exports = { VoiceCapture, AudioCaptureError, SEGMENT_SECONDS, MONITOR_SAMPLE_RATE, MONITOR_CHUNK_BYTES, listSegments, parseDshowAudioDevices, parsePulseSources, parseAvfoundationAudioDevices, pcmLevels, perceptualMicLevel, createMicMeter };
+module.exports = { VoiceCapture, AudioCaptureError, SEGMENT_SECONDS, MONITOR_SAMPLE_RATE, MONITOR_CHUNK_BYTES, listSegments, parseDshowAudioDevices, parsePulseSources, parseAvfoundationAudioDevices, parseNativeAudioDevices, resolveFfmpegBinary, formatCaptureFailure, pcmLevels, perceptualMicLevel, createMicMeter };

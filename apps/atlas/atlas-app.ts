@@ -512,7 +512,7 @@ function renderCompare(syncHash: boolean): void {
   const rows = COMPETITOR_MATRIX.filter((r) => {
     if (state.cmpStatus !== 'all' && r.status !== state.cmpStatus) return false;
     if (state.cmpCategory !== 'all' && r.category !== state.cmpCategory) return false;
-    if (state.cmpProvider !== 'all' && r.providers[state.cmpProvider][0] === 'no') return false;
+    if (state.cmpProvider !== 'all' && !['yes', 'part'].includes(r.providers[state.cmpProvider][0])) return false;
     if (q) {
       const hay = [r.name, r.category, r.clanker, r.verdict, ...Object.values(r.providers).map((p) => p[1])].join(' ').toLowerCase();
       if (!hay.includes(q)) return false;

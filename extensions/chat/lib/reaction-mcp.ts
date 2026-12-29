@@ -27,7 +27,7 @@ const QUALIFIED_INSPECT_TOOL = `mcp__${SERVER_NAME}__${INSPECT_TOOL_NAME}`;
 /** Asks the user itself, on the module card, so the CLI must not ask a second time. */
 const QUALIFIED_MODULE_TOOL = `mcp__${SERVER_NAME}__clanker_module_install`;
 
-const PRESENT_KINDS = ['chart', 'plot', 'calc', 'metric', 'compare', 'map', 'flowchart', 'timeline', 'diff', 'checklist', 'sequence', 'heatmap', 'slider', 'group'];
+const PRESENT_KINDS = ['chart', 'plot', 'calc', 'metric', 'compare', 'map', 'flowchart', 'timeline', 'diff', 'checklist', 'sequence', 'heatmap', 'board', 'cards', 'svg', 'widget', 'slider', 'group'];
 const PRESENT_KIND_SET = new Set(PRESENT_KINDS);
 const FORBIDDEN_SPEC_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const MAX_PRESENT_JSON_BYTES = 64 * 1024;
@@ -39,26 +39,30 @@ const PRESENT_SCHEMA_HINTS = {
   calc: 'calc spec: { inputs: [{ name, label, min, max, step, value, unit?, prefix? }], outputs: [{ label, expr, prefix?, unit?, decimals?, highlight? }] }',
   metric: 'metric spec: { items: [{ label, value, delta?, trend?: "up"|"down"|"neutral", sparkline?: number[], note? }] }',
   compare: 'compare spec: { featureLabel?, columns: [{ label, badge?, highlight? }], rows: [{ feature, values: (string|number|boolean)[] }] }',
-  flowchart: 'flowchart spec: { nodes: [{ id, label, detail?, kind?: "decision" }], edges: [[fromId, toId, label?]] }',
+  flowchart: 'flowchart spec: { direction?: "TB"|"LR", nodes: [{ id, label, subtitle?, detail?, tone?, svg?, chips?, kind?: "decision" }], edges: [[fromId, toId, label?]] }',
   map: 'map spec: { route?: boolean, pins: [{ label, lat: number, lng: number, note? }] }',
   timeline: 'timeline spec: { events: [{ label, start, end?, status?, note? }] OR tracks: [{ label, items: [{ label, start, end?, status? }] }] }',
   diff: 'diff spec: { before: string, after: string, language?, beforeLabel?, afterLabel? } OR { hunks: [{ header?, lines: string[] }] }',
   checklist: 'checklist spec: { items: [{ label, done?: boolean, status?, note? }] }',
   sequence: 'sequence spec: { actors: (string|{ id, label, detail? })[] (2-10), messages: [{ from, to, label, kind?: "sync"|"async"|"reply", status?: "ok"|"warn"|"error"|"info" } | { divider }] }',
   heatmap: 'heatmap spec: { xLabels: string[], yLabels: string[], values: number[][], unit?, scale?: "blue"|"positive"|"risk"|"diverging" } OR { cells: [{ date: "YYYY-MM-DD", value, note? }] }',
+  board: 'board spec: { columns?: 1-6, aspect?: "wide"|"card"|"square"|"tall"|"auto", gap?: "tight"|"normal"|"loose", showMeta?: "hover"|"always"|"none", selectable?: boolean, items: [{ text, bg?, fg?, font?, weight?, italic?, uppercase?, tracking?, stretch?, size?, eyebrow?, sub?, badge?, note?, svg? }] }',
+  cards: 'cards spec: { layout?: "list"|"grid", items: [{ title, subtitle?, meta?: string[], description?, thumb?, svg?, thumbBg?, thumbStyle?: "photo"|"contain"|"badge", rating?: { value, max?, count? }, bars?: [{ label, value, text?, tone? }], verified?: { text, tone? }, source?: { label, url? }, link?, download?, file? }] }',
+  svg: 'svg spec: { svg: "<svg viewBox=\\"...\\">...</svg>", params?: [{ name, label, min, max, step, value }], caption?, maxHeight? } (supports {{expr}} reactive bindings)',
+  widget: 'widget spec: { html, css?, js?, height? } OR { code: "<style>...</style><div>...</div><script>...</script>" } (zero-network sandboxed iframe with Clanker CSS tokens & window.clanker bridge)',
   slider: 'slider spec: { before: imagePath, after: imagePath, beforeLabel?, afterLabel?, mode?: "split"|"side-by-side"|"onion" }',
-  group: 'group spec: { layout?: "stack"|"grid"|"tabs", state?: { [k]: number }, items: [childBlock, ...] (<=6, never "secure") }',
+  group: 'group spec: { layout?: "stack"|"grid"|"tabs", seamless?: boolean, state?: { [k]: number }, items: [childBlock, ...] (<=6, never "secure") }',
 };
 
 const PRESENT_TOOL = {
   name: PRESENT_TOOL_NAME,
   title: 'Present visual block',
-  description: 'Draw an interactive block in your reply, at this point of the text. Needs in spec: chart data[{label,value}] or labels+series[{name,values}] · plot curves[{label,expr}] · calc inputs+outputs · metric items[{label,value,delta?}] · compare columns[{label}]+rows[{feature,values}] · map pins[{label,lat,lng}] · flowchart nodes[{id,label}]+edges[[from,to]] · timeline events[{label,start}] · diff before+after · checklist items[{label,done?}] · sequence actors+messages[{from,to,label}] · heatmap xLabels+yLabels+values · slider before+after image paths · group items[blocks]. A wrong spec returns the full field list.',
+  description: 'Draw an interactive block in your reply, at this point of the text. Needs in spec: chart · plot · calc · metric · compare · map · flowchart (supports subtitle/tone/svg/direction) · timeline · diff · checklist · sequence · heatmap · board · cards (places/deliverables/reviews) · svg (reactive inline vector) · widget (sandboxed interactive HTML/CSS/JS) · slider · group (seamless?: true). A wrong spec returns the full field list.',
   inputSchema: {
     type: 'object',
     properties: {
       kind: { type: 'string', enum: PRESENT_KINDS },
-      title: { type: 'string', description: 'Heading above the block.' },
+      title: { type: 'string', description: 'Optional heading above the block — omit when surrounding text already frames it.' },
       spec: { type: 'object', description: 'The fields of this kind, without "type".' },
     },
     required: ['kind', 'spec'],
@@ -196,6 +200,26 @@ function validatePresentArgs(args) {
     case 'heatmap':
       if (!hasNonEmptyArray(spec, 'cells') && !(hasNonEmptyArray(spec, 'xLabels') && hasNonEmptyArray(spec, 'yLabels') && hasNonEmptyArray(spec, 'values'))) {
         missing = 'Missing heatmap data: provide "xLabels", "yLabels" and "values", or non-empty "cells".';
+      }
+      break;
+    case 'board':
+      if (!hasNonEmptyArray(spec, 'items') && !hasNonEmptyArray(spec, 'tiles')) {
+        missing = 'Missing board tiles: provide a non-empty "items" array of { text, bg?, fg?, font?, ... }.';
+      }
+      break;
+    case 'cards':
+      if (!hasNonEmptyArray(spec, 'items') && !hasNonEmptyArray(spec, 'cards') && !spec.title && !spec.rating && !spec.bars) {
+        missing = 'Missing cards data: provide non-empty "items" (or single-card fields like title/rating/bars).';
+      }
+      break;
+    case 'svg':
+      if (typeof (spec.svg ?? spec.markup) !== 'string' || !String(spec.svg ?? spec.markup).trim()) {
+        missing = 'Missing SVG markup: provide "svg" containing a single <svg viewBox="...">…</svg> element.';
+      }
+      break;
+    case 'widget':
+      if (typeof (spec.html ?? spec.code) !== 'string' || !String(spec.html ?? spec.code).trim()) {
+        missing = 'Missing widget source: provide "html" (plus optional "css"/"js") or combined "code".';
       }
       break;
     case 'slider':

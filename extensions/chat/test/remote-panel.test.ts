@@ -130,6 +130,12 @@ test('a phone is invited with a code that disappears once it was used', async (t
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(phone().invite, null);
   assert.equal(phone().web.devices.length, 1);
+
+  const opened = [];
+  panel.channelTools = { openPage: async (url) => { opened.push(url); } };
+  await panel.act({ action: 'phoneOpen', nodeId: 'n1' });
+  assert.deepEqual(opened, ['http://100.64.0.7:8377/#pair=AAAAABBBBB&auto=1']);
+
   nodes.link = () => ({ call: async () => { throw fail('UNKNOWN_METHOD', 'unknown'); } });
   await panel.act({ action: 'phone', nodeId: 'n1' });
   assert.match(phone().error, /too old/);

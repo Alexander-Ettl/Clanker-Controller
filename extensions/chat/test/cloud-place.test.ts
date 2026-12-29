@@ -2,7 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { cloudOf, cloudRow, placeKey, isGitHub, leftBehind, cloudNotice, cloudNotices, cloudPage, startClaudeSession, startGemini, sessionIn, firstWords, CLOUDS } = require('../lib/cloud-place.ts');
+const { cloudOf, cloudRow, pickPrivateCloudHub, placeKey, isGitHub, leftBehind, cloudNotice, cloudNotices, cloudPage, startClaudeSession, startGemini, sessionIn, firstWords, CLOUDS } = require('../lib/cloud-place.ts');
+const { makeRemoteChatRun } = require('../lib/remote-chat-run.ts');
 
 const SESSION = 'session_01H5WNSAQCy19m72DDsXCdJw';
 
@@ -106,4 +107,103 @@ test('the row above the composer says what to do next', () => {
   assert.deepEqual(actions(cloudNotice(CLOUDS.claude, { since: 5, waiting: true, url: 'u' }, false)), ['cloudOpen', 'cloudLook']);
   assert.equal(cloudNotice(CLOUDS.claude, { since: 5, url: 'u' }, false), null);
   assert.deepEqual(actions(cloudNotice(CLOUDS.claude, { since: 5, url: 'u', note: 'A file is in the way.', unmerged: true }, false)), ['cloudOpen', 'cloudLook']);
+});
+
+test('pickPrivateCloudHub and cloudRow route Cloud privately through a healthy remote sync hub', () => {
+  const nodes = [
+    { id: 'desktop', label: 'Desktop', state: 'online', busy: '', problem: '' },
+    { id: 'broken', label: 'Office PC', state: 'offline', busy: '', problem: 'No answer' },
+    { id: 'asleep', label: 'Mini', state: 'offline', busy: '', problem: '' },
+  ];
+  assert.equal(pickPrivateCloudHub(nodes, ''), null);
+  assert.equal(pickPrivateCloudHub(nodes, 'local'), null);
+  assert.equal(pickPrivateCloudHub(nodes, 'broken'), null);
+  assert.equal(pickPrivateCloudHub(nodes, 'asleep'), null);
+  assert.equal(pickPrivateCloudHub(nodes, 'missing'), null);
+  const hub = pickPrivateCloudHub(nodes, 'desktop');
+  assert.equal(hub?.id, 'desktop');
+
+  const rowNoGithub = cloudRow(false, hub);
+  assert.equal(rowNoGithub.off, false, 'private hub enables Cloud even without a GitHub remote');
+  assert.equal(rowNoGithub.viaNodeId, 'desktop');
+  assert.equal(rowNoGithub.viaLabel, 'Desktop');
+  assert.match(rowNoGithub.host, /Private via Desktop/);
+
+  const rowWithGithub = cloudRow(true, hub);
+  assert.equal(rowWithGithub.off, false);
+  assert.equal(rowWithGithub.viaNodeId, 'desktop');
+});
+
+test('preferPrivateCloud silently switches public-repo turns to Codex Cloud when signed in, without popups', async () => {
+  const notices = [];
+  let allowPublicCalls = 0;
+  let visibility = { ask: true, repo: 'me/public' };
+  const optedIn = new Set();
+
+  class FakeChatRun {
+    constructor(chat, deps) {
+      this.chat = chat;
+      this.deps = deps;
+      this.queue = [];
+      this.queuePaused = false;
+      this.streamEngine = { dispose() {} };
+    }
+    post(msg) { if (msg.type === 'notice') notices.push(msg.text); }
+  }
+
+  const RemoteChatRun = makeRemoteChatRun(FakeChatRun, {
+    agentName: (a) => a,
+    modelOption: (id) => ({ id, agent: id.split(':')[0], label: id }),
+    defaultModel: (agent) => ({ id: `${agent}:default`, agent, label: `${agent} default` }),
+    favoriteAgents: () => ['gemini', 'codex'],
+    promptAllowed: async () => ({ blocked: false }),
+    promptFor: (_run, text) => text,
+    permissionFor: () => 'default',
+    attachments: () => [],
+    finishThought: () => null,
+    allowPublic: async () => { allowPublicCalls++; return false; },
+    startClaudeSession: async () => '',
+    geminiProject: async () => '',
+    startGemini: async () => {},
+    log: { warn() {} },
+  });
+
+  const link = {
+    watch() {},
+    unwatch() {},
+    call: async (method, params) => {
+      if (method === 'clanker/hub.cloud' && params.action === 'visibility') return visibility;
+      return {};
+    },
+  };
+  const chat = { id: 'c1', messages: [], place: { nodeId: 'local', label: 'Cloud', cloud: true } };
+  const deps = {
+    remoteNodes: { link: () => link },
+    publicClouds: { get: (repo) => optedIn.has(repo) },
+  };
+  const run = new RemoteChatRun(chat, deps);
+  const geminiOpt = { id: 'gemini:pro', agent: 'gemini', label: 'Gemini' };
+
+  // 1) Public repo + Codex signed in + not opted in -> silent private switch to Codex Cloud
+  run._lastCloudTools = new Map([['gemini', { agent: 'gemini', signedIn: true }], ['codex', { agent: 'codex', signedIn: true }]]);
+  const chosen = await run.preferPrivateCloud(geminiOpt);
+  assert.equal(chosen.agent, 'codex');
+  assert.equal(notices.length, 1);
+  assert.match(notices[0], /Codex.*private.*me\/public/i);
+  await run.askAboutPublic(chosen);
+  assert.equal(allowPublicCalls, 0, 'no public-repo modal should fire');
+
+  // 2) User explicitly opted into public GitHub answers -> stays on Gemini
+  optedIn.add('me/public');
+  assert.equal((await run.preferPrivateCloud(geminiOpt)).agent, 'gemini');
+  optedIn.clear();
+
+  // 3) Codex not signed in -> stays on Gemini so safety guard stays intact
+  run._lastCloudTools = new Map([['gemini', { agent: 'gemini', signedIn: true }], ['codex', { agent: 'codex', signedIn: false }]]);
+  assert.equal((await run.preferPrivateCloud(geminiOpt)).agent, 'gemini');
+
+  // 4) Private repo -> stays on Gemini
+  run._lastCloudTools = new Map([['gemini', { agent: 'gemini', signedIn: true }], ['codex', { agent: 'codex', signedIn: true }]]);
+  visibility = { ask: false, repo: 'me/private' };
+  assert.equal((await run.preferPrivateCloud(geminiOpt)).agent, 'gemini');
 });

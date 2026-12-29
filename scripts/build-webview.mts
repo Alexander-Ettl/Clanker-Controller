@@ -134,7 +134,7 @@ function emitStartupBundles() {
 
 // The 3D viewer's helper modules ship inside cad-viewer.js, so every page that loads the viewer
 // (chat, stage, CLI, proposal site) gets them without a longer script list.
-const CAD_VIEWER_PARTS = ['dot-matrix', 'cad-analysis', 'cad-lookdev', 'cad-panels', 'cad-motion', 'cad-motion-glb', 'cad-stock', 'cad-tools', 'cad-toolpath-gl', 'cad-toolpath', 'cad-timeline'];
+const CAD_VIEWER_PARTS = ['dot-matrix', 'cad-analysis', 'cad-lookdev', 'cad-panels', 'cad-motion', 'cad-motion-glb', 'cad-stock', 'cad-tools', 'cad-toolpath-gl', 'cad-toolpath', 'cad-timeline', 'cad-build', 'cad-physics'];
 // The import worker is a blob made from cad-parsers.js, so the G-code reader has to be inside that file.
 const CAD_PARSER_PARTS = ['cad-gcode'];
 const CAD_PARTS_MARK = '/* cad-viewer parts */';

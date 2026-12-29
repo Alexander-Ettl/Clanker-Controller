@@ -20,6 +20,7 @@ site-v1-proposal/public/real-ui/
 apps/proposal/public/real-ui/
 ai-chat-panel/media/vendor/pdfjs/
 extensions/chat/media/vendor/pdfjs/
+extensions/chat/media/vendor/rapier/
 
 # local tool state
 .clanker/

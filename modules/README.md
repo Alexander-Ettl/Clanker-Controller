@@ -6,6 +6,7 @@ Tools that not everybody needs. They are not part of the installed extension: an
 |---|---|---|
 | [simulation](simulation/skills/clanker-simulation/SKILL.md) | `clanker-preview fea`, `clanker-preview collisions` | text-to-cad |
 | [drawings](drawings/skills/clanker-drawings/SKILL.md) | `clanker-preview drawing` | text-to-cad |
+| [colab](colab/skills/clanker-colab/SKILL.md) | `clanker-preview colab` | google-colab-cli |
 
 3D viewing, rendering, films and mesh checks are part of the core and always there.
 

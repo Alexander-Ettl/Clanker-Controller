@@ -48,9 +48,44 @@ interface CameFrom {
   device?: string;
   project?: string | null;
   projectMissing?: boolean;
-  code?: { branch?: string | null; commit?: string | null; changed?: number; } | null;
+  code?: {
+    branch?: string | null;
+    commit?: string | null;
+    changed?: number;
+    trackedChanged?: number;
+    untrackedChanged?: number;
+    files?: string[];
+    wip?: { commit?: string; base?: string; bytes?: number; skipped?: Array<{ path?: string; reason?: string }> } | null;
+    wipSkipped?: Array<{ path?: string; reason?: string }>;
+  } | null;
   here?: { hasCommit?: boolean; head?: string | null } | null;
   told?: boolean;
+  /** Latest WIP snapshot commit that was already auto-applied, undone, opened in a worktree, or dismissed. */
+  wipHandled?: string;
+  wipState?: 'syncing' | 'applied' | 'ready' | 'conflicts' | 'undone' | 'worktree';
+  wipReason?: string;
+  wipFiles?: string[];
+  wipConflicts?: string[];
+  wipWorktreeBranch?: string;
+  wipHasUndo?: boolean;
+}
+
+interface HandoffBanner {
+  kind: 'handoff';
+  state: 'syncing' | 'applied' | 'ready' | 'conflicts' | 'undone' | 'worktree' | 'info';
+  device: string;
+  title: string;
+  detail?: string;
+  files: string[];
+  totalFiles: number;
+  skippedSecrets?: number;
+  hasWip: boolean;
+  canApply?: boolean;
+  canWorktree?: boolean;
+  canUndo?: boolean;
+  canApplyMarks?: boolean;
+  canDismiss?: boolean;
+  wipCommit?: string;
 }
 
 /** For the person, or '' when there is nothing they would trip over. */
@@ -63,6 +98,163 @@ function arrivalNotice(from: CameFrom | null | undefined): string {
   if (missing.length) return `Continued from ${from.device}. The chat is complete, but the code is not: ${missing.join(' and ')} ${missing.length > 1 || (from.code?.changed || 0) > 1 ? 'are' : 'is'} only on ${from.device}.`;
   if (from.here?.head && from.code?.commit && from.here.head !== from.code.commit) return `Continued from ${from.device}. The project was on another commit there than it is here.`;
   return '';
+}
+
+/** Structured handoff banner with exact filenames and one-click Apply / Worktree / Undo / Dismiss actions. */
+function arrivalBanner(from: CameFrom | null | undefined): HandoffBanner | null {
+  if (!from?.device || from.told) return null;
+  const device = from.device;
+  const files = Array.isArray(from.wipFiles) && from.wipFiles.length
+    ? from.wipFiles
+    : (Array.isArray(from.code?.files) ? from.code.files : []);
+  const totalFiles = Math.max(files.length, Number(from.code?.changed || 0));
+  const wipCommit = from.code?.wip?.commit || '';
+  const hasWip = Boolean(wipCommit);
+  const skippedList = from.code?.wip?.skipped || from.code?.wipSkipped || [];
+  const skippedSecrets = skippedList.filter((item) => item?.reason === 'secret').length;
+
+  if (from.projectMissing) {
+    return {
+      kind: 'handoff',
+      state: 'info',
+      device,
+      title: `Continued from ${device}`,
+      detail: `Its project${from.project ? ` “${from.project}”` : ''} is not in the list on this computer, so choose the folder before the agent changes files.`,
+      files: [],
+      totalFiles: 0,
+      hasWip: false,
+      canDismiss: true,
+    };
+  }
+
+  if (from.wipState === 'syncing') {
+    return {
+      kind: 'handoff',
+      state: 'syncing',
+      device,
+      title: `Syncing ${count(totalFiles || 1, 'uncommitted file', 'uncommitted files')} from ${device}…`,
+      files,
+      totalFiles,
+      hasWip,
+      wipCommit,
+    };
+  }
+
+  if (from.wipState === 'applied') {
+    const detail = skippedSecrets
+      ? `${count(skippedSecrets, 'local secret file', 'local secret files')} stayed on ${device}.`
+      : undefined;
+    return {
+      kind: 'handoff',
+      state: 'applied',
+      device,
+      title: `Synced ${count(totalFiles || 1, 'uncommitted file', 'uncommitted files')} from ${device}`,
+      detail,
+      files,
+      totalFiles,
+      skippedSecrets,
+      hasWip,
+      canUndo: from.wipHasUndo !== false,
+      canDismiss: true,
+      wipCommit,
+    };
+  }
+
+  if (from.wipState === 'undone') {
+    return {
+      kind: 'handoff',
+      state: 'undone',
+      device,
+      title: `Undid handoff from ${device}`,
+      detail: 'Your folder is back to how it was before applying.',
+      files,
+      totalFiles,
+      hasWip,
+      canApply: hasWip,
+      canWorktree: hasWip,
+      canDismiss: true,
+      wipCommit,
+    };
+  }
+
+  if (from.wipState === 'worktree') {
+    return {
+      kind: 'handoff',
+      state: 'worktree',
+      device,
+      title: `Opened handoff from ${device} in worktree${from.wipWorktreeBranch ? ` ${from.wipWorktreeBranch}` : ''}`,
+      detail: 'Your main folder was left untouched.',
+      files,
+      totalFiles,
+      hasWip,
+      canDismiss: true,
+      wipCommit,
+    };
+  }
+
+  if (from.wipState === 'conflicts') {
+    const conflicts = Array.isArray(from.wipConflicts) ? from.wipConflicts : [];
+    return {
+      kind: 'handoff',
+      state: 'conflicts',
+      device,
+      title: `Handoff from ${device} overlaps ${count(conflicts.length || 1, 'local file', 'local files')}`,
+      detail: 'Nothing was overwritten. Open it in an isolated worktree or apply with conflict markers.',
+      files: conflicts.length ? conflicts : files,
+      totalFiles: conflicts.length || totalFiles,
+      hasWip,
+      canWorktree: hasWip,
+      canApplyMarks: hasWip,
+      canDismiss: true,
+      wipCommit,
+    };
+  }
+
+  if (hasWip && (from.wipState === 'ready' || from.code?.changed)) {
+    let detail = '';
+    if (from.wipReason === 'dirty') detail = 'Your folder here has local edits, so nothing was overwritten.';
+    else if (from.wipReason === 'different_commit') detail = `This folder is on another commit${from.here?.head ? ` (${from.here.head.slice(0, 7)})` : ''}.`;
+    else if (from.wipReason === 'missing_base') detail = 'Its base commit is not pulled on this computer yet.';
+    else if (from.wipReason === 'auto_off') detail = 'Auto-sync for uncommitted edits is off.';
+    const baseReady = from.wipReason !== 'missing_base' && !(from.here && from.here.hasCommit === false);
+    return {
+      kind: 'handoff',
+      state: 'ready',
+      device,
+      title: `Continued from ${device} · ${count(totalFiles || 1, 'uncommitted file', 'uncommitted files')} ready`,
+      detail: detail || undefined,
+      files,
+      totalFiles,
+      skippedSecrets,
+      hasWip: true,
+      canApply: baseReady,
+      canWorktree: baseReady,
+      canDismiss: true,
+      wipCommit,
+    };
+  }
+
+  const fallback = arrivalNotice(from);
+  if (!fallback) return null;
+  const onlyMissingCommit = !totalFiles && from.here && !from.here.hasCommit;
+  const title = totalFiles
+    ? `Continued from ${device} · ${count(totalFiles, 'uncommitted file', 'uncommitted files')} only there`
+    : (onlyMissingCommit ? `Continued from ${device} · latest commit is not pulled here` : fallback);
+  const detail = totalFiles && from.here && !from.here.hasCommit
+    ? 'Its latest commit is also only there.'
+    : (skippedSecrets ? `${count(skippedSecrets, 'local secret file', 'local secret files')} stayed on ${device}.` : undefined);
+  return {
+    kind: 'handoff',
+    state: 'info',
+    device,
+    title,
+    detail,
+    files,
+    totalFiles,
+    skippedSecrets,
+    hasWip: false,
+    canDismiss: true,
+  };
 }
 
 /** Prompts and answers in `after` that were not in `before`: the person has not read them. */
@@ -78,7 +270,7 @@ function wentOn(chat: Json): boolean {
 }
 
 /** What a message is made of elsewhere (`body` in shelf_sync.rs). */
-const TRAVELS = ['agent', 'modelId', 'modelLabel', 'roleName', 'auto', 'background', 'scheduled', 'from', 'fromOthers', 'interrupted', 'interruptionReason'];
+const TRAVELS = ['agent', 'modelId', 'modelLabel', 'roleName', 'auto', 'background', 'scheduled', 'from', 'fromOthers', 'interrupted', 'interruptionReason', 'aiRedirect'];
 const CHECKPOINT_NEWS_CHARS = 20_000;
 
 /** A briefing starts at the last compaction. What was said before it on another computer would be missing there. */
@@ -103,6 +295,26 @@ function insertWords(chat: Json, news: Json): Json {
   }
   const places: number[] = [...added, ...(news.change || [])].map(({ at }: Json) => at).sort((a, b) => a - b);
   for (const { at, message } of added) chat.messages.splice(at, 0, message);
+  // Compact synced tool/thought steps arriving for already-stored assistant messages.
+  const stepsFor: Json[] = Array.isArray(news.stepsFor) ? news.stepsFor : [];
+  for (const patch of stepsFor) {
+    const steps: Json[] = Array.isArray(patch?.steps) ? patch.steps : [];
+    if (!steps.length) continue;
+    const key = typeof patch.key === 'string' ? patch.key : '';
+    let parentIdx = key ? chat.messages.findIndex((m: Json) => m?.role === 'assistant' && m?.elsewhere?.key === key) : -1;
+    if (parentIdx < 0 && Number.isInteger(patch.at) && chat.messages[patch.at]?.role === 'assistant') {
+      parentIdx = patch.at;
+    }
+    if (parentIdx < 0) continue;
+    let end = parentIdx + 1;
+    while (end < chat.messages.length && (chat.messages[end]?.role === 'tool' || chat.messages[end]?.role === 'thought')) {
+      end++;
+    }
+    const existingBlock = chat.messages.slice(parentIdx + 1, end);
+    // Never overwrite local native steps on the originating computer; only populate empty blocks or replace previously synced steps.
+    if (existingBlock.length && existingBlock.some((entry: Json) => !entry?.syncedFrom)) continue;
+    chat.messages.splice(parentIdx + 1, end - parentIdx - 1, ...steps);
+  }
   // Sent again here it still is what a guest wrote.
   const guests = [...changed, ...added.map(({ message }) => message)].filter((message) => message.role === 'user' && message.fromOthers).map((message) => String(message.text || '').trim());
   if (guests.length) chat.othersWrote = [...new Set([...(chat.othersWrote || []), ...guests])].slice(-50);
@@ -136,7 +348,9 @@ function arrivalBrief(from: CameFrom | null | undefined): string {
   const { code, here } = from;
   if (code) {
     lines.push(`The project there: ${[code.branch ? `branch ${code.branch}` : '', code.commit ? `commit ${code.commit.slice(0, 12)}` : ''].filter(Boolean).join(', ') || 'no commit'}, ${count(code.changed || 0, 'uncommitted file', 'uncommitted files')}.`);
-    if (code.changed) lines.push('Uncommitted changes from there are not here.');
+    if (from.wipState === 'applied') lines.push('Those uncommitted changes were synced into this folder automatically.');
+    else if (from.wipState === 'worktree') lines.push(`Those uncommitted changes were checked out into this chat's worktree${from.wipWorktreeBranch ? ` (${from.wipWorktreeBranch})` : ''}.`);
+    else if (code.changed) lines.push('Uncommitted changes from there are not here.');
     if (here && !here.hasCommit) lines.push('That commit is not known here.');
     else if (here?.head && code.commit && here.head !== code.commit) lines.push(`This folder is on another commit (${here.head.slice(0, 12)}).`);
   }
@@ -244,6 +458,7 @@ class ChatSync {
   restart(): void {
     this.status = { busy: false, at: 0, left: 0, chats: 0, problem: '' };
     this.fails = 0;
+    this.failedAt = 0;
     this.unsaved.clear();
     this.show();
     this.soon(0);
@@ -266,9 +481,22 @@ class ChatSync {
   }
 
   /** A prompt went out, an answer is finished, or a chat was deleted. */
-  said(): void { this.news = true; this.soon(AFTER_TURN_MS); }
+  said(): void {
+    this.news = true;
+    if (this.fails > 0 && Date.now() - this.failedAt < NOT_WORTH_ASKING_MS) return;
+    this.soon(AFTER_TURN_MS);
+  }
   /** The window came to the front, perhaps after the computer slept. */
-  focused(): void { this.fails = 0; if (Date.now() - this.status.at > 3_000) this.soon(0); }
+  focused(): void {
+    if (this.closed || !this.through()) return;
+    if (this.fails > 0) {
+      // Rate-limit focus retries while offline and keep `fails` intact until a round succeeds.
+      if (Date.now() - this.failedAt < NOT_WORTH_ASKING_MS) return;
+      this.soon(0);
+      return;
+    }
+    if (Date.now() - this.status.at > 3_000) this.soon(0);
+  }
 
   /**
    * Before a message goes out: what was said on the other computer comes first, unless it takes too long to find out.
@@ -319,6 +547,7 @@ class ChatSync {
     this.status.busy = true;
     this.show();
     let next = EVERY_MS;
+    let failed = false;
     this.occupied = false;
     try {
       for (let n = 1; !this.closed && this.through() === nodeId; n++) {
@@ -337,6 +566,7 @@ class ChatSync {
         // Settings speaks of all chats, not of the one that was asked for.
         Object.assign(this.status, { ...(first && done.left ? {} : { at: Date.now(), left: done.left || 0 }), chats: done.chats || 0, problem: done.closed ? closedText(done.closed) : problemText(problems) });
         this.fails = 0;
+        this.failedAt = 0;
         this.show();
         if (parts) { this.first ||= first; continue; } // the rest of a long chat
         // Somebody waits for this one. The others follow at once.
@@ -346,17 +576,18 @@ class ChatSync {
         if (done.left && !done.sent && !placed) { next = 5_000; break; }
       }
     } catch (error) {
+      failed = true;
       if (this.closed || this.through() !== nodeId) return;
       this.news = true;
       const code = codeOf(error);
       const text = code === 'UNKNOWN_METHOD' || (code === 'SHELF_OLD_HUB' && nodeId === 'local') ? 'Reload the window: Clanker’s background service on this computer is from an older version.' : String((error as Error)?.message || error);
       this.status.problem = text;
       this.failedAt = Date.now();
-      next = Math.min(EVERY_MS * 2 ** this.fails++, RETRY_MAX_MS);
+      next = Math.min(EVERY_MS * 2 ** Math.min(this.fails++, 4), RETRY_MAX_MS);
       if (this.fails === 1) this.log.warn('Chats could not be shared:', code, text);
     } finally {
       this.status.busy = false;
-      if (this.again) next = 0;
+      if (!failed && this.again) next = 0;
       this.again = false;
       this.show();
       this.soon(next);
@@ -463,4 +694,4 @@ class ChatSync {
   }
 }
 
-module.exports = { ChatSync, arrivalNotice, arrivalBrief, insertWords, newWords, wentOn };
+module.exports = { ChatSync, arrivalNotice, arrivalBanner, arrivalBrief, insertWords, newWords, wentOn };

@@ -891,6 +891,27 @@ scene('a chat that began on the phone opens here, and a deleted one is gone over
   assert.match(world.read('input.log').split('\n').at(-2), /from the sofa/, 'the agent there knows the conversation');
 });
 
+test('planQueue stops at the first queued prompt assigned to another computer', () => {
+  const { planQueue, queueFromHub, queueKey, turnMatchesPlace } = require('../lib/remote-chat.ts');
+  assert.equal(turnMatchesPlace({ id: 'a' }, 'win-pc'), true);
+  assert.equal(turnMatchesPlace({ id: 'a', placeId: 'win-pc' }, 'win-pc'), true);
+  assert.equal(turnMatchesPlace({ id: 'a', placeId: 'here' }, 'win-pc'), false);
+  assert.equal(turnMatchesPlace({ id: 'a', placeId: 'here' }, null), true);
+
+  const q1 = { id: 'q1', text: 'first on win', queued: true, placeId: 'win-pc' };
+  const q2 = { id: 'q2', text: 'back local', queued: true, placeId: 'here' };
+  const q3 = { id: 'q3', text: 'later on win', queued: true, placeId: 'win-pc' };
+  const sent = new Map([[q1.id, queueKey(q1)], [q2.id, queueKey(q2)]]);
+  const plan = planQueue([q1, q2, q3], false, sent, { order: ['q1', 'q2'], paused: false }, 'win-pc');
+  assert.deepEqual(plan.send.map((t) => t.id), [], 'does not push past q2 barrier');
+  assert.deepEqual(plan.remove, ['q2'], 'removes retargeted prompt from current hub');
+
+  // Once q2 is removed from sent + hub, queueFromHub preserves q2 and q3 locally.
+  sent.delete('q2');
+  const merged = queueFromHub([{ id: 'q1', text: 'first on win' }], [q1, q2, q3], sent);
+  assert.deepEqual(merged.map((t) => [t.id, t.placeId]), [['q1', 'win-pc'], ['q2', 'here'], ['q3', 'win-pc']]);
+});
+
 test('with another computer', { skip: binary ? false : 'no clankerd with a hub is built here', concurrency: 10 }, async (t) => {
   // Over a real connection there is one account for all of them, so only the first one, the whole way there and back.
   await Promise.all((process.env.CLANKER_LIVE_SSH ? scenes.slice(0, 1) : scenes).map(([name, run]) => t.test(name, run)));

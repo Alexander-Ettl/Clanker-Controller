@@ -169,6 +169,81 @@ export const scenarios = [
     assert.equal(await retry.innerText(), 'Reconnecting · Attempt 3 of 5');
     assert.equal(await retry.evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)');
   } },
+  { id: 'wip-handoff-banner', focus: '.chat-notice.is-handoff', setup: async page => {
+    const send = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
+    const chat = {
+      id: 'wip-handoff-fixture',
+      messages: [
+        { role: 'user', text: 'Finish wiring the live sync changes.' },
+        { role: 'assistant', agent: 'gemini', modelLabel: 'Gemini Neon High', text: 'Updated the hub shelf and host sync modules.' },
+      ],
+    };
+    await send({ type: 'chatLoaded', chat });
+    await send({
+      type: 'handoffBanner',
+      chatId: chat.id,
+      banner: {
+        kind: 'handoff',
+        state: 'applied',
+        device: 'dev-laptop',
+        title: 'Synced 2 uncommitted files from dev-laptop',
+        detail: '1 local secret file stayed on dev-laptop.',
+        files: ['extensions/chat/lib/wip-handoff.ts', 'core/clankerd/src/hub_shelf.rs'],
+        totalFiles: 2,
+        skippedSecrets: 1,
+        hasWip: true,
+        canUndo: true,
+        canDismiss: true,
+      },
+    });
+    const banner = page.locator('.chat-notice.is-handoff');
+    assert.equal(await banner.isVisible(), true);
+    assert.match(await banner.locator('.handoff-notice-title').innerText(), /Synced 2 uncommitted files/);
+    assert.equal(await banner.locator('.handoff-file-chip').count(), 2);
+    await banner.getByRole('button', { name: 'Undo' }).click();
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast(m => m.type === 'handoffAction')), { type: 'handoffAction', chatId: chat.id, action: 'undo' });
+
+    // Transition in-place to dirty-tree fallback with 1-click Apply & Open in worktree.
+    await send({
+      type: 'handoffBanner',
+      chatId: chat.id,
+      banner: {
+        kind: 'handoff',
+        state: 'ready',
+        device: 'dev-laptop',
+        title: 'Continued from dev-laptop · 2 uncommitted files ready',
+        detail: 'Your folder here has local edits, so nothing was overwritten.',
+        files: ['extensions/chat/lib/wip-handoff.ts', 'core/clankerd/src/hub_shelf.rs'],
+        totalFiles: 2,
+        hasWip: true,
+        canApply: true,
+        canWorktree: true,
+        canDismiss: true,
+      },
+    });
+    assert.equal(await page.locator('.chat-notice.is-handoff').count(), 1, 'updates in-place without duplicating notices');
+    assert.equal(await banner.getByRole('button', { name: 'Apply here' }).isVisible(), true);
+    assert.equal(await banner.getByRole('button', { name: 'Open in worktree' }).isVisible(), true);
+  } },
+  { id: 'markdown-callouts', focus: '.msg-assistant', setup: async page => {
+    const send = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
+    const md = [
+      '> [!NOTE]',
+      '> `cargo` is not installed on this Windows PC, so Rust tests and the static Linux `clankerd` rebuild still need to run once on `dev-laptop`.',
+      '',
+      '> [!TIP]',
+      '> Run **Ctrl+Shift+P → `Developer: Reload Window`** after rebuilding `extensions/chat/out`.',
+      '',
+      '> [!WARNING]',
+      '> Two chats editing the same repository folder can overwrite each other unless you run `/worktree new`.',
+    ].join('\n');
+    await send({ type: 'chatLoaded', chat: { id: 'callout-fixture', messages: [{ role: 'user', text: 'Summarize next steps.' }, { role: 'assistant', agent: 'gemini', modelLabel: 'Gemini Neon High', text: md }] } });
+    assert.equal(await page.locator('.md-callout').count(), 3, 'all three GFM alerts render as callouts');
+    assert.equal(await page.locator('.quote-card.is-reply').count(), 0, 'GFM alerts must not be misread as reply quote cards');
+    assert.equal(await page.locator('.md-callout.is-note .md-callout-title').innerText(), 'Note');
+    assert.equal(await page.locator('.md-callout.is-tip .md-callout-title').innerText(), 'Tip');
+    assert.equal(await page.locator('.md-callout.is-warning .md-callout-title').innerText(), 'Warning');
+  } },
   ...['dark', 'light'].map(theme => ({ id: `sidebar-settings-${theme}`, sidebar: true, height: 900, scope: '#settingsModal, .rail', setup: async page => {
     if (theme === 'light') await applyIdePalette(page, IDE_PALETTES.light);
     const send = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
@@ -2508,34 +2583,31 @@ export const scenarios = [
     await openSettings('voice')(page);
     await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'voice', voice: {
       supported: true, hotkey: 'F9', hotkeyActive: true, mode: 'toggle', sounds: true, pauseMedia: true, micDevice: '',
-      provider: 'local', groqModel: 'whisper-large-v3-turbo', localModel: 'small.en',
+      provider: 'local', groqModel: 'whisper-large-v3-turbo', localModel: 'parakeet-tdt-0.6b-v3',
       localStt: {
         dir: '/home/user/.cache/clanker-controller/local-stt',
         runtime: { installed: false, path: '', source: '' },
-        selectedModel: 'small.en',
+        selectedModel: 'parakeet-tdt-0.6b-v3',
         ready: false,
         busy: false,
         progress: null,
         error: '',
         models: [
-          { id: 'base.en', label: 'Base · Fast', group: 'english', language: 'en', sizeMb: 60, ramGb: 0.3, description: 'Quick English transcription with low memory use.', installed: false, bytes: 0 },
-          { id: 'small.en', label: 'Small · Balanced', group: 'english', language: 'en', sizeMb: 190, ramGb: 0.5, description: 'Recommended English default: accurate and light on RAM.', installed: false, bytes: 0 },
-          { id: 'medium.en', label: 'Medium · Accurate', group: 'english', language: 'en', sizeMb: 539, ramGb: 1.5, description: 'Higher English accuracy; needs ~1.5 GB free RAM.', installed: false, bytes: 0 },
-          { id: 'parakeet-unified-en-0.6b', label: 'NVIDIA Parakeet Unified', group: 'english', language: 'en', engine: 'sherpa', sizeMb: 663, ramGb: 1.3, description: 'NVIDIA’s English model with punctuation. Your dictionary only helps with Format with LLM.', installed: false, bytes: 0 },
-          { id: 'small', label: 'Small · Fast', group: 'multilingual', language: 'auto', sizeMb: 190, ramGb: 0.5, description: 'Multilingual (auto-detects 90+ languages) with modest RAM use.', installed: false, bytes: 0 },
-          { id: 'large-v3-turbo', label: 'Large v3 Turbo · Best', group: 'multilingual', language: 'auto', sizeMb: 574, ramGb: 1.6, description: 'Best local multilingual quality; needs ~1.6 GB free RAM.', installed: false, bytes: 0 },
-          { id: 'parakeet-tdt-0.6b-v3', label: 'NVIDIA Parakeet TDT v3', group: 'multilingual', language: 'auto', engine: 'sherpa', sizeMb: 672, ramGb: 1.3, description: 'Detects 25 European languages, with punctuation. Your dictionary only helps with Format with LLM.', installed: false, bytes: 0 },
+          { id: 'parakeet-tdt-0.6b-v3', label: 'NVIDIA Parakeet v3', group: 'multilingual', language: 'auto', languages: '25 European', engine: 'sherpa', recommended: true, quality: 5, speed: 5, footprint: 3, sizeMb: 672, ramGb: 1.3, description: 'Recommended default: fast live dictation across 25 European languages with punctuation. Dictionary applies with Format with LLM.', installed: false, bytes: 0 },
+          { id: 'parakeet-unified-en-0.6b', label: 'NVIDIA Parakeet EN', group: 'english', language: 'en', languages: 'English only', engine: 'sherpa', quality: 5, speed: 5, footprint: 3, sizeMb: 663, ramGb: 1.3, description: 'NVIDIA’s English-only model with punctuation and live dictation. Dictionary applies with Format with LLM.', installed: false, bytes: 0 },
+          { id: 'large-v3-turbo', label: 'Whisper Large v3 Turbo', group: 'multilingual', language: 'auto', languages: '99+ global', quality: 4, speed: 3, footprint: 4, sizeMb: 574, ramGb: 1.6, description: 'Broadest language coverage (99+ languages) with custom voice dictionary prompting.', installed: false, bytes: 0 },
+          { id: 'small', label: 'Whisper Small', group: 'multilingual', language: 'auto', languages: '99+ global', quality: 3, speed: 4, footprint: 1, sizeMb: 190, ramGb: 0.5, description: 'Lightweight multilingual fallback for low-RAM machines (~0.5 GB free RAM).', installed: false, bytes: 0 },
         ],
       },
       groq: { source: '', masked: '', today: { calls: 0 }, limits: {} },
     } } })));
     await page.locator('[data-role=voiceLocalPanel]').waitFor({ state: 'visible' });
-    const groups = await page.locator('[data-role=voiceLocalModel] optgroup').evaluateAll(els => els.map(el => el.label));
-    assert.deepEqual(groups, ['English only', 'Multilingual']);
+    const rows = await page.locator('[data-role=voiceLocalModel] .cs-vm-row').evaluateAll(els => els.map(el => el.dataset.modelId));
+    assert.deepEqual(rows, ['parakeet-tdt-0.6b-v3', 'parakeet-unified-en-0.6b', 'large-v3-turbo', 'small']);
     await page.locator('[data-role=voiceLocalInstall]').click();
-    assert.ok(await page.evaluate(() => window.sent.some(m => m.type === 'installLocalStt' && m.model === 'small.en')));
-    await page.locator('[data-role=voiceLocalModel]').selectOption('parakeet-tdt-0.6b-v3');
-    assert.ok(await page.evaluate(() => window.sent.some(m => m.type === 'setVoiceLocalModel' && m.model === 'parakeet-tdt-0.6b-v3')));
+    assert.ok(await page.evaluate(() => window.sent.some(m => m.type === 'installLocalStt' && m.model === 'parakeet-tdt-0.6b-v3')));
+    await page.locator('[data-role=voiceLocalModel] .cs-vm-row[data-model-id="large-v3-turbo"]').click();
+    assert.ok(await page.evaluate(() => window.sent.some(m => m.type === 'setVoiceLocalModel' && m.model === 'large-v3-turbo')));
   } },
   { id: 'mail-and-calendar-links', focus: '.image-context-menu', setup: async page => {
     const text = 'Contact [team@example.org](team@example.org) or open [Team review.ics](<out/Team review.ics>).';
@@ -2611,7 +2683,7 @@ export const scenarios = [
     await pill('agent').evaluate(el => el.closest('.cs-row').scrollIntoView({ block: 'center' }));
   } },
   { id: 'settings-completion-sound', height: 1400, scope: '[data-role=completionSound]', focus: MODAL, setup: async page => {
-    await openSettings('chats')(page);
+    await openSettings('sound')(page);
     const sw = page.locator('[data-role=completionSound]');
     const fleet = services => page.evaluate(services => window.dispatchEvent(new MessageEvent('message', { data: { type: 'fleet', models: [], clis: {}, services } })), services);
     await fleet({});

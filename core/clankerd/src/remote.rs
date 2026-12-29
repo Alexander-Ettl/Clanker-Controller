@@ -33,7 +33,10 @@ use crate::node_info::{hub_info, ToolCache};
 use crate::node_setup;
 use crate::nodes::{NodeBroker, NodeRecord};
 use crate::personal::{self, METHOD_HUB_PERSONAL};
-use crate::shelf_sync::{self, ShelfParams};
+use crate::shelf_sync::{
+    self, LiveSyncParams, SettingsSyncParams, ShelfParams, UsageSyncParams, VaultSyncParams,
+    WipParams, WorkspaceSyncParams,
+};
 
 pub const METHOD_NODES_LIST: &str = "clanker/nodes.list";
 pub const METHOD_NODES_SAVE: &str = "clanker/nodes.save";
@@ -52,6 +55,18 @@ pub const METHOD_NODES_PERSONAL: &str = "clanker/nodes.personal";
 pub const METHOD_NODES_SEND_FILE: &str = "clanker/nodes.sendFile";
 /// The same chats on every computer, see `shelf_sync`.
 pub const METHOD_NODES_SHELF: &str = "clanker/nodes.shelf";
+/// Near-real-time delta settings sync across computers sharing a hub.
+pub const METHOD_NODES_SETTINGS: &str = "clanker/nodes.settings";
+/// Seamless hub-backed WIP code handoff (clean-tree auto-apply, undo, worktree).
+pub const METHOD_NODES_WIP: &str = "clanker/nodes.wip";
+/// Multi-machine usage history sync across computers sharing a hub.
+pub const METHOD_NODES_USAGE: &str = "clanker/nodes.usage";
+/// Zero-knowledge end-to-end encrypted API key vault sync across computers sharing a hub.
+pub const METHOD_NODES_VAULT: &str = "clanker/nodes.vault";
+/// Ephemeral RAM-only live turn activity stream (thoughts, tool cards, viewed-image thumbs).
+pub const METHOD_NODES_LIVE: &str = "clanker/nodes.live";
+/// Real-time workspace state sync (prompt queues, drafts, scheduled prompts, live presence).
+pub const METHOD_NODES_WORKSPACE: &str = "clanker/nodes.workspace";
 pub const METHOD_HUB_INFO: &str = "clanker/hub.info";
 pub const METHOD_HUB_CHATS: &str = "clanker/hub.chats";
 pub const METHOD_HUB_CHAT: &str = "clanker/hub.chat";
@@ -94,6 +109,8 @@ pub fn is_remote_rpc(method: &str) -> bool {
 #[serde(rename_all = "camelCase")]
 struct NodeParams {
     node_id: String,
+    #[serde(default)]
+    force: bool,
 }
 
 /// Without `on`: bring it up to date if it is on.
@@ -255,6 +272,7 @@ impl RemoteServices {
                         | METHOD_NODES_INSTALL
                         | METHOD_NODES_PERSONAL
                         | METHOD_NODES_SHELF
+                        | METHOD_NODES_WIP
                         | METHOD_HUB_SHELF
                 );
             if moves {
@@ -431,9 +449,16 @@ impl RemoteServices {
                 let id = parse::<NodeParams>(params)?.node_id;
                 Ok(json!({ "removed": broker.remove(&id)? }))
             }
-            METHOD_NODES_OPEN => to_value(&broker.open(&parse::<NodeParams>(params)?.node_id)?),
+            METHOD_NODES_OPEN => {
+                let p = parse::<NodeParams>(params)?;
+                if p.force {
+                    broker.clear_unreachable(&p.node_id);
+                }
+                to_value(&broker.open(&p.node_id)?)
+            }
             METHOD_NODES_CHECK => {
                 let id = parse::<NodeParams>(params)?.node_id;
+                broker.clear_unreachable(&id);
                 broker.with_link(&id, |link| {
                     link.call(METHOD_HUB_INFO, json!({ "refresh": true }))
                 })
@@ -449,6 +474,30 @@ impl RemoteServices {
             METHOD_NODES_SHELF => {
                 let p: ShelfParams = parse(params)?;
                 shelf_sync::handle(&p, |work| broker.with_link(&p.node_id, work))
+            }
+            METHOD_NODES_SETTINGS => {
+                let p: SettingsSyncParams = parse(params)?;
+                shelf_sync::handle_settings(&p, |work| broker.with_link(&p.node_id, work))
+            }
+            METHOD_NODES_WIP => {
+                let p: WipParams = parse(params)?;
+                shelf_sync::handle_wip(&p, |work| broker.with_link(&p.node_id, work))
+            }
+            METHOD_NODES_USAGE => {
+                let p: UsageSyncParams = parse(params)?;
+                shelf_sync::handle_usage(&p, |work| broker.with_link(&p.node_id, work))
+            }
+            METHOD_NODES_VAULT => {
+                let p: VaultSyncParams = parse(params)?;
+                shelf_sync::handle_vault(&p, |work| broker.with_link(&p.node_id, work))
+            }
+            METHOD_NODES_LIVE => {
+                let p: LiveSyncParams = parse(params)?;
+                shelf_sync::handle_live(&p, |work| broker.with_link(&p.node_id, work))
+            }
+            METHOD_NODES_WORKSPACE => {
+                let p: WorkspaceSyncParams = parse(params)?;
+                shelf_sync::handle_workspace(&p, |work| broker.with_link(&p.node_id, work))
             }
             METHOD_NODES_PROJECTS => Ok(code_sync::project_keys(&parse(params)?)),
             METHOD_NODES_SEND_CODE => {

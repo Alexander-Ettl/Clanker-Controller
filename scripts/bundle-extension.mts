@@ -393,7 +393,7 @@ export async function bundleStagedChatExtension(dest) {
     }
   }
   for (const file of allLibFiles) {
-    if (file.endsWith('.d.ts')) {
+    if (file.endsWith('.d.ts') || (file.endsWith('.ts') && !keepExactFileSet.has(file) && !keepOnDiskSet.has(file))) {
       fs.rmSync(file, { force: true });
       prunedCount++;
     }

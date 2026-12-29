@@ -151,8 +151,33 @@ textarea { width: 100%; resize: none; border: 0; outline: 0; background: none; }
 .choice { display: grid; padding: 9px 14px; min-height: 44px; align-content: center; text-align: left; border-radius: 14px; border: 1px solid var(--line); }
 .choice b { font-weight: 550; } .choice span { color: var(--soft); font-size: 14px; }
 .choice[aria-pressed=true] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
-.queue { gap: 2px; padding: 12px 6px 6px 14px; }
-.queued { display: flex; align-items: center; gap: 8px; } .queued p { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.queue { gap: 4px; padding: 12px 10px 10px 14px; }
+.queue-head-actions { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; }
+.queued { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent); }
+.queued:first-of-type { border-top: 0; }
+.queued.is-editing { flex-direction: column; align-items: stretch; gap: 8px; padding: 8px 0; }
+.queued-edit-input { width: 100%; min-height: 58px; padding: 9px 11px; border-radius: 12px; border: 1px solid var(--line); background: var(--well); color: var(--text); }
+.queued-text { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.queued-text p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.queued-actions { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.ibtn.small { width: 32px; height: 32px; } .ibtn.small .icon { width: 15px; height: 15px; }
+.btn.small { min-height: 32px; padding: 0 10px; font-size: 13px; border-radius: 10px; }
+.ws-presence { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 4px 6px; }
+.ws-presence[hidden] { display: none; }
+.ws-presence.is-overview { padding: 8px 0 4px; }
+.ws-pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--raised); color: var(--soft); font-size: 12px; font-weight: 500; }
+.ws-pill.is-typing { color: var(--text); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); background: color-mix(in srgb, var(--accent) 12%, var(--raised)); }
+.ws-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--good); flex: none; }
+.ws-pill.is-typing .ws-dot { background: var(--accent); }
+.sched-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 22px 0 6px; }
+.sched-head h2 { padding: 0; }
+.sched-card { display: flex; align-items: center; gap: 10px; padding: 11px 13px; margin-bottom: 6px; border-radius: 16px; border: 1px solid var(--line); background: var(--side); }
+.sched-card.is-cancelled { opacity: 0.6; }
+.sched-main { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.sched-prompt { font-size: 14.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sched-meta { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--soft); }
+.sched-meta .icon { width: 13px; height: 13px; flex: none; }
+.sched-actions { display: inline-flex; align-items: center; gap: 3px; flex: none; }
 .idea textarea, .new textarea, input, select { width: 100%; min-height: 46px; padding: 10px 13px; border-radius: 14px; border: 1px solid var(--line); background: var(--well); }
 .idea textarea { overflow: hidden; }
 

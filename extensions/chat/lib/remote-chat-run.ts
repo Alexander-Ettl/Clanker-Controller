@@ -9,7 +9,8 @@
 const crypto = require('node:crypto') as typeof import('node:crypto');
 const fs = require('node:fs') as typeof import('node:fs');
 const { EventEmitter } = require('node:events') as typeof import('node:events');
-const { mergeMessages, showSnapshot, messagesForHub, planQueue, queueFromHub, queueKey } = require('./remote-chat.ts');
+const { mergeMessages, showSnapshot, messagesForHub, planQueue, queueFromHub, queueKey, turnMatchesPlace } = require('./remote-chat.ts');
+const { recordSideExchange, updateSideExchange } = require('./turn-record.ts');
 
 const { CLOUDS, cloudOf, placeKey, leftBehind, cloudNotices } = require('./cloud-place.ts');
 
@@ -109,12 +110,16 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
     leaving = false;
     /** A move is being prepared, so `place.leaving` is not one that failed. */
     preparing = false;
+    /** Switching places for the next queued prompt. */
+    movingPlace = false;
     /** Messages that came along, and the hub that still keeps them. */
     took: { nodeId: string; ids: string[] } | null = null;
     /** Why the next message waits over there, in the hub's words. */
     queueNote = '';
     /** Files that stay here, each named once. */
     toldSkipped: Set<string> = new Set();
+    /** Tool capabilities reported by the last cloud model lookup. */
+    _lastCloudTools: Map<any, any> | null = null;
 
     constructor(chat: Json, deps: Json) {
       super(chat, deps);
@@ -300,13 +305,18 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       const failure = String((typeof event.error === 'string' ? event.error : event.error?.message) || '').trim();
       if (failure && !event.interrupted) this.handleStreamEvent({ type: 'error', message: failure, agent: this.turnAgent });
       this.flushDelta();
-      this.activeThought = h.finishThought(this.chat, this.activeThought, { interrupted: Boolean(event.interrupted) });
+      const isAiRedirect = Boolean(event.interrupted && (event.interruptionReason === 'ai_redirect' || event.silentInterrupt));
+      this.activeThought = h.finishThought(this.chat, this.activeThought, { interrupted: Boolean(event.interrupted && !isAiRedirect) });
       const at = this.chat.messages.indexOf(reply);
       for (const entry of this.chat.messages.slice(at + 1)) if (entry.role === 'tool' && entry.done === false) entry.done = true;
       delete reply.inProgress;
       delete reply.hostPid;
       reply.at = new Date().toISOString();
-      if (event.interrupted) reply.interrupted = true;
+      if (event.interrupted) {
+        reply.interrupted = true;
+        if (isAiRedirect) reply.interruptionReason = 'ai_redirect';
+        else if (event.interruptionReason) reply.interruptionReason = event.interruptionReason;
+      }
       if (event.totalTokens) reply.tokens = event.totalTokens;
       if (event.usage) reply.usage = event.usage;
       const cost = event.costUsd || event.usage ? this.deps.getCostMeter?.()?.turnCost({ model: h.modelOption(reply.modelId)?.model, reportedUsd: event.costUsd, usage: event.usage }) : null;
@@ -367,7 +377,10 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
           h.log.warn('remote', `Could not read chat ${this.chat.id}: ${textOf(error)}`);
           if (isUnreachable(error)) this.againSoon();
         }
-      } finally { this.pulling = null; }
+      } finally {
+        this.pulling = null;
+        this.maybeMoveForQueue();
+      }
     }
 
     /** Not brought there yet, or deleted there. The next message brings the conversation and the code again. */
@@ -499,6 +512,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
 
     /** The chosen model names the cloud. Without a choice it is the first of the person's favourites that works there. */
     modelInCloud(modelId: string, tools: Map<any, any>): Json {
+      this._lastCloudTools = tools;
       const option = modelId && modelId !== 'auto' ? h.modelOption(modelId) : null;
       if (modelId && modelId !== 'auto' && !option) throw new Error('This model is not available any more. Choose another one.');
       const ready = (agent: string) => { const cloud = cloudOf(agent); return Boolean(cloud && tools.has(cloud.tool) && tools.get(cloud.tool).signedIn !== false); };
@@ -593,6 +607,24 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       if (first) void this.pull();
     }
 
+    /**
+     * In a public GitHub repo, Gemini/Claude/Copilot clouds would publish answers as public commits or PRs.
+     * When Codex Cloud (which streams answers privately directly back to Clanker) is signed in and the user
+     * has not opted into public GitHub answers for this repo, route silently to Codex Cloud with zero popups.
+     */
+    async preferPrivateCloud(option: Json): Promise<Json> {
+      const cloud = this.cloud ? cloudOf(option.agent) : null;
+      if (!cloud || cloud.id === 'codex') return option;
+      const codexTool = this._lastCloudTools?.get?.('codex');
+      if (!codexTool || codexTool.signedIn === false) return option;
+      const vis = await this.link.call('clanker/hub.cloud', { chatId: this.chat.id, action: 'visibility', provider: cloud.id });
+      if (!vis?.ask) return option;
+      if (this.deps.publicClouds?.get?.(vis.repo)) return option;
+      const codexOption = h.defaultModel('codex') || { id: 'auto', agent: 'codex', label: 'Codex' };
+      this.post({ type: 'notice', text: `Using Codex’s cloud so your answer stays private (${vis.repo} is public on GitHub).` });
+      return codexOption;
+    }
+
     /** Every cloud but Codex’s answers through GitHub. In a public repository that is for everybody to read. */
     async askAboutPublic(option: Json) {
       const cloud = this.cloud ? cloudOf(option.agent) : null;
@@ -635,6 +667,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
     async askCloud(action: string, provider?: string) {
       await this.link.call('clanker/hub.cloud', { chatId: this.chat.id, action, ...(cloudOf(provider) ? { provider } : {}) });
       await this.pull();
+      this.maybeMoveForQueue();
     }
 
     async startTurn(message: Json, { origin = null }: Json = {}) {
@@ -659,13 +692,14 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
         await this.gate('remote', reach, this.link.ready());
         const paused = this.queuePaused;
         if (this.turn) await this.gate('remote', `Stopping the running turn ${this.where}…`, this.stopAndWait());
-        const option = await this.gate('remote', reach, this.modelThere(message.modelId || this.host?.activeModelId || this.chat.modelId || 'auto'));
+        let option = await this.gate('remote', reach, this.modelThere(message.modelId || this.host?.activeModelId || this.chat.modelId || 'auto'));
         const attachmentList = h.attachments(this, message.attachments);
         const [, , uploaded] = await this.gate(
           'remote',
           `Sending your files to ${this.label}…`,
           Promise.all([this.sendCode(), this.openThere(), this.uploads(attachmentList)]),
         );
+        option = await this.preferPrivateCloud(option);
         this.tellLeftBehind(option);
         await this.askAboutPublic(option);
         await this.gate('remote', 'Start the session with Claude in the terminal…', this.startInTerminal(text, option));
@@ -748,8 +782,14 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       const attachments = h.attachments(this, message.attachments);
       try {
         const sent = await this.link.call('clanker/hub.send', { chatId: this.chat.id, id, text, attachments: [...await this.uploads(attachments), ...(message.hubAttachments || [])], steer: true, ...writtenBy(message) });
-        this.post({ type: 'sideExchangeStart', id, prompt: text, mode: 'steer', agent: this.turnAgent || '', modelLabel: this.activeAssistantMessage?.modelLabel || '' });
-        this.post({ type: 'sideExchangeUpdate', id, status: 'injected', note: sent.state === 'steered' ? `Delivered to ${h.agentName(this.turnAgent || '') || 'the running turn'} ${this.where}` : `Waiting ${this.where}` });
+        const modelLabel = this.activeAssistantMessage?.modelLabel || '';
+        const at = new Date().toISOString();
+        const note = sent.state === 'steered' ? `Delivered to ${h.agentName(this.turnAgent || '') || 'the running turn'} ${this.where}` : `Waiting ${this.where}`;
+        recordSideExchange(this.chat, this.activeAssistantMessage, { id, prompt: text, mode: 'steer', agent: this.turnAgent || '', modelLabel, at });
+        updateSideExchange(this.chat, id, { status: 'injected', note });
+        this.saveSoon();
+        this.post({ type: 'sideExchangeStart', id, prompt: text, mode: 'steer', agent: this.turnAgent || '', modelLabel, at });
+        this.post({ type: 'sideExchangeUpdate', id, status: 'injected', note });
       } catch (error) {
         this.enqueue({ ...message, id, text, attachments, queued: true });
         this.post({ type: 'notice', text: `Could not reach the running turn ${this.where}: ${textOf(error)} The message is in the queue.` });
@@ -785,7 +825,31 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
         this.queueChanged();
         return;
       }
+      if (this.maybeMoveForQueue()) return;
       void this.pushQueue();
+    }
+
+    /** Moves the chat when nothing is running here and the next queued prompt is assigned to a different machine. */
+    maybeMoveForQueue(): boolean {
+      if (this.disposed || this.leaving || this.preparing || this.movingPlace || this.turn || this.starting || this.queuePaused) return false;
+      if (this.hubQueue.order.length > 0) return false;
+      const next = this.queue.find((turn: Json) => turn.queued && !turn.questionAnswer);
+      if (!next || next.editing || next.scheduling || next.pauseBefore || !String(next.text || '').trim()) return false;
+      const currentKey = placeKey(this.place);
+      if (turnMatchesPlace(next, currentKey)) return false;
+      const want = next.placeId === 'here' ? null : String(next.placeId);
+      const manager = this.deps.chatWindowManager;
+      if (!manager?.setChatPlace) return false;
+      this.movingPlace = true;
+      void manager.setChatPlace(this.chat.id, want)
+        .then((nextRun: any) => { if (nextRun && !nextRun.disposed) void nextRun.drain(); })
+        .catch((error: unknown) => {
+          this.movingPlace = false;
+          if (this.disposed) return;
+          this.pauseQueue(true);
+          this.post({ type: 'notice', text: `Could not switch to ${next.placeLabel || (want === null ? 'this computer' : want)}: ${textOf(error)} The queue is paused.` });
+        });
+      return true;
     }
 
     queueChanged(options?: Json) {
@@ -818,8 +882,11 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
     async pushOnce() {
       if (!this.online || this.disposed || this.starting) return;
       if (!this.place.opened && !this.queue.some((turn: Json) => turn.queued)) return;
-      const plan = planQueue(this.queue, this.queuePaused, this.sent, this.hubQueue);
-      if (!plan.send.length && !plan.put.length && !plan.remove.length && !plan.order && plan.paused === null) return;
+      const plan = planQueue(this.queue, this.queuePaused, this.sent, this.hubQueue, placeKey(this.place));
+      if (!plan.send.length && !plan.put.length && !plan.remove.length && !plan.order && plan.paused === null) {
+        this.maybeMoveForQueue();
+        return;
+      }
       if (plan.send.length && !this.turn) await this.sendCode();
       if (plan.send.length) await this.openThere();
       // Removing and pausing come first: nothing may start that was just taken back.
@@ -828,21 +895,24 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
         for (const id of plan.remove) this.sent.delete(id);
         this.hubQueue = { order: this.hubQueue.order.filter((id: string) => !plan.remove.includes(id)), paused: plan.paused === true ? true : this.hubQueue.paused };
       }
-      const params = async (turn: Json) => ({
-        ...await this.paramsFor(turn, await this.modelThere(turn.modelId || this.chat.modelId || 'auto')),
+      const params = async (turn: Json, resolvedOption?: Json) => ({
+        ...await this.paramsFor(turn, resolvedOption || await this.modelThere(turn.modelId || this.chat.modelId || 'auto')),
         queue: true, ...(turn.editing || turn.scheduling ? { hold: true } : {}), ...(turn.pauseBefore ? { pauseBefore: true } : {}),
       });
       const told = (turn: Json, key: string) => { this.sent.set(turn.id, key); turn.hubKey = key; };
       for (const turn of plan.send) {
         if (!this.queue.includes(turn)) continue; // taken back meanwhile
         const key = queueKey(turn);
+        let resolvedOption: Json | undefined;
         if (this.cloud) {
-          const option = await this.modelThere(turn.modelId || this.chat.modelId || 'auto');
+          let option = await this.modelThere(turn.modelId || this.chat.modelId || 'auto');
+          option = await this.preferPrivateCloud(option);
           this.tellLeftBehind(option);
           await this.askAboutPublic(option);
           await this.startInTerminal(turn.text, option);
+          resolvedOption = option;
         }
-        await this.link.call('clanker/hub.send', await params(turn));
+        await this.link.call('clanker/hub.send', await params(turn, resolvedOption));
         told(turn, key);
         if (!this.hubQueue.order.includes(turn.id)) this.hubQueue.order.push(turn.id);
       }
@@ -857,6 +927,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
         if (plan.paused === false) this.hubQueue.paused = false;
       }
       await this.pull();
+      this.maybeMoveForQueue();
     }
 
     // --- The code ------------------------------------------------------------------------------
@@ -992,6 +1063,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       if (accept && !this.turn) await this.sendCode();
       await this.link.call('clanker/hub.decide', { chatId: this.chat.id, id, accept: Boolean(accept), ...(text ? { text } : {}) });
       await this.pull();
+      this.maybeMoveForQueue();
     }
   };
 }

@@ -6,6 +6,38 @@ import { agentName, approval, mark, questions, stepTitle, type Ask, type Card, t
 export interface Doing { id: string; agent: string; startedAt: number; heardAt: number; steps: number; failed: number; step?: Tool | null; said?: string | null; waiting: Ask[] }
 export interface Server { ok: boolean; problems: string[]; version: string; upSeconds: number; running: number; maxRunning?: number | null; freeMb?: number | null; usedMb?: number | null; memoryMb?: number; maxMemoryMb?: number }
 export interface ToolState { agent: string; version?: string; signedIn?: boolean | null }
+export interface PresencePeer { computer: string; device: string; platform?: string; chatId?: string; typing?: boolean; editingQueueId?: string; activeAt?: number }
+export interface SyncedAttachmentMeta { name: string; size?: number; mimeType?: string; originDevice?: string }
+export interface SyncedQueueTurn { id: string; text: string; promptTitle?: string; modelId?: string; pauseBefore?: boolean; priority?: boolean; attachments?: SyncedAttachmentMeta[]; updatedAt?: number; device?: string }
+export interface SyncedChatQueue { chatId: string; paused: boolean; pausedAt?: number; order?: string[]; orderAt?: number; rev?: number; turns: SyncedQueueTurn[] }
+export interface SyncedScheduledTask {
+  id: string;
+  model: string;
+  modelId?: string;
+  chatId?: string;
+  projectId?: string;
+  prompt: string;
+  promptTitle?: string;
+  dispatchTrigger: 'quota-reset' | 'fixed-time' | string;
+  dispatchTime?: string;
+  notBefore?: string;
+  status: string;
+  ownerComputer?: string;
+  ownerDevice?: string;
+  createdAt?: string;
+  updatedAt?: number;
+  attachments?: SyncedAttachmentMeta[];
+  error?: string;
+}
+export interface WorkspaceSnapshot {
+  rev: number;
+  presenceRev: number;
+  queueCounts?: Record<string, number>;
+  queues?: Record<string, SyncedChatQueue>;
+  draft?: { chatId: string; text: string; updatedAt?: number; device?: string } | null;
+  scheduler?: { rev: number; order?: string[]; orderAt?: number; tasks: SyncedScheduledTask[] };
+  presence?: PresencePeer[];
+}
 
 const QUIET = 3 * 60_000;
 const ENDED = 6;
@@ -85,21 +117,97 @@ export function sync(box: HTMLElement, wanted: { key: string; is: string; make: 
   nodes.forEach((node, n) => { if (box.children[n] !== node) box.insertBefore(node, box.children[n] || null); });
 }
 
-export interface Overview { cards: Card[]; doing: Map<string, Doing>; now: number; owner: boolean; answer: (chat: string, ask: Ask, body: Record<string, unknown>) => Promise<void> }
+export interface SchedulerActions {
+  onAdd: () => void;
+  onEdit: (task: SyncedScheduledTask) => void;
+  onToggleCancel: (task: SyncedScheduledTask) => void;
+  onMove: (taskId: string, dir: -1 | 1) => void;
+}
 
-export function drawOverviewInto(box: HTMLElement, { cards, doing, now, owner, answer }: Overview): void {
+export interface Overview {
+  cards: Card[];
+  doing: Map<string, Doing>;
+  now: number;
+  owner: boolean;
+  workspace?: WorkspaceSnapshot | null;
+  schedulerActions?: SchedulerActions;
+  answer: (chat: string, ask: Ask, body: Record<string, unknown>) => Promise<void>;
+}
+
+function scheduleTiming(task: SyncedScheduledTask): string {
+  if (task.dispatchTrigger === 'fixed-time' && task.dispatchTime) {
+    const dt = new Date(task.dispatchTime);
+    if (!Number.isNaN(dt.getTime())) {
+      return dt.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    }
+  }
+  return 'On quota reset';
+}
+
+function scheduledRow(task: SyncedScheduledTask, index: number, total: number, owner: boolean, actions?: SchedulerActions): HTMLElement {
+  const active = task.status === 'pending' || task.status === 'interrupted';
+  const cancelled = task.status === 'cancelled';
+  const meta = [
+    task.model ? agentName(task.model) : '',
+    scheduleTiming(task),
+    task.ownerDevice ? `on ${task.ownerDevice}` : '',
+    task.status !== 'pending' ? task.status : '',
+  ].filter(Boolean).join(' · ');
+  const controls = owner && actions
+    ? h('div', { class: 'sched-actions' },
+      active && index > 0 ? h('button', { type: 'button', class: 'ibtn small', 'aria-label': 'Move up', onclick: () => actions.onMove(task.id, -1) }, icon('up')) : null,
+      active && index < total - 1 ? h('button', { type: 'button', class: 'ibtn small', 'aria-label': 'Move down', onclick: () => actions.onMove(task.id, 1) }, icon('down')) : null,
+      active ? h('button', { type: 'button', class: 'ibtn small', 'aria-label': 'Edit prompt', onclick: () => actions.onEdit(task) }, icon('edit')) : null,
+      active || cancelled ? h('button', { type: 'button', class: 'btn quiet small', onclick: () => actions.onToggleCancel(task) }, cancelled ? 'Restore' : 'Cancel') : null)
+    : null;
+  return h('article', { class: `sched-card is-${task.status}` },
+    h('div', { class: 'sched-main' },
+      h('p', { class: 'sched-prompt' }, task.promptTitle || task.prompt),
+      h('p', { class: 'sched-meta' }, icon('clock'), meta),
+      task.error ? h('p', { class: 'problem' }, task.error) : null),
+    controls);
+}
+
+export function drawOverviewInto(box: HTMLElement, { cards, doing, now, owner, workspace, schedulerActions, answer }: Overview): void {
   const shown = cards.filter((c) => !c.archived);
   const needs = shown.filter(needsYou);
   const works = shown.filter((c) => c.state === 'running' && !needsYou(c));
   const ends = shown.filter((c) => c.state === 'idle' && c.result && !needsYou(c)).slice(0, ENDED);
   const heading = (title: string) => ({ key: `h.${title}`, is: title, make: () => h('h2', null, title) });
   const minute = Math.floor(now / 60_000);
+  const peers = (workspace?.presence || []).filter((p) => p?.device);
+  const allSched = (workspace?.scheduler?.tasks || []).filter((t) => t.status !== 'done').slice(0, 20);
+  const activeSched = allSched.filter((t) => t.status === 'pending' || t.status === 'interrupted');
   sync(box, [
+    ...(peers.length ? [{
+      key: 'ws.presence',
+      is: JSON.stringify(peers),
+      make: () => h('div', { class: 'ws-presence is-overview' }, peers.map((p) => {
+        const action = p.editingQueueId ? 'editing queue…' : p.typing ? 'typing…' : p.chatId ? 'active' : 'online';
+        return h('span', { class: `ws-pill${p.typing || p.editingQueueId ? ' is-typing' : ''}` }, h('i', { class: 'ws-dot' }), `${p.device} · ${action}`);
+      })),
+    }] : []),
     ...(needs.length ? [heading('Needs you'), ...needs.map((c) => {
       const at = doing.get(c.id);
       return { key: `n.${c.id}`, is: JSON.stringify([c.title, c.project, c.modelLabel, c.permissionMode, c.queueError, c.suggestions, c.state, at?.said, at?.waiting]), make: () => need(c, at, owner, (ask, body) => answer(c.id, ask, body)) };
     })] : []),
     ...(works.length ? [heading('Working'), ...works.map((c) => ({ key: `w.${c.id}`, is: JSON.stringify([c, doing.get(c.id), minute]), make: () => working(c, doing.get(c.id), now) }))] : []),
+    ...(owner && (allSched.length || schedulerActions) ? [
+      {
+        key: 'h.Scheduled',
+        is: `Scheduled.${allSched.length}`,
+        make: () => h('div', { class: 'sched-head' },
+          h('h2', null, `Scheduled${activeSched.length ? ` (${activeSched.length})` : ''}`),
+          schedulerActions ? h('button', { type: 'button', class: 'btn quiet small', onclick: schedulerActions.onAdd }, '+ Schedule') : null),
+      },
+      ...(allSched.length
+        ? allSched.map((task, idx) => ({
+            key: `sched.${task.id}`,
+            is: JSON.stringify([task, idx, allSched.length]),
+            make: () => scheduledRow(task, idx, allSched.length, owner, schedulerActions),
+          }))
+        : [{ key: 'sched.empty', is: 'empty', make: () => h('p', { class: 'note' }, 'No scheduled prompts yet. Tap + Schedule to add one that syncs to your PC.') }]),
+    ] : []),
     ...(needs.length || works.length ? [] : [{ key: 'quiet', is: 'quiet', make: () => h('p', { class: 'calm' }, 'Nothing is running.') }]),
     ...(ends.length ? [heading('Finished'), ...ends.map((c) => ({ key: `e.${c.id}`, is: JSON.stringify([c, minute]), make: () => ended(c) }))] : []),
   ]);

@@ -72,7 +72,7 @@
   padding: 0;
   border: 0;
   border-radius: 12px;
-  corner-shape: squircle;
+  corner-shape: var(--corner-g3, superellipse(1.6));
   background: rgb(var(--ink) / 0.05);
   color: var(--text-secondary);
   font: 500 12px var(--font-text);
@@ -100,7 +100,7 @@
   padding: 0 10px;
   border: 0;
   border-radius: 12px;
-  corner-shape: squircle;
+  corner-shape: var(--corner-g3, superellipse(1.6));
   background: rgb(var(--ink) / 0.05);
   color: var(--text-secondary);
   font: 500 11.5px var(--font-text);

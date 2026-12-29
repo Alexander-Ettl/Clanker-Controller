@@ -1124,6 +1124,8 @@ class RustStreamEngine extends EventEmitter {
   _inlineReactionScanner: InlineReactionScannerLike;
   _stripLeadingNewlinesAfterReact: boolean;
   _streamHadText: boolean;
+  _emittedTextLen: number;
+  _reconnectingDaemon: boolean;
 
   constructor(options: RustStreamEngineOptions = {}) {
     super();
@@ -1247,6 +1249,8 @@ class RustStreamEngine extends EventEmitter {
     this._inlineReactionScanner = createInlineReactionScanner();
     this._stripLeadingNewlinesAfterReact = false;
     this._streamHadText = false;
+    this._emittedTextLen = 0;
+    this._reconnectingDaemon = false;
 
     if (this._daemonConfig.requireDaemon && !this._daemonConfig.enabled) {
       throw new Error('clankerd endpoint not configured. Refusing silent fallback to stdio.');
@@ -2646,6 +2650,7 @@ class RustStreamEngine extends EventEmitter {
     this._inlineReactionScanner.reset();
     this._stripLeadingNewlinesAfterReact = false;
     this._streamHadText = false;
+    this._emittedTextLen = 0;
   }
 
   _emitWithInlineReactionFilter(event: Record<string, any>, fallbackAgent?: string): void {
@@ -2663,7 +2668,16 @@ class RustStreamEngine extends EventEmitter {
       }
       event.text = outText;
       if (!event.text && !event.images?.length && !event.resourceLink) return;
-      if (event.text) this._streamHadText = true;
+      if (event.text) {
+        this._streamHadText = true;
+        this._emittedTextLen += event.text.length;
+      }
+      this.emit('event', event);
+      return;
+    }
+    if (event?.type === 'delta' && typeof event.text === 'string' && event.text && event.reattached) {
+      this._streamHadText = true;
+      this._emittedTextLen += event.text.length;
       this.emit('event', event);
       return;
     }
@@ -2740,10 +2754,168 @@ class RustStreamEngine extends EventEmitter {
     throw new Error(`Unknown agy_trajectory_read mode: ${mode}`);
   }
 
-  _onSidecarCrash(detail: string): void {
+  _onSidecarCrash(
+    detail: string,
+    meta?: { fromDaemonDisconnect?: boolean; ownsDaemon?: boolean; endpoint?: string | null; token?: string | null },
+  ): void {
     if (this._disposed) return;
     const wasDispatched = this._turnDispatched;
     const agent = this._activeAgent || 'claude';
+    this._client = null;
+
+    // A dropped IPC pipe to a still-alive shared clankerd does NOT mean the provider CLI died.
+    // Reattach first so we keep streaming the live turn instead of spawning a second Codex CLI
+    // on the built-in backup engine and deadlocking against clankerd's own Codex writer lock.
+    if (
+      meta?.fromDaemonDisconnect
+      && !meta.ownsDaemon
+      && wasDispatched
+      && meta.endpoint
+      && !this._reconnectingDaemon
+    ) {
+      this._reconnectingDaemon = true;
+      void this._recoverSharedDaemonDisconnect(detail, meta.endpoint, meta.token ?? '', agent);
+      return;
+    }
+
+    this._finalizeSidecarCrash(detail, wasDispatched, agent);
+  }
+
+  async _recoverSharedDaemonDisconnect(
+    detail: string,
+    endpoint: string,
+    token: string,
+    agent: string,
+  ): Promise<void> {
+    let client: CoreClientLike | null = null;
+    try {
+      client = getSharedDaemonClient({
+        endpoint,
+        token,
+        connectTimeoutMs: 1500,
+        authTimeoutMs: 1500,
+        ownsDaemon: false,
+        handshake: this._daemonConfig.handshake,
+        killPidTree: this._daemonConfig.killPidTree || killPidTree,
+      }, { isolated: this.isolatedSidecar });
+
+      if (typeof client.connect === 'function') {
+        await client.connect();
+      }
+      if (this._disposed || !this._turnDispatched) {
+        return;
+      }
+
+      this._client = client;
+      this._transport = 'daemon';
+      this._activeBackend = 'rust';
+      this._attachingLiveBuffer = [];
+      client.registerEngine(this.chatId, this);
+
+      let attachTimer: ReturnType<typeof setTimeout> | null = null;
+      const res = (typeof client.attachSession === 'function'
+        ? await Promise.race([
+            client.attachSession(this.chatId, { replay: false }),
+            new Promise<never>((_resolve, reject) => {
+              attachTimer = setTimeout(() => reject(new Error('Timed out reattaching to clankerd session')), 1500);
+              attachTimer.unref?.();
+            }),
+          ]).finally(() => { if (attachTimer) clearTimeout(attachTimer); })
+        : null) as Record<string, any> | null;
+
+      const liveBuffer = this._attachingLiveBuffer || [];
+      this._attachingLiveBuffer = null;
+
+      if (this._disposed) {
+        client.unregisterEngine(this.chatId, this);
+        if (this._client === client) this._client = null;
+        return;
+      }
+
+      const snapshot = res?.snapshot && typeof res.snapshot === 'object'
+        ? (res.snapshot as Record<string, any>)
+        : null;
+      const active = Boolean(res?.active);
+      const completed = Boolean(snapshot?.completed);
+
+      if (res && (active || completed)) {
+        if (typeof res.turnId === 'string' && res.turnId) this._currentTurnId = res.turnId;
+        if (typeof res.agent === 'string' && res.agent) this._activeAgent = res.agent;
+        const snapshotText = typeof snapshot?.text === 'string' ? snapshot.text : '';
+        if (snapshotText.length > this._emittedTextLen) {
+          const missingSuffix = snapshotText.slice(this._emittedTextLen);
+          if (missingSuffix) {
+            this._onCoreEvent({
+              type: 'delta',
+              text: missingSuffix,
+              ...(this._activeAgent ? { agent: this._activeAgent } : {}),
+              reattached: true,
+            }, this._currentTurnId);
+          }
+        }
+
+        const rawApprovals = Array.isArray(res.pendingApprovals) ? res.pendingApprovals : [];
+        for (const item of rawApprovals) {
+          const ev = item?.kind === 'event' && item.event ? item.event : item;
+          const actionId = typeof ev?.actionId === 'string' ? ev.actionId : null;
+          if (!ev?.type || (actionId && (this._pendingApprovals.has(actionId) || this._pendingQuestions.has(actionId)))) {
+            continue;
+          }
+          this._onCoreEvent(ev, this._currentTurnId);
+        }
+
+        for (const bufferedLive of liveBuffer) {
+          this._onCoreEvent(bufferedLive.event, bufferedLive.turnId);
+        }
+
+        this.emit('diagnostic', {
+          agent: 'clankerd',
+          text: `Reconnected to live clankerd session after ${detail} (active=${active}, completed=${completed}).`,
+          timestamp: new Date().toISOString(),
+        });
+
+        if (!active && completed && this._turnDispatched) {
+          this._onCoreEvent({
+            type: 'turn_complete',
+            agent: this._activeAgent || agent,
+            interrupted: Boolean(snapshot?.interrupted),
+            ...(snapshot?.costUsd != null ? { costUsd: snapshot.costUsd } : {}),
+            ...(snapshot?.totalTokens != null ? { totalTokens: snapshot.totalTokens } : {}),
+            ...(snapshot?.usage ? { usage: snapshot.usage } : {}),
+          }, this._currentTurnId);
+        }
+        return;
+      }
+
+      // Daemon is alive, but this turn is no longer recoverable there. Dispose the chat on
+      // clankerd first so any lingering warm Codex app-server releases its writer lock before
+      // the backup engine tries to resume the thread.
+      client.unregisterEngine(this.chatId, this);
+      if (this._client === client) this._client = null;
+      try {
+        client.sendCommand(this.chatId, null, { type: 'dispose_chat', chatId: this.chatId }, { expectReply: false });
+      } catch { /* best effort */ }
+    } catch {
+      this._attachingLiveBuffer = null;
+      if (client) {
+        try { client.unregisterEngine(this.chatId, this); } catch { /* ignore */ }
+        if (this._client === client) this._client = null;
+        if (client.isReady) {
+          try {
+            client.sendCommand(this.chatId, null, { type: 'dispose_chat', chatId: this.chatId }, { expectReply: false });
+          } catch { /* best effort */ }
+        }
+      }
+    } finally {
+      this._reconnectingDaemon = false;
+    }
+
+    if (!this._disposed && this._turnDispatched) {
+      this._finalizeSidecarCrash(detail, true, agent);
+    }
+  }
+
+  _finalizeSidecarCrash(detail: string, wasDispatched: boolean, agent: string): void {
     this._client = null;
     this._activeTurn = false;
     this._turnDispatched = false;

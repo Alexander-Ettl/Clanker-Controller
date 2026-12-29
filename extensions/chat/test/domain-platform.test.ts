@@ -351,8 +351,9 @@ test('reconcileSkillPins follows a real folder rename (mv) through symlinks and 
     fs.writeFileSync(path.join(source, 'web-frontend-design', 'SKILL.md'), '---\nname: web-frontend-design\ndescription: Old\n---\n', 'utf8');
     fs.mkdirSync(path.join(source, 'ship-check'), { recursive: true });
     fs.writeFileSync(path.join(source, 'ship-check', 'SKILL.md'), '---\nname: ship-check\ndescription: Check\n---\n', 'utf8');
-    fs.symlinkSync(path.join(source, 'web-frontend-design'), path.join(agentsDir, 'web-frontend-design'), 'dir');
-    fs.symlinkSync(path.join(source, 'ship-check'), path.join(agentsDir, 'ship-check'), 'dir');
+    const dirLinkType = process.platform === 'win32' ? 'junction' : 'dir';
+    fs.symlinkSync(path.join(source, 'web-frontend-design'), path.join(agentsDir, 'web-frontend-design'), dirLinkType);
+    fs.symlinkSync(path.join(source, 'ship-check'), path.join(agentsDir, 'ship-check'), dirLinkType);
 
     const initialCatalog = discoverSkills({ home, env: {}, bundledDir: empty });
     const initialLayout = normalizeComposerLayout({ pins: ['model', 'skill:web-frontend-design', 'skill:ship-check'], pinsRight: ['mic'], v: 2 });
@@ -364,7 +365,7 @@ test('reconcileSkillPins follows a real folder rename (mv) through symlinks and 
     // Rename the real folder and update the symlink and frontmatter name.
     fs.renameSync(path.join(source, 'web-frontend-design'), path.join(source, '2d-visual-design'));
     fs.unlinkSync(path.join(agentsDir, 'web-frontend-design'));
-    fs.symlinkSync(path.join(source, '2d-visual-design'), path.join(agentsDir, '2d-visual-design'), 'dir');
+    fs.symlinkSync(path.join(source, '2d-visual-design'), path.join(agentsDir, '2d-visual-design'), dirLinkType);
     fs.writeFileSync(path.join(source, '2d-visual-design', 'SKILL.md'), '---\nname: 2d-visual-design\ndescription: New\n---\n', 'utf8');
 
     const renamedCatalog = discoverSkills({ home, env: {}, bundledDir: empty });
@@ -425,6 +426,28 @@ test('reconcileSkillPins keeps a workspace skill when viewing another workspace 
     fileExists: (p) => p === '/work/a/.agents/skills/proj-a-skill/SKILL.md',
   });
   assert.deepEqual(res.layout.pins, ['model', 'skill:proj-a-skill']);
+});
+
+test('reconcileSkillPins preserves skills pinned on another OS and unsynced remote pins while still dropping locally deleted skills', () => {
+  const layout = normalizeComposerLayout({
+    pins: ['model', 'skill:linux-only-skill', 'skill:pending-remote-skill', 'skill:deleted-win-skill'],
+    pinsRight: ['mic'],
+    v: 2,
+  });
+  const pinMeta = {
+    'linux-only-skill': { file: '/home/dev/.claude/skills/linux-only-skill/SKILL.md', platform: 'linux', origin: 'user' },
+    'deleted-win-skill': { file: 'C:\\Users\\dev\\.claude\\skills\\deleted-win-skill\\SKILL.md', platform: 'win32', origin: 'user' },
+  };
+  const res = reconcileSkillPins({
+    layout,
+    skills: [],
+    pinMeta,
+    platform: 'win32',
+    preserveUnknown: true,
+  });
+  assert.deepEqual(res.layout.pins, ['model', 'skill:linux-only-skill', 'skill:pending-remote-skill']);
+  assert.ok(res.pinMeta['linux-only-skill'], 'linux pin metadata stays intact');
+  assert.equal(res.pinMeta['deleted-win-skill'], undefined, 'locally deleted windows skill is removed');
 });
 
 })();
@@ -1186,6 +1209,41 @@ test('disjoint boxes cover what the boxes cover and never overlap', () => {
 test('with no overlap the ring pieces are the boxes themselves', () => {
   const boxes = rimBoxes({ x: 0, y: 0, w: 860, h: 56, rx: 28 });
   assert.deepEqual(disjointBoxes(boxes), boxes);
+});
+
+test('squircle lens, path and rim boxes align with CSS corner-shape: squircle', () => {
+  const { squirclePath } = require('../webview-src/scripts/liquid-glass.ts');
+  const full = squirclePath(0, 0, 300, 80, 20, 20, false);
+  const flat = squirclePath(0, 0, 200, 90, 20, 20, true);
+  assert.equal((full.match(/C/g) || []).length, 4, 'four cubic squircle corners');
+  assert.equal((flat.match(/C/g) || []).length, 2, 'two cubic squircle corners when bottom is flat');
+  assert.match(islandMask(380, 200, [{ ...pill, squircle: true }]), /<path d="M/);
+
+  const w = 120, h = 80, r = 20, bz = 20;
+  const round = buildLens(w, h, r, bz, { spec: 0 }).map;
+  const sq = buildLens(w, h, r, bz, { spec: 0, squircle: true }).map;
+  // At (4, 4) — between the squircle diagonal vertex (~3.18px) and circular vertex (~5.86px) —
+  // the circular corner is outside (strength 1) while the squircle corner is already inside the rim (strength < 1).
+  const idx = (4 * w + 4) * 4;
+  assert.ok(Math.hypot(sq[idx] - 128, sq[idx + 1] - 128) < Math.hypot(round[idx] - 128, round[idx + 1] - 128));
+
+  // Rim boxes still cover 100% of bent pixels on squircle shapes.
+  for (const shape of [{ w: 300, h: 80, rx: 20 }, { w: 860, h: 80, rx: 20 }]) {
+    const boxes = rimBoxes({ x: 0, y: 0, ...shape });
+    const { map } = buildLens(shape.w, shape.h, shape.rx, Math.min(BEZEL, Math.min(shape.w, shape.h) / 2), { spec: 0, squircle: true });
+    const missed = [];
+    for (let y = 0; y < shape.h; y++) for (let x = 0; x < shape.w; x++) {
+      const i = (y * shape.w + x) * 4;
+      if (Math.hypot(map[i] - 128, map[i + 1] - 128) * 3.2 - 8 > 0 && !inside(boxes, x, y)) missed.push([x, y]);
+    }
+    assert.deepEqual(missed.slice(0, 5), [], `${missed.length} squircle bent pixels fell outside rimBoxes`);
+  }
+
+  // Tile cache separates circular and squircle tiles of the same size.
+  const cache = new Map();
+  lensTile(600, 80, 20, 20, cache, false);
+  lensTile(600, 80, 20, 20, cache, true);
+  assert.equal(cache.size, 2);
 });
 
 })();
@@ -2171,6 +2229,7 @@ test('recommendations preserve explicit choices and apply only missing settings'
     update: async (key, value, target) => { assert.equal(target, 'global'); writes[key] = value; },
   };
   assert.equal(schema['aiChatPanel.chatNames'].default, 'groq');
+  assert.equal(schema['aiChatPanel.detailLevel'].default, 2);
   const result = await applyRecommendedSettings(config, 'global');
   assert.deepEqual(result.skipped, ['oomGuard', 'chatNames']);
   assert.equal('syncWorkspaceFolders' in writes, false, 'opening every project as a workspace folder is not recommended');
@@ -2267,7 +2326,7 @@ test('null resets a setting to its default', async () => {
     f.settings.start();
     await save(f, JSON.stringify({ 'aiChatPanel.detailLevel': null }));
     assert.equal('aiChatPanel.detailLevel' in f.live, false);
-    assert.equal(JSON.parse(fs.readFileSync(f.file, 'utf8'))['aiChatPanel.detailLevel'], 3);
+    assert.equal(JSON.parse(fs.readFileSync(f.file, 'utf8'))['aiChatPanel.detailLevel'], 2);
   } finally { f.cleanup(); }
 });
 
@@ -2290,8 +2349,8 @@ test('a silent file edit cannot change permissions, but an explicit import can',
   const f = fixture();
   try {
     f.settings.start();
-    await save(f, JSON.stringify({ 'aiChatPanel.permissionMode': 'ask', 'aiChatPanel.verifyCommand': 'rm -rf x', 'aiChatPanel.detailLevel': 2 }));
-    assert.equal(f.live['aiChatPanel.detailLevel'], 2);
+    await save(f, JSON.stringify({ 'aiChatPanel.permissionMode': 'ask', 'aiChatPanel.verifyCommand': 'rm -rf x', 'aiChatPanel.detailLevel': 3 }));
+    assert.equal(f.live['aiChatPanel.detailLevel'], 3);
     assert.equal('aiChatPanel.permissionMode' in f.live, false);
     assert.equal('aiChatPanel.verifyCommand' in f.live, false);
     assert.deepEqual(f.results.at(-1).skipped.sort(), ['aiChatPanel.permissionMode', 'aiChatPanel.verifyCommand']);
@@ -2545,7 +2604,7 @@ test('the light theme overrides every colour token the dark one declares', () =>
   const dark = names(block(':root,\\s*body'));
   const light = names(block('body\\.vscode-light,\\s*body\\.vscode-high-contrast-light'));
   // Shape, motion and type tokens, and colours that read on both (the agent accents, the glass sheen), are shared.
-  const shared = /^--(eo-ease|ease-spring|radius-|pill|font-|surface-|border|warning|destructive|claude-color|codex-color|gemini-color|auto-color|sheen)/;
+  const shared = /^--(eo-ease|ease-spring|radius-|composer-radius|corner-|pill|font-|surface-|border|warning|destructive|claude-color|codex-color|gemini-color|auto-color|sheen)/;
   const missing = [...dark].filter((name) => !shared.test(name) && !light.has(name));
   assert.deepStrictEqual(missing, []);
 });
