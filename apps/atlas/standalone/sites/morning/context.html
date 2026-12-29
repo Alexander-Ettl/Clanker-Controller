@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>What Claude can see · Between Tides · Clanker</title>
+  <link rel="stylesheet" href="../../kit/clanker.css">
+  <link rel="stylesheet" href="site.css">
+  <script src="../../kit/frame.js" defer></script>
+  <style>
+    .attachment {background:var(--letter)}
+    .access {display:grid; grid-template-columns: minmax(0,1.65fr) minmax(380px,1fr); gap:6vw; width:min(86vw,1460px); margin:auto; padding-block:clamp(28px,5.3vh,76px)}
+    .recipient {margin-top:14px; font-size:var(--body)}
+    .recipient img {width:20px; height:20px}
+    .files-head {margin-top:var(--rhythm); padding-bottom:8px; border-bottom:1px solid var(--border)}
+    .files-head h2 {font-size:1.04em}
+    .item {padding-block:clamp(10px,1.4vh,17px); border-bottom:var(--rule); gap:16px}
+    .item .fill {font-weight:550; line-height:1.4}
+    .item a:hover {color:var(--link)}
+    .item p,.history p {font-weight:420; color:var(--muted); font-size:clamp(13px,.96vw,16px); margin-top:3px}
+    .item>span:first-child {display:flex; margin-left:3px}
+    .space,.remove {width:48px}
+    .share {font-variant-numeric:tabular-nums}
+    .remove .icon {width:15px; height:15px}
+    .out,.fresh,.changed,.added,.blocked,.limited {display:none}
+    .item:has([aria-pressed=true]) :is(.share,.in),:is([data-extra=on],.access:has(.remove[aria-pressed=true])) .count {display:none}
+    .item:has([aria-pressed=true]) .fill {text-decoration:line-through; color:var(--muted)}
+    .remove[aria-pressed=true] .out,:is([data-extra=on],.access:has(.remove[aria-pressed=true])) .changed {display:inline}
+    [data-extra=on] .added,[data-fresh=yes] .fresh {display:flex}
+    [data-fresh=yes] .current,[data-fresh=yes] .start {display:none}
+    .policy {border-left:var(--rule); padding-left:4vw; display:flex; flex-direction:column; gap:calc(var(--rhythm) * 1.15)}
+    .policy h2 {margin-bottom:16px}
+    .policy .row {gap:10px}
+    .policy .text {margin-top:4px}
+    .limits {display:grid; gap:10px}
+    .limits .icon {color:var(--muted)}
+    [data-contracts=off] .blocked,[data-contracts=off] .limited {display:flex}
+    [data-contracts=off] .all {display:none}
+    .history {border-top:1px solid var(--border); padding-top:var(--rhythm)}
+    .history ul {display:grid; gap:clamp(16px,2.4vh,32px); margin:20px 0}
+    .history time {margin-left:auto}
+    .history p {padding-left:26px; font-size:var(--body)}
+    .history h2 {margin-bottom:5px}
+    @media(max-height:800px){
+      .access {width:89vw; gap:5vw; padding-block:20px}
+      .item {padding-block:6px}
+      .files-head,.recipient {margin-top:9px}
+      .policy h2 {margin-bottom:10px}
+      .history ul {gap:14px; margin-block:14px}
+    }
+  </style>
+</head>
+<body class="attachment">
+<header class="top filebar">
+  <a class="tool back" href="chat.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-left"></use></svg>Glass quote</a>
+  <h1 class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#shield-check"></use></svg>Between Tides</h1>
+  <div class="actions"><button class="tool" popovertarget="past"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#history"></use></svg>Past answers</button></div>
+</header>
+<main class="scroll">
+  <div class="access">
+    <article>
+      <h1>What Claude can see</h1>
+      <div class="current">
+        <div class="row recipient"><img class="mark" src="../../kit/marks/claude.svg" alt=""><b>Claude</b><span class="muted count">with 8 things · About a third of what Claude can keep in mind (31%)</span><span class="muted changed">Your changes apply to the next reply.</span></div>
+        <div class="line files-head"><h2 class="fill">In this conversation</h2><button class="text start" data-set="fresh=yes"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#square-pen"></use></svg>Start fresh and keep the summary</button><span class="divider"></span><button class="text blue" popovertarget="add"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#paperclip"></use></svg>Add a file</button></div>
+        <ul>
+        <li class="line item agreement">
+          <span class="pdf"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg></span>
+          <div class="fill"><a href="pdf.html">Kessler agreement.pdf</a><p>You added it</p></div>
+          <small class="share">11%</small>
+          <button class="tool remove" data-set="agreement=out|in" aria-label="Remove Kessler agreement.pdf" title="Remove"><span class="in row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></span><span class="out">Undo</span></button>
+        </li>
+        <li class="line item chat">
+          <span class=""><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-square"></use></svg></span>
+          <div class="fill"><a href="chat.html">This conversation</a><p>Glass quote</p></div>
+          <small class="share">6%</small>
+          <button class="tool remove" data-set="chat=out|in" aria-label="Remove This conversation" title="Remove"><span class="in row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></span><span class="out">Undo</span></button>
+        </li>
+        <li class="line item photos">
+          <span class=""><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#images"></use></svg></span>
+          <div class="fill"><a href="photo.html">Site photos (6)</a><p>You added them</p></div>
+          <small class="share">5%</small>
+          <button class="tool remove" data-set="photos=out|in" aria-label="Remove Site photos (6)" title="Remove"><span class="in row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></span><span class="out">Undo</span></button>
+        </li>
+        <li class="line item proposal">
+          <span class="docx"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg></span>
+          <div class="fill"><a href="write.html">Proposal.docx</a><p>Claude opened it</p></div>
+          <small class="share">4%</small>
+          <button class="tool remove" data-set="proposal=out|in" aria-label="Remove Proposal.docx" title="Remove"><span class="in row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></span><span class="out">Undo</span></button>
+        </li>
+        <li class="line item budget">
+          <span class="xlsx"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-spreadsheet"></use></svg></span>
+          <div class="fill"><a href="files.html">Budget.xlsx</a><p>Claude opened it</p></div>
+          <small class="share">3%</small>
+          <button class="tool remove" data-set="budget=out|in" aria-label="Remove Budget.xlsx" title="Remove"><span class="in row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></span><span class="out">Undo</span></button>
+        </li>
+        <li class="line item quote">
+          <span class="pdf"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg></span>
+          <div class="fill"><a href="files.html">Glass quote rev B.pdf</a><p>You added it</p></div>
+          <small class="share">1%</small>
+          <button class="tool remove" data-set="quote=out|in" aria-label="Remove Glass quote rev B.pdf" title="Remove"><span class="in row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></span><span class="out">Undo</span></button>
+        </li>
+        <li class="line item rules">
+          <span class=""><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#notebook-pen"></use></svg></span>
+          <div class="fill"><b>Studio rules</b> <small>· Always on</small><p>Prices without VAT. British English. Never send email without asking.</p></div>
+          <small class="share">Under 1%</small>
+          <span class="space"></span>
+        </li>
+        <li class="line item memory">
+          <span class=""><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#brain"></use></svg></span>
+          <div class="fill"><b>Remembered on 8 January</b><p>Jonas prefers short emails.</p></div>
+          <small class="share">Under 1%</small>
+          <button class="tool remove" data-set="memory=out|in" aria-label="Forget Remembered on 8 January" title="Forget"><span class="in row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#trash-2"></use></svg></span><span class="out">Undo</span></button>
+        </li>
+          <li class="line item added"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg><b class="fill">Meeting notes.md</b><button class="tool" data-set="extra=off" aria-label="Remove Meeting notes"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button></li>
+        </ul>
+      </div>
+      <div class="fresh byline"><img class="mark" src="../../kit/marks/claude.svg" alt="">Claude has the summary and studio rules.<button class="text blue" data-set="fresh=no">Undo</button></div>
+    </article>
+    <aside class="policy">
+      <section>
+        <h2>Can look when needed</h2>
+        <div class="limits">
+          <div class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder-open"></use></svg><span class="all">The rest of Between Tides</span><span class="limited">Between Tides except Private and Contracts</span></div>
+        </div>
+      </section>
+      <section>
+        <h2>Off limits for every AI</h2>
+        <div class="limits">
+          <div class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder-lock"></use></svg>Private</div>
+          <div class="row blocked"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder-lock"></use></svg>Contracts<button class="text blue" data-set="contracts=on">Undo</button></div>
+          <div class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#hard-drive"></use></svg>Everything outside Between Tides</div>
+        </div>
+        <button class="text blue" popovertarget="limit"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg>Make a folder off limits</button>
+      </section>
+      <section class="history">
+        <h2>Left this computer today</h2>
+        <small>Only copies. The originals stay here.</small>
+        <ul>
+        <li><div class="row"><img class="mark" src="../../kit/marks/claude.svg" alt=""><b>Claude</b><small>Anthropic</small><time>09:38</time></div><p>Text from 4 files and 6 site photos for the glass quote.</p></li>
+        <li><div class="row"><img class="mark" src="../../kit/marks/codex.svg" alt=""><b>Codex</b><small>OpenAI</small><time>09:18</time></div><p>12 still pictures from Teaser.mp4 for captions.</p></li>
+        <li><div class="row"><img class="mark" src="../../kit/marks/gemini.svg" alt=""><b>Gemini</b><small>Google</small><time>09:12 – now</time></div><p>131 of 214 photos for sorting.</p></li>
+        </ul>
+      </section>
+    </aside>
+  </div>
+</main>
+<section popover id="add"><header class="line"><h2>Add a file</h2><button class="tool" aria-label="Close" popovertarget="add"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button></header><div class="stack"><p class="muted">Documents / Between Tides</p><button class="btn add" data-set="extra=on" popovertarget="add"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg>Meeting notes.md</button></div></section>
+<section popover id="limit"><header class="line"><h2>Make a folder off limits</h2><button class="tool" aria-label="Close" popovertarget="limit"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button></header><div class="stack"><p>Private is already off limits for every AI.</p><button class="btn" data-set="contracts=off" popovertarget="limit"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder-lock"></use></svg>Make Contracts off limits</button></div></section>
+<section popover id="past"><header class="line"><h2>11 January · 16:05</h2><button class="tool" aria-label="Close" popovertarget="past"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button></header><div class="stack"><h3>Shorter wall texts</h3><p class="row"><img class="mark" src="../../kit/marks/claude.svg" alt="">Claude had only these files in view.</p><p class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg>Wall texts.docx</p><p class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg>Meeting notes.md</p></div></section>
+</body>
+</html>

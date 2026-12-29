@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-route="review">
+<head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1">
+ <title>Proposal.docx · Between Tides · Clanker</title>
+ <link rel="stylesheet" href="../../kit/clanker.css">
+ <link rel="stylesheet" href="site.css">
+ <script src="../../kit/frame.js" defer></script>
+<style>
+
+[data-route=review] .undo-route { display:none; }
+[data-size=large] .paper { font-size:21px; }
+[data-face=sans] .paper { font-family:var(--font); }
+.hand-del { text-decoration:line-through; text-decoration-thickness:1.5px; color:#8f2520; background:#fdeceb; padding:0 3px; border-radius:3px; }
+[data-edit=undo] .hand-del { text-decoration:none; color:inherit; background:transparent; padding:0; }
+.route-accepted { display:none; }
+[data-route=accept] .route-live { display:none; }
+[data-route=accept] .route-accepted { display:block; }
+[data-route=reject] .route-live mark { background:transparent; color:inherit; }
+.proposed-copy { padding:10px 12px; border-radius:10px; background:var(--surface); border:var(--line); border-left:3px solid var(--blue); font:400 14.5px/1.48 var(--font-document); color:var(--text-primary); margin:8px 0 12px; }
+.hand-note { font-size:13px; color:var(--muted); margin-bottom:10px; padding-bottom:10px; border-bottom:var(--thin); }
+.hand-note del { color:light-dark(#9a2822,#ff938b); text-decoration:line-through; }
+@media (max-height:790px) {
+ .reading-view .margin-note { bottom:-.4em; }
+ .proposed-copy { padding:8px 10px; margin:6px 0 10px; font-size:13.5px; }
+ .hand-note { margin-bottom:7px; padding-bottom:7px; }
+ .margin-note p { margin:4px 0 8px; }
+}
+
+</style></head>
+<body class="write">
+<header class="top row">
+ <button class="project cluster" popovertarget="project"><img class="emblem" width="26" height="26" src="../../kit/marks/clanker.svg" alt="Clanker">Between Tides <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg></button>
+ <nav id="project" class="menu" popover>
+ <div class="choice minor"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#hard-drive"></use></svg>Documents / Between Tides</div>
+ <a class="choice" href="chat.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-circle"></use></svg>Glass quote</a>
+ <a class="choice" href="context.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#package"></use></svg>What Claude can see</a>
+ <a class="choice" href="home.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#square-pen"></use></svg>New chat</a>
+ </nav>
+
+ <nav class="cluster">
+ <a href="files.html" class="ghost"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder"></use></svg>Files</a>
+ <a href="agents.html" class="ghost"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#layers-2"></use></svg>Jobs<span class="dot"></span></a>
+ <span class="divider"></span><a class="ghost" href="signature.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#share"></use></svg>Hand it on</a>
+ </nav>
+</header>
+<main class="focus">
+ <nav class="edges" aria-label="Case pane">
+  <a href="context.html" class="slim in"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#package"></use></svg>Case<span class="meter"><i class="piece-0" style="--share:11"></i><i class="piece-1" style="--share:6"></i><i class="piece-2" style="--share:5"></i><i class="piece-3" style="--share:4"></i><i class="piece-4" style="--share:3"></i><i class="piece-5" style="--share:1"></i><i class="piece-6" style="--share:0.5"></i><i class="piece-7" style="--share:0.5"></i></span><span class="slim-pct nums">31%</span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-left"></use></svg></a>
+ </nav>
+ <section class="file-space reading">
+  <header class="file-bar row">
+   <h1 class="file-title"><span class="typeicon word"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg></span>Proposal.docx</h1>
+   <div class="cluster"><span class="minor">Page <span class="folio"></span> of 6</span><span class="divider"></span><button class="action" title="Undo path correction" aria-label="Undo path correction" data-set="edit=undo|redo"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#undo-2"></use></svg></button><button class="action" title="Text style" aria-label="Text style" popovertarget="style"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#type"></use></svg></button><button class="ghost" popovertarget="edits"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#history"></use></svg>Changes</button></div>
+   <div class="cluster"><button class="btn">Open in Word<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up-right"></use></svg></button></div>
+  </header>
+  <div class="scroller">
+   <div id="cost"><article class="paper">
+    <div class="bookline row">Studio Halden<span>Between Tides · 4 / 6</span></div>
+    <h2>Between Tides</h2><h3>Budget</h3>
+    <div contenteditable="true"><div class="row costrow">Glass and cases<b>€34,900</b></div><div class="row costrow">Total<b>€145,400</b></div></div>
+    <p style="margin-top:24px"><a href="#page2" class="link" style="color:#124f90;font:500 14px var(--font)">Read page 2<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-right"></use></svg></a></p>
+   </article></div>
+   <div class="reading-view spread" id="page2">
+    <article class="paper">
+     <header class="bookline row">Studio Halden<span>Proposal &nbsp; / &nbsp; 2</span></header>
+     <header contenteditable="true"><h2>Between Tides</h2><p class="deck">An exhibition for the Kessler Museum</p></header>
+     <img width="680" height="120" src="../../assets/surf-aerial.webp" alt="A wave reaching the shore" class="sea">
+     <section contenteditable="true"><h3>The idea</h3><p>Twice a day the sea uncovers a strip of land that belongs to nobody. Between Tides invites visitors to walk through those six hours. The hall grows brighter as the water leaves and darker as it returns.</p></section>
+     <h3 contenteditable="true">The route</h3>
+     <div class="proposal-text">
+      <p class="route-live" contenteditable="true"><mark>Visitors enter at high tide, in near darkness. Eleven display cases stand along a <del class="hand-del">gently</del> curved path. Each holds what the sea left behind on one particular morning.</mark></p>
+      <p class="route-accepted" contenteditable="true">You enter at high tide, almost in the dark. Eleven cases line a curved path. Each one holds what the sea left on a single morning.</p>
+      <aside class="margin-note">
+       <div class="hand-note cluster"><svg class="icon" aria-hidden="true" style="width:15px;height:15px"><use href="../../kit/icons.svg#pen-line"></use></svg><span>Your edit: <del>gently</del> curved path</span></div>
+       <div class="pending">
+        <header class="cluster"><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt="">Claude’s suggestion</header>
+        <p class="dim">“Make ‘The route’ shorter and easier to read aloud.”</p>
+        <div class="proposed-copy">You enter at high tide, almost in the dark. Eleven cases line a curved path. Each one holds what the sea left on a single morning.</div>
+        <footer class="cluster"><button class="btn primary" data-set="route=accept"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg>Accept</button><button class="btn" data-set="route=reject">Reject</button><button class="action" title="Try again" aria-label="Try again" data-set="route=retry"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#refresh-cw"></use></svg></button></footer>
+       </div>
+       <p class="accepted ok">Suggestion accepted</p><p class="rejected">Your wording kept</p><p class="retry">Trying again…</p>
+       <button class="link undo-route" data-set="route=review">Undo</button>
+      </aside>
+     </div>
+     <section contenteditable="true"><h3>The cases</h3><p>All glass can be opened by one person in under two minutes, so the museum can change an object without calling us.</p></section>
+    </article>
+    <div class="ask cluster"><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt=""><textarea aria-label="Ask Claude" rows="1" placeholder="Ask Claude…"></textarea><a class="ck-send" aria-label="Continue in chat" href="chat.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up"></use></svg></a></div>
+   </div>
+  </div>
+ </section>
+ <nav class="edges" aria-label="Chat and results panes">
+  <a href="chat.html" class="slim middle"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-circle"></use></svg>Chat<span class="grow"></span><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt=""></a>
+  <a href="chat.html#results" class="slim out"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#layers-2"></use></svg>Results<span class="grow"></span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg></a>
+ </nav>
+</main>
+<section popover id="edits"><h2>Changes in Proposal.docx</h2><p>You removed “gently” from “gently curved path”.</p><p>09:42 · Claude updated the cost table on page 4.</p><a class="link" href="write.html#cost">See the table<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-right"></use></svg></a></section>
+<div popover id="style" class="menu"><button class="choice" data-set="size=large|normal">Larger text</button><button class="choice" data-set="face=sans|serif">Switch typeface</button></div>
+</body>
+</html>

@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Work in progress · Between Tides</title>
+  <link rel="stylesheet" href="../../kit/clanker.css">
+  <link rel="stylesheet" href="site.css">
+  <script src="../../kit/frame.js" defer></script>
+  <style>
+    .jobs .morning { max-height: 100%; padding: 8px 10px 24px; margin-inline: -10px; }
+    .jobs .thread { padding-bottom: clamp(24px, 5vh, 56px); }
+    .jobs h1 { margin-bottom: clamp(16px, 3vh, 30px); }
+    .jobs .day { gap: 16px; }
+    .jobs .day button { font-size: var(--small); color: var(--muted); }
+    .jobs li { margin-top: clamp(12px, 2.2vh, 26px); }
+    .jobs li:first-child { margin-bottom: clamp(20px, 3.6vh, 40px); }
+    .jobs .job-row { display: flex; align-items: baseline; justify-content: space-between; gap: 18px; }
+    .jobs .job-act { font: 480 var(--small)/1.4 var(--font); color: var(--muted); white-space: nowrap; flex: none; }
+    .jobs .job-act:hover { color: var(--link); }
+    .jobs .solid { min-height: 38px; flex: none; }
+    [data-sent=yes] .waiting { display: none; }
+    [data-sent=yes] .sent { display: block; }
+    [data-sort=paused] .sort-running, [data-sched=paused] .sched-on { display: none; }
+    [data-sort=paused] .sort-paused, [data-sched=paused] .sched-paused { display: inline; }
+    .allowance-list { margin-top: 14px; display: grid; gap: 10px; }
+    .allowance-list li { display: flex; align-items: center; gap: 10px; font-size: var(--label); }
+    .allowance-list .meta { margin-left: auto; font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body class="start jobs">
+  <main class="column" aria-label="Work in progress">
+    <header class="mast">
+      <button class="word project" popovertarget="project"><img class="brand" width="22" height="22" src="../../kit/marks/clanker.svg" alt="">Between Tides <svg aria-hidden="true" class="icon down"><use href="../../kit/icons.svg#chevron-down"></use></svg></button>
+      <nav id="project" popover class="menu" aria-label="Between Tides">
+        <p class="meta">Documents / Between Tides</p>
+        <a class="word" href="signature.html">What changed</a>
+        <a class="word" href="chat.html">Glass quote</a>
+        <a class="word" href="agents.html">Work in progress</a>
+        <a class="word" href="context.html">What Claude can see</a>
+      </nav>
+      <a class="word" href="files.html">Files</a>
+    </header>
+    <div class="morning scroll">
+      <div class="thread">
+        <div class="day stop row">
+          <time datetime="2027-01-12">Tuesday, 12 January 2027</time>
+          <button class="link" popovertarget="allowances">Allowances</button>
+        </div>
+        <h1>Work in progress</h1>
+        <ul class="prose">
+          <li class="stop">
+            <div class="row spread waiting"><span>Claude drafted an email to Jonas about the extra <strong>€400</strong>.</span><button class="solid" popovertarget="email">Review email</button></div>
+            <span class="redo sent">You sent the email to Jonas about the extra €400.</span>
+          </li>
+          <li class="job-row">
+            <span>Gemini has sorted 131 of 214 site photos <span class="muted sort-running">with about 6 minutes left.</span><span class="muted redo sort-paused">and is paused.</span></span>
+            <button class="link job-act" data-set="sort=paused|running"><span class="sort-running">Pause</span><span class="redo sort-paused">Resume</span></button>
+          </li>
+          <li class="job-row">
+            <span>The <a href="video.html">teaser captions</a> Codex finished at 09:20 <span class="muted">are ready to check.</span></span>
+            <a class="link job-act" href="video.html">Check captions</a>
+          </li>
+          <li class="job-row">
+            <span>You accepted Claude’s <a href="signature.html">shorter wall texts</a> yesterday.</span>
+            <a class="link job-act" href="signature.html">What changed</a>
+          </li>
+          <li class="job-row">
+            <span>Claude checks delivery dates with suppliers <span class="muted sched-on">every weekday at 08:00.</span><span class="muted redo sched-paused">(paused).</span></span>
+            <button class="link job-act" data-set="sched=paused|on"><span class="sched-on">Pause</span><span class="redo sched-paused">Resume</span></button>
+          </li>
+        </ul>
+      </div>
+      <div class="dock">
+        <a class="sentence" href="context.html">Claude has 8 things in view. Private is off limits. <svg aria-hidden="true" class="icon down"><use href="../../kit/icons.svg#chevron-right"></use></svg></a>
+        <form class="ck-composer" action="chat.html">
+          <textarea rows="1" aria-label="Message" required placeholder="Ask about Between Tides…"></textarea>
+          <div class="ck-bar">
+            <a class="ck-tool" href="files.html" aria-label="Add a file"><svg aria-hidden="true" class="icon"><use href="../../kit/icons.svg#plus"></use></svg></a>
+            <button type="button" class="ck-tool" popovertarget="provider"><span class="row choice Claude"><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt=""> Claude</span><span class="row choice Codex"><img class="mark" width="16" height="16" src="../../kit/marks/codex.svg" alt=""> Codex</span><span class="row choice Gemini"><img class="mark" width="16" height="16" src="../../kit/marks/gemini.svg" alt=""> Gemini</span><svg aria-hidden="true" class="icon down"><use href="../../kit/icons.svg#chevron-down"></use></svg></button>
+            <div class="menu" id="provider" popover>
+              <button type="button" class="word" data-set="provider=Claude" popovertarget="provider" popovertargetaction="hide"><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt=""> Claude</button>
+              <button type="button" class="word" data-set="provider=Codex" popovertarget="provider" popovertargetaction="hide"><img class="mark" width="16" height="16" src="../../kit/marks/codex.svg" alt=""> Codex</button>
+              <button type="button" class="word" data-set="provider=Gemini" popovertarget="provider" popovertargetaction="hide"><img class="mark" width="16" height="16" src="../../kit/marks/gemini.svg" alt=""> Gemini</button>
+            </div>
+            <span class="gap"></span>
+            <button class="ck-send" aria-label="Send message" disabled><svg aria-hidden="true" class="icon"><use href="../../kit/icons.svg#arrow-up"></use></svg></button>
+            <button class="ck-send" aria-label="Send message"><svg aria-hidden="true" class="icon"><use href="../../kit/icons.svg#arrow-up"></use></svg></button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </main>
+  <section id="allowances" popover>
+    <div class="row spread"><h2>Allowances</h2><button class="word" popovertarget="allowances">Close</button></div>
+    <p class="meta">Your subscriptions for Between Tides</p>
+    <ul class="allowance-list">
+      <li><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt=""><b>Claude</b><span class="meta">56% left until 13:00</span></li>
+      <li><img class="mark" width="16" height="16" src="../../kit/marks/codex.svg" alt=""><b>Codex</b><span class="meta">53% left</span></li>
+      <li><img class="mark" width="16" height="16" src="../../kit/marks/gemini.svg" alt=""><b>Gemini</b><span class="meta">99% left</span></li>
+    </ul>
+  </section>
+  <article class="email" id="email" popover>
+    <div class="row spread"><h2>Email to Jonas Feld</h2><button class="word" popovertarget="email">Close</button></div>
+    <p class="meta">Kessler Museum · Draft</p>
+    <div contenteditable="true" aria-label="Email draft">
+      <p>Dear Jonas,</p>
+      <p>the revised glass quote brings the total to €145,400. That is €400 above the amount in clause 7.2, so we need your written approval before we order. The quote is attached.</p>
+      <p>Best,<br>Mara</p>
+    </div>
+    <a class="link meta" href="files.html#quote">Glass quote rev B.pdf</a>
+    <div class="actions"><button class="solid" data-set="sent=yes" popovertarget="email">Send</button><button class="word" popovertarget="email">Save draft</button></div>
+  </article>
+</body>
+</html>

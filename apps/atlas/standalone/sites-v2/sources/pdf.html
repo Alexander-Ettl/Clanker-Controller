@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-highlight="on">
+<head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1">
+ <title>Kessler agreement.pdf · Between Tides · Clanker</title>
+ <link rel="stylesheet" href="../../kit/clanker.css">
+ <link rel="stylesheet" href="site.css">
+ <script src="../../kit/frame.js" defer></script>
+<style>
+.agreement .paper { font-size:clamp(16.5px,1.22vw,20.5px); }
+.agreement h2 { font-size:2.05em; }
+.agreement p+p, #clause { margin-top:.66em; }
+#clause { position:relative; margin-bottom:.66em; scroll-margin-top:38vh; }
+#clause mark { background:#ffdf80; color:#2f2818; }
+[data-highlight=off] #clause mark { background:none; }
+.agreement .margin-note { top:-.4em; }
+.agreement .margin-note:before { top:19px; }
+.margin-note section+section { margin-top:var(--step); padding-top:var(--step); border-top:var(--line); }
+.margin-note p[contenteditable] { font-size:var(--body); }
+.signers { display:grid; grid-template-columns:1fr 1fr; gap:var(--pad); margin-top:1.1em; font:500 14px/1.5 var(--font); }
+.signed,.sign-here { display:flex; align-items:center; height:54px; margin:5px 0; border-bottom:1px solid #8b97a5; }
+.signed { font:italic 27px var(--font-document); letter-spacing:-.05em; }
+.sign-here { width:100%; justify-content:center; background:#e9f2ff; color:#0753a3; border:1px dashed #4885c6; border-radius:6px; }
+.signers time,.signers input { color:#465569; font-size:13px; }
+.signers input { background:none; border:none; padding:0; width:100%; }
+.signers input::placeholder { color:#465569; opacity:1; }
+[data-signed=yes] .signers input:placeholder-shown,.signers input:not(:placeholder-shown)+time,
+[data-signed=yes] .unsigned,html:not([data-signed=yes]) .complete { display:none; }
+.order { display:flex; gap:10px; margin:20px 0; }
+.order span { padding:18px 0; flex:1; text-align:center; border:var(--line); border-radius:6px; }
+.order .picked { border-color:var(--blue); }
+[data-move=up] .order span:nth-child(4) { order:1; }
+.order span:last-child { order:2; }
+#sign p { font:italic 26px var(--font-document); }
+@media (max-height:790px) {
+ .agreement .paper { font-size:15.5px; }
+ .agreement p+p,#clause { margin-block:.42em; }
+ .signers { margin-top:.48em; }
+ .signed,.sign-here { height:42px; }
+}
+</style>
+</head>
+<body class="pdf">
+<header class="top row">
+ <button class="project cluster" popovertarget="project"><img class="emblem" width="26" height="26" src="../../kit/marks/clanker.svg" alt="Clanker">Between Tides <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg></button>
+ <nav id="project" class="menu" popover>
+ <div class="choice minor"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#hard-drive"></use></svg>Documents / Between Tides</div>
+ <a class="choice" href="chat.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-circle"></use></svg>Glass quote</a>
+ <a class="choice" href="context.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#package"></use></svg>What Claude can see</a>
+ <a class="choice" href="home.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#square-pen"></use></svg>New chat</a>
+ </nav>
+
+ <nav class="cluster">
+ <a href="files.html" class="ghost"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder"></use></svg>Files</a>
+ <a href="agents.html" class="ghost"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#layers-2"></use></svg>Jobs<span class="dot"></span></a>
+ <span class="divider"></span><a class="ghost" href="signature.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#share"></use></svg>Hand it on</a>
+ </nav>
+</header>
+<main class="focus">
+ <nav class="edges" aria-label="Case pane">
+  <a href="context.html" class="slim in"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#package"></use></svg>Case<span class="meter"><i class="piece-0" style="--share:11"></i><i class="piece-1" style="--share:6"></i><i class="piece-2" style="--share:5"></i><i class="piece-3" style="--share:4"></i><i class="piece-4" style="--share:3"></i><i class="piece-5" style="--share:1"></i><i class="piece-6" style="--share:0.5"></i><i class="piece-7" style="--share:0.5"></i></span><span class="slim-pct nums">31%</span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-left"></use></svg></a>
+ </nav>
+ <section class="file-space reading">
+  <header class="file-bar row">
+   <h1 class="file-title"><span class="typeicon pdf"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file"></use></svg></span>Kessler agreement.pdf</h1>
+   <div class="cluster">
+    <button class="ghost" popovertarget="pages"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#files"></use></svg>Page 5 of 6 <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg></button>
+    <span class="divider"></span>
+    <button class="action" data-set="highlight=on|off"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#highlighter"></use></svg>Highlight</button>
+    <button class="ghost" popovertarget="comment"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-square-plus"></use></svg>Comment</button>
+    <button class="ghost" popovertarget="sign"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#signature"></use></svg>Sign</button>
+   </div>
+   <button class="btn">Open in Preview <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up-right"></use></svg></button>
+  </header>
+  <div class="scroller">
+   <div class="spread agreement">
+    <article class="paper">
+     <header class="bookline row">Kessler Museum<span>Between Tides &nbsp; / &nbsp; 5</span></header>
+     <h2>Services agreement</h2>
+     <p class="deck">between Kessler Museum and Studio Halden</p>
+     <h3>7 &nbsp;Fees and changes</h3>
+     <p>7.1 &nbsp;The fee covers design, fabrication and installation as described in Annex A.</p>
+     <div id="clause">
+      <p><mark>7.2 &nbsp;If the total cost exceeds €145,000, the Studio shall obtain the Museum's written approval before placing further orders.</mark></p>
+      <aside class="margin-note">
+       <section>
+        <header class="cluster"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-square"></use></svg>Your note</header>
+        <p contenteditable="true" aria-label="Your note">Ask Jonas before ordering the glass</p>
+       </section>
+       <section>
+        <header class="cluster"><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt="">Claude</header>
+        <p class="dim">“Explain 7.2 in plain words”</p>
+        <p>If the project costs more than €145,000, Kessler must agree in writing before you order anything else.</p>
+        <a class="link" href="chat.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-left"></use></svg>Back to the glass quote</a>
+       </section>
+      </aside>
+     </div>
+     <p>7.3 &nbsp;Invoices are payable within 30 days.</p>
+     <h3>8 &nbsp;Handover</h3>
+     <p>8.1 &nbsp;The exhibition shall be ready for inspection five working days before the opening.</p>
+     <h3>Signatures</h3>
+     <div class="signers">
+      <div>For the Museum<span class="signed">Jonas Feld</span><time>8 January 2027</time></div>
+      <div>For the Studio
+       <button class="sign-here cluster unsigned" popovertarget="sign"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#signature"></use></svg>Sign here</button>
+       <span class="signed complete">Mara Lindqvist</span>
+       <input type="text" placeholder="Add date" aria-label="Date signed">
+       <time class="complete">12 January 2027</time>
+      </div>
+     </div>
+    </article>
+    <div class="ask cluster"><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt=""><textarea aria-label="Ask Claude" rows="1" placeholder="Ask Claude…"></textarea><a class="ck-send" aria-label="Continue in chat" href="chat.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up"></use></svg></a></div>
+   </div>
+  </div>
+ </section>
+ <nav class="edges" aria-label="Chat and results panes">
+  <a href="chat.html" class="slim middle"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-circle"></use></svg>Chat<span class="grow"></span><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt=""></a>
+  <a href="chat.html#results" class="slim out"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#layers-2"></use></svg>Results<span class="grow"></span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg></a>
+ </nav>
+</main>
+<section popover id="sign">
+ <h2>Sign for Studio Halden</h2>
+ <p>Mara Lindqvist</p><time>12 January 2027</time>
+ <footer class="row"><button class="ghost" popovertarget="sign">Cancel</button>
+ <button class="btn primary unsigned" popovertarget="sign" data-set="signed=yes">Place signature</button>
+ <button class="btn complete" popovertarget="sign" data-set="signed=no">Remove signature</button></footer>
+</section>
+<section popover id="comment">
+ <h2>Comment on 7.2</h2>
+ <p contenteditable="true" aria-label="New comment">Add a comment…</p>
+ <button class="btn primary" popovertarget="comment">Done</button>
+</section>
+<section popover id="pages">
+ <h2>Reorder pages</h2>
+ <div class="order"><span>1</span><span>2</span><span>3</span><span>4</span><span class="picked">5</span><span>6</span></div>
+ <footer class="row"><button class="ghost" data-set="move=up|back"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-left"></use></svg>Swap pages 4 and 5</button><button class="btn primary" popovertarget="pages">Done</button></footer>
+</section>
+</body>
+</html>

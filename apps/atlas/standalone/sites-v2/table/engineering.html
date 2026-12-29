@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-model="Claude" data-fit="original" data-pose="peak">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pick motion · Clanker</title>
+  <link rel="stylesheet" href="../../kit/clanker.css">
+  <link rel="stylesheet" href="site.css">
+  <script src="../../kit/frame.js" defer></script>
+</head>
+<body class="engineer">
+<header class="bar"><div class="crumb"><div class="cluster glass"><a class="btn brand" href="files.html"><img class="mark" width="18" height="18" src="../../kit/marks/clanker.svg" alt="">Robot cell<svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg></a></div><svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg>Pick motion</div>
+<nav class="cluster glass" aria-label="Project"><a class="btn " href="files.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#layout-grid"></use></svg>Table</a><a class="btn " href="chat.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#messages-square"></use></svg>Chats</a><a class="btn " href="agents.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#inbox"></use></svg>Jobs<span class="dot"></span></a><span class="divide"></span><a class="btn " href="context.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye"></use></svg>In view</a></nav></header>
+<main>
+ <div class="cell-study">
+  <article class="paper cell-view">
+   <div class="row between"><h2>Pick cell · UR5e</h2>
+    <div class="row"><button class="btn" data-set="fit=original">Original</button><button class="btn" data-set="fit=preview">Raised bar</button></div>
+   </div>
+   <div class="poses">
+    <img class="original start" src="../../assets/arm-original-1.jpg" alt="Robot at pose 1 with original crossbar">
+    <img class="original peak" src="../../assets/arm-original-43.jpg" alt="Robot at pose 43 with original crossbar">
+    <img class="original end" src="../../assets/arm-original-91.jpg" alt="Robot at pose 91 with original crossbar">
+    <img class="revised start" src="../../assets/arm-revised-1.jpg" alt="Robot at pose 1 with revised crossbar">
+    <img class="revised peak" src="../../assets/arm-revised-43.jpg" alt="Robot at pose 43 with revised crossbar">
+    <img class="revised end" src="../../assets/arm-revised-91.jpg" alt="Robot at pose 91 with revised crossbar">
+    <div class="peak ring"></div>
+   </div>
+   <div class="row between"><b>Elbow height</b><span class="muted small">91 poses · 3 seconds</span></div>
+   <svg viewBox="0 0 720 72" aria-label="Elbow height peaks at pose 43" role="img">
+    <path d="M0 70 L0 45.4 L8 45.3 L16 45.2 L24 44.9 L32 44.5 L40 44.0 L48 43.4 L56 42.7 L64 41.9 L72 41.0 L80 40.0 L88 39.0 L96 37.9 L104 36.8 L112 35.6 L120 34.3 L128 33.0 L136 31.7 L144 30.4 L152 29.1 L160 27.7 L168 26.3 L176 24.9 L184 23.6 L192 22.3 L200 21.0 L208 19.7 L216 18.5 L224 17.3 L232 16.2 L240 15.1 L248 14.1 L256 13.1 L264 12.3 L272 11.5 L280 10.8 L288 10.2 L296 9.6 L304 9.2 L312 8.9 L320 8.7 L328 8.5 L336 8.5 L344 8.6 L352 8.8 L360 9.0 L368 9.4 L376 9.9 L384 10.5 L392 11.2 L400 12.0 L408 12.9 L416 13.9 L424 15.0 L432 16.1 L440 17.4 L448 18.7 L456 20.2 L464 21.6 L472 23.1 L480 24.7 L488 26.4 L496 28.1 L504 29.8 L512 31.5 L520 33.3 L528 35.1 L536 37.0 L544 38.8 L552 40.6 L560 42.4 L568 44.1 L576 45.9 L584 47.6 L592 49.3 L600 51.0 L608 52.5 L616 54.0 L624 55.4 L632 56.8 L640 58.0 L648 59.2 L656 60.3 L664 61.3 L672 62.1 L680 62.9 L688 63.5 L696 64.0 L704 64.3 L712 64.5 L720 64.6 V70Z" fill="var(--tint)" stroke="var(--blue)" stroke-width="1.7"/>
+    <path class="original" d="M0 28H720" stroke="var(--del)" stroke-width="2" stroke-dasharray="6 5"/>
+    <path class="start" d="M2 0V72" stroke="currentColor" stroke-width="3"/><path class="peak" d="M336 0V72" stroke="currentColor" stroke-width="3"/><path class="end" d="M718 0V72" stroke="currentColor" stroke-width="3"/>
+   </svg>
+   <div class="row between"><button class="btn" data-set="pose=start">Start · 1</button><button class="btn" data-set="pose=peak">Highest · 43</button><button class="btn" data-set="pose=end">Pick · 91</button></div>
+  </article>
+  <aside class="on-side">
+   <div class="slip response">
+    <div class="ck-you">Does the arm clear the crossbar during the pick?</div>
+    <div class="ck-who"><img class="mark" width="18" height="18" src="../../kit/marks/claude.svg" alt="">Claude</div>
+    <div aria-live="polite">
+     <p class="original"><strong>The elbow hits the crossbar.</strong> The gripper reaches the part, but the arm needs more room at pose 43.</p>
+     <p class="revised"><strong>52.4 mm minimum clearance.</strong> The elbow passes under the raised bar in all 91 sampled poses.</p>
+    </div>
+    <div class="cell-math">
+     <div class="row between">Bar underside <b class="original">620 mm</b><b class="revised">700 mm</b></div>
+     <div class="row between">Peak height <b>647.6 mm</b></div>
+     <div class="row between rule">Smallest gap <b class="original">−27.6 mm</b><b class="revised">+52.4 mm</b></div>
+    </div>
+    <p class="original">Try raising the bar by 80 mm. Keep the pick motion as it is.</p>
+    <p class="revised">Only the bar moved. The pick position and the original assembly are unchanged.</p>
+    <button class="btn solid original" data-set="fit=preview">Preview raised bar</button>
+    <button class="btn revised" data-set="fit=original">Show original</button>
+    <small>Elbow to bar only · Sampled motion</small>
+   </div>
+  </aside>
+ </div>
+</main>
+</body></html>

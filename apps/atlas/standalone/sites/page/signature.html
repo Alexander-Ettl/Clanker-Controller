@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-provider="Claude" >
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ready to share · Page</title>
+<link rel="stylesheet" href="../../kit/clanker.css">
+<link rel="stylesheet" href="site.css">
+<script src="../../kit/frame.js" defer></script>
+<style>
+.reading-copy .running { padding-bottom:12px; border-bottom:1px solid var(--line); margin-bottom:var(--space); }
+.reading-copy h1 { font-size:calc(var(--title)*1.15); }
+.reading-copy .subtitle { margin:5px 0 var(--space); }
+.reading-copy .panorama { height:clamp(115px,19vh,240px); object-position:50% 46%; }
+.reading-copy h2 { margin:var(--space) 0 7px; }
+.reading-copy .prose { line-height:1.47; }
+.amount { margin-top:var(--space); padding-top:calc(.75*var(--space)); border-top:1px solid var(--line); }
+.amount h2 { margin:0; justify-content:space-between; }
+.amount p { margin-top:8px; }
+.audience { top:calc(var(--space) + 32px); }
+.audience h2 { margin:0; color:var(--page-ink); font-size:calc(var(--base)*1.18); }
+.audience .action { margin-top:14px; }
+.omitted { top:2px; }
+.omitted li { padding:7px 0; border-bottom:1px solid var(--light-line); }
+.approval { top:calc(.75*var(--space)); }
+.approval p { margin:4px 0; }
+[data-shared=yes] .before-share, :root:not([data-shared=yes]) .after-share { display:none; }
+.after-share { color:var(--kept); }
+@media (max-height:790px) {
+  .reading-copy .panorama { height:15vh; }
+  .reading-copy h2 { margin-top:12px; }
+  .reading-copy .amount h2 { margin:0; }
+  .reading-copy .prose { line-height:1.4; }
+  .reading-copy .running { margin-bottom:12px; }
+  .omitted li { padding:4px 0; }
+}
+</style>
+</head>
+<body class="signature">
+<header class="windowbar"><img class="brand" src="../../kit/marks/clanker.svg" width="28" height="28" alt="Clanker"><div class="row crumb">Documents <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg> <strong>Between Tides</strong></div><span class="spacer"></span><a href="context.html" class="tool local" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#hard-drive"></use></svg>On this computer</a><span class="divider"></span><button class="mini" title="Page history" aria-label="Page history" popovertarget="history"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#history"></use></svg></button><a href="chat.html" class="tool share"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg>Close preview</a></header>
+<main class="sheet">
+<div class="folio">
+<nav class="outline" aria-label="Page outline"><a href="signature.html" class="cover" aria-current="page"><img class="" width="960" height="640" src="../../assets/cliffs.webp" alt="">Between Tides</a>
+<div class="index"><a href="agents.html" class="" ><i>01</i>Still open</a>
+<a href="chat.html" class="" ><i>02</i>The glass quote</a>
+<a href="write.html" class="" ><i>03</i>Proposal</a>
+<a href="pdf.html" class="" ><i>04</i>Agreement</a>
+<a href="photo.html" class="" ><i>05</i>Kessler hall</a>
+<a href="video.html" class="" ><i>06</i>Teaser</a>
+</div><div class="index endmatter"><a href="context.html" class="" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#list-ordered"></use></svg>Footnotes</a>
+<a href="files.html" class="" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#paperclip"></use></svg>Appendix</a></div></nav>
+<div class="column">
+<article class="reading-copy">
+<header class="anchor">
+<div class="running meta"><span>Studio Halden</span><time>12 January 2027</time></div>
+<h1>Between Tides</h1>
+<p class="subtitle">An exhibition for the Kessler Museum · Opens 14 March 2027</p>
+<aside class="note audience">
+<h2 class="before-share">Ready to share</h2><h2 class="after-share">Shared with Jonas</h2>
+<p class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye"></use></svg>Kessler Museum’s view</p>
+<button class="action before-share" popovertarget="share"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#share"></use></svg>Share this copy</button>
+<p class="after-share">Read-only copy</p>
+</aside>
+</header>
+<img class="panorama" src="../../assets/rocks-aerial.webp" alt="The sea washing over rocks at the water’s edge">
+<section class="anchor">
+<h2>The idea</h2>
+<p class="prose">Twice a day the sea uncovers a strip of land that belongs to nobody. Between Tides invites visitors to walk through those six hours. The hall grows brighter as the water leaves and darker as it returns.</p>
+<aside class="note omitted">
+<div class="by"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye-off"></use></svg>Left out of this copy</div>
+<ul><li>Your questions and answers</li><li>Margin notes and footnotes</li><li>Individual costs</li><li>Files and email drafts</li></ul>
+</aside>
+</section>
+<h2>The route</h2>
+<p class="prose">Visitors enter at high tide, in near darkness. Eleven display cases stand along a curved path. Each holds what the sea left behind on one particular morning.</p>
+<section class="amount anchor">
+<h2 class="row">Revised total<span>€145,400</span></h2>
+<p class="prose">Clause 7.2 requires the Museum’s written approval before we order.</p>
+<aside class="note approval"><div class="by"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg>Total included</div>
+<p>Kessler must approve the change.</p><a class="text-link" href="pdf.html">Read clause 7.2 <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up-right"></use></svg></a></aside>
+</section>
+</article>
+</div>
+</div>
+</main>
+<section popover id="share"><h2>Share Between Tides?</h2>
+<p>Jonas Feld at the Kessler Museum will receive a read-only copy of this page. Later edits stay on your computer.</p>
+<div class="row"><button class="tool" popovertarget="share">Cancel</button><span class="spacer"></span><button class="action" data-set="shared=yes" popovertarget="share"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#send"></use></svg>Send copy to Jonas</button></div></section>
+<section popover id="history" class=""><div class="row"><h2>Page history</h2><span class="spacer"></span><button class="mini" title="Close" aria-label="Close" popovertarget="history" popovertargetaction="hide"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button></div><ol><li><b>Today, 09:42</b><a href="write.html" class="" >Claude changed the cost table on page 4 of Proposal.docx.</a></li><li><b>09:41</b><a href="chat.html" class="" >Claude changed 2 cells in Budget.xlsx.</a></li><li><b>09:20</b><a href="video.html" class="" >Codex wrote captions for Teaser.mp4.</a></li><li><b>08:55</b><a href="files.html" class="" >Mara added Glass quote rev B.pdf.</a></li><li><b>11 January, 17:20</b><a href="files.html" class="" >Mara edited Meeting notes.md.</a></li><li><b>16:05</b><a href="agents.html" class="" >Mara accepted 9 of 11 changes to Wall texts.docx.</a></li><li><b>11:30</b><a href="video.html" class="" >Mara added Teaser.mp4.</a></li><li><b>8 January, 14:10</b><a href="pdf.html" class="" >Jonas Feld signed Kessler agreement.pdf.</a></li><li><b>6 January, 10:00</b><a href="files.html" class="" >Mara added 214 photos.</a></li></ol></section>
+</body>
+</html>

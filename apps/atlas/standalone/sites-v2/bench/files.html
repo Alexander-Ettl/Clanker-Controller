@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-rail="full" data-image="shells" >
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Display case 04 · Between Tides · Clanker</title>
+  <link rel="stylesheet" href="../../kit/clanker.css">
+  <link rel="stylesheet" href="site.css">
+  <script src="../../kit/frame.js" defer></script>
+<style>
+.model, .album { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.model { background: rgb(18 20 27); }
+[data-theme=light] .model { background: rgb(225 229 237); }
+.album, .files:has(#photos:target) .model { display: none; }
+.album:target { display: flex; }
+.preview { flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden; position: relative; }
+.preview img { width: 100%; height: 100%; object-fit: contain; position: absolute; }
+[data-zoom=in] .preview img { transform: scale(1.35); }
+[data-zoom=out] .preview img { transform: scale(.8); }
+.shelf { background: var(--tools); border-top: 1px solid var(--line); padding: 18px; display: grid; grid-auto-columns: 1fr; grid-auto-flow: column; gap: 12px; }
+.shelf :is(button,a) { text-align: center; font-size: 13px; padding: 3px; border-radius: 6px; min-width: 0; }
+.shelf img { width: 100%; object-fit: cover; height: clamp(58px,9vh,105px); border-radius: 5px; }
+.model .shelf img { margin-bottom: 8px; }
+.shelf :is([aria-current], [aria-pressed=true]) img { outline: 2px solid var(--link); outline-offset: 2px; }
+.shelf :is(button,a):hover { background: var(--hover); }
+.album .shelf { gap: 4px; padding-inline: 10px; }
+.album .shelf img { height: 7vh; }
+.album .preview img { display: none; padding: 12px; }
+[data-image="shells"] .preview .shells,
+[data-image="tide-pools"] .preview .tide-pools,
+[data-image="lighthouse"] .preview .lighthouse,
+[data-image="surf-aerial"] .preview .surf-aerial,
+[data-image="rocks-aerial"] .preview .rocks-aerial,
+[data-image="cliffs"] .preview .cliffs,
+[data-image="kelp-rocks"] .preview .kelp-rocks,
+[data-image="workshop"] .preview .workshop,
+[data-image="floor-plan"] .preview .floor-plan { display: block; }
+.files:has(#photos:target) .thread.existing { display: none; }
+.files:has(#photos:target) .f7 { background: none; }
+.files:has(#photos:target) .side .f9 { background: var(--picked); }
+[data-theme] .files .side .f7 img { object-fit: cover; }
+.file-thread { margin: auto 0 0; padding: 18px 0 14px; display: grid; gap: 14px; }
+.file-card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; display: grid; gap: 14px; }
+.file-card-head { display: flex; align-items: center; gap: 12px; }
+.file-card-icon { width: 38px; height: 38px; border-radius: 10px; background: var(--hover); border: 1px solid var(--rule); display: grid; place-items: center; color: var(--link); flex: none; }
+.file-card-icon .icon { width: 19px; height: 19px; }
+.file-card h1 { font-size: 16px; font-weight: 600; letter-spacing: -.02em; line-height: 1.25; }
+.file-card-meta { margin-top: 2px; font-size: 13px; color: var(--mute); }
+.file-facts { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13px; }
+.file-facts > div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.file-facts dt { color: var(--mute); }
+.file-facts dd { text-align: right; font-weight: 500; }
+.file-prompt { width: 100%; max-width: none; justify-content: space-between; padding: 12px 15px; }
+</style>
+</head>
+<body class="files">
+<aside class="side" aria-label="Between Tides">
+  <header class="cap">
+    <button class="project" popovertarget="project" ><img class="logo dark-only" src="../../kit/marks/clanker-dark.svg" alt="" width="16" height="16"><img class="logo light-only" src="../../kit/marks/clanker.svg" alt="" width="16" height="16">Between Tides<svg class="icon tiny" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg></button>
+    <button class="tool" data-set="rail=icons|full" title="Toggle file names" aria-label="Toggle file names"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#panel-left"></use></svg></button>
+  </header>
+  <nav class="library" aria-label="Project">
+    <div class="section-title"><a class="link-files" href="files.html">Files</a><span class="end"><button class="tool" popovertarget="find" title="Find a file" aria-label="Find a file"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#search"></use></svg></button><button class="tool" popovertarget="add" title="Add to folder" aria-label="Add to folder"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg></button></span></div>
+    <a class="item file f0" href="write.html" title="Proposal.docx" aria-label="Proposal.docx"><span class="file-icon"><span class="mini proposal"></span></span><span class="text">Proposal</span></a>
+    <a class="item file f1" href="chat.html" title="Budget.xlsx" aria-label="Budget.xlsx"><span class="file-icon"><span class="mini sheet"></span></span><span class="text">Budget</span></a>
+    <a class="item file f2" href="pdf.html" title="Kessler agreement.pdf" aria-label="Kessler agreement.pdf"><span class="file-icon"><span class="mini agreement-doc"></span></span><span class="text">Kessler agreement</span></a>
+    <button class="item file f3" popovertarget="glass" title="Glass quote rev B.pdf" aria-label="Glass quote rev B.pdf"><span class="file-icon"><span class="mini quote-doc"></span></span><span class="text">Glass quote rev B</span></button>
+    <button class="item file f4" popovertarget="wall" title="Wall texts.docx" aria-label="Wall texts.docx"><span class="file-icon"><span class="mini doc"></span></span><span class="text">Wall texts</span></button>
+    <a class="item file f5" href="photo.html" title="Kessler hall.jpg" aria-label="Kessler hall.jpg"><span class="file-icon"><img class="" src="../../assets/venue-hall.webp" width="24" height="20" alt=""></span><span class="text">Kessler hall</span></a>
+    <a class="item file f6" href="video.html" title="Teaser.mp4" aria-label="Teaser.mp4"><span class="file-icon"><img class="" src="../../assets/teaser-poster.webp" width="24" height="20" alt=""></span><span class="text">Teaser</span></a>
+    <a aria-current="page" class="item file f7" href="files.html" title="Display case 04.step" aria-label="Display case 04.step"><span class="file-icon"><img class="" src="../../assets/case-04-light.webp" width="24" height="20" alt=""></span><span class="text">Display case 04</span></a>
+    <button class="item file f8" popovertarget="notes" title="Meeting notes.md" aria-label="Meeting notes.md"><span class="file-icon"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg></span><span class="text">Meeting notes</span></button>
+    <a class="item file f9" href="files.html#photos" title="Photos" aria-label="Photos"><span class="file-icon"><svg class="icon folder" aria-hidden="true"><use href="../../kit/icons.svg#images"></use></svg></span><span class="text">Photos</span></a>
+    <button class="item file f10" popovertarget="contracts" title="Contracts" aria-label="Contracts"><span class="file-icon"><svg class="icon folder" aria-hidden="true"><use href="../../kit/icons.svg#folder"></use></svg></span><span class="text">Contracts</span></button>
+    <button class="item file f11" popovertarget="private" title="Private · Off limits" aria-label="Private · Off limits"><span class="file-icon"><svg class="icon folder" aria-hidden="true"><use href="../../kit/icons.svg#folder"></use></svg></span><span class="text">Private</span><span title="Off limits" class="visibility "><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#lock"></use></svg></span></button>
+    <div class="chats">
+      <div class="section-title">Chats<span class="end"><button class="tool" data-set="new=on|off" title="New chat" aria-label="New chat"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#square-pen"></use></svg></button></span></div>
+      <a class="item" href="chat.html" title="Glass quote" aria-label="Glass quote"><span class="file-icon"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-circle"></use></svg></span><span class="text">Glass quote</span></a>
+      <button class="item" popovertarget="wall" title="Wall texts, shorter and warmer" aria-label="Wall texts, shorter and warmer"><span class="file-icon"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-circle"></use></svg></span><span class="text">Wall texts, shorter and warmer</span></button>
+      <a class="item" href="agents.html" title="Sort the site photos" aria-label="Sort the site photos"><span class="file-icon"><svg class="icon running" aria-hidden="true"><use href="../../kit/icons.svg#loader-circle"></use></svg></span><span class="text">Sort the site photos</span></a>
+      <a class="item" href="files.html" title="Which cases need climate control?" aria-label="Which cases need climate control?"><span class="file-icon"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-circle"></use></svg></span><span class="text">Which cases need climate control?</span></a>
+    </div>
+  </nav>
+  <a class="job-link" href="agents.html" title="Jobs needing you" aria-label="Jobs needing you"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#activity"></use></svg><span class="text">Jobs</span><span class="end small alert"><span class="dot"></span>Needs you</span></a>
+</aside>
+<main aria-label="Display case 04">
+<nav class="tabs cap" aria-label="Open work"><a aria-current="page" class="tab" href="files.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder-open"></use></svg>Files</a><a class="tab" href="write.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg>Proposal</a><a class="tab" href="chat.html#budget"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-spreadsheet"></use></svg>Budget</a><span class="end"><button class="tool" popovertarget="history" title="Recent changes" aria-label="Recent changes"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#history"></use></svg></button></span></nav>
+<section class="model" aria-label="Model preview">
+<div class="tools"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#box"></use></svg><b>Display case 04</b><span class="dim">STEP · 3.1 MB</span><span class="divider"></span><button class="tool" data-set="zoom=out|normal" title="Zoom out" aria-label="Zoom out"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#zoom-out"></use></svg></button><button class="tool" data-set="zoom=in|normal" title="Zoom in" aria-label="Zoom in"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#zoom-in"></use></svg></button><div class="end"><button class="btn dim" popovertarget="external"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#external-link"></use></svg>Open in FreeCAD</button></div></div>
+<figure class="preview"><img src="../../assets/case-04-dark.webp" alt="Display case 04" class="dark-only"><img src="../../assets/case-04-light.webp" alt="Display case 04" class="light-only"></figure>
+<nav class="shelf" aria-label="Visual files">
+<a href="photo.html"><img src="../../assets/venue-hall.webp" alt="">Kessler hall</a>
+<a href="video.html"><img src="../../assets/teaser-poster.webp" alt="">Teaser</a>
+<a href="#model" id="model" aria-current="page"><img src="../../assets/case-04-light.webp" alt="">Display case 04</a>
+<a href="#photos"><img src="../../assets/shells.webp" alt="">Photos</a>
+</nav>
+</section>
+<section class="album" id="photos" aria-label="Photos">
+<div class="tools"><a class="btn" href="#model"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-left"></use></svg>Between Tides</a><svg class="icon tiny" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg><b>Photos</b><span class="dim">214 photos</span><div class="end"><a class="btn dim" href="agents.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#loader-circle"></use></svg>Sort the site photos</a></div></div>
+<figure class="preview"><img src="../../assets/shells.webp" alt="shells" class="shells"><img src="../../assets/tide-pools.webp" alt="tide pools" class="tide-pools"><img src="../../assets/lighthouse.webp" alt="lighthouse" class="lighthouse"><img src="../../assets/surf-aerial.webp" alt="surf aerial" class="surf-aerial"><img src="../../assets/rocks-aerial.webp" alt="rocks aerial" class="rocks-aerial"><img src="../../assets/cliffs.webp" alt="cliffs" class="cliffs"><img src="../../assets/kelp-rocks.webp" alt="kelp rocks" class="kelp-rocks"><img src="../../assets/workshop.webp" alt="workshop" class="workshop"><img src="../../assets/floor-plan.webp" alt="floor plan" class="floor-plan"></figure>
+<div class="shelf"><button data-set="image=shells" aria-label="shells"><img src="../../assets/shells.webp" alt=""></button><button data-set="image=tide-pools" aria-label="tide pools"><img src="../../assets/tide-pools.webp" alt=""></button><button data-set="image=lighthouse" aria-label="lighthouse"><img src="../../assets/lighthouse.webp" alt=""></button><button data-set="image=surf-aerial" aria-label="surf aerial"><img src="../../assets/surf-aerial.webp" alt=""></button><button data-set="image=rocks-aerial" aria-label="rocks aerial"><img src="../../assets/rocks-aerial.webp" alt=""></button><button data-set="image=cliffs" aria-label="cliffs"><img src="../../assets/cliffs.webp" alt=""></button><button data-set="image=kelp-rocks" aria-label="kelp rocks"><img src="../../assets/kelp-rocks.webp" alt=""></button><button data-set="image=workshop" aria-label="workshop"><img src="../../assets/workshop.webp" alt=""></button><button data-set="image=floor-plan" aria-label="floor plan"><img src="../../assets/floor-plan.webp" alt=""></button></div>
+</section>
+</main>
+<aside class="talk" aria-label="Conversation">
+<header class="cap"><h2 class="existing">Display cases</h2><h2 class="fresh">New chat</h2><div class="end"><button class="tool" data-set="new=on|off" title="New chat" aria-label="New chat"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#square-pen"></use></svg></button><button class="tool" popovertarget="options" title="Chat options" aria-label="Chat options"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#more-horizontal"></use></svg></button></div></header>
+<div class="transcript">
+  <div class="thread existing file-thread">
+    <section class="file-card" aria-label="Display case 04 details">
+      <div class="file-card-head">
+        <span class="file-card-icon"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#box"></use></svg></span>
+        <div>
+          <h1>Display case 04.step</h1>
+          <p class="file-card-meta">3D model · 3.1 MB</p>
+        </div>
+      </div>
+      <dl class="file-facts">
+        <div><dt>Modified</dt><dd>5 January</dd></div>
+        <div><dt>In Proposal</dt><dd><a class="link" href="write.html">11 cases in Proposal</a></dd></div>
+        <div><dt>Glass quote</dt><dd><button class="link" popovertarget="glass">€34,900 · Nordglas</button></dd></div>
+      </dl>
+    </section>
+    <button class="suggest file-prompt" data-set="suggest=on|off">Which cases need climate control?<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up-right"></use></svg></button>
+  </div>
+  <div class="thread fresh"><div class="welcome"><img class="logo dark-only" src="../../kit/marks/clanker-dark.svg" alt="" width="16" height="16"><img class="logo light-only" src="../../kit/marks/clanker.svg" alt="" width="16" height="16"><h1>What are we working on?</h1></div></div>
+</div>
+<div class="dock">
+  <button class="access" popovertarget="scope" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye"></use></svg>What Claude can see<svg class="icon tiny" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg></button>
+  <div class="ck-composer">
+    <div class="quoting small dim"><svg class="icon tiny" aria-hidden="true"><use href="../../kit/icons.svg#reply"></use></svg> Reply to Claude</div>
+    <textarea class="suggested" aria-label="Suggested question" rows="2">Which cases need climate control?</textarea>
+    <textarea class="save-question" aria-label="Find savings" rows="2">Find €400 to save</textarea>
+    <textarea class="existing" aria-label="Message" rows="2" placeholder="Ask about a file…"></textarea>
+    <textarea class="fresh" aria-label="New message" rows="2" placeholder="Ask anything…"></textarea>
+    <div class="ck-bar">
+      <button class="tool" popovertarget="add" title="Add a file" aria-label="Add a file"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg></button>
+      <button class="ck-tool provider claude chosen" popovertarget="providers" ><img class="mark" src="../../kit/marks/claude.svg" alt="" width="16" height="16">Claude<svg class="icon tiny" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg></button><button class="ck-tool provider codex" popovertarget="providers" ><img class="mark" src="../../kit/marks/codex.svg" alt="" width="16" height="16">Codex<svg class="icon tiny" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg></button><button class="ck-tool provider gemini" popovertarget="providers" ><img class="mark" src="../../kit/marks/gemini.svg" alt="" width="16" height="16">Gemini<svg class="icon tiny" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg></button>
+      <span class="gap"></span>
+      <button class="tool" data-set="recording=on|off" title="Dictate" aria-label="Dictate"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#mic"></use></svg></button>
+      <button class="ck-send" popovertarget="send" title="Send message" aria-label="Send message"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up"></use></svg></button>
+    </div>
+  </div>
+</div></aside>
+
+<section id="project" popover aria-label="Between Tides"><button class="tool close" popovertarget="project" popovertargetaction="hide" title="Close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button><h2>Between Tides</h2><div class="inline dim"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#hard-drive"></use></svg> Documents / Between Tides</div><p>Studio Halden · Mara Lindqvist</p><a class="btn subtle" href="files.html" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder-open"></use></svg>Browse files</a></section>
+<section id="private" popover aria-label="Private"><button class="tool close" popovertarget="private" popovertargetaction="hide" title="Close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button><h2>Private</h2><p>This folder is off limits for every AI.</p><button class="btn subtle" popovertarget="private" popovertargetaction="hide" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#lock"></use></svg>Close</button></section>
+<section id="add" popover aria-label="Add a file"><button class="tool close" popovertarget="add" popovertargetaction="hide" title="Close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button><h2>Add a file</h2><input type="file" aria-label="Choose from this computer"></section>
+<section id="options" popover aria-label="Chat options"><button class="tool close" popovertarget="options" popovertargetaction="hide" title="Close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button><h2>Chat options</h2><a class="btn" href="context.html" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye"></use></svg>What Claude can see</a><button class="btn" popovertarget="history" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#history"></use></svg>Recent changes</button><a class="btn" href="agents.html" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#activity"></use></svg>Jobs</a></section>
+<section id="providers" popover aria-label="Choose an AI"><button class="tool close" popovertarget="providers" popovertargetaction="hide" title="Close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button><h2>Choose an AI</h2><button class="item" data-set="provider=claude" popovertarget="providers" popovertargetaction="hide" ><img class="mark" src="../../kit/marks/claude.svg" alt="" width="16" height="16">Claude</button><button class="item" data-set="provider=codex" popovertarget="providers" popovertargetaction="hide" ><img class="mark" src="../../kit/marks/codex.svg" alt="" width="16" height="16">Codex</button><button class="item" data-set="provider=gemini" popovertarget="providers" popovertargetaction="hide" ><img class="mark" src="../../kit/marks/gemini.svg" alt="" width="16" height="16">Gemini</button></section>
+<section id="external" popover aria-label="Open in FreeCAD?"><button class="tool close" popovertarget="external" popovertargetaction="hide" title="Close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button><h2>Open in FreeCAD?</h2><p>Open the file on this computer with FreeCAD.</p><button class="btn primary" popovertarget="external" popovertargetaction="hide" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#external-link"></use></svg>Open in FreeCAD</button></section>
+<section id="scope" popover aria-label="In view"><button class="tool close" popovertarget="scope" popovertargetaction="hide" title="Close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button><h2>In view</h2><a class="item file f7" href="files.html" title="Display case 04.step" aria-label="Display case 04.step"><span class="file-icon"><img class="" src="../../assets/case-04-light.webp" width="24" height="20" alt=""></span><span class="text">Display case 04</span></a><a class="btn" href="context.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye"></use></svg>Project access</a></section>
+<section id="send" popover aria-label="Send message?"><button class="tool close" popovertarget="send" popovertargetaction="hide" title="Close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button><h2>Send message?</h2><p>Review the files in view before sending.</p><a class="btn subtle" href="context.html" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye"></use></svg>Review access</a></section>
+<section id="find" popover aria-label="Find a file"><button class="tool close" popovertarget="find" popovertargetaction="hide" title="Close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button><h2>Find a file</h2><input type="search" aria-label="File name" placeholder="File name" list="filenames"><datalist id="filenames"><option>Proposal</option><option>Budget</option><option>Kessler agreement</option><option>Glass quote rev B</option><option>Wall texts</option><option>Kessler hall</option><option>Teaser</option><option>Display case 04</option><option>Meeting notes</option><option>Photos</option><option>Contracts</option><option>Private</option></datalist><a class="item file f0" href="write.html" title="Proposal.docx" aria-label="Proposal.docx"><span class="file-icon"><span class="mini proposal"></span></span><span class="text">Proposal</span></a><a class="item file f1" href="chat.html" title="Budget.xlsx" aria-label="Budget.xlsx"><span class="file-icon"><span class="mini sheet"></span></span><span class="text">Budget</span></a><a class="item file f2" href="pdf.html" title="Kessler agreement.pdf" aria-label="Kessler agreement.pdf"><span class="file-icon"><span class="mini pdf"></span></span><span class="text">Kessler agreement</span></a><button class="item file f3" popovertarget="glass" title="Glass quote rev B.pdf" aria-label="Glass quote rev B.pdf"><span class="file-icon"><span class="mini pdf"></span></span><span class="text">Glass quote rev B</span></button><button class="item file f4" popovertarget="wall" title="Wall texts.docx" aria-label="Wall texts.docx"><span class="file-icon"><span class="mini doc"></span></span><span class="text">Wall texts</span></button><a class="item file f5" href="photo.html" title="Kessler hall.jpg" aria-label="Kessler hall.jpg"><span class="file-icon"><img class="" src="../../assets/venue-hall.webp" width="24" height="20" alt=""></span><span class="text">Kessler hall</span></a><a class="item file f6" href="video.html" title="Teaser.mp4" aria-label="Teaser.mp4"><span class="file-icon"><img class="" src="../../assets/teaser-poster.webp" width="24" height="20" alt=""></span><span class="text">Teaser</span></a><a class="item file f7" href="files.html" title="Display case 04.step" aria-label="Display case 04.step"><span class="file-icon"><img class="" src="../../assets/case-04-light.webp" width="24" height="20" alt=""></span><span class="text">Display case 04</span></a><button class="item file f8" popovertarget="notes" title="Meeting notes.md" aria-label="Meeting notes.md"><span class="file-icon"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg></span><span class="text">Meeting notes</span></button><a class="item file f9" href="files.html#photos" title="Photos" aria-label="Photos"><span class="file-icon"><svg class="icon folder" aria-hidden="true"><use href="../../kit/icons.svg#images"></use></svg></span><span class="text">Photos</span></a><button class="item file f10" popovertarget="contracts" title="Contracts" aria-label="Contracts"><span class="file-icon"><svg class="icon folder" aria-hidden="true"><use href="../../kit/icons.svg#folder"></use></svg></span><span class="text">Contracts</span></button><button class="item file f11" popovertarget="private" title="Private · Off limits" aria-label="Private · Off limits"><span class="file-icon"><svg class="icon folder" aria-hidden="true"><use href="../../kit/icons.svg#folder"></use></svg></span><span class="text">Private</span><span title="Off limits" class="visibility "><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#lock"></use></svg></span></button></section>
+<section id="glass" popover aria-label="Nordglas"><button class="tool close" popovertarget="glass" popovertargetaction="hide" title="Close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button><h2>Nordglas</h2><div class="dim">Quote, revision B · 12 January 2027</div><p>11 display case hoods, laminated safety glass, opened by one person: <b>€34,900</b></p><p>Replaces revision A (€31,500). Reason: thicker glass. Valid until 29 January 2027. Delivery four weeks after the order.</p><a class="btn subtle" href="chat.html" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-spreadsheet"></use></svg>View changes</a></section>
+<section id="wall" popover aria-label="Wall texts"><button class="tool close" popovertarget="wall" popovertargetaction="hide" title="Close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button><h2>Wall texts</h2><p class="dim">Yesterday · 9 of 11 changes accepted</p><p><del>The common limpet is a species of sea snail that is able to return to precisely the same position on its rock following each feeding excursion.</del></p><p>A limpet leaves its rock to eat. Then it finds its way back to exactly the same spot.</p><p><del>Visitors are kindly requested to observe that the lighting in this section has been reduced.</del></p><p>It gets darker here. Give your eyes a moment.</p></section>
+<section id="notes" popover aria-label="Meeting notes"><button class="tool close" popovertarget="notes" popovertargetaction="hide" title="Close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button><h2>Meeting notes</h2><p>Meeting notes.md · 4 KB</p><p>Edited yesterday by Mara Lindqvist</p></section>
+<section id="contracts" popover aria-label="Contracts"><button class="tool close" popovertarget="contracts" popovertargetaction="hide" title="Close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button><h2>Contracts</h2><p>5 files · 9 MB</p><p>Last changed 8 January</p></section>
+<section id="email" popover aria-label="Email to Jonas Feld"><button class="tool close" popovertarget="email" popovertargetaction="hide" title="Close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button><h2>Email to Jonas Feld</h2><div class="dim small">Kessler Museum · Draft</div><p contenteditable="true">Dear Jonas,<br><br>the revised glass quote brings the total to €145,400. That is €400 above the amount in clause 7.2, so we need your written approval before we order. The quote is attached.<br><br>Best,<br>Mara</p><button class="item file f3" popovertarget="glass" title="Glass quote rev B.pdf" aria-label="Glass quote rev B.pdf"><span class="file-icon"><span class="mini pdf"></span></span><span class="text">Glass quote rev B</span></button><div class="row"><button class="btn" popovertarget="email" popovertargetaction="hide" >Back to draft</button><button class="btn primary end" popovertarget="confirm" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#send"></use></svg>Send</button></div></section><section id="confirm" popover aria-label="Send to Jonas Feld?"><button class="tool close" popovertarget="confirm" popovertargetaction="hide" title="Close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button><h2>Send to Jonas Feld?</h2><p>Include Glass quote rev B.pdf with this email?</p><button class="btn subtle" popovertarget="confirm" popovertargetaction="hide" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#mail"></use></svg>Keep as draft</button></section>
+<section id="history" popover aria-label="Recent changes"><button class="tool close" popovertarget="history" popovertargetaction="hide" title="Close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button><h2>Recent changes</h2><div class="history">
+<a class="item" href="write.html#costs" ><time>09:42</time>Claude changed the cost table on page 4</a><a class="item" href="chat.html" ><time>09:41</time>Claude changed 2 cells in Budget</a><a class="item" href="video.html" ><time>09:20</time>Codex wrote captions for Teaser</a><button class="item" popovertarget="glass" ><time>08:55</time>Mara added Glass quote rev B</button><button class="item" popovertarget="notes" ><time>11 Jan</time>Mara edited Meeting notes</button><button class="item" popovertarget="wall" ><time>11 Jan</time>Mara accepted 9 of 11 changes to Wall texts</button><a class="item" href="video.html" ><time>11 Jan</time>Mara added Teaser</a><a class="item" href="pdf.html" ><time>8 Jan</time>Jonas Feld signed the agreement</a><a class="item" href="files.html#photos" ><time>6 Jan</time>Mara added 214 photos</a></div></section>
+</body>
+</html>

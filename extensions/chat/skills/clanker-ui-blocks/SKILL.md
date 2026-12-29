@@ -462,11 +462,46 @@ Sanitized inline `<svg viewBox="...">…</svg>` rendered natively in the DOM wit
 
 ### 19. `widget` — Sandboxed Generative HTML / CSS / JS
 
-When no preset fits and an interactive bespoke visual, simulation, configurator, or explainer will genuinely delight or clarify, emit `"type": "widget"` with `"html"`, optional `"css"`, `"js"` (or combined `"code"`). Runs inside a zero-network `<iframe sandbox="allow-scripts">` with Clanker's live dark/light design tokens pre-injected (`--bg`, `--surface`, `--recessed`, `--ink`, `--muted`, `--accent`, `--pos`, `--amber`, `--neg`, `--border`, `--corner-g3`), automatic height resizing, a runtime error boundary, and `window.clanker` (`setDelta(summary, values)`, `sendPrompt(prompt, label)`, `openFile(path)`). Keep widgets flat, calm, and responsive without nested-box clutter.
+When no preset fits and an interactive bespoke visual, simulation, configurator, or explainer will genuinely delight or clarify, emit a fenced ```` ```clanker-widget ```` block (or `"type": "widget"` with `"html"`, optional `"css"`, `"js"`). Runs inside a zero-network `<iframe sandbox="allow-scripts">` with Clanker's live dark/light tokens **and a built-in Clanker-native CSS kit** already pre-injected so you need almost zero boilerplate CSS while keeping full freedom to invent custom SVG, Canvas, or layouts:
+
+- **Unboxed layout & width:** `.ck-stack`, `.ck-stack-sm`, `.ck-row`, `.ck-between`, `.ck-split`, `.ck-grid`, `.ck-well` (borderless tonal surface — use sparingly only when a figure/canvas needs contrast), and `.ck-canvas-head` (compact legend + controls above a canvas). Typical chat pane width is `340–760px` (with a built-in host **Expand** button for full-width view and **Reset** button to restore defaults); add `@media (max-width: 480px)` rules for dense control bars.
+- **Controls & forms:** `.ck-field` > `.ck-field-head` (`.ck-label` + `.ck-val` mono tabular readout) + `.ck-hint`, `.ck-chips` > `.ck-chip` (`.is-active` preset pills), `.ck-toggle` (inline checkbox), `.ck-seg` (pill segmented tabs), `.ck-tabs` (underline tabs), `button` (default borderless tonal; `.primary` high-contrast neutral pill; `.accent` calm blue; `.ghost`), Clanker-styled `input[type=range]`, `input[type=color]`, `select`, `input`.
+- **Data & tones:** `.ck-kpis > .ck-kpi` (`.ck-kpi-label`, `.ck-kpi-val`, `.ck-kpi-sub` — unboxed hairline-divided KPIs, never boxes), `.ck-list > .ck-item` (flat hairline rows), `.ck-badge` (`.is-ok`, `.is-warn`, `.is-neg`, `.is-accent`), semantic text tones (`.is-ok`, `.is-warn`, `.is-neg`, `.is-accent` directly on `.ck-kpi-val`, `.ck-val`, or `td.num`), `pre` / `.ck-code`, `table`, `.ck-bar > .ck-bar-fill`.
+- **Motion (pick built-in presets or author custom keyframes/rAF):** `.ck-in` (gentle rise), `.ck-pop` (scale-in), `.ck-slide-l` / `.ck-slide-r` (directional tab enter), `.ck-grow-x` / `.ck-grow-y` (bars/meters growing from 0), `.ck-draw` (SVG stroke draw with `pathLength="100"`), `.ck-pulse`, `.ck-shimmer`, and `.ck-stagger` on any parent container (auto-staggers child entrances & `.ck-bar-fill` sweeps at 42 ms steps). Fixed `clanker-ui` blocks (`chart`, `metric`, `flowchart`, `board`, `cards`, `compare`, `timeline`, `checklist`, `heatmap`, `sequence`) also animate in smoothly once on first load automatically (pass `"animate": false` to disable).
+- **Runtime API:** `window.clanker`: `watchCanvas(canvas, cssHeight, (ctx, w, h, tokens, dpr) => ...)` (recommended: auto-runs `fitCanvas`, `ResizeObserver`, and `onTheme` redraws; returns `{ redraw, dispose }`), `fitCanvas(canvas, cssHeight)`, `alpha(cssColor, opacity)` (converts any CSS/token color to `rgba(...)` for canvas fills), `tokens()` (includes `fontSans` & `fontMono`), `onTheme(fn)`, `getState()` / `setState(obj)` (persists user controls across reloads), `setDelta(summary, values)` (auto-debounced ~120 ms), `copy(text, triggerBtn?)` (flashes `"Copied ✓"` on the button + host toast), `download(filename, textOrBlob, mimeType?)` (1-click native save for `.svg`, `.png`, `.csv`, `.json`, `.txt`, `.md`, `.html`, `.wav`), `tween(from, to, ms, onFrame, ease?)`, `countUp(el, to, opts?)`, `loop(fn)` (clamped-dt `rAF` that auto-pauses when hidden), `replay(root?)`, `ease` (`spring`, `out`, `inOut`, `linear`), `sendPrompt(prompt, label)`, `openFile(path)`. Zero-network **WebAudio** (`AudioContext`) is supported inside the sandbox.
+- **Taste discipline:** Sit directly on the chat canvas. Avoid nested bordered cards, bordered KPI boxes, uppercase tracked eyebrows, and colored badge borders.
 
 ## Bidirectional UI State Deltas
 
 Whenever the user adjusts a `calc` or `plot` slider, toggles a `checklist` box, clicks **Accept / Flag** on a `diff`, or selects a `timeline` item, Clanker surfaces a compact `UI delta` chip in the composer and automatically attaches `[UI state delta — <title>: <summary>]` to the user's next message.
+
+## Exporting to Standalone HTML, SVG, or JSON
+
+Every rendered `clanker-ui` block and `clanker-widget` supports direct sharing & presentation export (except `secure` blocks, which are never exportable):
+
+- **In the UI (right-click anywhere on a block or inside a `clanker-widget`):**
+  - **Export standalone HTML…** — builds a zero-network, single-file `.html` with Clanker's full runtime, CSS tokens, interactive controls, Dark/Light theme toggle, SVG/PNG download, and print styling.
+  - **Download SVG…** / **Download PNG…** — exports PowerPoint-ready vector SVGs (charts, plots, flowcharts, timelines, reactive SVGs, sequences, heatmaps, maps, and widget `<svg>` elements) or solid-background HiDPI PNGs from widget `<canvas>` elements.
+  - **Export JSON…** / **Export code block…** / **Copy code block** / **Inspect source** — saves or copies the raw JSON spec or fenced ```` ```clanker-ui ```` / ```` ```clanker-widget ```` snippet.
+- **From any AI agent (single-file HTML builder with all dependencies bundled automatically):**
+  Run `~/.clanker/clanker-ctl ui export` directly (runs offline, no daemon required):
+  ```bash
+  # From a clanker-ui JSON file, a raw clanker-widget HTML/CSS/JS file, or a Markdown file with fenced blocks:
+  ~/.clanker/clanker-ctl ui export --in spec.json --out simulator.html --theme dark
+  ~/.clanker/clanker-ctl ui export --in widget.html --kind widget --title "Hardware Unit Economics" --out simulator.html
+  ~/.clanker/clanker-ctl ui export --in transcript.md --block -1 --out simulator.html
+
+  # Or pipe directly from stdin (no temporary file needed):
+  ~/.clanker/clanker-ctl ui export --out simulator.html --stdin < spec.json
+
+  # Export raw JSON or fenced Markdown code block instead of HTML:
+  ~/.clanker/clanker-ctl ui export --in transcript.md --format json --out spec.json
+  ~/.clanker/clanker-ctl ui export --in spec.json --format markdown --out block.md
+
+  # Print exact on-disk paths of clanker-ui-blocks.css and compiled clanker-ui-blocks.js:
+  ~/.clanker/clanker-ctl ui assets
+  ```
+  When the user asks you to turn a visual you rendered inside Clanker Controller into a standalone single `.html` file they can send to colleagues or open in a presentation, run `~/.clanker/clanker-ctl ui export` and reply with the resulting absolute `.html` path.
 
 ## Safe Math Expression Syntax (`plot` & `calc`)
 

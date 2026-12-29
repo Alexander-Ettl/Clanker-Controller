@@ -1,0 +1,30 @@
+{
+  "title": "Windows",
+  "idea": "Call up one bar on your desktop and open just the windows you need.",
+  "theme": "dark",
+  "signature": "From any app",
+  "notes": {
+    "home": "The bar opens on the desktop with three grounded ways into the new folder.",
+    "chat": "Switch between Budget.xlsx and Proposal.docx p. 4 beside the conversation, with a single active composer.",
+    "files": "Browse the whole Between Tides folder in the launcher with a live preview of the selected file beside it.",
+    "write": "Edit the page with direct formatting controls and compare Claude’s shorter route with your wording in the margin.",
+    "pdf": "The highlighted clause, your note, Claude’s plain explanation and the empty signature line share one view.",
+    "photo": "Compare the lighter hall with the original while adjusting centred zero-tick sliders in the floating drawer.",
+    "video": "The strip keeps the chosen eight seconds between two handles with a clear muted state and tethered captions.",
+    "context": "One tethered window shows what Claude sees now, what is off limits and what left this computer today at a glance.",
+    "agents": "Review the email draft or find €400 to save while unchecked captions stay surfaced beside active jobs.",
+    "signature": "Call up the bar over Mail and take just the selected sentence with you."
+  },
+  "changes": {
+    "home": "Added quiet file and folder subtitles to Monday’s three starter rows so each destination is immediately grounded.",
+    "chat": "Removed the competing bottom input from the Budget window in favour of a clean status/undo footer, turned the top bar into a subtle ⌘K command pill, and added a Budget.xlsx / Proposal.docx p. 4 switcher.",
+    "files": "Upgraded the launcher into a full browsable project view listing all Between Tides files and folders alongside the live Glass quote rev B.pdf preview and quick 3D/photo previews.",
+    "write": "Added compact B, I, U direct-editing controls in the Proposal titlebar alongside Undo and Open in Word while sharpening the gently strikethrough diff.",
+    "pdf": "Added a quiet Review email link inside Claude’s tethered explanation card and strengthened light-mode window elevation and contrast.",
+    "photo": "Removed the duplicate Compare titlebar button in favour of one Before / after toggle and rebuilt all four sliders with symmetric ranges and subtle centre zero-ticks.",
+    "video": "Replaced the ambiguous mute icon with a clear Muted toggle pill, centred the trim readout on a collision-free grid and refined light-mode contrast.",
+    "context": "Removed hidden privacy tabs so In view now, What’s allowed / Off limits and Left this computer today are all visible simultaneously beside the chat.",
+    "agents": "Moved Captions for the teaser out of Finished into a top Ready to check group, added Find €400 to save beside Send, and fixed email draft capitalisation.",
+    "signature": "Fixed opening capitalisation in Jonas Feld’s email and refined light-mode depth and elevation on the floating bar and Mail window."
+  }
+}

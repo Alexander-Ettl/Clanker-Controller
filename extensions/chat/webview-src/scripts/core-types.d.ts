@@ -304,6 +304,7 @@ interface ClankerQueueRowElement extends HTMLElement {
   _queueBaseText?: string;
   queueTextRenderKey?: string;
   queuePlaceKey?: string;
+  queueSourceChatKey?: string;
 }
 
 interface ClankerToolFrameElement extends HTMLDivElement {

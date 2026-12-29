@@ -1,0 +1,30 @@
+{
+  "title": "Shelf",
+  "idea": "Select, then say. Pick a file, a few files or just part of one, and the tools and question follow your selection.",
+  "theme": "light",
+  "signature": "Find €400",
+  "notes": {
+    "home": "Mara starts with the three things in her folder and selects one to begin.",
+    "chat": "The conversation opens beside the two files Claude changed and the two it consulted.",
+    "files": "Three selected files share one palette for comparing, combining or asking about them.",
+    "write": "Mara can fix a phrase by hand and review Claude’s shorter paragraph in place.",
+    "pdf": "The highlighted clause keeps Mara’s note and her question beside the text she needs to sign.",
+    "photo": "Mara marks the people on the right and asks for a new version while keeping the original.",
+    "video": "A selection from 0:02 to 0:10 brings trim controls and the caption request to that stretch of film.",
+    "context": "The shelf separates what Claude has in view from what it can open and what has left the computer.",
+    "agents": "Mara can review a draft, check captions and follow the photos being sorted from their own shelves.",
+    "signature": "Trying €17,200 in the lighting cell previews a total of €145,000 before Mara changes the sheet."
+  },
+  "changes": {
+    "home": "Removed the nearly empty Monday sidebar and redundant Browse button so the three items breathe full-width above a quiet Day-1 ask bar.",
+    "chat": "Anchored the composer cleanly at the bottom of the chat pane and added per-file Undo controls on Budget.xlsx and Proposal.docx alongside Undo both.",
+    "files": "Resolved the 3-file vs text-selection conflict with a cohesive layered stack preview and tightened the shelf into 3 columns so all 13 items including Display case 04.step fit cleanly without clipping.",
+    "write": "Slimmed the middle file shelf to give the Word page more breathing room and sharpened dark-mode contrast inside the anchored suggestion palette.",
+    "pdf": "Positioned the clause 7.2 selection handles cleanly outside the numeral and surfaced Claude’s plain-words explanation inline alongside Mara’s note and Sign here.",
+    "photo": "Centered neutral slider scales with center reference ticks and refined the retoucher palette pointer and dark-mode contrast beside the marquee.",
+    "video": "Added a live subtitle preview directly on the video frame, moved the trim and bilingual caption palette off the picture into its own band above 0:02–0:10, and exposed both English and German captions at rest.",
+    "context": "Displayed Studio rules and memory text inline without info-icon popovers, added a direct Forget action, and pre-selected Site photos (6) so Shelf’s contextual removal bar is immediately visible.",
+    "agents": "Replaced the unlabeled gauge icon with a plain Allowances button, fixed email capitalization, and clarified section hierarchy plus inline sorting progress in the middle job shelf.",
+    "signature": "Formatted the live trial input as € 17,200, fixed column D width and input right-padding so controls never clip, and framed the green €145,000 Preview as a clean pill."
+  }
+}

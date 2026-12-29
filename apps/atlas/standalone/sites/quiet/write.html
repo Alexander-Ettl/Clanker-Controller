@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Proposal.docx · Between Tides</title>
+  <link rel="stylesheet" href="../../kit/clanker.css">
+  <link rel="stylesheet" href="site.css">
+  <script src="../../kit/frame.js" defer></script>
+</head>
+<body class="split write">
+  <section class="column" aria-label="Conversation">
+    <header class="mast">
+      <button class="word project" popovertarget="project"><img class="brand" width="22" height="22" src="../../kit/marks/clanker.svg" alt="">Between Tides <svg aria-hidden="true" class="icon down"><use href="../../kit/icons.svg#chevron-down"></use></svg></button>
+      <nav id="project" popover class="menu" aria-label="Between Tides">
+        <p class="meta">Documents / Between Tides</p>
+        <a class="word" href="signature.html">Today</a>
+        <a class="word" href="chat.html">Glass quote</a>
+        <a class="word" href="agents.html">Work in progress</a>
+        <a class="word" href="context.html">What Claude can see</a>
+      </nav>
+      <a class="word" href="files.html">Files</a>
+    </header>
+    <div class="scroll story">
+      <p class="bubble">Make 'The route' shorter and easier to read aloud.</p>
+      <section class="thread">
+        <div class="byline stop"><b>Your paragraph</b></div>
+        <div class="prose">
+          <p>Visitors enter at high tide, in near darkness. Eleven display cases stand along a <del class="muted">gently</del> curved path. Each holds what the sea left behind on one particular morning.</p>
+        </div>
+        <button class="meta link" data-set="gently=restore|remove"><span class="undo">Undo your edit</span><span class="redo">Redo your edit</span></button>
+      </section>
+    </div>
+    <div class="dock ">
+      <a class="sentence" href="context.html">Claude can see Proposal.docx. <svg aria-hidden="true" class="icon down"><use href="../../kit/icons.svg#chevron-right"></use></svg></a>
+      <form class="ck-composer" action="chat.html">
+        <textarea id="message" rows="1" aria-label="Message" required placeholder="Ask about Proposal.docx…"></textarea>
+        <div class="ck-bar">
+          <a class="ck-tool" href="files.html" aria-label="Add a file"><svg aria-hidden="true" class="icon"><use href="../../kit/icons.svg#plus"></use></svg></a>
+          <button type="button" class="ck-tool" popovertarget="provider"><span class="row choice Claude"><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt=""> Claude</span><span class="row choice Codex"><img class="mark" width="16" height="16" src="../../kit/marks/codex.svg" alt=""> Codex</span><span class="row choice Gemini"><img class="mark" width="16" height="16" src="../../kit/marks/gemini.svg" alt=""> Gemini</span><svg aria-hidden="true" class="icon down"><use href="../../kit/icons.svg#chevron-down"></use></svg></button>
+          <div class="menu" id="provider" popover>
+            <button type="button" class="word" data-set="provider=Claude" popovertarget="provider" popovertargetaction="hide"><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt=""> Claude</button>
+            <button type="button" class="word" data-set="provider=Codex" popovertarget="provider" popovertargetaction="hide"><img class="mark" width="16" height="16" src="../../kit/marks/codex.svg" alt=""> Codex</button>
+            <button type="button" class="word" data-set="provider=Gemini" popovertarget="provider" popovertargetaction="hide"><img class="mark" width="16" height="16" src="../../kit/marks/gemini.svg" alt=""> Gemini</button>
+          </div>
+          <span class="gap"></span>
+          <button class="ck-send" aria-label="Send message" disabled><svg aria-hidden="true" class="icon"><use href="../../kit/icons.svg#arrow-up"></use></svg></button>
+          <button class="ck-send" aria-label="Send message"><svg aria-hidden="true" class="icon"><use href="../../kit/icons.svg#arrow-up"></use></svg></button>
+        </div>
+      </form>
+    </div>
+  </section>
+  <main class="sheet">
+    <header class="tools">
+      <h2>Proposal.docx</h2>
+      <button class="word" data-set="edit=yes|no">Edit</button>
+      <a class="word" href="#message">Ask</a>
+      <button class="word" popovertarget="open-in">Open in Word</button>
+      <a class="word close" href="chat.html">Close</a>
+      <div id="open-in" popover class="menu">
+        <div class="meta">Documents / Between Tides</div>
+        <button class="word" popovertarget="open-in">Open Proposal.docx in Word</button>
+      </div>
+    </header>
+    <div class="scroll">
+      <article class="page">
+        <div class="running row spread"><span>Studio Halden</span><span>2 of 6</span></div>
+        <div class="editable" contenteditable="true" aria-label="Proposal introduction">
+          <h1>Between Tides</h1>
+          <p class="subtitle">An exhibition for the Kessler Museum</p>
+          <h2>The idea</h2>
+          <p>Twice a day the sea uncovers a strip of land that belongs to nobody. Between Tides invites visitors to walk through those six hours. The hall grows brighter as the water leaves and darker as it returns.</p>
+          <h2>The route</h2>
+        </div>
+        <p class="original editable" contenteditable="true" aria-label="Your paragraph">Visitors enter at high tide, in near darkness. Eleven display cases stand along a <span class="gently">gently </span>curved path. Each holds what the sea left behind on one particular morning.</p>
+        <p class="suggestion editable" contenteditable="true" aria-label="Suggested paragraph"><span class="proposed">You enter at high tide, almost in the dark. Eleven cases line a curved path. Each one holds what the sea left on a single morning.</span></p>
+        <div class="review">
+          <img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt=""><button class="meta link" popovertarget="compare">Claude’s suggestion</button>
+          <button class="solid" data-set="route=accept">Accept</button>
+          <button class="word" data-set="route=reject">Reject</button>
+          <button class="word" data-set="route=again">Try again</button>
+        </div>
+        <div class="resolved meta"><button class="link" data-set="route=review">Undo</button></div>
+        <div class="editable" contenteditable="true" aria-label="The cases">
+          <h2>The cases</h2>
+          <p>All glass can be opened by one person in under two minutes, so the museum can change an object without calling us.</p>
+        </div>
+      </article>
+    </div>
+    <section id="compare" popover>
+      <div class="row spread"><h2>Your paragraph</h2><button class="word" popovertarget="compare">Close</button></div>
+      <p class="prose">Visitors enter at high tide, in near darkness. Eleven display cases stand along a <span class="gently">gently </span>curved path. Each holds what the sea left behind on one particular morning.</p>
+      <button class="meta link" data-set="gently=restore|remove"><span class="undo">Undo removal of “gently”</span><span class="redo">Remove “gently”</span></button>
+      <h2>Claude’s suggestion</h2>
+      <p class="prose">You enter at high tide, almost in the dark. Eleven cases line a curved path. Each one holds what the sea left on a single morning.</p>
+    </section>
+  </main>
+</body>
+</html>

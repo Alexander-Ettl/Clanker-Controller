@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-rail="full">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Proposal · Between Tides · Clanker</title>
+  <link rel="stylesheet" href="../../kit/clanker.css">
+  <link rel="stylesheet" href="site.css">
+  <script src="../../kit/frame.js" defer></script>
+<style>
+.home .library { padding-top: 6px; }
+.home .day1-item { min-height: 54px; padding: 8px 10px; gap: 12px; }
+.home .day1-item + .day1-item { margin-top: 4px; }
+.home .day1-item .text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.home .file-title { font-weight: 540; line-height: 1.25; }
+.home .file-meta { font-size: 13px; color: var(--mute); font-weight: 420; line-height: 1.25; }
+.home .cover .banner img { height: clamp(172px, 26vh, 286px); object-position: 50% 48%; }
+.home .cover .type-area { padding: clamp(24px, 3.8vh, 44px) var(--margin) 0; margin-top: 0; }
+.home .cover-meta { font: 480 13px/1.4 var(--font); color: #525855; margin-bottom: 14px; }
+.home .cover h1 { font-size: clamp(36px, 4.4vh, 52px); letter-spacing: -.045em; }
+.home .cover .subtitle { margin-top: 6px; font-size: clamp(17px, 2vh, 21px); }
+.home .cover-rule { border: 0; border-top: 1px solid #d5d7d4; margin: clamp(18px, 3vh, 32px) 0 clamp(16px, 2.4vh, 26px); }
+.home .cover h2 { margin-top: 0; }
+.home .cover footer.folio { margin-top: clamp(28px, 5.5vh, 64px); padding-bottom: 24px; }
+.home .welcome { gap: 14px; width: 100%; }
+.home .welcome-note { max-width: 28ch; line-height: 1.45; }
+.home .starters { display: grid; gap: 9px; width: 100%; max-width: 300px; margin-top: 4px; }
+.home .starters .suggest { width: 100%; max-width: none; justify-content: space-between; padding: 11px 15px; }
+@media (max-height: 800px) {
+  .home .cover .banner img { height: 156px; }
+  .home .cover .type-area { padding-top: 18px; }
+  .home .cover-meta { margin-bottom: 8px; }
+  .home .cover-rule { margin: 14px 0 12px; }
+  .home .cover footer.folio { margin-top: 22px; padding-bottom: 16px; }
+  .home .day1-item { min-height: 48px; padding: 6px 10px; }
+}
+</style>
+</head>
+<body class="home">
+<aside class="side" aria-label="Between Tides">
+  <header class="cap">
+    <button class="project" popovertarget="project"><img class="logo dark-only" src="../../kit/marks/clanker-dark.svg" alt="" width="16" height="16"><img class="logo light-only" src="../../kit/marks/clanker.svg" alt="" width="16" height="16">Between Tides<svg class="icon tiny" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg></button>
+    <button class="tool" data-set="rail=icons|full" title="Toggle file names" aria-label="Toggle file names"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#panel-left"></use></svg></button>
+  </header>
+  <nav class="library" aria-label="Project">
+    <div class="section-title">Files<span class="end"><button class="tool" popovertarget="add" title="Add to folder" aria-label="Add to folder"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg></button></span></div>
+    <a aria-current="page" class="item file day1-item f0" href="write.html" title="Proposal.docx · 6 pages" aria-label="Proposal.docx · 6 pages" data-tip="Proposal · 6 pages"><span class="file-icon"><span class="mini proposal"></span></span><span class="text"><span class="file-title">Proposal</span><span class="file-meta">6 pages</span></span></a>
+    <a class="item file day1-item f1" href="chat.html" title="Budget.xlsx · €142,000" aria-label="Budget.xlsx · €142,000" data-tip="Budget · €142,000"><span class="file-icon"><span class="mini sheet"></span></span><span class="text"><span class="file-title">Budget</span><span class="file-meta number">€142,000</span></span></a>
+    <button class="item file day1-item f11" popovertarget="private" title="Private · Off limits" aria-label="Private · Off limits" data-tip="Private · Off limits"><span class="file-icon"><svg class="icon folder" aria-hidden="true"><use href="../../kit/icons.svg#folder"></use></svg></span><span class="text"><span class="file-title">Private</span><span class="file-meta">Off limits</span></span><span title="Off limits" class="visibility"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#lock"></use></svg></span></button>
+  </nav>
+  <div class="job-link local dim small" data-tip="On this computer"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#hard-drive"></use></svg><span class="text">On this computer</span></div>
+</aside>
+<main aria-label="Proposal">
+<nav class="tabs cap" aria-label="Open work"><a aria-current="page" class="tab" href="home.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg>Proposal</a><span class="end"></span></nav>
+<div class="tools"><span class="page-num">Page <b>1</b> of 6</span><span class="divider"></span><button class="tool" data-set="zoom=out|normal" title="Zoom out" aria-label="Zoom out"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#zoom-out"></use></svg></button><button class="tool" data-set="zoom=in|normal" title="Zoom in" aria-label="Zoom in"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#zoom-in"></use></svg></button>
+<span class="end"><button class="btn dim" popovertarget="external"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#external-link"></use></svg>Open in Word</button></span></div><section class="scroll pages"><article class="paper proposal cover">
+<div class="banner"><img src="../../assets/cliffs.webp" width="960" height="640" alt="Cliffs at the shore"></div>
+<div class="type-area">
+<div class="cover-meta">Studio Halden · Opens 14 March 2027</div>
+<h1>Between Tides</h1>
+<p class="subtitle">An exhibition for the Kessler Museum</p>
+<hr class="cover-rule">
+<h2>The idea</h2>
+<p contenteditable="true">Twice a day the sea uncovers a strip of land that belongs to nobody. Between Tides invites visitors to walk through those six hours. The hall grows brighter as the water leaves and darker as it returns.</p>
+</div><footer class="folio"><b>Studio Halden</b><span>1</span></footer>
+</article></section>
+</main>
+<aside class="talk" aria-label="Conversation">
+<header class="cap"><h2 class="existing">New chat</h2><h2 class="fresh">New chat</h2><div class="end"><button class="tool" popovertarget="options" title="Chat options" aria-label="Chat options"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#more-horizontal"></use></svg></button></div></header>
+<div class="transcript">
+  <div class="thread existing"><div class="date">Monday, 4 January</div><div class="welcome"><img class="logo dark-only" src="../../kit/marks/clanker-dark.svg" alt="" width="16" height="16"><img class="logo light-only" src="../../kit/marks/clanker.svg" alt="" width="16" height="16"><h1>What are we working on?</h1><p class="dim small welcome-note">Proposal and Budget are ready. Private stays off limits.</p><div class="starters"><button class="suggest" data-set="suggest=on|off">Do the two totals match?<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up-right"></use></svg></button><button class="suggest" data-set="suggest=alt|off">Summarise the proposal<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up-right"></use></svg></button></div></div></div>
+  <div class="thread fresh"><div class="welcome"><img class="logo dark-only" src="../../kit/marks/clanker-dark.svg" alt="" width="16" height="16"><img class="logo light-only" src="../../kit/marks/clanker.svg" alt="" width="16" height="16"><h1>What are we working on?</h1></div></div>
+</div>
+<div class="dock">
+  <div class="ck-composer">
+    <div class="quoting small dim"><svg class="icon tiny" aria-hidden="true"><use href="../../kit/icons.svg#reply"></use></svg> Reply to Claude</div>
+    <textarea class="suggested" aria-label="Suggested question" rows="2">Do the two totals match?</textarea>
+    <textarea class="suggested-alt" aria-label="Suggested question" rows="2">Summarise the proposal</textarea>
+    <textarea class="save-question" aria-label="Find savings" rows="2">Find €400 to save</textarea>
+    <textarea class="existing" aria-label="Message" rows="2" placeholder="Ask about Between Tides…"></textarea>
+    <textarea class="fresh" aria-label="New message" rows="2" placeholder="Ask anything…"></textarea>
+    <div class="ck-bar">
+      <button class="tool" popovertarget="add" title="Add a file" aria-label="Add a file"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg></button>
+      <button class="ck-tool provider claude chosen" popovertarget="providers"><img class="mark" src="../../kit/marks/claude.svg" alt="" width="16" height="16">Claude<svg class="icon tiny" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg></button><button class="ck-tool provider codex" popovertarget="providers"><img class="mark" src="../../kit/marks/codex.svg" alt="" width="16" height="16">Codex<svg class="icon tiny" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg></button><button class="ck-tool provider gemini" popovertarget="providers"><img class="mark" src="../../kit/marks/gemini.svg" alt="" width="16" height="16">Gemini<svg class="icon tiny" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg></button>
+      <span class="gap"></span>
+      <button class="tool" data-set="recording=on|off" title="Dictate" aria-label="Dictate"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#mic"></use></svg></button>
+      <a class="ck-send" href="chat.html" title="Send message" aria-label="Send message"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up"></use></svg></a>
+    </div>
+  </div>
+</div></aside>
+
+<section id="project" popover aria-label="Between Tides"><button class="tool close" popovertarget="project" popovertargetaction="hide" title="Close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button><h2>Between Tides</h2><div class="inline dim"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#hard-drive"></use></svg> Documents / Between Tides</div><p>Studio Halden · Mara Lindqvist</p></section>
+<section id="private" popover aria-label="Private"><button class="tool close" popovertarget="private" popovertargetaction="hide" title="Close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button><h2>Private</h2><p>This folder is off limits for every AI.</p><button class="btn subtle" popovertarget="private" popovertargetaction="hide"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#lock"></use></svg>Close</button></section>
+<section id="add" popover aria-label="Add a file"><button class="tool close" popovertarget="add" popovertargetaction="hide" title="Close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button><h2>Add a file</h2><input type="file" aria-label="Choose from this computer"></section>
+<section id="options" popover aria-label="Chat options"><button class="tool close" popovertarget="options" popovertargetaction="hide" title="Close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button><h2>Chat options</h2><p>Private is off limits. Nothing outside Between Tides is shared.</p></section>
+<section id="providers" popover aria-label="Choose an AI"><button class="tool close" popovertarget="providers" popovertargetaction="hide" title="Close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button><h2>Choose an AI</h2><button class="item" data-set="provider=claude" popovertarget="providers" popovertargetaction="hide"><img class="mark" src="../../kit/marks/claude.svg" alt="" width="16" height="16">Claude</button><button class="item" data-set="provider=codex" popovertarget="providers" popovertargetaction="hide"><img class="mark" src="../../kit/marks/codex.svg" alt="" width="16" height="16">Codex</button><button class="item" data-set="provider=gemini" popovertarget="providers" popovertargetaction="hide"><img class="mark" src="../../kit/marks/gemini.svg" alt="" width="16" height="16">Gemini</button></section>
+<section id="external" popover aria-label="Open in Word?"><button class="tool close" popovertarget="external" popovertargetaction="hide" title="Close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button><h2>Open in Word?</h2><p>Open the file on this computer with Word.</p><button class="btn primary" popovertarget="external" popovertargetaction="hide"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#external-link"></use></svg>Open in Word</button></section>
+
+</body>
+</html>

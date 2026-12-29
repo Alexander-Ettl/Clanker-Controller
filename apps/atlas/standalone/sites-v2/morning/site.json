@@ -1,0 +1,30 @@
+{
+  "title": "Morning",
+  "idea": "An inbox for work you hand over, opened to the decision that needs you.",
+  "theme": "light",
+  "signature": "New job",
+  "notes": {
+    "home": "Mara starts with the files on her computer and one invitation to hand over a job.",
+    "chat": "The glass quote comes back as a letter with the €400 decision above the changed files.",
+    "files": "Attachments stay together under the last job that touched them, with the budget open alongside.",
+    "write": "Mara can edit the proposal on the page and read Claude’s shorter route in the margin.",
+    "pdf": "The agreement opens at the highlighted clause with Mara’s note and Claude’s explanation beside it.",
+    "photo": "Mara can straighten and brighten the hall while she drafts a reply about the people on the right.",
+    "video": "A trimmed preview shares the window with the two captions waiting for Mara’s approval.",
+    "context": "The recipient line opens to show what Claude has in view, what it may open and what has already left the computer.",
+    "agents": "Sending the email to Jonas clears the last decision while the other jobs stay in sight.",
+    "signature": "Mara addresses a job like a letter, choosing who gets it, what goes along and when to ask first."
+  },
+  "changes": {
+    "home": "Added a quiet Day 1 quick-handover composer and starter chips beneath the sunrise stamp while keeping the calm Monday whitespace.",
+    "chat": "Surfaced a 1-line quote of Mara’s original request above Claude’s reply, an inline cost diff preview, and per-file Undo controls beside Undo both.",
+    "files": "Restored the visible send button in the reply composer, refined the Budget.xlsx delta header, and added rich thumbnails and group rhythm for Display case 04.step and Photos.",
+    "write": "Moved the formatting toolbar above the page to remove the right-column void, aligned Claude’s suggestion beside The route, and made Mara’s manual “gently” edit visible.",
+    "pdf": "Placed Highlight, Note and Pages cleanly above the PDF page, aligned the note and explanation beside Clause 7.2, and changed Open in Acrobat to Open in Preview.",
+    "photo": "Centered all four adjustment sliders on symmetric scales with zero-ticks matching their values, and added a split-view Before / after comparison.",
+    "video": "Added the current 0:06 / 0:12 playhead timecode and timeline playhead marker, and refined dark-mode timeline and caption contrast.",
+    "context": "Removed the contradictory delete button from This conversation and noted that Start fresh clears it.",
+    "agents": "Restored the visible send button, added a morning status and quiet allowances strip above a framed email draft card, and fixed capitalization in Jonas’s email.",
+    "signature": "Anchored What goes along cleanly to the right edge of the To row, unified attachment chips, and crisped dark-mode card elevation."
+  }
+}

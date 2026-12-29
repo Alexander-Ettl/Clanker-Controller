@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-model="Claude" >
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Jobs · Clanker</title>
+  <link rel="stylesheet" href="../../kit/clanker.css">
+  <link rel="stylesheet" href="site.css">
+  <script src="../../kit/frame.js" defer></script>
+<style>
+.trays { display:grid; grid-template-columns:1.26fr 1fr 1fr; gap:3.5vw; align-items:start; width:min(87vw,155vh); font-size:var(--copy); }
+.jobs-column { display:grid; gap:4vh; }
+.jobs-column:first-child { align-self:end; padding-bottom:1vh; }
+.jobs-column:nth-child(2) { padding:4vh 0 6vh; }
+.tray { --pad:clamp(16px,1.35vw,27px); padding:var(--pad); border-radius:14px; background:color-mix(in srgb,var(--steel) 57%,var(--desk)); box-shadow:inset 0 2px 6px #10182333,0 1px 1px #ffffff42; display:grid; gap:1.6vh; }
+.tray .contents { display:grid; gap:1.35vh; padding:6%; }
+.tray h2 { font-size:clamp(16px,1.35vw,24px); }
+.tray .provider { font-size:clamp(13px,1vw,17px); font-weight:520; }
+.tray .provider .mark { width:19px; height:19px; }
+.tray .provider .end { font-weight:460; }
+.tray .lip { margin:0 calc(-1 * var(--pad)) calc(-1 * var(--pad)); background:color-mix(in srgb,var(--steel) 60%,var(--back)); padding:8px var(--pad); border-radius:3px 3px 13px 13px; box-shadow:0 -1px 2px #ffffff3d,0 4px 6px -3px #11182752; font-size:clamp(13px,1vw,17px); font-weight:520; min-height:48px; }
+.urgent .contents { padding:7%; gap:2.1vh; }
+.urgent h2 { font-size:clamp(23px,1.85vw,33px); }
+.urgent .stack { margin:0 6px 6px 0; }
+.urgent p { line-height:1.58; }
+.urgent .lip { padding-block:14px; }
+.urgent .lip .btn { min-height:38px; padding-inline:16px; }
+.contact-sheet { display:grid; grid-template-columns:1fr 1fr; gap:5px; padding:6px; }
+.contact-sheet img { width:100%; height:10vh; object-fit:cover; }
+progress { appearance:none; border:none; width:100%; height:5px; border-radius:8px; overflow:hidden; }
+progress::-webkit-progress-bar { background:var(--line); }
+progress::-webkit-progress-value { background:var(--blue); }
+.tray .movie img { max-height:18vh; }
+.wall { font:400 1.07em/1.35 var(--font-document); }
+.wall img { width:100%; height:8vh; object-fit:cover; }
+.tray .date { font-size:1.45em; font-weight:540; }
+.tray .btn.subtle { padding:0 5px; }
+.paused,[data-paused=yes] .active,.later,[data-delay=yes] .scheduled { display:none; }
+[data-paused=yes] .paused,[data-delay=yes] .later { display:flex; }
+@media (max-height:790px) {
+  .trays { width:90vw; gap:3vw; }
+  .jobs-column { gap:3vh; }
+  .tray { --pad:14px; gap:10px; }
+  .tray .contents { padding:5%; gap:8px; }
+  .urgent .contents { padding:7%; gap:14px; }
+  .tray .lip { padding-block:6px; }
+  .jobs-column:nth-child(2) { padding:2vh 0 4vh; }
+}
+</style>
+</head>
+<body class="agents">
+<header class="bar"><div class="crumb"><div class="cluster glass"><a class="btn brand" href="files.html"><img class="mark" width="18" height="18" src="../../kit/marks/clanker.svg" alt="">Between Tides<svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg></a></div><svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg>Tuesday, 12 January<button class="btn subtle" popovertarget="usage"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#gauge"></use></svg>Allowances</button></div>
+<nav class="cluster glass" aria-label="Project"><a class="btn " href="files.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#layout-grid"></use></svg>Table</a><a class="btn " href="chat.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#messages-square"></use></svg>Chats</a><a class="btn " href="agents.html" aria-current="page"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#inbox"></use></svg>Jobs<span class="dot"></span></a><span class="divide"></span><a class="btn " href="context.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye"></use></svg>In view</a></nav></header>
+<main>
+<div class="trays">
+  <div class="jobs-column">
+    <article class="tray urgent">
+      <div class="row provider"><img class="mark" width="18" height="18" src="../../kit/marks/claude.svg" alt="">Claude<span class="end row"><span class="dot"></span>Needs you</span></div>
+      <div class="stack"><div class="paper contents">
+        <h2>Email to Jonas about the extra €400</h2>
+        <div class="row rule small muted"><svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#mail"></use></svg>Jonas Feld · Kessler Museum</div>
+        <p>Dear Jonas,</p><p>the revised glass quote brings the total to €145,400. That is €400 above the amount in clause 7.2, so we need your written approval before we order.</p><p>The quote is attached.</p><p>Best,<br>Mara</p>
+        <a class="row small rule" href="signature.html"><svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#paperclip"></use></svg>Glass quote rev B.pdf</a>
+      </div></div>
+      <div class="row between lip"><span>Draft · Not sent</span><a class="btn solid" href="signature.html">Review email <svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#arrow-right"></use></svg></a></div>
+    </article>
+  </div>
+  <div class="jobs-column">
+    <article class="tray">
+      <div class="row provider"><img class="mark" width="18" height="18" src="../../kit/marks/gemini.svg" alt="">Gemini<span class="end row"><span class="active">Working</span><span class="paused">Paused</span></span></div>
+      <h2>Sort the site photos</h2>
+      <a class="paper contact-sheet lift" href="files.html" aria-label="View photos on the table"><img width="480" height="320" src="../../assets/rocks-aerial.webp" alt=""><img width="480" height="320" src="../../assets/cliffs.webp" alt=""><img width="480" height="320" src="../../assets/kelp-rocks.webp" alt=""><img width="480" height="320" src="../../assets/shells.webp" alt=""></a>
+      <progress max="214" value="131" aria-label="Photos sorted"></progress>
+      <div class="row between lip"><span>131 of 214<span class="active"> · About 6 min left</span></span><button class="btn subtle" data-set="paused=yes|no"><span class="active">Pause</span><span class="paused">Resume</span></button></div>
+    </article>
+    <article class="tray">
+      <div class="row provider"><img class="mark" width="18" height="18" src="../../kit/marks/claude.svg" alt="">Claude<span class="end row"><span class="scheduled">Scheduled</span><span class="later">Paused</span></span></div>
+      <div class="paper contents">
+        <h2>Check delivery dates with suppliers</h2>
+        <div class="row rule between">Every weekday <time class="date">08:00</time></div>
+      </div>
+      <div class="row lip between"><span class="scheduled">Next tomorrow</span><span class="later">On hold</span><button class="btn subtle" data-set="delay=yes|no"><span class="scheduled">Pause</span><span class="later">Resume</span></button></div>
+    </article>
+  </div>
+  <div class="jobs-column">
+    <article class="tray">
+      <div class="row provider"><img class="mark" width="18" height="18" src="../../kit/marks/codex.svg" alt="">Codex<span class="end row">Done 09:20</span></div>
+      <h2>Captions for the teaser</h2>
+      <a class="movie lift" href="video.html" aria-label="Review Teaser.mp4"><img width="480" height="320" src="../../assets/teaser-poster.webp" alt=""><span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#play"></use></svg></span><time>0:12</time></a>
+      <div class="row between lip">English and German<a class="btn" href="video.html">Check captions</a></div>
+    </article>
+    <article class="tray">
+      <div class="row provider"><img class="mark" width="18" height="18" src="../../kit/marks/claude.svg" alt="">Claude<span class="end row">Yesterday</span></div>
+      <h2>Shorter wall texts</h2>
+      <div class="paper contents wall"><img width="480" height="320" src="../../assets/shells.webp" alt=""><p>A limpet leaves its rock to eat. Then it finds its way back to exactly the same spot.</p></div>
+      <div class="row lip"><svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg>Accepted<button class="btn subtle end" popovertarget="compare">Compare</button></div>
+    </article>
+  </div>
+</div></main>
+<section popover id="usage"><button class="btn round subtle close" popovertarget="usage" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button><h2>Allowance left</h2><div class="col"><div class="row provider"><img class="mark" width="18" height="18" src="../../kit/marks/claude.svg" alt="">Claude<span class="end row">56% until 13:00</span></div><div class="row provider"><img class="mark" width="18" height="18" src="../../kit/marks/codex.svg" alt="">Codex<span class="end row">53%</span></div><div class="row provider"><img class="mark" width="18" height="18" src="../../kit/marks/gemini.svg" alt="">Gemini<span class="end row">99%</span></div></div></section>
+<section popover id="compare"><button class="btn round subtle close" popovertarget="compare" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button><h2>Wall texts.docx</h2><div class="col"><small>Before</small><p class="article-text">The common limpet is a species of sea snail that is able to return to precisely the same position on its rock following each feeding excursion.</p><small class="rule">Accepted yesterday</small><p class="article-text">A limpet leaves its rock to eat. Then it finds its way back to exactly the same spot.</p></div></section>
+</body>
+</html>

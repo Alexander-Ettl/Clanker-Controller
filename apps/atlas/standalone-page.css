@@ -1,0 +1,65 @@
+/* Atlas → Standalone app & Concept Films. The versions bring their own styles inside frames; this is only the shelf they stand on. */
+#page-standalone { grid-template-columns: 272px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+#page-standalone .item b { display: flex; justify-content: space-between; gap: 8px; }
+.sa-count { font-style: normal; font-size: 12px; color: var(--accent); white-space: nowrap; }
+.sa-stage { min-width: 0; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); padding: 14px 20px 20px; gap: 14px; }
+.sa-head { display: grid; gap: 10px; min-width: 0; }
+.sa-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; min-width: 0; }
+.sa-moments { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.sa-moments::-webkit-scrollbar { display: none; }
+.sa-rev { flex: none; margin-left: auto; }
+.sa-tools { display: flex; align-items: center; gap: 8px; min-height: 34px; }
+.sa-caption { flex: 1; min-width: 0; margin: 0; color: var(--ink-soft); font-size: var(--text-s); text-wrap: pretty; }
+.sa-action { flex: none; padding: 6px 11px; border: 1px solid var(--hairline-strong); border-radius: 8px; background: var(--surface); color: var(--ink); font-size: var(--text-s); font-weight: 500; text-decoration: none; cursor: pointer; }
+.sa-action:hover { background: var(--surface-hover); border-color: var(--accent); }
+.sa-inspect { border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--accent); }
+.sa-star { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border: 0; border-radius: 8px; background: none; cursor: pointer; }
+.sa-star:hover { background: var(--surface-hover); }
+.sa-star svg { width: 19px; height: 19px; fill: none; stroke: var(--ink-soft); stroke-width: 1.6; stroke-linejoin: round; }
+.sa-star[aria-pressed='true'] svg { fill: var(--accent); stroke: var(--accent); }
+.sa-stage [hidden] { display: none !important; }
+.sa-single, .sa-thumb { position: relative; overflow: hidden; }
+.sa-single iframe, .sa-thumb iframe { position: absolute; border: 0; transform-origin: 0 0; border-radius: 12px; box-shadow: 0 0 0 1px var(--hairline-strong); }
+.sa-single:fullscreen { background: #000; }
+.sa-single:fullscreen iframe { border-radius: 0; box-shadow: none; }
+
+/* Film theater */
+.sa-film { min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 12px; }
+.sa-video-wrap { min-height: 0; display: grid; place-items: center; background: #06090c; border-radius: 12px; overflow: hidden; border: 1px solid var(--hairline-strong); }
+.sa-video { width: 100%; height: 100%; max-height: 100%; object-fit: contain; display: block; background: #06090c; }
+.sa-film-meta { display: grid; gap: 8px; }
+.sa-chapters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.sa-ch { display: flex; align-items: baseline; gap: 8px; padding: 9px 12px; border: 1px solid var(--hairline); border-radius: 9px; background: var(--surface); color: var(--ink-soft); text-align: left; cursor: pointer; font-size: var(--text-s); transition: border-color 140ms var(--ease), background-color 140ms var(--ease), color 140ms var(--ease); }
+.sa-ch:hover { background: var(--surface-hover); color: var(--ink); }
+.sa-ch[aria-selected='true'] { border-color: var(--accent); background: var(--accent-soft); color: var(--ink); font-weight: 550; }
+.sa-ch-t { font: 500 12px var(--mono); color: var(--accent); flex: none; }
+.sa-question { margin: 0; padding: 2px 2px 0; font-size: var(--text-m); color: var(--ink-body); }
+
+/* Grids (live v1/v2 grid + 10-film poster gallery) */
+.sa-grid { overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(420px, 100%), 1fr)); align-content: start; gap: 26px 20px; padding: 2px 2px 24px; }
+.sa-grid.is-films { grid-template-columns: repeat(auto-fill, minmax(min(460px, 100%), 1fr)); }
+.sa-card { align-self: start; display: grid; gap: 10px; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; border-radius: 12px; }
+.sa-thumb { display: block; aspect-ratio: 1440 / 900; border-radius: 10px; background: var(--surface-sunk); outline: 1px solid var(--hairline-strong); }
+.sa-thumb iframe { pointer-events: none; border-radius: 0; box-shadow: none; }
+.sa-card:hover .sa-thumb, .sa-card:hover .sa-film-thumb { outline: 2px solid var(--accent); }
+.sa-film-thumb { position: relative; display: block; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; background: var(--surface-sunk); outline: 1px solid var(--hairline-strong); }
+.sa-film-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.sa-film-badge { position: absolute; right: 10px; bottom: 10px; padding: 4px 10px; border-radius: 999px; background: rgba(10, 16, 20, 0.82); color: #f5f3ea; font: 500 12px var(--mono); border: 1px solid rgba(255, 255, 255, 0.16); backdrop-filter: blur(8px); }
+.sa-film-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.sa-film-sig { font-style: normal; font-size: 12px; color: var(--accent); font-weight: 500; white-space: nowrap; }
+.sa-label { display: grid; gap: 2px; padding: 0 2px; }
+.sa-label b { font-weight: 600; }
+.sa-label span { font-size: var(--text-s); color: var(--ink-soft); text-wrap: pretty; }
+@media (max-width: 980px) {
+  #page-standalone { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  #page-standalone .list { display: flex; gap: 4px; padding: 8px 12px; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--hairline); }
+  #page-standalone .list h2, #page-standalone .item span { display: none; }
+  #page-standalone .item { width: auto; flex: none; }
+  .sa-stage { padding: 12px; }
+  .sa-tools { flex-wrap: wrap; }
+  .sa-caption { flex-basis: 100%; }
+  .sa-chapters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.sa-missing { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: var(--ink-soft); font-size: var(--text-s); }
+#page-standalone .item > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.sa-moments [hidden] { display: none; }

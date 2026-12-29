@@ -2101,29 +2101,65 @@ body.vscode-light :is(.cui-diff-sev.is-medium, .cui-check-sev.is-warn) { color: 
   gap: 6px;
 }
 .cui-widget-lab-pill {
-  padding: 1.5px 6.5px;
+  padding: 2px 7px;
   border-radius: 999px;
-  font: 600 9.6px/1.3 var(--font-mono);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  background: color-mix(in srgb, var(--cui-violet, #8c7be8) 16%, transparent);
-  color: var(--cui-violet, #8c7be8);
+  font: 560 10px/1.3 var(--font-text);
+  letter-spacing: 0.02em;
+  background: var(--cui-recessed);
+  color: var(--text-secondary);
 }
+.cui-widget-btn,
 .cui-widget-promote {
   appearance: none;
-  border: 1px solid var(--cui-hairline);
+  border: 0;
   border-radius: 999px;
-  background: transparent;
+  background: var(--cui-recessed);
   color: var(--text-secondary);
-  padding: 2px 8px;
-  font: 560 10.5px/1.3 var(--font-text);
+  padding: 2.5px 9px;
+  font: 540 10.8px/1.3 var(--font-text);
   cursor: pointer;
-  transition: color 0.12s ease, border-color 0.12s ease, background 0.12s ease;
+  transition: color 0.14s ease, background 0.14s ease;
 }
+.cui-widget-btn:hover,
 .cui-widget-promote:hover {
   color: var(--text-primary);
-  border-color: color-mix(in srgb, var(--cui-blue) 48%, transparent);
-  background: color-mix(in srgb, var(--cui-blue) 12%, transparent);
+  background: var(--cui-track);
+}
+body.cui-widget-expanded-open #transcript {
+  position: relative;
+  z-index: 940;
+  mask-image: none !important;
+  -webkit-mask-image: none !important;
+}
+.msg.has-expanded-widget {
+  position: relative;
+  z-index: 945;
+}
+.cui-widget-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 948;
+  background: rgb(0 0 0 / 0.56);
+  backdrop-filter: blur(6px);
+}
+.cui-card.cui-type-widget.is-expanded {
+  position: fixed;
+  inset: 10px;
+  z-index: 950;
+  margin: auto;
+  width: min(1360px, calc(100vw - 20px));
+  max-width: min(1360px, calc(100vw - 20px));
+  max-height: calc(100vh - 20px);
+  padding: 16px 18px 18px;
+  border-radius: 16px;
+  corner-shape: var(--corner-g3, superellipse(1.6));
+  background: var(--cui-surface);
+  border: 1px solid var(--cui-hairline-soft);
+  box-shadow: 0 24px 72px rgb(0 0 0 / 0.42);
+  overflow: auto;
+}
+.cui-card.cui-type-widget.is-expanded .cui-widget-frame {
+  max-height: calc(88vh - 80px);
 }
 
 .cui-card.has-layout-issue {
@@ -2159,4 +2195,95 @@ body.vscode-light :is(.cui-diff-sev.is-medium, .cui-check-sev.is-warn) { color: 
   right: 8px;
   z-index: 6;
   backdrop-filter: blur(8px);
+}
+
+/* ---------- First-load staggered entrance animations (fixed clanker-ui templates) ---------- */
+@keyframes cui-enter-rise {
+  from { opacity: 0; transform: translateY(7px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes cui-enter-pop {
+  from { opacity: 0; transform: scale(0.94); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes cui-enter-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes cui-enter-bar-y {
+  from { transform: scaleY(0); }
+  to { transform: scaleY(1); }
+}
+@keyframes cui-enter-bar-x {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+@keyframes cui-enter-draw {
+  from { stroke-dashoffset: 100; }
+  to { stroke-dashoffset: 0; }
+}
+
+.cui-card.cui-enter .cui-bar {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: cui-enter-bar-y 0.54s var(--eo-ease, cubic-bezier(0.16, 1, 0.3, 1)) calc(var(--cui-i, 0) * 42ms) both;
+}
+.cui-card.cui-enter .cui-bar.is-neg-bar {
+  transform-origin: center top;
+}
+.cui-card.cui-enter .cui-bar-val {
+  animation: cui-enter-fade 0.34s var(--eo-ease, cubic-bezier(0.16, 1, 0.3, 1)) calc(180ms + var(--cui-i, 0) * 42ms) both;
+}
+.cui-card.cui-enter .cui-hbar-row {
+  animation: cui-enter-rise 0.38s var(--eo-ease, cubic-bezier(0.16, 1, 0.3, 1)) calc(var(--cui-i, 0) * 40ms) both;
+}
+.cui-card.cui-enter .cui-hbar-fill {
+  transform-origin: left center;
+  animation: cui-enter-bar-x 0.56s var(--eo-ease, cubic-bezier(0.16, 1, 0.3, 1)) calc(60ms + var(--cui-i, 0) * 45ms) both;
+}
+.cui-card.cui-enter .cui-hbar-val {
+  animation: cui-enter-fade 0.32s var(--eo-ease, cubic-bezier(0.16, 1, 0.3, 1)) calc(200ms + var(--cui-i, 0) * 45ms) both;
+}
+.cui-card.cui-enter .cui-line-path,
+.cui-card.cui-enter .cui-spark-path {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: cui-enter-draw 0.68s var(--eo-ease, cubic-bezier(0.16, 1, 0.3, 1)) calc(var(--cui-i, 0) * 90ms) both;
+}
+.cui-card.cui-enter .cui-area-grad {
+  animation: cui-enter-fade 0.52s var(--eo-ease, cubic-bezier(0.16, 1, 0.3, 1)) 180ms both;
+}
+.cui-card.cui-enter .cui-pt-dot,
+.cui-card.cui-enter .cui-pt-halo {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: cui-enter-pop 0.32s var(--eo-ease, cubic-bezier(0.16, 1, 0.3, 1)) calc(140ms + var(--cui-i, 0) * 28ms) both;
+}
+.cui-card.cui-enter .cui-donut-seg {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: cui-enter-draw 0.56s var(--eo-ease, cubic-bezier(0.16, 1, 0.3, 1)) calc(var(--cui-i, 0) * 65ms) both;
+}
+.cui-card.cui-enter :is(.cui-legend-row, .cui-dumbbell-row, .cui-metric-item, .cui-tl-item, .cui-check-row, .cui-ecard, .cui-seq-row, .cui-compare-table tbody tr) {
+  animation: cui-enter-rise 0.4s var(--eo-ease, cubic-bezier(0.16, 1, 0.3, 1)) calc(var(--cui-i, 0) * 40ms) both;
+}
+.cui-card.cui-enter :is(.cui-flow-node, .cui-board-tile) {
+  animation: cui-enter-pop 0.36s var(--eo-ease, cubic-bezier(0.16, 1, 0.3, 1)) calc(var(--cui-i, 0) * 32ms) both;
+}
+.cui-card.cui-enter .cui-flow-links {
+  animation: cui-enter-fade 0.42s var(--eo-ease, cubic-bezier(0.16, 1, 0.3, 1)) 160ms both;
+}
+.cui-card.cui-enter .cui-hm-cell {
+  animation: cui-enter-pop 0.3s var(--eo-ease, cubic-bezier(0.16, 1, 0.3, 1)) calc(var(--cui-i, 0) * 14ms) both;
+}
+
+:is(body.reduced-effects, body.vscode-high-contrast) .cui-card.cui-enter *,
+:is(body.reduced-effects, body.vscode-high-contrast) .cui-card.cui-enter {
+  animation: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cui-card.cui-enter,
+  .cui-card.cui-enter * {
+    animation: none !important;
+  }
 }

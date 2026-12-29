@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-trim="on" data-language="en" data-cover="pools">
+<head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1">
+ <title>Teaser.mp4 · Between Tides · Clanker</title>
+ <link rel="stylesheet" href="../../kit/clanker.css">
+ <link rel="stylesheet" href="site.css">
+ <script src="../../kit/frame.js" defer></script>
+<style>
+.cut { display:grid; grid-template-columns:1fr clamp(296px,22.5vw,375px); }
+.reel { display:grid; grid-template-rows:1fr auto auto; padding:var(--step); gap:14px; }
+.screen { container-type:size; display:grid; place-items:center; }
+.frame { position:relative; width:min(100cqw,177.77cqh); aspect-ratio:16/9; overflow:hidden; background:#101216; box-shadow:var(--lift); border-radius:4px; }
+video { width:100%; height:100%; }
+[data-rotate=yes] video { transform:rotate(90deg) scale(.5625); }
+.subtitle { position:absolute; bottom:8%; left:50%; transform:translateX(-50%); background:#06090de0; border-radius:5px; color:#ffffff; padding:5px 14px; font-size:clamp(17px,2.3cqw,25px); white-space:nowrap; }
+[data-language=de] .english,[data-language=en] .german { display:none; }
+.controls { gap:12px; }
+.controls time { font-size:14px; }
+.play { display:grid; place-items:center; height:36px; width:36px; border-radius:50%; }
+.play span { display:grid; }
+html:not([data-playing]) .pause,[data-playing] .start-play { display:none; }
+[data-muted=yes] .sound,html:not([data-muted=yes]) .silent { display:none; }
+.timeline { padding:0 0 25px; }
+.strip { display:block; width:100%; position:relative; aspect-ratio:21/1; min-height:42px; border-radius:6px; background:url("../../assets/teaser-strip.webp") center / 100% 100%; }
+.region { position:absolute; inset:-3px calc(100% / 6); border:3px solid var(--accent-fill); border-inline-width:11px; border-radius:6px; }
+.region:before,.region:after { content:""; position:absolute; height:45%; width:2px; background:white; top:27%; left:-7px; }
+.region:after { left:auto; right:-7px; }
+.region time { position:absolute; top:calc(100% + 8px); color:var(--blue); font-weight:550; }
+.region time:first-child { left:-11px; }
+.region time:last-child { right:-11px; }
+.strip:before,.strip:after { content:""; position:absolute; background:#0b0f1966; inset:0 auto 0 0; width:calc(100% / 6); }
+.strip:after { left:auto; right:0; }
+[data-trim=off] :is(.region,.strip:before,.strip:after),[data-trim=on] .full,[data-trim=off] .short { display:none; }
+.captions { background:var(--wash); padding:var(--pad) var(--step) var(--step); display:flex; flex-direction:column; gap:clamp(16px,3.4vh,38px); border-left:var(--line); }
+.captions header small { margin-top:8px; }
+.captions p { font-size:var(--body); line-height:1.55; }
+.transcript p { margin-top:8px; }
+.transcript button { padding:4px 9px; margin-left:-9px; }
+.checks { border-top:var(--line); padding-top:var(--step); }
+.captions .ask { margin-top:auto; }
+[data-checked=yes] .pending,html:not([data-checked=yes]) .reviewed { display:none; }
+.frames { display:flex; gap:10px; margin-top:18px; }
+.frames button { flex:1; padding:5px; border-radius:7px; }
+.frames span,.cover { display:block; aspect-ratio:16/9; background:url("../../assets/teaser-strip.webp") var(--pos) center / 1200% 100%; border-radius:4px; }
+.cover { width:44px; }
+[data-cover=surf],.surf { --pos:18.18%; }
+[data-cover=pools],.pools { --pos:54.55%; }
+[data-cover=tower],.tower { --pos:81.82%; }
+.frames [aria-pressed=true] { box-shadow:0 0 0 2px var(--blue); }
+@media (max-height:790px) {
+ .captions { padding-top:18px; gap:16px; }
+ .reel { gap:9px; }
+}
+</style>
+</head>
+<body class="video">
+<header class="top row">
+ <button class="project cluster" popovertarget="project"><img class="emblem" width="26" height="26" src="../../kit/marks/clanker.svg" alt="Clanker">Between Tides <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg></button>
+ <nav id="project" class="menu" popover>
+ <div class="choice minor"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#hard-drive"></use></svg>Documents / Between Tides</div>
+ <a class="choice" href="chat.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-circle"></use></svg>Glass quote</a>
+ <a class="choice" href="context.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#package"></use></svg>What Claude can see</a>
+ <a class="choice" href="home.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#square-pen"></use></svg>New chat</a>
+ </nav>
+
+ <nav class="cluster">
+ <a href="files.html" class="ghost"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder"></use></svg>Files</a>
+ <a href="agents.html" class="ghost"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#layers-2"></use></svg>Jobs<span class="dot"></span></a>
+ <span class="divider"></span><a class="ghost" href="signature.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#share"></use></svg>Hand it on</a>
+ </nav>
+</header>
+<main class="focus">
+ <nav class="edges" aria-label="Case pane">
+  <a href="context.html" class="slim in"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#package"></use></svg>Case<span class="meter"><i class="piece-0" style="--share:11"></i><i class="piece-1" style="--share:6"></i><i class="piece-2" style="--share:5"></i><i class="piece-3" style="--share:4"></i><i class="piece-4" style="--share:3"></i><i class="piece-5" style="--share:1"></i><i class="piece-6" style="--share:0.5"></i><i class="piece-7" style="--share:0.5"></i></span><span class="slim-pct nums">31%</span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-left"></use></svg></a>
+ </nav>
+ <section class="file-space">
+  <header class="file-bar row">
+   <h1 class="file-title"><span class="typeicon"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#film"></use></svg></span>Teaser.mp4</h1>
+   <div class="cluster">
+    <button class="action" data-set="trim=on|off"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#scissors"></use></svg>Trim</button>
+    <button class="action" data-set="rotate=yes|no"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#rotate-cw"></use></svg>Rotate</button>
+    <button class="ghost" popovertarget="choose"><span class="cover"></span>Cover <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg></button>
+   </div>
+   <button class="btn">Open in DaVinci Resolve <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up-right"></use></svg></button>
+  </header>
+  <div class="cut">
+   <section class="reel">
+    <div class="screen">
+     <div class="frame">
+      <video id="clip" src="../../assets/teaser.webm#t=2,10" poster="../../assets/teaser-poster.webp" preload="none" playsinline aria-label="Between Tides teaser"></video>
+      <span class="subtitle english">Twice a day, the sea leaves.</span>
+      <span class="subtitle german" lang="de">Zweimal am Tag geht das Meer.</span>
+     </div>
+    </div>
+    <div class="controls cluster">
+     <button class="play primary" data-play="#clip"><span class="start-play"><span class="sr">Play teaser</span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#play"></use></svg></span><span class="pause"><span class="sr">Pause teaser</span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#pause"></use></svg></span></button>
+     <time class="short">0:02 – 0:10</time><time class="full">0:00 – 0:12</time>
+     <span class="grow"></span>
+     <button class="action" data-set="muted=yes|no"><span class="sound cluster"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#volume-2"></use></svg>Mute</span><span class="silent cluster"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#volume-x"></use></svg>Muted</span></button>
+    </div>
+    <div class="timeline">
+     <button class="strip" aria-label="Toggle trim from 0:02 to 0:10" data-set="trim=on|off">
+      <span class="region"><time>0:02</time><time>0:10</time></span>
+     </button>
+    </div>
+   </section>
+   <aside class="captions scroller">
+    <header>
+     <h2>Captions</h2>
+     <small class="cluster"><img class="mark" width="16" height="16" src="../../kit/marks/codex.svg" alt="">Codex · 09:20 <span class="pending">· Ready to check</span><span class="reviewed ok">· Checked</span></small>
+    </header>
+    <p class="minor">“Add captions in English and German”</p>
+    <div class="transcript">
+     <button class="action" data-set="language=en"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#captions"></use></svg>English</button>
+     <p contenteditable="true" aria-label="English caption">Twice a day, the sea leaves.</p>
+    </div>
+    <div class="transcript">
+     <button class="action" data-set="language=de"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#captions"></use></svg>German</button>
+     <p contenteditable="true" lang="de" aria-label="German caption">Zweimal am Tag geht das Meer.</p>
+    </div>
+    <div class="checks row">
+     <button class="btn primary pending" data-set="checked=yes"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg>Accept both</button>
+     <button class="link reviewed" data-set="checked=no"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#undo-2"></use></svg>Undo</button>
+     <a class="link minor" href="context.html#sent">12 stills sent <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-right"></use></svg></a>
+    </div>
+    <div class="ask cluster"><img class="mark" width="16" height="16" src="../../kit/marks/codex.svg" alt=""><textarea aria-label="Ask Codex" rows="1" placeholder="Ask Codex…"></textarea><a class="ck-send" aria-label="Continue in chat" href="chat.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up"></use></svg></a></div>
+   </aside>
+  </div>
+ </section>
+ <nav class="edges" aria-label="Chat and results panes">
+  <a href="chat.html" class="slim middle"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-circle"></use></svg>Chat<span class="grow"></span><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt=""></a>
+  <a href="chat.html#results" class="slim out"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#layers-2"></use></svg>Results<span class="grow"></span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg></a>
+ </nav>
+</main>
+<section popover id="choose">
+ <h2>Choose a cover frame</h2>
+ <div class="frames">
+  <button data-set="cover=surf" popovertarget="choose"><span class="surf"></span>Surf</button>
+  <button data-set="cover=pools" popovertarget="choose"><span class="pools"></span>Tide pools</button>
+  <button data-set="cover=tower" popovertarget="choose"><span class="tower"></span>Lighthouse</button>
+ </div>
+</section>
+</body>
+</html>

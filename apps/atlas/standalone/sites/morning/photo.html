@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-reply="open">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kessler hall.jpg · Between Tides · Clanker</title>
+  <link rel="stylesheet" href="../../kit/clanker.css">
+  <link rel="stylesheet" href="site.css">
+  <script src="../../kit/frame.js" defer></script>
+  <style>
+    main {display:flex; flex-direction:column}
+    .studio {flex:none; display:grid; grid-template-columns:minmax(0,1fr) clamp(304px,24vw,386px); gap:clamp(28px,3vw,60px); padding:var(--pad); margin:auto; width:min(100%,calc((100vh - var(--bar) - 2 * var(--pad)) * 4 / 3 + 2 * var(--pad) + clamp(304px,24vw,386px) + 3vw)); align-items:center}
+    figure {overflow:hidden; aspect-ratio:4/3; box-shadow:var(--page-shadow); position:relative}
+    figure img {width:100%; height:100%; object-fit:cover; transform:rotate(calc(var(--tilt) * .1deg)) scale(calc(1 + max(var(--tilt), -1 * var(--tilt)) * .0024)); filter:brightness(calc(1 + var(--light) / 100)) contrast(calc(1 + var(--contrast) / 100)) sepia(calc(var(--warmth) / 100))}
+    [data-crop=on] figure {aspect-ratio:16/9}
+    [data-show=before] figure,[data-show=reset] figure {aspect-ratio:4/3}
+    [data-show=before] figure img,[data-show=reset] figure img {transform:none; filter:none}
+    .original-label {display:none; position:absolute; inset:16px auto auto 16px; padding:5px 12px; background:#0b0c11bf; color:white; border-radius:8px}
+    [data-show=before] .original-label {display:block}
+    .adjust {padding:8px; display:grid; gap:var(--rhythm)}
+    .adjust header {padding-bottom:14px; border-bottom:1px solid var(--border)}
+    .adjust h2 {font-size:1.42em}
+    .adjust .toolbar {gap:12px}
+    .adjust .toolbar .tool {background:var(--letter); padding:0 12px; min-height:36px}
+    .adjust .tool[aria-pressed=true] {background:var(--picked)}
+    .sliders {display:grid; gap:clamp(16px,2.7vh,32px)}
+    .sliders label {font-weight:510; display:grid; gap:10px}
+    .sliders input {width:100%; height:16px; margin:0; cursor:pointer}
+    .sliders input::-webkit-slider-runnable-track {height:4px; background:var(--border); border-radius:4px}
+    .sliders input::-webkit-slider-thumb {appearance:none; margin-top:-6px; width:16px; height:16px; background:var(--letter); border:2px solid var(--link); border-radius:50%; box-shadow:0 1px 3px #0002}
+    .sliders input {appearance:none}
+    .sliders small {margin-left:auto; font-variant-numeric:tabular-nums; counter-reset:amount var(--value)}
+    .sliders small::after {content:counter(amount)}
+    .sliders .angle {counter-reset:whole round(down, calc(var(--tilt) / 10), 1) decimal mod(var(--tilt), 10)}
+    .sliders .angle::after {content:counter(whole) "." counter(decimal) "° right"}
+    .photo-reply {border-top:1px solid var(--border); padding-top:var(--rhythm)}
+    .photo-reply h3 {margin-bottom:14px}
+    .photo-reply small {display:block; margin-top:12px}
+    [data-reply=closed] .photo-reply,.reset-label,[data-show=reset] :is(.sliders,.toolbar,.reset),[data-show=before] .reset {display:none}
+    [data-show=reset] .reset-label {display:flex}
+    [data-show=before] .sliders {opacity:.55; pointer-events:none}
+    @media(max-height:800px){.sliders {gap:14px} .sliders label {gap:6px}}
+  </style>
+</head>
+<body class="attachment">
+<header class="top filebar">
+  <a class="tool back" href="agents.html" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-left"></use></svg>Sort the site photos</a>
+  <h1 class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-image"></use></svg>Kessler hall.jpg</h1>
+  <div class="actions"><button class="tool" popovertarget="external" >Open in Photoshop<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up-right"></use></svg></button><button class="btn" data-set="reply=open|closed" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#reply"></use></svg>Reply with changes</button></div>
+</header>
+<section popover id="external" class=""><header class="line"><h2>Open in Photoshop?</h2><button class="tool" popovertarget="external" aria-label="Close" title="Close" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button></header><div class="stack"><p class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-image"></use></svg>Kessler hall.jpg</p><p class="muted">Documents / Between Tides</p><div class="actions"><button class="btn primary" popovertarget="external" >Open in Photoshop</button><button class="btn" popovertarget="external" >Cancel</button></div></div></section>
+<main class="scroll">
+  <div class="studio">
+    <figure>
+      <img src="../../assets/venue-hall.webp" width="1600" height="1200" alt="The stairway in Kessler hall, with people standing to the right">
+      <figcaption class="original-label">Original</figcaption>
+    </figure>
+    <aside class="adjust">
+      <header class="line"><h2>Adjust photo</h2>
+        <button class="text reset" data-set="show=reset"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#rotate-ccw"></use></svg>Reset</button>
+        <button class="text blue reset-label" data-set="show=after"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#undo-2"></use></svg>Undo reset</button>
+      </header>
+      <div class="toolbar row">
+        <button class="tool" data-set="crop=on|off"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#crop"></use></svg>Crop to 16:9</button>
+        <button class="tool" data-set="show=before|after"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#columns-2"></use></svg>Before / after</button>
+      </div>
+      <div class="sliders">
+        <label><span class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#ruler"></use></svg>Straighten<small class="angle"></small></span><input type="range" min="0" max="50" value="15" data-var="--tilt" aria-label="Straighten clockwise in tenths of a degree"></label>
+        <label><span class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#sun"></use></svg>Light<small style="--value:var(--light)"></small></span><input type="range" min="-60" max="80" value="26" data-var="--light"></label>
+        <label><span class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#contrast"></use></svg>Contrast<small style="--value:var(--contrast)"></small></span><input type="range" min="-50" max="50" value="-3" data-var="--contrast"></label>
+        <label><span class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#droplet"></use></svg>Warmth<small style="--value:var(--warmth)"></small></span><input type="range" min="0" max="100" value="8" data-var="--warmth"></label>
+      </div>
+      <section class="photo-reply">
+        <h3 class="who"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#reply"></use></svg>Sort the site photos</h3>
+        <div class="ck-composer">
+  <textarea rows="1" aria-label="Reply with changes" placeholder="Reply with changes">Remove the people on the right</textarea>
+  <div class="ck-bar"><a class="ck-tool" href="files.html" aria-label="Attach a file" title="Attach a file"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#paperclip"></use></svg></a><label class="ck-tool"><img class="mark" src="../../kit/marks/claude.svg" width="16" height="16" alt=""><img class="mark" src="../../kit/marks/codex.svg" width="16" height="16" alt=""><img class="mark" src="../../kit/marks/gemini.svg" width="16" height="16" alt=""><select aria-label="Reply to"><option>Claude</option><option>Codex</option><option selected>Gemini</option></select></label><span class="gap"></span><button class="ck-send" data-set="replied=on" aria-label="Send reply" title="Send reply" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up"></use></svg></button></div>
+</div><div class="answered line"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg>Preparing a new version…<span class="fill"></span><button class="text blue" data-set="replied=off" >Cancel</button></div>
+        <small>A new version keeps your original intact.</small>
+      </section>
+    </aside>
+  </div>
+</main>
+</body>
+</html>

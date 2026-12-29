@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-model="Claude" data-merged="no">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ledger.ts · Clanker</title>
+  <link rel="stylesheet" href="../../kit/clanker.css">
+  <link rel="stylesheet" href="site.css">
+  <script src="../../kit/frame.js" defer></script>
+  <style>
+    :root { --mono: "IBM Plex Mono", "SFMono-Regular", ui-monospace, Menlo, monospace; }
+    .code-desk {
+      display: grid;
+      grid-template-columns: 220px minmax(0, 1fr) 338px;
+      gap: 18px;
+      width: min(94vw, 1364px);
+      height: calc(100vh - var(--cap) - 34px);
+      align-items: stretch;
+    }
+    .code-rail {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      padding: 16px 14px;
+      font-size: 13px;
+    }
+    .rail-head {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+      padding: 0 6px;
+    }
+    .file-list, .wt-list { display: grid; gap: 4px; }
+    .file-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 9px;
+      border-radius: 9px;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: #c8d0dc;
+    }
+    .file-row.active {
+      background: rgba(136, 196, 255, 0.14);
+      color: #ffffff;
+      box-shadow: inset 0 0 0 1px rgba(136, 196, 255, 0.28);
+    }
+    .file-row.locked { color: #7e8796; }
+    .badge-m { margin-left: auto; font-size: 11px; font-weight: 600; color: #ffcc78; }
+    .badge-a { margin-left: auto; font-size: 11px; font-weight: 600; color: #83e3bc; }
+    .badge-lock { margin-left: auto; font-size: 10px; color: #8b95a5; display: flex; align-items: center; gap: 3px; }
+    .wt-item {
+      display: grid;
+      gap: 4px;
+      padding: 9px 10px;
+      border-radius: 11px;
+      background: rgba(255,255,255,0.035);
+      border: 1px solid rgba(255,255,255,0.08);
+    }
+    .wt-item.active {
+      background: rgba(131, 227, 188, 0.09);
+      border-color: rgba(131, 227, 188, 0.28);
+    }
+    .wt-top { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 560; color: #f0f3f7; }
+    .wt-top img { width: 15px; height: 15px; }
+    .wt-branch { font-family: var(--mono); font-size: 11px; color: #9aa5b6; }
+    .wt-ok { margin-left: auto; color: #83e3bc; font-size: 11px; font-weight: 600; }
+
+    .ide-sheet {
+      display: grid;
+      grid-template-rows: auto 1fr auto;
+      border-radius: 14px;
+      overflow: hidden;
+      background: #141820;
+      border: 1px solid rgba(255,255,255,0.11);
+      box-shadow: var(--lift);
+    }
+    .ide-tabs {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 11px 16px;
+      background: #1b202a;
+      border-bottom: 1px solid rgba(255,255,255,0.09);
+      font-size: 13px;
+    }
+    .ide-path { display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 12.5px; color: #edf1f7; font-weight: 500; }
+    .diff-stat { display: flex; gap: 8px; font-family: var(--mono); font-size: 12px; font-weight: 600; }
+    .diff-stat .add { color: #83e3bc; }
+    .diff-stat .del { color: #f5a3a3; }
+
+    .diff-body {
+      padding: 12px 0;
+      font-family: var(--mono);
+      font-size: 12.3px;
+      line-height: 1.62;
+      overflow: hidden;
+    }
+    .dline {
+      display: grid;
+      grid-template-columns: 44px 22px 1fr;
+      padding: 0 16px 0 10px;
+      white-space: pre;
+    }
+    .dline .ln { color: #5c6678; text-align: right; padding-right: 10px; user-select: none; }
+    .dline .sg { text-align: center; font-weight: 600; user-select: none; }
+    .dline.del { background: rgba(245, 110, 110, 0.12); color: #f8c4c4; }
+    .dline.del .sg { color: #f58b8b; }
+    .dline.add { background: rgba(74, 212, 155, 0.12); color: #dff9ee; }
+    .dline.add .sg { color: #6ee7b7; }
+    .dline.ctx { color: #b9c3d3; }
+    .dline.hunk { color: #88c4ff; background: rgba(136, 196, 255, 0.08); padding-block: 3px; margin-bottom: 4px; }
+    .kw { color: #c792ea; }
+    .fn { color: #82aaff; }
+    .str { color: #c3e88d; }
+    .cm { color: #6c7a90; font-style: italic; }
+    .tp { color: #ffcb6b; }
+
+    .term {
+      background: #0e1117;
+      border-top: 1px solid rgba(255,255,255,0.1);
+      padding: 12px 16px 14px;
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.6;
+      color: #c6d0de;
+    }
+    .term-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 6px;
+      font-family: var(--font-sans, Inter, sans-serif);
+      font-size: 11.5px;
+      font-weight: 600;
+      color: #8f9bad;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+    .term-pass { color: #7ae8b8; font-weight: 600; }
+    .term-cmd { color: #f2f5fa; }
+    .term-dim { color: #7e8a9e; }
+
+    .code-side { display: flex; flex-direction: column; gap: 12px; }
+    .review-card {
+      padding: 16px;
+      border-radius: 14px;
+      display: grid;
+      gap: 12px;
+      font-size: 13.5px;
+      line-height: 1.45;
+    }
+    .agent-grid { display: grid; gap: 8px; }
+    .agent-row {
+      display: grid;
+      grid-template-columns: 20px 1fr auto;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 10px;
+      border-radius: 10px;
+      background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(255,255,255,0.08);
+      font-size: 12.5px;
+    }
+    .agent-row img { width: 17px; height: 17px; }
+    .agent-row b { display: block; color: #f5f7fa; font-weight: 580; }
+    .agent-row small { color: #9ea9ba; font-size: 11.5px; }
+    .pill-ok {
+      font-size: 11px;
+      font-weight: 600;
+      color: #83e3bc;
+      background: rgba(131, 227, 188, 0.14);
+      padding: 3px 8px;
+      border-radius: 99px;
+      white-space: nowrap;
+    }
+    .guard-note {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+      color: #9ba7b8;
+      padding-top: 8px;
+      border-top: 1px solid var(--line);
+    }
+    .merge-actions { display: flex; align-items: center; gap: 8px; padding-top: 4px; }
+    .merge-btn {
+      flex: 1;
+      min-height: 40px;
+      border-radius: 11px;
+      background: #83e3bc;
+      color: #0b1c15;
+      font-weight: 650;
+      font-size: 13.5px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+    }
+    .merged-state { display: none; align-items: center; justify-content: space-between; gap: 8px; padding-top: 4px; }
+    .merged-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      color: #83e3bc;
+      font-weight: 620;
+      font-size: 13.5px;
+    }
+    :root[data-merged="yes"] .merge-actions { display: none; }
+    :root[data-merged="yes"] .merged-state { display: flex; }
+  </style>
+</head>
+<body class="code">
+<header class="bar">
+  <div class="crumb">
+    <div class="cluster glass">
+      <a class="btn brand" href="files.html">
+        <img class="mark" width="18" height="18" src="../../kit/marks/clanker.svg" alt="">billing-api
+        <svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg>
+      </a>
+    </div>
+    <svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg>
+    <span class="row" style="font-family:var(--mono);font-size:13.5px;"><svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#git-branch"></use></svg>wt/idempotency-fix</span>
+    <button class="btn subtle"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#external-link"></use></svg>Open in VS Code</button>
+  </div>
+  <nav class="cluster glass" aria-label="Project">
+    <a class="btn" href="files.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#layout-grid"></use></svg>Table</a>
+    <a class="btn" href="chat.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#messages-square"></use></svg>Chats</a>
+    <a class="btn" href="agents.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#inbox"></use></svg>Jobs<span class="dot"></span></a>
+    <span class="divide"></span>
+    <a class="btn" href="context.html" aria-current="page"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye"></use></svg>In view · 18%</a>
+  </nav>
+</header>
+
+<main>
+  <div class="code-desk">
+    <!-- Left slim Table IDE rail: files + isolated worktrees -->
+    <aside class="glass code-rail">
+      <div class="rail-head">Files in view</div>
+      <div class="file-list">
+        <div class="file-row active"><svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#code"></use></svg>ledger.ts<span class="badge-m">M</span></div>
+        <div class="file-row"><svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg>014_idem.sql<span class="badge-a">+</span></div>
+        <div class="file-row"><svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#file-check"></use></svg>race.test.ts<span class="badge-a">+</span></div>
+        <div class="file-row locked"><svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#file-lock"></use></svg>.env<span class="badge-lock"><svg class="icon" style="width:12px;height:12px" aria-hidden="true"><use href="../../kit/icons.svg#lock"></use></svg>off</span></div>
+      </div>
+
+      <div class="rail-head" style="margin-top:8px;">Parallel worktrees</div>
+      <div class="wt-list">
+        <div class="wt-item active">
+          <div class="wt-top"><img src="../../kit/marks/claude.svg" alt="">Claude<span class="wt-ok">Ready</span></div>
+          <div class="wt-branch">wt/idempotency-fix</div>
+        </div>
+        <div class="wt-item">
+          <div class="wt-top"><img src="../../kit/marks/codex.svg" alt="">Codex<span class="wt-ok">149/149</span></div>
+          <div class="wt-branch">wt/race-load-test</div>
+        </div>
+        <div class="wt-item">
+          <div class="wt-top"><img src="../../kit/marks/gemini.svg" alt="">Gemini<span class="wt-ok">Audited</span></div>
+          <div class="wt-branch">wt/security-review</div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Center IDE Sheet: Syntax-highlighted unified diff + Integrated Terminal -->
+    <section class="ide-sheet">
+      <div class="ide-tabs">
+        <div class="ide-path">
+          <svg class="icon sm" style="color:#88c4ff" aria-hidden="true"><use href="../../kit/icons.svg#diff"></use></svg>
+          src/payments/ledger.ts
+        </div>
+        <div class="diff-stat">
+          <span class="add">+19</span>
+          <span class="del">−7</span>
+          <span style="color:#7f8ba0;font-weight:450;">TypeScript · Strict</span>
+        </div>
+      </div>
+
+      <div class="diff-body">
+        <div class="dline hunk"><span class="ln"></span><span class="sg">@@</span><span> -42,11 +42,23 @@ export async function chargeCustomer(req: ChargeReq)</span></div>
+        <div class="dline ctx"><span class="ln">42</span><span class="sg"> </span><span>  <span class="kw">return</span> db.<span class="fn">transaction</span>(<span class="kw">async</span> (tx) =&gt; {</span></div>
+        <div class="dline del"><span class="ln">43</span><span class="sg">−</span><span>    <span class="cm">// Race window: concurrent retries read null before commit</span></span></div>
+        <div class="dline del"><span class="ln">44</span><span class="sg">−</span><span>    <span class="kw">const</span> seen = <span class="kw">await</span> tx.<span class="fn">findKey</span>(req.idempotencyKey);</span></div>
+        <div class="dline del"><span class="ln">45</span><span class="sg">−</span><span>    <span class="kw">if</span> (seen) <span class="kw">return</span> seen.receipt;</span></div>
+        <div class="dline del"><span class="ln">46</span><span class="sg">−</span><span>    <span class="kw">const</span> receipt = <span class="kw">await</span> gateway.<span class="fn">debit</span>(req.amountCents);</span></div>
+        <div class="dline add"><span class="ln">43</span><span class="sg">+</span><span>    <span class="cm">// Atomic claim prevents duplicate debits across concurrent retries</span></span></div>
+        <div class="dline add"><span class="ln">44</span><span class="sg">+</span><span>    <span class="kw">const</span> claim = <span class="kw">await</span> tx.<span class="fn">claimIdempotencyKey</span>({</span></div>
+        <div class="dline add"><span class="ln">45</span><span class="sg">+</span><span>      key: req.idempotencyKey,</span></div>
+        <div class="dline add"><span class="ln">46</span><span class="sg">+</span><span>      expiresAt: <span class="fn">addHours</span>(Date.<span class="fn">now</span>(), 24), <span class="cm">// indexed TTL (Gemini audit)</span></span></div>
+        <div class="dline add"><span class="ln">47</span><span class="sg">+</span><span>    });</span></div>
+        <div class="dline add"><span class="ln">48</span><span class="sg">+</span><span>    <span class="kw">if</span> (!claim.acquired) <span class="kw">return</span> claim.existingReceipt;</span></div>
+        <div class="dline add"><span class="ln">49</span><span class="sg">+</span><span>    <span class="kw">const</span> receipt = <span class="kw">await</span> gateway.<span class="fn">debit</span>(req.amountCents, claim.lockId);</span></div>
+        <div class="dline add"><span class="ln">50</span><span class="sg">+</span><span>    <span class="kw">await</span> tx.<span class="fn">sealReceipt</span>(req.idempotencyKey, receipt);</span></div>
+        <div class="dline ctx"><span class="ln">51</span><span class="sg"> </span><span>    <span class="kw">return</span> receipt;</span></div>
+        <div class="dline ctx"><span class="ln">52</span><span class="sg"> </span><span>  });</span></div>
+        <div class="dline ctx"><span class="ln">53</span><span class="sg"> </span><span>}</span></div>
+        <div class="dline hunk" style="margin-top:8px;"><span class="ln"></span><span class="sg">@@</span><span> -68,4 +80,10 @@ async function claimIdempotencyKey(tx: Tx, opts: ClaimOpts)</span></div>
+        <div class="dline add"><span class="ln">81</span><span class="sg">+</span><span>  <span class="kw">const</span> row = <span class="kw">await</span> tx.<span class="fn">queryOne</span>(<span class="str">`INSERT INTO idempotency_keys (key, expires_at)</span></span></div>
+        <div class="dline add"><span class="ln">82</span><span class="sg">+</span><span>    <span class="str">VALUES ($1, $2) ON CONFLICT (key) DO NOTHING RETURNING lock_id`</span>,</span></div>
+        <div class="dline add"><span class="ln">83</span><span class="sg">+</span><span>    [opts.key, opts.expiresAt]);</span></div>
+        <div class="dline add"><span class="ln">84</span><span class="sg">+</span><span>  <span class="kw">if</span> (row) <span class="kw">return</span> { acquired: <span class="tp">true</span>, lockId: row.lock_id };</span></div>
+        <div class="dline add"><span class="ln">85</span><span class="sg">+</span><span>  <span class="kw">return</span> { acquired: <span class="tp">false</span>, existingReceipt: <span class="kw">await</span> tx.<span class="fn">awaitReceipt</span>(opts.key) };</span></div>
+        <div class="dline ctx"><span class="ln">86</span><span class="sg"> </span><span>}</span></div>
+      </div>
+
+      <div class="term">
+        <div class="term-head">
+          <span class="row" style="gap:6px;"><svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#terminal"></use></svg>Terminal · wt/idempotency-fix</span>
+          <span class="term-pass">● PASS · 142 ms</span>
+        </div>
+        <div class="term-cmd">$ node --test test/ledger.race.test.ts</div>
+        <div><span class="term-pass">✔</span> 50 concurrent retries &rarr; 1 charge, 49 idempotent hits <span class="term-dim">(142 ms)</span></div>
+        <div><span class="term-pass">✔</span> 149/149 suite passing &middot; 0 duplicates &middot; tsc --noEmit clean</div>
+      </div>
+    </section>
+
+    <!-- Right Review Slip: Multi-agent consensus & one-click merge -->
+    <aside class="code-side">
+      <div class="slip review-card">
+        <div class="ck-you">Fix duplicate charges under concurrent retries, verify with a load test, and audit before merge.</div>
+        <div class="agent-grid">
+          <div class="agent-row">
+            <img src="../../kit/marks/claude.svg" alt="">
+            <div><b>Claude · Patch</b><small>Atomic ON CONFLICT lock in ledger.ts</small></div>
+            <span class="pill-ok">−7 +19</span>
+          </div>
+          <div class="agent-row">
+            <img src="../../kit/marks/codex.svg" alt="">
+            <div><b>Codex · Stress test</b><small>50 concurrent clients · 0 duplicates</small></div>
+            <span class="pill-ok">50/50</span>
+          </div>
+          <div class="agent-row">
+            <img src="../../kit/marks/gemini.svg" alt="">
+            <div><b>Gemini · Audit</b><small>Added expires_at index &amp; TTL guard</small></div>
+            <span class="pill-ok">Clean</span>
+          </div>
+        </div>
+
+        <div class="guard-note">
+          <svg class="icon sm" style="color:#83e3bc" aria-hidden="true"><use href="../../kit/icons.svg#shield-check"></use></svg>
+          <span>4 files in view (18%) · <code>.env</code> locked out</span>
+        </div>
+
+        <div class="merge-actions">
+          <button class="merge-btn" data-set="merged=yes">
+            <svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#merge"></use></svg>
+            Merge to main
+          </button>
+          <button class="btn">Open PR</button>
+        </div>
+
+        <div class="merged-state">
+          <span class="merged-pill">
+            <svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#circle-check"></use></svg>
+            Merged to main · 149/149
+          </span>
+          <button class="btn subtle" data-set="merged=no"><svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#undo-2"></use></svg>Revert</button>
+        </div>
+      </div>
+
+      <div class="ck-composer" style="margin-top:auto;">
+        <textarea aria-label="Message" rows="1" placeholder="Ask Claude, Codex, or Gemini…"></textarea>
+        <div class="ck-bar">
+          <button class="ck-tool" aria-label="Add a file"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg></button>
+          <button class="ck-tool"><span class="row choice Claude"><img class="mark" width="18" height="18" src="../../kit/marks/claude.svg" alt="">3 agents</span><svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg></button>
+          <span class="gap"></span>
+          <button class="ck-tool" aria-label="Dictate"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#mic"></use></svg></button>
+          <button class="ck-send" aria-label="Send message"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up"></use></svg></button>
+        </div>
+      </div>
+    </aside>
+  </div>
+</main>
+</body>
+</html>

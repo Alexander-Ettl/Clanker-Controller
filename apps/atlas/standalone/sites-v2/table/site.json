@@ -1,0 +1,31 @@
+{
+  "title": "Table",
+  "idea": "Lay out a project on one studio table. Step back to see the groups, pull a few papers together or lean in to edit one.",
+  "theme": "light",
+  "signature": "For Jonas",
+  "notes": {
+    "engineering": "Run a robot pick through 91 poses and try raising the crossbar to clear the elbow.",
+    "home": "A proposal rests on the budget, with one place to ask about either.",
+    "chat": "The two changed files lie beside Claude’s answer, each with its own undo.",
+    "files": "Step back to see the project in groups or switch to a tidy list to find a file by name.",
+    "write": "Compare the suggested paragraph on the right with the passage on the page.",
+    "pdf": "Read the marked clause with Mara’s note beside it and sign on the page.",
+    "photo": "Slide across the print to compare the original hall with the brighter, straighter version.",
+    "video": "Set the cut on the filmstrip and check both captions beside the clip.",
+    "context": "Move things across the outline of Claude’s view or make the same changes in a list.",
+    "agents": "Each job has a tray, with the draft waiting for Mara closest to hand.",
+    "signature": "Read across the table from the revised quote to the email, leaving space for Jonas’s written approval."
+  },
+  "changes": {
+    "home": "Offset Proposal.docx so Budget.xlsx line-item names read cleanly beside the layered cover, and deepened dark-mode paper elevation.",
+    "chat": "Expanded the Proposal.docx page 4 excerpt to show neighboring cost rows, an ellipsis cue, and highlighted updated totals.",
+    "files": "Opened up letter-spacing in the Kessler agreement miniature, added the 214 photos count under Photos, and framed Display case 04.step on crisp paper.",
+    "write": "Made Mara’s manual strikethrough of “gently” visible directly on the page and labeled every button on the left tool pill.",
+    "pdf": "Added compact labels (Highlight, Note, Sign, Date, Pages) to the left vertical PDF instrument rail for instant clarity.",
+    "photo": "Fixed all four photo sliders to zero-centered ranges with center tick marks and center-origin active fills so every thumb sits at an honest position.",
+    "video": "Labeled every control on the left video instrument rail and boosted dark-mode filmstrip and trim-mask contrast.",
+    "context": "Displayed each item’s quiet percentage share beside its card title so the 31% total adds up visually, and made This conversation non-removable.",
+    "agents": "Softened job trays into flat studio mats and gave the left Email to Jonas draft direct Send and Find €400 to save actions with corrected capitalization.",
+    "signature": "Fixed email capitalization, added numbered sequence cues and quiet directional arrows across the five-step spread, and aligned the approval slot baseline."
+  }
+}

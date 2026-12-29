@@ -1,0 +1,30 @@
+{
+  "title": "Quiet",
+  "idea": "One column holds the conversation. Open a file and the column moves left to make room for a single sheet.",
+  "theme": "light",
+  "signature": "What changed",
+  "notes": {
+    "home": "A greeting, a sentence about the folder and a place to ask the first question fill Monday morning.",
+    "chat": "Claude links the revised total to the agreement, lists both file edits inline with undo, and leaves the decision with Mara.",
+    "files": "Search a gently grouped list of files with quiet icons and thumbnails while the selected file stays open beside it.",
+    "write": "Mara’s prompt and hand edit anchor at the top of the spine while she reads Claude’s suggestion in place.",
+    "pdf": "Mara’s note and Claude’s plain-words explanation sit on the spine beside an uncluttered legal agreement.",
+    "photo": "A quiet miniature of the original print anchors the spine beside four fine sliders and the retouch request.",
+    "video": "Live captions render directly over the clip above a play control, time readout, and trimmed filmstrip.",
+    "context": "All eight items in view, studio rules, folder access, and what left the computer read cleanly inline on one spine.",
+    "agents": "Five sentences share one column, with quiet inline actions and allowances while only the email gets a button.",
+    "signature": "A calm project chronology on the spine opens a reading-mode before-and-after sheet for Wall texts.docx."
+  },
+  "changes": {
+    "home": "Refined dark-mode surface harmony, muted contrast, and optical spacing while preserving the pure first-morning calm.",
+    "chat": "Added quiet inline change lines with direct Undo for Budget.xlsx and Proposal.docx right under Claude’s answer.",
+    "files": "Grouped the index into Today, Earlier, and Folders with subtle 14px icons and thumbnails, and removed the cramped chat excerpt.",
+    "write": "Eliminated the upper-left empty void by anchoring the conversation spine cleanly at the top baseline beside Proposal.docx.",
+    "pdf": "Moved Mara’s editable note to the top of the left spine with Review email and Back links, leaving the legal PDF uncluttered.",
+    "photo": "Replaced the upper-left blank void with a framed Original · 6 January miniature proof print and quick compare/reset links.",
+    "video": "Added live on-frame subtitle overlay with English/German preview, minimal play icon button with 0:06 / 0:12 timecode, and top-anchored spine.",
+    "context": "Surfaced all 8 items in view with shares, reasons, Remove/Forget controls, and full Studio rules text inline on the spine.",
+    "agents": "Added quiet inline Pause and Check captions links plus an Allowances popover while keeping the single primary button on the email.",
+    "signature": "Redesigned into ‘What changed’: a full 9-entry project chronology with undo alongside a Quiet reading-mode diff of Wall texts.docx."
+  }
+}

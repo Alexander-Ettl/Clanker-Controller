@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-provider="Claude" >
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Still open · Page</title>
+<link rel="stylesheet" href="../../kit/clanker.css">
+<link rel="stylesheet" href="site.css">
+<script src="../../kit/frame.js" defer></script>
+<style>
+.request { padding:calc(.9*var(--space)) 0; border-bottom:1px solid var(--line); }
+.request h2 { font-size:calc(var(--base)*1.24); }
+.request .note { top:calc(.9*var(--space)); }
+.request .by { margin-bottom:4px; }
+.request .note p { margin:0; }
+.request .prose { margin:9px 0 0; }
+.request .question { font-size:calc(var(--base)*1.08); margin-top:10px; }
+.request .question::before { left:-24px; }
+.request .text-link { min-height:26px; }
+.piece { display:flex; align-items:center; gap:38px; }
+.piece > a { flex:none; width:clamp(128px,12vw,210px); }
+.piece img { height:clamp(68px,9.8vh,102px); width:100%; object-fit:cover; border-radius:4px; }
+.piece .samples { display:grid; grid-template-columns:repeat(3,1fr); gap:3px; border-radius:4px; overflow:hidden; }
+.samples img { border-radius:0; min-width:0; }
+.piece .meta { margin-top:6px; }
+.progress { width:100%; height:3px; margin:8px 0 3px; background:var(--line); border-radius:2px; overflow:hidden; }
+.progress::before { content:""; display:block; background:var(--blue); width:calc(131 / 214 * 100%); height:100%; }
+[data-stop=yes] .progress::before { background:var(--dim); }
+[data-stop=yes] .sorting, :root:not([data-stop=yes]) .paused, [data-accept=yes] .check-captions,
+:root:not([data-accept=yes]) .checked, [data-sent=yes] .unsent,
+[data-skip=yes] .daily, :root:not([data-skip=yes]) .skipped { display:none; }
+.checked, .sent { color:var(--kept); }
+.captions { margin-top:7px; }
+.captions summary { color:var(--blue); min-height:24px; }
+.captions[open] .icon { transform:rotate(180deg); }
+.captions p { display:flex; gap:12px; align-items:baseline; }
+.captions p span:first-child { width:64px; }
+.captions button { margin-top:12px; }
+.request .choice { margin-top:12px; }
+.request .choice .text-link { min-height:32px; }
+.request .note .instruction { margin:6px 0 1px; font-size:16px; }
+.closed { margin-top:var(--space); }
+.closed summary { color:var(--dim); }
+.closed p { margin-top:8px; }
+.allowance-note { top:auto; bottom:calc(var(--space)*.82); }
+.allowance-note::before { display:none; }
+.allowances { position:relative; }
+.allowances summary { justify-content:flex-start; gap:6px; padding:0 8px; margin-left:-8px; min-height:30px; color:var(--dim); font-size:var(--small); font-weight:480; }
+.allowances summary:hover { color:var(--page-ink); }
+.allowances[open] .chev { transform:rotate(180deg); }
+.allowance-panel { position:absolute; top:calc(100% + 6px); left:0; right:0; background:var(--glass); backdrop-filter:var(--glass-blur); border:1px solid var(--border); border-radius:12px; padding:12px 14px; box-shadow:var(--shadow-float); z-index:4; }
+.allowance-panel .meta { margin:0 0 8px; }
+.allowance-panel li { display:flex; align-items:center; justify-content:space-between; padding:5px 0; border-top:1px solid var(--light-line); font-size:var(--small); font-variant-numeric:tabular-nums; color:var(--page-ink); }
+.allowance-panel li strong { font-weight:590; color:var(--page-ink); }
+@media (max-height:790px) {
+  .allowance-note { bottom:10px; }
+  .request { padding-block:13px; }
+  .request .note .instruction, .request .note .instruction + a { display:none; }
+  .request .note { top:14px; }
+  .request .choice { margin-top:8px; }
+  .request .prose { margin-top:5px; }
+  .closed { margin-top:8px; }
+}
+.quote-link { font:inherit; letter-spacing:inherit; min-height:0; }
+.quote-link:hover { color:var(--blue); background:none; }
+</style>
+</head>
+<body class="agents">
+<header class="windowbar"><img class="brand" src="../../kit/marks/clanker.svg" width="28" height="28" alt="Clanker"><div class="row crumb">Documents <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg> <strong>Between Tides</strong></div><span class="spacer"></span><a href="context.html" class="tool local" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#hard-drive"></use></svg>On this computer</a><span class="divider"></span><button class="mini" title="Page history" aria-label="Page history" popovertarget="history"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#history"></use></svg></button><a href="signature.html" class="tool share" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#share"></use></svg>Share</a></header>
+<main class="sheet">
+<div class="folio">
+<nav class="outline" aria-label="Page outline"><a href="signature.html" class="cover" title="Preview for Kessler"><img class="" width="960" height="640" src="../../assets/cliffs.webp" alt="">Between Tides</a>
+<div class="index"><a href="agents.html" aria-current="page" ><i>01</i>Still open</a>
+<a href="chat.html" class="" ><i>02</i>The glass quote</a>
+<a href="write.html" class="" ><i>03</i>Proposal</a>
+<a href="pdf.html" class="" ><i>04</i>Agreement</a>
+<a href="photo.html" class="" ><i>05</i>Kessler hall</a>
+<a href="video.html" class="" ><i>06</i>Teaser</a>
+</div><div class="index endmatter"><a href="context.html" class="" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#list-ordered"></use></svg>Footnotes</a>
+<a href="files.html" class="" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#paperclip"></use></svg>Appendix</a></div></nav>
+<div class="column">
+<header class="chapter anchor"><div class="running"><span>Mara Lindqvist</span><span>Tuesday, 12 January 2027</span></div><h1>Still open</h1>
+<aside class="note allowance-note"><details class="allowances"><summary><svg class="icon small-icon" aria-hidden="true"><use href="../../kit/icons.svg#gauge"></use></svg>Allowances<svg class="icon small-icon chev" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg></summary><div class="allowance-panel"><p class="meta">Left until 13:00</p><ul><li><span class="row"><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt="">Claude</span><strong>56%</strong></li><li><span class="row"><img class="mark" width="16" height="16" src="../../kit/marks/codex.svg" alt="">Codex</span><strong>53%</strong></li><li><span class="row"><img class="mark" width="16" height="16" src="../../kit/marks/gemini.svg" alt="">Gemini</span><strong>99%</strong></li></ul></div></details></aside>
+</header>
+<section class="request anchor">
+<div class="piece">
+<a href="photo.html" class="samples" aria-label="Open site photo"><img src="../../assets/venue-hall.webp" alt=""><img src="../../assets/workshop.webp" alt=""><img src="../../assets/floor-plan.webp" alt=""></a>
+<div><h2><a href="photo.html">Photos</a></h2>
+<p class="question">Sort the site photos</p></div>
+</div>
+<aside class="note"><div class="by"><img class="mark" width="16" height="16" src="../../kit/marks/gemini.svg" alt="">Gemini<time>09:12</time></div>
+<p>131 of 214 · <span class="sorting">About 6 min left</span><span class="paused">Paused</span></p>
+<div class="progress" role="progressbar" aria-label="Photos sorted" aria-valuenow="131" aria-valuemax="214"></div>
+<button class="text-link sorting" data-set="stop=yes"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#pause"></use></svg>Pause</button><button class="text-link paused" data-set="stop=no"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#play"></use></svg>Resume</button></aside>
+</section>
+<section class="request anchor">
+<div class="piece">
+<a href="video.html" aria-label="Open teaser wide"><img src="../../assets/teaser-poster.webp" alt=""></a>
+<div><h2><a href="video.html">Teaser.mp4</a></h2>
+<p class="question">Add captions in English and German</p>
+<details class="captions check-captions"><summary>Check captions <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg></summary>
+<p class="prose"><span class="meta">English</span><span contenteditable="true">Twice a day, the sea leaves.</span></p>
+<p class="prose"><span class="meta">German</span><span lang="de" contenteditable="true">Zweimal am Tag geht das Meer.</span></p>
+<button class="tool outlined" data-set="accept=yes">Accept captions</button></details>
+<p class="checked meta">Captions accepted</p>
+</div></div>
+<aside class="note"><div class="by"><img class="mark" width="16" height="16" src="../../kit/marks/codex.svg" alt="">Codex<time>09:20</time></div><p class="check-captions">Ready to check</p>
+<a class="text-link check-captions" href="video.html">Watch with captions <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up-right"></use></svg></a>
+<button class="text-link checked" data-set="accept=no"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#undo-2"></use></svg>Undo acceptance</button></aside>
+</section>
+<section class="request anchor">
+<h2><a class="ink-link" href="chat.html">The glass quote</a></h2>
+<p class="prose">The new total is <strong>€145,400</strong>. That’s €400 above the amount in <a class="ink-link" href="pdf.html">clause 7.2</a>. Kessler must approve the change in writing before we order.</p>
+<div class="choice row"><button class="action" popovertarget="email"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#mail"></use></svg>Review email to Jonas</button>
+<a class="text-link unsent" href="chat.html">Find €400 to save <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-right"></use></svg></a><span class="sent"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg>Email sent to Jonas</span></div>
+<aside class="note"><div class="by"><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt="">Claude<time>09:42</time></div>
+<div class="unsent"><strong>Needs you</strong><p>Read and send the draft.</p></div>
+<p class="instruction">“Ask Jonas before ordering the glass”</p><a class="meta" href="pdf.html">Mara · Agreement, p. 5</a></aside>
+</section>
+<section class="request anchor">
+<h2><button class="quote-link ink-link" popovertarget="quote">Glass quote rev B.pdf</button></h2>
+<p class="question">Check delivery dates with suppliers</p>
+<aside class="note"><div class="by"><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt="">Claude<time>08:00</time></div>
+<p class="daily">Weekdays · Next tomorrow</p><p class="skipped">Schedule paused</p>
+<button class="text-link daily" data-set="skip=yes">Pause schedule</button><button class="text-link skipped" data-set="skip=no">Resume schedule</button></aside>
+</section>
+<details class="closed"><summary><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#circle-check"></use></svg>Yesterday · Shorter wall texts accepted <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg></summary>
+<p class="byline"><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt="">Claude 16:05 · You accepted 9 of 11 changes to Wall texts.docx.</p><p class="prose">A limpet leaves its rock to eat. Then it finds its way back to exactly the same spot.</p></details>
+</div>
+</div>
+</main>
+<section popover id="quote">
+<h2>Glass quote rev B.pdf</h2>
+<p class="meta">Nordglas · Quote, revision B · 12 January 2027</p>
+<p class="prose">11 display case hoods, laminated safety glass, opened by one person: <strong>€34,900</strong></p>
+<p>Replaces revision A (€31,500). Reason: thicker glass. Valid until 29 January 2027. Delivery four weeks after the order.</p>
+<button class="text-link" popovertarget="quote">Close quote</button>
+</section>
+<section popover id="email" class="draft"><div class="row"><h2>Email to Jonas</h2><span class="spacer"></span><button class="mini" title="Close" aria-label="Close" popovertarget="email" popovertargetaction="hide"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button></div><p class="meta">To Jonas Feld · Kessler Museum</p><div class="prose" contenteditable="true" aria-label="Draft email"><p>Dear Jonas,</p><p>the revised glass quote brings the total to €145,400. That is €400 above the amount in clause 7.2, so we need your written approval before we order. The quote is attached.</p><p>Best,<br>Mara</p></div><p class="row meta"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#paperclip"></use></svg>Glass quote rev B.pdf</p><div class="row"><span class="meta">Draft · Not sent</span><span class="spacer"></span><button class="tool" popovertarget="email">Keep draft</button><button class="action" popovertarget="confirm"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#send"></use></svg>Send</button></div></section><section popover id="confirm" class=""><div class="row"><h2>Send to Jonas Feld?</h2><span class="spacer"></span><button class="mini" title="Close" aria-label="Close" popovertarget="confirm" popovertargetaction="hide"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button></div><p>Include Glass quote rev B.pdf with this email?</p><div class="row"><span class="spacer"></span><button class="tool" popovertarget="email">Back to draft</button><button class="action" data-set="sent=yes" popovertarget="confirm" popovertargetaction="hide">Send email</button></div></section>
+
+<section popover id="history" class=""><div class="row"><h2>Page history</h2><span class="spacer"></span><button class="mini" title="Close" aria-label="Close" popovertarget="history" popovertargetaction="hide"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button></div><ol><li><b>Today, 09:42</b><a href="write.html" class="" >Claude changed the cost table on page 4 of Proposal.docx.</a></li><li><b>09:41</b><a href="chat.html" class="" >Claude changed 2 cells in Budget.xlsx.</a></li><li><b>09:20</b><a href="video.html" class="" >Codex wrote captions for Teaser.mp4.</a></li><li><b>08:55</b><a href="files.html" class="" >Mara added Glass quote rev B.pdf.</a></li><li><b>11 January, 17:20</b><a href="files.html" class="" >Mara edited Meeting notes.md.</a></li><li><b>16:05</b><a href="agents.html" class="" >Mara accepted 9 of 11 changes to Wall texts.docx.</a></li><li><b>11:30</b><a href="video.html" class="" >Mara added Teaser.mp4.</a></li><li><b>8 January, 14:10</b><a href="pdf.html" class="" >Jonas Feld signed Kessler agreement.pdf.</a></li><li><b>6 January, 10:00</b><a href="files.html" class="" >Mara added 214 photos.</a></li></ol></section>
+</body>
+</html>

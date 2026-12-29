@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { readVariants } from './atlas-variants.mts';
+import { readStandalone, standaloneDir } from './atlas-standalone.mts';
 import { buildWiki } from './atlas-wiki.mts';
 import { buildAtlasIconCatalog } from './atlas-icons.mts';
 import { buildAgentContextInventory } from './atlas-agent-context.mts';
@@ -119,6 +120,8 @@ const commits = recentCommits(12);
 
 const drafts = readVariants();
 if (drafts.errors.length) throw Error('Atlas variants:\n' + drafts.errors.join('\n'));
+const standalone = readStandalone();
+if (standalone.errors.length) throw Error('Standalone versions:\n' + standalone.errors.join('\n'));
 const wikiFiles = buildWiki();
 const publicDir = path.join(targetDir, 'public');
 fs.rmSync(publicDir, { recursive: true, force: true });
@@ -171,6 +174,10 @@ writeText(path.join(publicDir, '_headers'), `/real-ui/*.js
   Cache-Control: public, max-age=300, stale-while-revalidate=86400
 /img/*
   Cache-Control: public, max-age=3600, stale-while-revalidate=86400
+/standalone/films/*.mp4
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+/standalone/films/*.jpg
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 `);
 
 for (const [name, content] of wikiFiles) writeText(path.join(publicDir, 'atlas/wiki', name), content);
@@ -180,6 +187,18 @@ fs.copyFileSync(path.join(atlasDir, 'index.html'), path.join(publicDir, 'atlas',
 writeText(path.join(publicDir, 'atlas', 'icon-catalog.json'), JSON.stringify(buildAtlasIconCatalog(root)));
 writeText(path.join(publicDir, 'atlas', 'agent-context.json'), JSON.stringify(buildAgentContextInventory(root)));
 writeText(path.join(publicDir, 'atlas', 'variants.json'), JSON.stringify(drafts));
+writeText(path.join(publicDir, 'atlas', 'standalone.json'), JSON.stringify(standalone));
+for (const part of ['sites', 'sites-v2', 'assets', 'kit']) {
+  const src = path.join(standaloneDir, part);
+  if (fs.existsSync(src)) copyDir(src, path.join(publicDir, 'standalone', part));
+}
+fs.rmSync(path.join(publicDir, 'standalone', 'kit', 'frame.ts'), { force: true });
+writeText(
+  path.join(publicDir, 'standalone', 'kit', 'frame.js'),
+  esbuild.transformSync(fs.readFileSync(path.join(standaloneDir, 'kit', 'frame.ts'), 'utf8'), { loader: 'ts', target: 'es2022' }).code,
+);
+const webFilmsDir = path.join(root, '_work', 'DirectorsCut', 'Atlas-V2', 'WebFilms');
+if (fs.existsSync(webFilmsDir)) copyDir(webFilmsDir, path.join(publicDir, 'standalone', 'films'));
 // Third-party icon artwork (brand marks, Octicons, Codicons CC BY 4.0) must ship with its attribution.
 const iconStudies = path.join(atlasDir, 'redesign', 'icons');
 copyDir(iconStudies, path.join(publicDir, 'redesign', 'icons'));
@@ -187,12 +206,12 @@ const iconSources = fs.readFileSync(path.join(iconStudies, 'SOURCES.md'), 'utf8'
 writeText(path.join(publicDir, 'atlas', 'icon-sources.txt'), iconSources
   .replaceAll('](licenses/', '](/redesign/icons/licenses/')
   .replace('](index.html)', '](/redesign/icons/index.html)'));
-for (const tsName of ['atlas-app', 'landscape', 'alarm-clock', 'component-variants', 'atlas-data', 'atlas-bridge', 'baseline-manifest', 'compare-composer', 'component-map', 'component-search', 'component-specimens', 'dot-matrix-catalog', 'dot-matrix-page', 'agent-context-page', 'screen-resize', 'icon-catalog']) {
+for (const tsName of ['atlas-app', 'landscape', 'alarm-clock', 'component-variants', 'atlas-data', 'atlas-bridge', 'baseline-manifest', 'compare-composer', 'component-map', 'component-search', 'component-specimens', 'dot-matrix-catalog', 'dot-matrix-page', 'agent-context-page', 'standalone-page', 'screen-resize', 'icon-catalog']) {
   const src = fs.readFileSync(path.join(atlasDir, `${tsName}.ts`), 'utf8');
   const js = esbuild.transformSync(src, { loader: 'ts', target: 'es2022', sourcefile: `${tsName}.ts` }).code;
   fs.writeFileSync(path.join(publicDir, `${tsName}.js`), js, 'utf8');
 }
-for (const file of ['components.html', 'component-map.css', 'dot-matrix-page.css', 'agent-context-page.css', 'alarm-clock.html']) {
+for (const file of ['components.html', 'component-map.css', 'dot-matrix-page.css', 'agent-context-page.css', 'standalone-page.css', 'alarm-clock.html']) {
   fs.copyFileSync(path.join(atlasDir, file), path.join(publicDir, file));
 }
 fs.copyFileSync(path.join(root, 'docs', 'model-selector-flow.html'), path.join(publicDir, 'model-selector-flow.html'));
@@ -307,6 +326,8 @@ writeText(path.join(publicDir, 'index.html'), `<!DOCTYPE html>
         <p>Explore the Clanker Controller ${pkgVersion} renderer, host integrations, the style guide and the field-guide wiki.</p>
         <div class="links">
           <a class="chip" href="/atlas/">Screens</a>
+          <a class="chip" href="/atlas/#standalone/all/home/v2">Standalone concepts (10 × v1/v2)</a>
+          <a class="chip" href="/atlas/#films">Concept films (40 scenarios)</a>
           <a class="chip" href="/atlas/wiki/">Wiki</a>
           <a class="chip" href="/atlas/#compare">Competitor Compare</a>
           <a class="chip" href="/atlas/#auto">How Auto picks a model</a>
@@ -648,6 +669,7 @@ writeText(path.join(targetDir, 'wrangler.jsonc'), `{
 writeText(path.join(targetDir, '.gitignore'), `.wrangler/
 node_modules/
 .DS_Store
+public/standalone/films/*.mp4
 `);
 
 writeText(path.join(targetDir, '.github', 'workflows', 'deploy.yml'), `name: Deploy Dashboard Worker
@@ -728,6 +750,7 @@ if (shouldPush) {
 if (shouldDeploy) {
   const env = { ...process.env, WRANGLER_SEND_METRICS: 'false' };
   delete env.CLOUDFLARE_API_TOKEN;
-  const res = spawnSync('wrangler', ['deploy'], { cwd: targetDir, stdio: 'inherit', env });
+  const cmd = process.platform === 'win32' ? 'npx.cmd' : 'npx';
+  const res = spawnSync(cmd, ['wrangler', 'deploy'], { cwd: targetDir, stdio: 'inherit', env, shell: process.platform === 'win32' });
   if (res.status !== 0) process.exit(res.status || 1);
 }

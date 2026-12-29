@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-mail="draft">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Waiting for me · Between Tides</title>
+<link rel="stylesheet" href="../../kit/clanker.css">
+<link rel="stylesheet" href="site.css">
+<script src="../../kit/frame.js" defer></script>
+<style>
+body.agents { grid-template-columns:var(--side) clamp(324px, 24.8vw, 444px) minmax(0,1fr); }
+.agents main { display:block; }
+.jobs { padding:10px 12px 16px; }
+.jobs .subhead { font-size:var(--small); font-weight:560; color:var(--low); margin-top:clamp(10px, 1.8vh, 22px); border-top:1px solid var(--hairline); padding:clamp(12px, 1.8vh, 20px) 10px 6px; letter-spacing:-.005em; }
+.jobs .subhead:first-child { margin:0; border:0; padding-top:6px; }
+.jobs .pick { min-height:clamp(72px, 9.2vh, 108px); gap:clamp(10px, .9vw, 18px); }
+.jobs .thumb { width:clamp(54px, 7vh, 84px); }
+.jobs .thumb>.icon { width:58%; height:58%; color:var(--low); stroke-width:1.35; }
+.letter { padding:6cqw; font-size:4.7cqw; width:86%; aspect-ratio:.96; }
+.letter .icon { width:24cqw; height:24cqw; position:absolute; bottom:4cqw; right:4cqw; color:#2f5e86; fill:#dcf0ff; }
+.jobs .names { font-size:var(--normal); font-weight:580; }
+.jobs small { display:flex; gap:6px; align-items:center; margin-top:5px; }
+.jobs small .mark { width:14px; height:14px; }
+.mini-bar { display:block; height:3px; width:100%; max-width:160px; margin-top:7px; border-radius:99px; background:rgb(var(--ink) / .1); overflow:hidden; }
+.mini-bar i { display:block; height:100%; width:61.2%; background:var(--key); border-radius:99px; }
+.preview { display:none; grid-template-rows:var(--bar) minmax(0,1fr); height:100%; }
+.preview:target,main:not(:has(:target)) #email { display:grid; }
+body:has(#email:target) .email,
+body:has(#captions:target) .captions,
+body:has(#progress:target) .progress,
+body:has(#schedule:target) .schedule,
+body:has(#finished:target) .finished,
+body:not(:has(:target)) .email { background:var(--tint); color:var(--picked); box-shadow:inset 0 0 0 1px rgb(45 126 222 / .2); }
+body:has(#email:target) .email :is(small,.flag),
+body:has(#captions:target) .captions :is(small,.flag),
+body:has(#progress:target) .progress :is(small,.flag),
+body:has(#schedule:target) .schedule :is(small,.flag),
+body:has(#finished:target) .finished :is(small,.flag),
+body:not(:has(:target)) .email :is(small,.flag) { color:var(--picked); }
+body:has(#progress:target) nav .chosen { background:none; color:inherit; font-weight:485; }
+body:has(#progress:target) nav .chosen .icon { color:var(--low); }
+body:has(#progress:target) nav a[href$="#progress"] { background:rgb(var(--ink) / .083); font-weight:590; }
+body:has(#progress:target) nav a[href$="#progress"] .icon { color:var(--link); }
+.work { width:min(82%, 760px); margin:clamp(36px, 7vh, 84px) auto; font-size:var(--reading); line-height:1.6; }
+.work h2 { font-size:clamp(22px, 1.8vw, 30px); letter-spacing:-.035em; margin:12px 0; }
+.work .by { color:var(--low); font-weight:480; }
+.recipient { margin-top:22px; padding:14px 0; border-block:var(--rule); gap:14px; font-size:var(--normal); }
+.draft { margin:clamp(22px, 4vh, 48px) 0; font-size:clamp(16.5px, 1.24vw, 21px); line-height:1.62; }
+.draft p+p { margin-top:1.15em; }
+.attachment { display:inline-flex; gap:15px; align-items:center; font-size:var(--normal); padding:6px 10px 6px 6px; margin-left:-6px; border-radius:12px; }
+.attachment:hover { color:var(--link); background:rgb(var(--ink) / .04); }
+.attachment .thumb { width:clamp(58px, 8vh, 84px); }
+.attachment small { display:block; margin-top:3px; }
+.actions { border-top:var(--rule); padding-top:20px; margin-top:clamp(22px, 3.8vh, 40px); font-size:var(--normal); }
+.actions .strong { padding:10px 18px; border-radius:12px; font-size:var(--normal); }
+.work video,.work .photos { width:100%; margin-top:22px; }
+.work video { height:auto; border-radius:6px; }
+.work .photos img { width:100%; height:auto; border-radius:6px; }
+.work progress { width:100%; height:8px; accent-color:var(--key); }
+.work .ask { margin-top:20px; font-size:var(--normal); }
+.allow-link { color:var(--low); font-weight:500; }
+.allow-link:hover { color:var(--text-primary); }
+[data-mail=sent] :is(.unsent,.email small),html:not([data-mail=sent]) .sent,
+html:not([data-hold=yes]) .on-hold,[data-hold=yes] .scheduled,
+html:not([data-paused=yes]) .resume,[data-paused=yes] .pause,
+html:not([data-rewrite=yes]) .revise,[data-rewrite=yes] .edit { display:none; }
+@media (max-height:790px) {
+  .jobs { padding:7px 10px; }
+  .jobs .subhead { margin-top:8px; padding:10px 10px 4px; }
+  .work { margin:28px auto; }
+}
+</style>
+</head>
+<body class="agents">
+<nav aria-label="Project shelves"><button class="project" popovertarget="project"><img class="mark" src="../../kit/marks/clanker.svg" width="16" height="16" alt="">Between Tides<span class="grow"></span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg></button><a class="navlink" href="files.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#layout-grid"></use></svg>Everything</a><a class="navlink" href="files.html#changes"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#history"></use></svg>Changed by AI</a><a class="navlink chosen" href="#email"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#inbox"></use></svg>Waiting for me</a><a class="navlink" href="#progress"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#clock-3"></use></svg>In progress</a><a class="navlink" href="pdf.html#unsigned"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#signature"></use></svg>Not signed</a><span class="grow"></span><a class="navlink" href="context.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye"></use></svg>What AI can see</a><div class="local"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#hard-drive"></use></svg>On this computer</div></nav>
+<aside aria-label="Work in Between Tides">
+<header><h2>Between Tides</h2><button class="tool end allow-link" popovertarget="allowances">Allowances</button></header>
+<div class="jobs scroll">
+<h3 class="subhead">Waiting for me</h3>
+<div class="entry email"><a class="pick" href="#email"><div class="thumb" aria-hidden="true" data-miniature><div class="mini letter"><b>Jonas Feld</b><p>Dear Jonas,</p>The revised glass quote brings the total to €145,400.<p>Best, Mara</p><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#mail"></use></svg></div></div><div class="names">Email to Jonas about the extra €400<small><img class="mark" src="../../kit/marks/claude.svg" width="16" height="16" alt="">Read and send</small></div></a><a class="flag" href="context.html" aria-label="What AI can see · Email to Jonas about the extra €400"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye"></use></svg></a></div>
+<div class="entry captions"><a class="pick" href="#captions"><div class="thumb" aria-hidden="true" data-miniature><div class="mini video"><img src="../../assets/teaser-poster.webp" width="960" height="540" alt=""><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#play"></use></svg></div></div><div class="names">Captions for the teaser<small><img class="mark" src="../../kit/marks/codex.svg" width="16" height="16" alt="">Ready to check · 09:20</small></div></a><a class="flag" href="context.html" aria-label="What AI can see · Captions for the teaser"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye"></use></svg></a></div>
+<h3 class="subhead">In progress</h3>
+<div class="entry progress"><a class="pick" href="#progress"><div class="thumb" aria-hidden="true"><div class="folder"><img src="../../assets/cliffs.webp" alt="" width="90" height="70"></div></div><div class="names">Sort the site photos<small><img class="mark" src="../../kit/marks/gemini.svg" width="16" height="16" alt="">131 of 214 · About 6 min left</small><span class="mini-bar" aria-hidden="true"><i></i></span></div></a><a class="flag" href="context.html" aria-label="What AI can see · Sort the site photos"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye"></use></svg></a></div>
+<h3 class="subhead">Scheduled</h3>
+<div class="entry schedule"><a class="pick" href="#schedule"><div class="thumb" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#calendar"></use></svg></div><div class="names">Check delivery dates with suppliers<small><img class="mark" src="../../kit/marks/claude.svg" width="16" height="16" alt="">Weekdays at 08:00</small></div></a><a class="flag" href="context.html" aria-label="What AI can see · Check delivery dates with suppliers"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye"></use></svg></a></div>
+<h3 class="subhead">Finished</h3>
+<div class="entry finished"><a class="pick" href="#finished"><div class="thumb" aria-hidden="true" data-miniature><div class="mini wall"><h3>Between Tides</h3><img src="../../assets/shells.webp" width="960" height="540" alt=""><p>A limpet leaves its rock to eat. Then it finds its way back to exactly the same spot.</p>It gets darker here. Give your eyes a moment.</div></div><div class="names">Shorter wall texts<small><img class="mark" src="../../kit/marks/claude.svg" width="16" height="16" alt="">Accepted yesterday</small></div></a><a class="flag" href="context.html" aria-label="What AI can see · Shorter wall texts"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye"></use></svg></a></div>
+</div></aside>
+<main>
+<section class="preview" id="email"><header><h1>Email to Jonas about the extra €400</h1><span class="grow"></span><a class="tool" href="chat.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-square"></use></svg>Glass quote</a></header><div class="scroll"><div class="work">
+  <div class="by"><img class="mark" src="../../kit/marks/claude.svg" width="16" height="16" alt=""><span class="unsent">Draft by Claude · Not sent</span><span class="sent">Sent to Jonas Feld</span></div>
+  <h2>Between Tides · Revised glass quote</h2>
+  <div class="row recipient"><small>To</small><strong>Jonas Feld</strong><small>Kessler Museum</small></div>
+  <div class="draft" aria-label="Email draft" contenteditable="true">
+    <p>Dear Jonas,</p>
+    <p>The revised glass quote brings the total to €145,400. That is €400 above the amount in clause 7.2, so we need your written approval before we order. The quote is attached.</p>
+    <p>Best,<br>Mara</p>
+  </div>
+  <a class="attachment" href="files.html"><div class="thumb" aria-hidden="true" data-miniature><div class="mini quote"><h3>Nordglas</h3>Quote, revision B<p>12 January 2027</p><p>11 display case hoods, laminated safety glass, opened by one person</p><strong>€34,900</strong>Valid until 29 January 2027.</div></div><span>Glass quote rev B.pdf<small>2 pages · 210 KB</small></span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up-right"></use></svg></a>
+  <div class="actions row unsent">
+    <button class="tool edit" data-set="rewrite=yes"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#pen-line"></use></svg>Ask for changes</button>
+    <span class="grow"></span><a class="tool" href="signature.html">Find €400 to save</a>
+    <button class="tool strong" data-set="mail=sent"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#send"></use></svg>Send to Jonas</button>
+  </div>
+  <div class="ask revise unsent"><img class="mark" src="../../kit/marks/claude.svg" width="16" height="16" alt=""><input aria-label="Ask Claude to revise the draft" placeholder="What should change?"><a href="chat.html" class="ck-send" aria-label="Ask Claude"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up"></use></svg></a></div>
+  <div class="actions row sent"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg>Sent<button class="tool end" data-set="mail=draft"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#undo-2"></use></svg>Undo</button></div>
+</div></div></section>
+<section class="preview" id="progress"><header><h1>Sort the site photos</h1><span class="grow"></span></header><div class="scroll"><div class="work">
+  <div class="by"><img class="mark" src="../../kit/marks/gemini.svg" width="16" height="16" alt="">Gemini · Started 09:12</div><h2>131 of 214 photos</h2>
+  <progress max="214" value="131" aria-label="Photos sorted"></progress>
+  <div class="row"><small class="pause">About 6 minutes left</small><small class="resume">Paused</small><button class="choice end" data-set="paused=yes|no"><span class="pause">Pause</span><span class="resume">Resume</span></button></div>
+  <div class="photos"><img src="../../assets/cliffs.webp" width="240" height="160" alt="cliffs"><img src="../../assets/lighthouse.webp" width="240" height="160" alt="lighthouse"><img src="../../assets/rocks-aerial.webp" width="240" height="160" alt="rocks aerial"><img src="../../assets/tide-pools.webp" width="240" height="160" alt="tide pools"><img src="../../assets/surf-aerial.webp" width="240" height="160" alt="surf aerial"><img src="../../assets/shells.webp" width="240" height="160" alt="shells"></div>
+  <a class="tool end" href="context.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye"></use></svg>What left this computer</a>
+</div></div></section>
+<section class="preview" id="captions"><header><h1>Captions for the teaser</h1><span class="grow"></span><a class="choice" href="video.html">Open Teaser.mp4<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up-right"></use></svg></a></header><div class="scroll"><div class="work">
+  <div class="by"><img class="mark" src="../../kit/marks/codex.svg" width="16" height="16" alt="">Codex · Ready to check at 09:20</div>
+  <video src="../../assets/teaser.webm" preload="none" poster="../../assets/teaser-poster.webp" controls playsinline aria-label="Teaser for Between Tides"></video>
+  <div class="actions"><p>Twice a day, the sea leaves.</p><p lang="de">Zweimal am Tag geht das Meer.</p></div>
+  <a href="video.html#captions" class="tool strong end">Check captions</a>
+</div></div></section>
+<section class="preview" id="schedule"><header><h1>Check delivery dates with suppliers</h1><span class="grow"></span></header><div class="scroll"><div class="work">
+  <div class="by"><img class="mark" src="../../kit/marks/claude.svg" width="16" height="16" alt="">Claude</div><h2>Every weekday at 08:00</h2>
+  <div class="row"><span class="scheduled">Next tomorrow</span><span class="on-hold">Paused</span><button class="choice end" data-set="hold=yes|no"><span class="scheduled">Pause</span><span class="on-hold">Resume</span></button></div>
+</div></div></section>
+<section class="preview" id="finished"><header><h1>Shorter wall texts</h1><span class="grow"></span></header><div class="scroll"><div class="work">
+  <div class="by"><img class="mark" src="../../kit/marks/claude.svg" width="16" height="16" alt="">Claude · Yesterday at 16:05</div>
+  <h2>Wall texts.docx</h2><small>9 of 11 changes accepted</small>
+  <div class="draft"><p>A limpet leaves its rock to eat. Then it finds its way back to exactly the same spot.</p><p>It gets darker here. Give your eyes a moment.</p></div>
+  <a class="tool end" href="files.html#changes"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#history"></use></svg>Change history</a>
+</div></div></section>
+</main>
+<div popover id="allowances"><h2>Allowance left</h2><p class="row"><img class="mark" src="../../kit/marks/claude.svg" width="16" height="16" alt="">Claude <span class="end">56% until 13:00</span></p><p class="row"><img class="mark" src="../../kit/marks/codex.svg" width="16" height="16" alt="">Codex <span class="end">53%</span></p><p class="row"><img class="mark" src="../../kit/marks/gemini.svg" width="16" height="16" alt="">Gemini <span class="end">99%</span></p></div>
+<div popover id="project"><h2>Documents / Between Tides</h2><p>Studio Halden · Mara Lindqvist</p><a class="tool" href="files.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder-open"></use></svg>Between Tides</a><button class="tool"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder-plus"></use></svg>Add a folder</button></div>
+</body>
+</html>

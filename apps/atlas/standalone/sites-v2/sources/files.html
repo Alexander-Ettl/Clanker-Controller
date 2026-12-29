@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1">
+ <title>Files · Between Tides · Clanker</title>
+ <link rel="stylesheet" href="../../kit/clanker.css">
+ <link rel="stylesheet" href="site.css">
+ <script src="../../kit/frame.js" defer></script>
+<style>
+
+.browse { display:flex; flex-direction:column; gap:14px; padding:var(--step); width:var(--side); background:var(--case); border-right:1px dashed var(--stitch); }
+.browse .minor { gap:6px; }
+.case-legend { font-size:12px; color:var(--blue); font-weight:560; }
+.file-list { margin:0 -8px; flex:1; }
+.file-list .choice { padding:0 10px; height:clamp(37px,5vh,54px); gap:10px; font-size:clamp(13px,1vw,15.5px); }
+.file-list .thumb { width:24px; height:20px; object-fit:cover; border-radius:4px; flex:none; box-shadow:0 0 0 1px var(--hairline); }
+.file-list .choice:nth-child(10) { border-top:var(--line); margin-top:8px; }
+.in-mark { display:inline-grid; place-items:center; width:17px; height:17px; border-radius:50%; background:var(--sel); color:var(--blue); flex:none; }
+.in-mark .icon { width:11px; height:11px; }
+.file-list .choice .minor { white-space:nowrap; }
+[data-theme=light] .thumb.dark,[data-theme=dark] .thumb.light { display:none; }
+.view { flex:1; display:flex; flex-direction:column; }
+.file-view { flex:1 0 auto; display:none; }
+.file-view>header { background:var(--wash); border-bottom:var(--line); padding-inline:var(--step); min-height:var(--bar); }
+.file-view h2.file-title { font-size:16px; }
+.file-view:target,.view:not(:has(:target)) #budget { display:block; }
+.focus:has(#budget:target) a[href="#budget"],.focus:has(#proposal:target) a[href="#proposal"],.focus:has(#agreement:target) a[href="#agreement"],.focus:has(#quote:target) a[href="#quote"],.focus:has(#wall:target) a[href="#wall"],.focus:has(#hall:target) a[href="#hall"],.focus:has(#teaser:target) a[href="#teaser"],.focus:has(#model:target) a[href="#model"],.focus:has(#notes:target) a[href="#notes"],.focus:has(#photos:target) a[href="#photos"],.focus:has(#contracts:target) a[href="#contracts"],.focus:has(#private:target) a[href="#private"],
+.focus:not(:has(:target)) a[href="#budget"] { color:var(--blue); background:var(--ground); font-weight:560; }
+.btn.in-bag .add,.btn:not(.in-bag) .added,.btn.in-bag[aria-pressed=true] .added,.btn:not(.in-bag)[aria-pressed=true] .add { display:none; }
+.btn.in-bag[aria-pressed=true] .add,.btn:not(.in-bag)[aria-pressed=true] .added { display:flex; }
+.added { color:var(--blue); }
+.viewer { width:min(91%,970px); margin:clamp(18px,3.6vh,48px) auto 14px; }
+.viewer .paper { padding:var(--pad); margin:auto; max-width:700px; }
+.viewer .paper p { margin:1em 0; }
+.viewer .paper time,.viewer .paper a { color:#104897; }
+.bigpic { width:auto; height:auto; max-height:62vh; margin:auto; border-radius:6px; box-shadow:var(--lift); }
+[data-theme=light] .bigpic.dark,[data-theme=dark] .bigpic.light { display:none; }
+.album { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin-bottom:12px; }
+.album img { object-fit:cover; width:100%; height:18vh; border-radius:6px; }
+.ask { width:min(91%,700px); margin:0 auto var(--step); flex:none; }
+.book { background:var(--ground); font-size:clamp(14px,1.08vw,17.5px); box-shadow:var(--lift); border-radius:10px; overflow:hidden; border:var(--thin); }
+.formula,.book footer { background:var(--wash); font-size:13px; height:36px; gap:14px; padding:0 16px; }
+.formula i { padding:0 12px; border-inline:var(--line); font:italic 16px var(--font-document); }
+.book table { width:100%; table-layout:fixed; border-collapse:collapse; text-align:right; }
+.book th,.book td { border:var(--line); padding:0 1.15vw; height:clamp(31px,4.1vh,48px); }
+.book th { background:var(--wash); font-size:13px; font-weight:440; text-align:center; color:var(--muted); padding:0; }
+.book td:nth-child(2) { text-align:left; }
+.book tr:first-child td,.book tr:nth-child(8) td { font-weight:630; border-bottom:var(--line); }
+.book tr:nth-child(8) td { border-top:2px solid var(--stitch); }
+.book td.changed { color:var(--ok); background:light-dark(#ebf7f0,#103029); font-weight:600; }
+.book tbody tr:nth-child(4) td.changed { position:relative; outline:2px solid var(--ok); outline-offset:-2px; }
+.book tbody tr:nth-child(4) td.changed:after { content:""; position:absolute; width:7px; height:7px; bottom:-3px; right:-3px; background:var(--ok); }
+.book td:focus-visible { overflow:auto; outline-offset:-2px; border-radius:0; }
+.book footer b { color:var(--ok); padding:7px 12px; border-bottom:2px solid currentColor; }
+.below { margin-top:12px; font-size:13px; }
+[data-old=on] td.changed { font-size:0; }
+[data-old=on] td.changed:before { content:"€31,500"; font-size:var(--body); }
+[data-old=on] tr:nth-child(8) td.changed:before { content:"€142,000"; }
+
+/* Visual quick-preview strip for 3D models & media in this folder */
+.visual-strip { margin-top:clamp(16px,2.8vh,30px); padding-top:14px; border-top:var(--line); }
+.visual-strip>header { margin-bottom:10px; }
+.visual-strip h3 { font-size:13px; font-weight:580; color:var(--muted); letter-spacing:-.01em; }
+.strip-cards { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; }
+.strip-card { display:flex; align-items:center; gap:10px; padding:8px; border-radius:10px; background:var(--surface); border:var(--thin); box-shadow:0 1px 3px #1621340a; text-align:left; }
+.strip-card:hover { border-color:var(--blue); background:var(--wash); }
+.strip-card img { width:52px; height:40px; object-fit:cover; border-radius:6px; flex:none; }
+.strip-card .thumb-meta { min-width:0; }
+.strip-card b { display:block; font-size:13px; font-weight:560; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.strip-card small { font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.mini-grid { width:52px; height:40px; display:grid; grid-template-columns:1fr 1fr; gap:2px; border-radius:6px; overflow:hidden; flex:none; }
+.mini-grid img { width:100%; height:100%; border-radius:0; }
+
+@media (max-height:790px) {
+ .viewer { margin-top:14px; }
+ .book th,.book td { height:30px; }
+ .book tbody tr:nth-last-child(-n+2) { display:none; }
+ .browse { gap:10px; }
+ .visual-strip { margin-top:12px; padding-top:10px; }
+ .strip-cards { gap:8px; }
+ .strip-card { padding:6px 8px; gap:8px; }
+ .strip-card img,.mini-grid { width:38px; height:32px; }
+}
+
+</style></head>
+<body class="files">
+<header class="top row">
+ <button class="project cluster" popovertarget="project"><img class="emblem" width="26" height="26" src="../../kit/marks/clanker.svg" alt="Clanker">Between Tides <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg></button>
+ <nav id="project" class="menu" popover>
+ <div class="choice minor"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#hard-drive"></use></svg>Documents / Between Tides</div>
+ <a class="choice" href="chat.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-circle"></use></svg>Glass quote</a>
+ <a class="choice" href="context.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#package"></use></svg>What Claude can see</a>
+ <a class="choice" href="home.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#square-pen"></use></svg>New chat</a>
+ </nav>
+
+ <nav class="cluster">
+ <a href="files.html" aria-current="page" class="ghost"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder"></use></svg>Files</a>
+ <a href="agents.html" class="ghost"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#layers-2"></use></svg>Jobs<span class="dot"></span></a>
+ <span class="divider"></span><a class="ghost" href="signature.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#share"></use></svg>Hand it on</a>
+ </nav>
+</header>
+<main class="focus">
+ <aside class="browse">
+  <header class="row"><h1>Files</h1><a class="cap-pill nums" href="context.html" title="What Claude can see">31% in case</a></header>
+  <div class="row">
+   <span class="cluster minor"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#hard-drive"></use></svg>Between Tides</span>
+   <span class="case-legend cluster"><svg class="icon" aria-hidden="true" style="width:13px;height:13px"><use href="../../kit/icons.svg#check"></use></svg>In case</span>
+  </div>
+  <nav class="file-list scroller">
+   <a class="choice" href="#budget"><span class="typeicon sheet"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-spreadsheet"></use></svg></span><span class="grow">Budget.xlsx</span><span class="in-mark" title="In the case"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg></span><span class="minor nums">48 KB</span></a>
+   <a class="choice" href="#proposal"><span class="typeicon word"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg></span><span class="grow">Proposal.docx</span><span class="in-mark" title="In the case"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg></span><span class="minor nums">1.2 MB</span></a>
+   <a class="choice" href="#agreement"><span class="typeicon pdf"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file"></use></svg></span><span class="grow">Kessler agreement.pdf</span><span class="in-mark" title="In the case"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg></span><span class="minor nums">640 KB</span></a>
+   <a class="choice" href="#quote"><span class="typeicon pdf"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file"></use></svg></span><span class="grow">Glass quote rev B.pdf</span><span class="in-mark" title="In the case"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg></span><span class="minor nums">210 KB</span></a>
+   <a class="choice" href="#wall"><span class="typeicon word"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg></span><span class="grow">Wall texts.docx</span><span class="minor nums">380 KB</span></a>
+   <a class="choice" href="#hall"><img class="thumb" width="24" height="20" src="../../assets/venue-hall.webp" alt=""><span class="grow">Kessler hall.jpg</span><span class="minor nums">5.8 MB</span></a>
+   <a class="choice" href="#teaser"><img class="thumb" width="24" height="20" src="../../assets/teaser-poster.webp" alt=""><span class="grow">Teaser.mp4</span><span class="minor nums">24 MB</span></a>
+   <a class="choice" href="#model"><img class="thumb light" width="24" height="20" src="../../assets/case-04-light.webp" alt=""><img class="thumb dark" width="24" height="20" src="../../assets/case-04-dark.webp" alt=""><span class="grow">Display case 04.step</span><span class="minor nums">3.1 MB</span></a>
+   <a class="choice" href="#notes"><span class="typeicon file-text"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg></span><span class="grow">Meeting notes.md</span><span class="minor nums">4 KB</span></a>
+   <a class="choice" href="#photos"><img class="thumb" width="24" height="20" src="../../assets/shells.webp" alt=""><span class="grow">Photos</span><span class="in-mark" title="6 site photos in the case"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg></span><span class="minor nums">1.4 GB</span></a>
+   <a class="choice" href="#contracts"><span class="typeicon folder"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder"></use></svg></span><span class="grow">Contracts</span><span class="minor nums">9 MB</span></a>
+   <a class="choice" href="#private"><span class="typeicon folder"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder"></use></svg></span><span class="grow">Private</span><span class="minor" title="Off limits"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye-off"></use></svg></span></a>
+  </nav>
+  <a class="row case-foot" href="context.html">Manage case<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-right"></use></svg></a>
+ </aside>
+ <section class="view scroller">
+  <article id="budget" class="file-view">
+   <header class="row">
+    <h2 class="file-title"><span class="typeicon sheet"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-spreadsheet"></use></svg></span>Budget.xlsx</h2>
+    <div class="cluster">
+     <button class="ghost" title="Open in Excel">Open in Excel<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up-right"></use></svg></button>
+     <button class="btn in-bag" data-set="pack0=toggle|initial"><span class="cluster add"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg>Put in the case</span><span class="cluster added"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg>In the case</span></button>
+    </div>
+   </header>
+   <div class="viewer">
+    <div class="book">
+     <div class="formula cluster"><span>C4</span><i>ƒx</i><span>34900</span></div>
+     <table class="nums"><colgroup><col style="width:7%"><col style="width:44%"><col><col></colgroup>
+      <thead><tr><th></th><th>A</th><th>B</th><th>C</th></tr></thead>
+      <tbody><tr><th>1</th><td>Item</td><td>Before</td><td>Now</td></tr>
+      <tr><th>2</th><td contenteditable="true">Fabrication</td><td contenteditable="true">€48,200</td><td contenteditable="true">€48,200</td></tr>
+      <tr><th>3</th><td contenteditable="true">Lighting</td><td contenteditable="true">€17,600</td><td contenteditable="true">€17,600</td></tr>
+      <tr><th>4</th><td contenteditable="true">Glass and cases</td><td contenteditable="true">€31,500</td><td contenteditable="true" class="changed">€34,900</td></tr>
+      <tr><th>5</th><td contenteditable="true">Transport and insurance</td><td contenteditable="true">€12,900</td><td contenteditable="true">€12,900</td></tr>
+      <tr><th>6</th><td contenteditable="true">Graphics and print</td><td contenteditable="true">€9,400</td><td contenteditable="true">€9,400</td></tr>
+      <tr><th>7</th><td contenteditable="true">Installation crew</td><td contenteditable="true">€22,400</td><td contenteditable="true">€22,400</td></tr>
+      <tr><th>8</th><td contenteditable="true">Total</td><td contenteditable="true">€142,000</td><td contenteditable="true" class="changed">€145,400</td></tr>
+      <tr><th>9</th><td contenteditable="true" aria-label="A9"></td><td contenteditable="true" aria-label="B9"></td><td contenteditable="true" aria-label="C9"></td></tr>
+      <tr><th>10</th><td contenteditable="true" aria-label="A10"></td><td contenteditable="true" aria-label="B10"></td><td contenteditable="true" aria-label="C10"></td></tr>
+      </tbody></table>
+     <footer class="row"><b>Budget</b><span>48 KB</span></footer>
+    </div>
+    <footer class="row below"><span class="cluster"><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt="">Claude changed 2 cells<time>09:41</time></span><button class="ghost" data-set="old=on|off"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#undo-2"></use></svg>Undo changes</button></footer>
+    <section class="visual-strip" aria-label="Media and models in Between Tides">
+     <header class="row"><h3>Models &amp; media in this folder</h3><a class="link" href="#photos" style="font-size:13px">214 photos<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg></a></header>
+     <div class="strip-cards">
+      <a class="strip-card" href="#model">
+       <img class="thumb light" width="52" height="40" src="../../assets/case-04-light.webp" alt="">
+       <img class="thumb dark" width="52" height="40" src="../../assets/case-04-dark.webp" alt="">
+       <span class="thumb-meta"><b>Display case 04.step</b><small>3D model · 3.1 MB</small></span>
+      </a>
+      <a class="strip-card" href="#photos">
+       <span class="mini-grid"><img width="26" height="20" src="../../assets/shells.webp" alt=""><img width="26" height="20" src="../../assets/tide-pools.webp" alt=""><img width="26" height="20" src="../../assets/lighthouse.webp" alt=""><img width="26" height="20" src="../../assets/cliffs.webp" alt=""></span>
+       <span class="thumb-meta"><b>Photos</b><small>6 of 214 in case</small></span>
+      </a>
+      <a class="strip-card" href="#hall">
+       <img width="52" height="40" src="../../assets/venue-hall.webp" alt="">
+       <span class="thumb-meta"><b>Kessler hall.jpg</b><small>4032 × 3024</small></span>
+      </a>
+      <a class="strip-card" href="#teaser">
+       <img width="52" height="40" src="../../assets/teaser-poster.webp" alt="">
+       <span class="thumb-meta"><b>Teaser.mp4</b><small>Video · 0:12</small></span>
+      </a>
+     </div>
+    </section>
+   </div>
+  </article>
+  <article id="proposal" class="file-view">
+   <header class="row">
+    <h2 class="file-title"><span class="typeicon word"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg></span>Proposal.docx</h2>
+    <div class="cluster">
+     <a href="write.html" class="btn"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#maximize-2"></use></svg>Open</a>
+     <button class="ghost" title="Open in Word">Open in Word<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up-right"></use></svg></button>
+     <button class="btn in-bag" data-set="pack1=toggle|initial"><span class="cluster add"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg>Put in the case</span><span class="cluster added"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg>In the case</span></button>
+    </div>
+   </header>
+   <div class="viewer"><article class="paper"><h2>Between Tides</h2><p>An exhibition for the Kessler Museum</p><img width="560" height="110" src="../../assets/surf-aerial.webp" alt="" class="sea"><h3>The idea</h3><p>Twice a day the sea uncovers a strip of land that belongs to nobody. Between Tides invites visitors to walk through those six hours. The hall grows brighter as the water leaves and darker as it returns.</p></article></div>
+  </article>
+  <article id="agreement" class="file-view">
+   <header class="row">
+    <h2 class="file-title"><span class="typeicon pdf"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file"></use></svg></span>Kessler agreement.pdf</h2>
+    <div class="cluster">
+     <a href="pdf.html" class="btn"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#maximize-2"></use></svg>Open</a>
+     <button class="ghost" title="Open in Preview">Open in Preview<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up-right"></use></svg></button>
+     <button class="btn in-bag" data-set="pack2=toggle|initial"><span class="cluster add"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg>Put in the case</span><span class="cluster added"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg>In the case</span></button>
+    </div>
+   </header>
+   <div class="viewer"><article class="paper"><h2>Services agreement</h2><p>between Kessler Museum and Studio Halden</p><h3>7 Fees and changes</h3><p>7.2 If the total cost exceeds €145,000, the Studio shall obtain the Museum's written approval before placing further orders.</p><p><a href="pdf.html#clause">Read clause 7.2 →</a></p></article></div>
+  </article>
+  <article id="quote" class="file-view">
+   <header class="row">
+    <h2 class="file-title"><span class="typeicon pdf"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file"></use></svg></span>Glass quote rev B.pdf</h2>
+    <div class="cluster">
+     <button class="ghost" title="Open in Preview">Open in Preview<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up-right"></use></svg></button>
+     <button class="btn in-bag" data-set="pack3=toggle|initial"><span class="cluster add"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg>Put in the case</span><span class="cluster added"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg>In the case</span></button>
+    </div>
+   </header>
+   <div class="viewer"><article class="paper"><div class="row bookline">Nordglas<time>12 January 2027</time></div><h2>Quote, revision B</h2><h3>11 display case hoods</h3><p>Laminated safety glass, opened by one person</p><h2>€34,900</h2><p>Replaces revision A (€31,500). Reason: thicker glass.</p><p>Valid until 29 January 2027. Delivery four weeks after the order.</p></article></div>
+  </article>
+  <article id="wall" class="file-view">
+   <header class="row">
+    <h2 class="file-title"><span class="typeicon word"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg></span>Wall texts.docx</h2>
+    <div class="cluster">
+     <button class="ghost" title="Open in Word">Open in Word<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up-right"></use></svg></button>
+     <button class="btn" data-set="pack4=toggle|initial"><span class="cluster add"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg>Put in the case</span><span class="cluster added"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg>In the case</span></button>
+    </div>
+   </header>
+   <div class="viewer"><article class="paper"><h2>Wall texts</h2><img width="520" height="120" src="../../assets/shells.webp" alt="" class="sea"><p>A limpet leaves its rock to eat. Then it finds its way back to exactly the same spot.</p><p>It gets darker here. Give your eyes a moment.</p></article></div>
+  </article>
+  <article id="hall" class="file-view">
+   <header class="row">
+    <h2 class="file-title"><span class="typeicon jpg"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#image"></use></svg></span>Kessler hall.jpg</h2>
+    <div class="cluster">
+     <a href="photo.html" class="btn"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#maximize-2"></use></svg>Open</a>
+     <button class="ghost" title="Open in Photoshop">Open in Photoshop<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up-right"></use></svg></button>
+     <button class="btn" data-set="pack5=toggle|initial"><span class="cluster add"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg>Put in the case</span><span class="cluster added"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg>In the case</span></button>
+    </div>
+   </header>
+   <div class="viewer"><img width="800" height="600" src="../../assets/venue-hall.webp" alt="Kessler hall" class="bigpic"></div>
+  </article>
+  <article id="teaser" class="file-view">
+   <header class="row">
+    <h2 class="file-title"><span class="typeicon mp4"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#film"></use></svg></span>Teaser.mp4</h2>
+    <div class="cluster">
+     <a href="video.html" class="btn"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#maximize-2"></use></svg>Open</a>
+     <button class="ghost" title="Open in DaVinci Resolve">Open in DaVinci Resolve<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up-right"></use></svg></button>
+     <button class="btn" data-set="pack6=toggle|initial"><span class="cluster add"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg>Put in the case</span><span class="cluster added"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg>In the case</span></button>
+    </div>
+   </header>
+   <div class="viewer"><img width="800" height="450" src="../../assets/teaser-poster.webp" alt="Teaser · 0:12" class="bigpic"></div>
+  </article>
+  <article id="model" class="file-view">
+   <header class="row">
+    <h2 class="file-title"><span class="typeicon box"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#box"></use></svg></span>Display case 04.step</h2>
+    <div class="cluster">
+     <button class="btn" data-set="pack7=toggle|initial"><span class="cluster add"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg>Put in the case</span><span class="cluster added"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg>In the case</span></button>
+    </div>
+   </header>
+   <div class="viewer"><img width="800" height="600" src="../../assets/case-04-light.webp" alt="Display case 04" class="bigpic light"><img width="800" height="600" src="../../assets/case-04-dark.webp" alt="Display case 04" class="bigpic dark"></div>
+  </article>
+  <article id="notes" class="file-view">
+   <header class="row">
+    <h2 class="file-title"><span class="typeicon file-text"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg></span>Meeting notes.md</h2>
+    <div class="cluster">
+     <button class="btn" data-set="pack8=toggle|initial"><span class="cluster add"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg>Put in the case</span><span class="cluster added"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg>In the case</span></button>
+    </div>
+   </header>
+   <div class="viewer"><p>Text · 4 KB · Yesterday</p></div>
+  </article>
+  <article id="photos" class="file-view">
+   <header class="row">
+    <h2 class="file-title"><span class="typeicon folder"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder"></use></svg></span>Photos</h2>
+    <div class="cluster">
+     <button class="btn in-bag" data-set="pack9=toggle|initial"><span class="cluster add"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg>Put in the case</span><span class="cluster added"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg>6 in the case</span></button>
+    </div>
+   </header>
+   <div class="viewer"><div class="album"><img width="260" height="156" src="../../assets/shells.webp" alt="shells"><img width="260" height="156" src="../../assets/tide-pools.webp" alt="tide pools"><img width="260" height="156" src="../../assets/surf-aerial.webp" alt="surf aerial"><img width="260" height="156" src="../../assets/cliffs.webp" alt="cliffs"><img width="260" height="156" src="../../assets/lighthouse.webp" alt="lighthouse"><img width="260" height="156" src="../../assets/workshop.webp" alt="workshop"><img width="260" height="156" src="../../assets/kelp-rocks.webp" alt="kelp rocks"><img width="260" height="156" src="../../assets/floor-plan.webp" alt="floor plan"><img width="260" height="156" src="../../assets/rocks-aerial.webp" alt="rocks aerial"></div><p>214 photos · 6 January</p></div>
+  </article>
+  <article id="contracts" class="file-view">
+   <header class="row">
+    <h2 class="file-title"><span class="typeicon folder"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder"></use></svg></span>Contracts</h2>
+    <div class="cluster">
+     <button class="btn" data-set="pack10=toggle|initial"><span class="cluster add"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg>Put in the case</span><span class="cluster added"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg>In the case</span></button>
+    </div>
+   </header>
+   <div class="viewer"><p>5 files · 8 January</p></div>
+  </article>
+  <article id="private" class="file-view">
+   <header class="row">
+    <h2 class="file-title"><span class="typeicon folder"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder"></use></svg></span>Private</h2>
+    <div class="cluster">
+     <button class="btn" disabled data-set="pack11=toggle|initial"><span class="cluster add"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg>Put in the case</span><span class="cluster added"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg>In the case</span></button>
+    </div>
+   </header>
+   <div class="viewer"><p class="cluster"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye-off"></use></svg>Off limits for every AI</p></div>
+  </article>
+  <div class="ask cluster"><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt=""><textarea aria-label="Ask Claude" rows="1" placeholder="Ask Claude…"></textarea><a class="ck-send" aria-label="Continue in chat" href="chat.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up"></use></svg></a></div>
+ </section>
+ <nav class="edges" aria-label="Other panes">
+  <a href="chat.html" class="slim middle"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-circle"></use></svg>Chat<span class="grow"></span><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt=""></a>
+  <a href="chat.html#results" class="slim out"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#layers-2"></use></svg>Results<span class="grow"></span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg></a>
+ </nav>
+</main>
+</body>
+</html>

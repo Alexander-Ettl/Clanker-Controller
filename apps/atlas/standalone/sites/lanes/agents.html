@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-provider="Claude" data-field="main" >
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Between Tides · Jobs · Clanker</title>
+<link rel="stylesheet" href="../../kit/clanker.css">
+<link rel="stylesheet" href="site.css">
+<script src="../../kit/frame.js" defer></script>
+<style>
+.draft { background:var(--work); flex:1 0 540px; }
+.draft .head::after { display:none; }
+.draft .head .sub { margin-left:21px; }
+.draft .pad { padding-top:0; display:flex; flex-direction:column; gap:calc(2.4 * var(--step)); }
+.draft .pad > * { width:100%; max-width:740px; margin-inline:auto; }
+.needs { color:var(--warning); font-weight:550; }
+.mail { padding:clamp(28px,3vw,54px); display:flex; flex-direction:column; font:400 clamp(16px,1.23vw,21px)/1.58 var(--font); letter-spacing:-.012em; border-radius:8px; }
+.mail h2 { font:620 1.33em/1.3 var(--font); letter-spacing:-.034em; margin-bottom:12px; }
+.mail .to { color:var(--slate); font-size:.87em; gap:12px; }
+.mail .to strong { color:var(--print); }
+.letter { margin:1.45em 0; border-top:1px solid #20232929; padding-top:1.42em; }
+.letter p + p { margin-top:1.1em; }
+.mail .attachment { color:var(--sea); font-size:.86em; gap:10px; align-self:flex-start; }
+.mail .attachment:hover { text-decoration:underline; }
+.mail .muted { color:var(--slate); }
+.draft .controls { gap:16px; }
+.draft .controls .action { padding-inline:20px; }
+.draft .foot .ck-composer { max-width:740px; }
+.running { flex:0 0 clamp(395px,30vw,540px); }
+.running .head .sub { margin-left:21px; }
+.running .scroll { padding-block:calc(var(--step) * 3); }
+.running progress { width:100%; height:5px; appearance:none; border:none; display:block; margin:15px 0 11px; }
+.running progress::-webkit-progress-bar { background:var(--border); border-radius:6px; }
+.running progress::-webkit-progress-value { background:var(--new); border-radius:6px; }
+.proofs { display:grid; grid-template-columns:repeat(3,1fr); grid-template-rows:1.3fr 1fr; gap:4px; height:clamp(194px,29vh,350px); overflow:hidden; border-radius:7px; }
+.proofs img { width:100%; height:100%; object-fit:cover; min-height:0; }
+.proofs img:first-child { grid-column:span 2; }
+.proofs img:nth-child(2) { object-position:22% center; }
+[data-schedule=open][data-field=second] .plan .field .ck-composer,
+:root:not([data-schedule=open])[data-field=third] .sorting .field .ck-composer { display:grid; }
+[data-schedule=open][data-field=second] .plan .field .quiet,
+:root:not([data-schedule=open])[data-field=third] .sorting .field .quiet { display:none; }
+.running .source-row { margin-top:auto; padding-top:var(--step); }
+.agents .spine span { gap:10px; }
+.agents .spine span .icon { width:18px; height:18px; }
+[data-pause=yes] .go,:root:not([data-pause=yes]) .paused,[data-sent=yes] .reviewing,:root:not([data-sent=yes]) .sent,
+[data-schedule=open] :is(.sorting,.dates),:root:not([data-schedule=open]) :is(.plan,.photos),
+[data-skip=yes] .next,:root:not([data-skip=yes]) .skipped { display:none; }
+@media(max-height:790px) {
+  .mail { padding:24px 32px; font-size:16px; }
+  .letter { margin:1.05em 0; padding-top:1.05em; }
+  .letter p + p { margin-top:.76em; }
+  .draft .pad { padding-bottom:6px; }
+  .draft .controls { gap:10px; }
+}
+</style>
+</head>
+<body>
+<main class="agents">
+<a href="files.html" class="spine project"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder"></use></svg><b>Between Tides</b><span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#hard-drive"></use></svg>On this computer</span><svg class="icon unfold" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg></a>
+<section class="lane draft">
+<header class="head"><div><h1 class="name"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#mail"></use></svg>Email to Jonas about the extra €400</h1><a href="context.html" class="sub"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye"></use></svg>8 things in view<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg></a></div><div class="tools"><span class="by needs reviewing"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#mail"></use></svg>Needs you</span><span class="by ok sent"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#circle-check"></use></svg>Sent</span><a href="chat.html" class="ico" aria-label="Back to glass quote" title="Back to glass quote"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#minimize-2"></use></svg></a></div></header>
+<div class="scroll pad">
+<article class="paper mail">
+<h2 contenteditable aria-label="Subject">Between Tides · Approval for the glass order</h2>
+<div class="row to">To <strong>Jonas Feld</strong> Kessler Museum</div>
+<div class="letter" contenteditable aria-label="Email draft">
+<p>Dear Jonas,</p>
+<p>The revised glass quote brings the total to €145,400. That is €400 above the amount in clause 7.2, so we need your written approval before we order.</p>
+<p>The quote is attached.</p>
+<p>Best,<br>Mara</p>
+</div>
+<button popovertarget="quote" class="row attachment"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#paperclip"></use></svg>Glass quote rev B.pdf <span class="muted">210 KB</span></button>
+</article>
+<div class="row controls reviewing">
+<span class="by"><img class="mark" width="20" height="20" src="../../kit/marks/claude.svg" alt="">Draft · 09:42</span>
+<a href="signature.html" class="btn push">Find €400 to save</a>
+<button popovertarget="confirm" class="action primary"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#send"></use></svg>Send email</button>
+</div>
+<div class="row sent ok"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg>Sent to Jonas Feld<button data-set="sent=no" class="btn push"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#undo-2"></use></svg>Undo send</button></div>
+<div class="row"><a href="chat.html" class="sub"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-circle"></use></svg>Glass quote<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg></a><a href="pdf.html" class="btn push"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-check"></use></svg>Check clause 7.2</a></div>
+</div>
+<footer class="foot"><div class="field main"><div class="ck-composer"><textarea rows="1" aria-label="Ask for a change to the draft…" placeholder="Ask for a change to the draft…"></textarea><div class="ck-bar"><button popovertarget="attach" class="ico" aria-label="Add a file" title="Add a file"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg></button><button popovertarget="choose" class="ck-tool" aria-label="Choose who answers" title="Choose who answers"><span class="p-Claude"><img class="mark" width="20" height="20" src="../../kit/marks/claude.svg" alt="">Claude</span><span class="p-Codex"><img class="mark" width="20" height="20" src="../../kit/marks/codex.svg" alt="">Codex</span><span class="p-Gemini"><img class="mark" width="20" height="20" src="../../kit/marks/gemini.svg" alt="">Gemini</span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg></button><span class="gap"></span><button  class="ico" aria-label="Dictate" title="Dictate"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#mic"></use></svg></button><button class="ck-send" aria-label="Send" title="Send"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up"></use></svg></button></div></div><button data-set="field=main" class="quiet"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-circle"></use></svg>Ask for a change to the draft…<span class="push"></span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up"></use></svg></button></div></footer>
+</section>
+<section class="lane running sorting">
+<header class="head"><div><h1 class="name"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#images"></use></svg>Sort the site photos</h1><a href="files.html" class="sub"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye"></use></svg>Photos<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg></a></div><div class="tools"><button data-set="pause=yes|no" class="btn"><span class="row go"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#pause"></use></svg>Pause</span><span class="row paused"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#play"></use></svg>Resume</span></button></div></header>
+<div class="scroll pad story">
+<div class="reply"><div class="who"><img class="mark" width="20" height="20" src="../../kit/marks/gemini.svg" alt="">Gemini<time>09:12</time></div>
+<div class="row"><strong class="go">Sorting photos</strong><strong class="paused">Paused</strong><span class="push nums">131 of 214</span></div>
+<progress max="214" value="131" aria-label="Photos sorted"></progress>
+<span class="by go">About 6 minutes left</span></div>
+<a href="files.html" class="proofs" aria-label="View site photos" title="View site photos"><img alt="" src="../../assets/cliffs.webp"><img alt="" src="../../assets/lighthouse.webp"><img alt="" src="../../assets/rocks-aerial.webp"><img alt="" src="../../assets/shells.webp"><img alt="" src="../../assets/kelp-rocks.webp"></a>
+<a href="files.html" class="sub"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder"></use></svg>Open Photos<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg></a>
+<div class="source-row"><a href="context.html" class="sub"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#shield-check"></use></svg>What left this computer<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg></a></div>
+</div>
+<footer class="foot"><div class="field second"><div class="ck-composer"><textarea rows="1" aria-label="Ask about the photos…" placeholder="Ask about the photos…"></textarea><div class="ck-bar"><button popovertarget="attach" class="ico" aria-label="Add a file" title="Add a file"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg></button><span class="by"><img class="mark" width="20" height="20" src="../../kit/marks/gemini.svg" alt="">Gemini</span><span class="gap"></span><button  class="ico" aria-label="Dictate" title="Dictate"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#mic"></use></svg></button><button class="ck-send" aria-label="Send" title="Send"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up"></use></svg></button></div></div><button data-set="field=second" class="quiet"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-circle"></use></svg>Ask about the photos…<span class="push"></span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up"></use></svg></button></div></footer>
+</section>
+<button data-set="schedule=closed" class="spine photos"><img class="mark" width="20" height="20" src="../../kit/marks/gemini.svg" alt=""><b>Sort the site photos</b><span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#images"></use></svg>131 of 214</span><svg class="icon unfold" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg></button>
+<a href="video.html" class="spine"><img class="mark" width="20" height="20" src="../../kit/marks/codex.svg" alt=""><b>Captions for the teaser</b><span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#circle-check"></use></svg>Ready to check · 09:20</span><svg class="icon unfold" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg></a>
+<a href="context.html" class="spine"><img class="mark" width="20" height="20" src="../../kit/marks/claude.svg" alt=""><b>Shorter wall texts</b><span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg>Accepted yesterday</span><svg class="icon unfold" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg></a>
+<button data-set="schedule=open" class="spine dates"><img class="mark" width="20" height="20" src="../../kit/marks/claude.svg" alt=""><b>Check delivery dates with suppliers</b><span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#clock"></use></svg>Tomorrow · 08:00</span><svg class="icon unfold" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg></button>
+<section class="lane running plan">
+<header class="head"><div><h1 class="name"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#calendar"></use></svg>Check delivery dates with suppliers</h1><span class="by">Every weekday at 08:00</span></div><div class="tools"><button data-set="schedule=closed" class="ico" aria-label="Fold schedule" title="Fold schedule"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#minimize-2"></use></svg></button></div></header>
+<div class="scroll pad story"><div class="reply"><div class="who"><img class="mark" width="20" height="20" src="../../kit/marks/claude.svg" alt="">Claude</div><p class="next">Next check tomorrow at 08:00.</p><p class="skipped">Tomorrow’s check is skipped.</p>
+<div class="row choice"><button data-set="skip=yes" class="action next">Skip tomorrow</button><button data-set="skip=no" class="action skipped">Undo</button></div>
+</div></div><footer class="foot"><div class="field third"><div class="ck-composer"><textarea rows="1" aria-label="Ask about delivery dates…" placeholder="Ask about delivery dates…"></textarea><div class="ck-bar"><button popovertarget="attach" class="ico" aria-label="Add a file" title="Add a file"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg></button><button popovertarget="choose" class="ck-tool" aria-label="Choose who answers" title="Choose who answers"><span class="p-Claude"><img class="mark" width="20" height="20" src="../../kit/marks/claude.svg" alt="">Claude</span><span class="p-Codex"><img class="mark" width="20" height="20" src="../../kit/marks/codex.svg" alt="">Codex</span><span class="p-Gemini"><img class="mark" width="20" height="20" src="../../kit/marks/gemini.svg" alt="">Gemini</span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg></button><span class="gap"></span><button  class="ico" aria-label="Dictate" title="Dictate"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#mic"></use></svg></button><button class="ck-send" aria-label="Send" title="Send"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up"></use></svg></button></div></div><button data-set="field=third" class="quiet"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-circle"></use></svg>Ask about delivery dates…<span class="push"></span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up"></use></svg></button></div></footer></section>
+</main>
+<section popover id="quote"><div class="row"><h2>Glass quote rev B.pdf</h2><span class="push"></span><button popovertarget="quote" class="ico" aria-label="Close" title="Close"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button></div><article class="paper quote-page"><div class="row imprint">Nordglas<span class="push">12 January 2027</span></div><h2>Quote, revision B</h2><p>11 display case hoods, laminated safety glass, opened by one person: <strong>€34,900</strong></p><p>Replaces revision A (€31,500). Reason: thicker glass. Valid until 29 January 2027. Delivery four weeks after the order.</p></article></section><section popover id="confirm"><div class="row"><h2>Send to Jonas Feld?</h2><span class="push"></span><button popovertarget="confirm" class="ico" aria-label="Close" title="Close"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button></div><p>Glass quote rev B.pdf is attached.</p><div class="divider"></div><div class="row"><button popovertarget="confirm" class="btn">Cancel</button><button class="action primary push" data-set="sent=yes" popovertarget="confirm"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#send"></use></svg>Send</button></div></section>
+<section popover id="choose" class=""><div class="row"><h2>Who should answer?</h2><span class="push"></span><button popovertarget="choose" class="ico" aria-label="Close" title="Close"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button></div><button popovertarget="choose" data-set="provider=Claude" class="row line" aria-label="Choose Claude" title="Choose Claude"><img class="mark" width="20" height="20" src="../../kit/marks/claude.svg" alt="">Claude<span class="push"></span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg></button><button popovertarget="choose" data-set="provider=Codex" class="row line" aria-label="Choose Codex" title="Choose Codex"><img class="mark" width="20" height="20" src="../../kit/marks/codex.svg" alt="">Codex<span class="push"></span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg></button><button popovertarget="choose" data-set="provider=Gemini" class="row line" aria-label="Choose Gemini" title="Choose Gemini"><img class="mark" width="20" height="20" src="../../kit/marks/gemini.svg" alt="">Gemini<span class="push"></span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg></button><a href="signature.html" class="row line"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#columns-2"></use></svg>Ask two…</a></section>
+<section popover id="attach" class=""><div class="row"><h2>Between Tides</h2><span class="push"></span><button popovertarget="attach" class="ico" aria-label="Close" title="Close"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button></div><button popovertarget="attach" class="row line"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg>Proposal.docx</button><button popovertarget="attach" class="row line"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-spreadsheet"></use></svg>Budget.xlsx</button><button popovertarget="attach" class="row line"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-check"></use></svg>Kessler agreement.pdf</button><button popovertarget="attach" class="row line"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg>Glass quote rev B.pdf</button><button popovertarget="attach" class="row line"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg>Wall texts.docx</button><button popovertarget="attach" class="row line"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#image"></use></svg>Kessler hall.jpg</button><button popovertarget="attach" class="row line"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#film"></use></svg>Teaser.mp4</button><button popovertarget="attach" class="row line"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#box"></use></svg>Display case 04.step</button><button popovertarget="attach" class="row line"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#notebook-pen"></use></svg>Meeting notes.md</button><button popovertarget="attach" class="row line"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#images"></use></svg>Photos</button><button popovertarget="attach" class="row line"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder"></use></svg>Contracts</button><span class="by"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder-lock"></use></svg>Private is off limits</span></section>
+</body>
+</html>

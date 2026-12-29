@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en" data-theme="light" >
+<head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1">
+ <title>New chat · Between Tides · Clanker</title>
+ <link rel="stylesheet" href="../../kit/clanker.css">
+ <link rel="stylesheet" href="site.css">
+ <script src="../../kit/frame.js" defer></script>
+</head>
+<body class="home">
+<header class="top row">
+ <button class="project cluster" popovertarget="project"><img class="emblem" width="26" height="26" src="../../kit/marks/clanker.svg" alt="Clanker">Between Tides <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg></button>
+ <nav id="project" class="menu" popover>
+ <div class="choice minor"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#hard-drive"></use></svg>Documents / Between Tides</div>
+ 
+ </nav>
+ 
+ <span class="minor">Monday, 4 January 2027</span>
+</header>
+<main class="start">
+ <aside class="bag">
+  <header class="row"><h2>In the case</h2><button class="action" title="Add to case" aria-label="Add to case" popovertarget="add"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg></button></header>
+  <div class="packed">
+  <span class="meter"></span>
+  <div class="empty">
+   <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder-open"></use></svg>
+   <p class="unpacked">Choose what <span class="pick-Claude">Claude</span><span class="pick-Codex">Codex</span><span class="pick-Gemini">Gemini</span><br>can see.</p>
+   <div class="chosen"><div class="cluster"><span class="typeicon word"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg></span>Proposal.docx</div><div class="cluster"><span class="typeicon sheet"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-spreadsheet"></use></svg></span>Budget.xlsx</div></div>
+   <button class="btn" popovertarget="add"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg>Add files</button>
+  </div>
+  </div>
+  <small class="cluster"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye-off"></use></svg>Private is off limits</small>
+ </aside>
+ <section>
+  <div class="cluster dim"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder"></use></svg>Between Tides</div>
+  <h1>What are we working on?</h1>
+  <div class="ck-composer">
+ <textarea rows="1" aria-label="Message" placeholder="Ask a question or describe a task…"></textarea>
+ <div class="ck-bar">
+ <button class="ck-tool" title="Add to case" aria-label="Add to case" popovertarget="add"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg></button>
+ <button class="ck-tool" popovertarget="provider"><span class="cluster pick-Claude"><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt="">Claude</span><span class="cluster pick-Codex"><img class="mark" width="16" height="16" src="../../kit/marks/codex.svg" alt="">Codex</span><span class="cluster pick-Gemini"><img class="mark" width="16" height="16" src="../../kit/marks/gemini.svg" alt="">Gemini</span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg></button>
+ <span class="gap"></span>
+ <button class="ck-tool" title="Dictate" aria-label="Dictate" data-set="mic=on|off"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#mic"></use></svg></button>
+ <a class="ck-send" aria-label="Send message" href="chat.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up"></use></svg></a>
+ </div>
+</div><div id="provider" class="menu" popover><button class="choice" popovertarget="provider" data-set="provider=Claude"><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt="">Claude</button><button class="choice" popovertarget="provider" data-set="provider=Codex"><img class="mark" width="16" height="16" src="../../kit/marks/codex.svg" alt="">Codex</button><button class="choice" popovertarget="provider" data-set="provider=Gemini"><img class="mark" width="16" height="16" src="../../kit/marks/gemini.svg" alt="">Gemini</button></div>
+  <div class="cluster crosslink dim"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#laptop"></use></svg>Nothing has left this computer.</div>
+ </section>
+ <section id="add" popover>
+ <h2>Between Tides</h2>
+ <label class="choice"><input type="checkbox" id="proposal"><span class="typeicon word"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg></span>Proposal.docx</label>
+ <label class="choice"><input type="checkbox" id="budget"><span class="typeicon sheet"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-spreadsheet"></use></svg></span>Budget.xlsx</label>
+ <label class="choice dim"><input type="checkbox" disabled><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder"></use></svg>Private · Off limits</label>
+ <footer class="row"><a href="files.html" class="link">Browse files</a><button class="btn primary" popovertarget="add">Done</button></footer>
+ </section>
+</main>
+</body>
+</html>

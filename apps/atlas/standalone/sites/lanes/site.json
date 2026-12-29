@@ -1,0 +1,18 @@
+{
+  "title": "Lanes",
+  "idea": "Each conversation has its own lane, with its files open beside it and other work folded to a spine.",
+  "theme": "dark",
+  "signature": "Ask two, keep one",
+  "notes": {
+    "home": "One conversation sits in the middle of the window with the contents of the new folder.",
+    "chat": "Claude’s reply opens the changed cells and the proposal’s cost table side by side.",
+    "files": "The project spine opens into a folder with room for a full preview beside it.",
+    "write": "Compare the paragraph in the conversation with the suggestion in place on page 2.",
+    "pdf": "Read the highlighted clause beside its explanation and sign on the page.",
+    "photo": "Straighten and brighten the hall while keeping the request for a separate version in sight.",
+    "video": "Check the two captions beside the clip and its eight-second trim.",
+    "context": "Turn the glass quote conversation over to see what Claude has in view and what left the computer.",
+    "agents": "The draft gets the widest lane while the photos stay in view and three other jobs fold away.",
+    "signature": "Compare two ways to save €400 and keep one answer beside the revised figures."
+  }
+}

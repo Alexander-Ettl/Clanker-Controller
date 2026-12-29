@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en" data-theme="light" >
+<head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1">
+ <title>Hand it on · Between Tides · Clanker</title>
+ <link rel="stylesheet" href="../../kit/clanker.css">
+ <link rel="stylesheet" href="site.css">
+ <script src="../../kit/frame.js" defer></script>
+<style>
+.handoff { display:grid; grid-template-rows:auto minmax(540px,1fr); }
+.packing { display:grid; grid-template-columns:40% 10% 1fr; padding-top:10px; }
+.packing h2 { font-size:var(--title); }
+.packing .bag { padding:var(--pad); }
+.packing .packed { grid-template-columns:14px 1fr; gap:22px; }
+.packing .contents { justify-content:space-between; gap:0; }
+.packing .source { cursor:pointer; padding-block:6px; font-size:clamp(14px,1.08vw,17px); gap:14px; }
+.source:has(input:not(:checked)) { color:var(--muted); }
+.source input { flex:none; }
+.source .snaps { margin-right:12px; }
+.packing .seam { align-self:stretch; }
+.packing .pass { width:42px; height:42px; }
+.pass:hover { background:var(--sel); }
+.copy { display:flex; flex-direction:column; padding:var(--pad) 1px 0; gap:clamp(20px,3.8vh,44px); font-size:var(--body); }
+.copy header small { margin-top:5px; }
+.copy h3 { margin-bottom:10px; font-size:clamp(15px,1.1vw,18px); }
+.copy .row { gap:16px; }
+.copy .result { flex:1; }
+.copy .preview { height:clamp(110px,15vh,168px); display:flex; flex-direction:column; justify-content:center; }
+.copy .preview .panorama { flex:1; min-height:0; }
+.copy .preview .row+.row { margin-top:12px; padding-top:12px; }
+.copy .file-title { font-size:14px; }
+.copy p { margin-top:6px; line-height:1.55; }
+.copy .note { max-height:16vh; overflow:auto; border-left:2px solid var(--stitch); padding-left:16px; }
+.copy .kept { border-top:var(--line); padding-top:var(--step); }
+.kept ul { display:flex; flex-wrap:wrap; gap:8px var(--step); color:var(--muted); font-size:clamp(14px,1.02vw,17px); }
+.kept li { white-space:nowrap; }
+.copy>section,.copy>.previews,.copy>footer,.copy>header { flex:none; }
+
+.copy footer { margin-top:auto; padding-bottom:6px; }
+.copy .primary { font-size:14px; min-height:42px; padding-inline:18px; }
+html:not(:has(#proposal:checked)) .proposal,html:not(:has(#budget:checked)) .budget,
+html:not(:has(#proposal:checked,#budget:checked)) .previews { display:none; }
+
+@media (max-height:790px) {
+ .heading { min-height:66px; }
+ .handoff { padding-bottom:18px; }
+ .packing .bag { padding:18px 22px; gap:14px; }
+ .packing .source { padding-block:4px; }
+ .copy { gap:16px; padding-top:18px; }
+ .copy .preview { height:100px; }
+ .copy .result { gap:6px; }
+ .copy .kept { padding-top:14px; }
+}
+html:not(:has(#agreement:checked)) .piece-0 { flex-basis:0; border:0; }
+html:not(:has(#photos:checked)) .piece-1 { flex-basis:0; border:0; }
+html:not(:has(#proposal:checked)) .piece-2 { flex-basis:0; border:0; }
+html:not(:has(#budget:checked)) .piece-3 { flex-basis:0; border:0; }
+html:not(:has(#quote:checked)) .piece-4 { flex-basis:0; border:0; }
+html:not(:has(#rules:checked)) .piece-5 { flex-basis:0; border:0; }
+html:not(:has(#agreement:checked)) .agreement-info { display:none; }
+html:not(:has(#photos:checked)) .photos-info { display:none; }
+html:not(:has(#proposal:checked)) .proposal-info { display:none; }
+html:not(:has(#budget:checked)) .budget-info { display:none; }
+html:not(:has(#quote:checked)) .quote-info { display:none; }
+html:not(:has(#rules:checked)) .rules-info { display:none; }
+html:not(:has(#draft:checked)) .draft-info { display:none; }
+</style></head>
+<body class="signature">
+<header class="top row">
+ <button class="project cluster" popovertarget="project"><img class="emblem" width="26" height="26" src="../../kit/marks/clanker.svg" alt="Clanker">Between Tides <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg></button>
+ <nav id="project" class="menu" popover>
+ <div class="choice minor"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#hard-drive"></use></svg>Documents / Between Tides</div>
+ <a class="choice" href="chat.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-circle"></use></svg>Glass quote</a>
+ <a class="choice" href="context.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#package"></use></svg>What Claude can see</a>
+ <a class="choice" href="home.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#square-pen"></use></svg>New chat</a>
+ </nav>
+ 
+ <nav class="cluster">
+ <a href="files.html" class="ghost"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder"></use></svg>Files</a>
+ <a href="agents.html" class="ghost"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#layers-2"></use></svg>Jobs<span class="dot"></span></a>
+ <span class="divider"></span><a class="ghost" href="signature.html" aria-current="page"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#share"></use></svg>Hand it on</a>
+ </nav>
+</header>
+<main class="audit scroller handoff">
+ <header class="row heading">
+  <div class="cluster"><a class="action" href="chat.html" aria-label="Back to chat"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-left"></use></svg></a><h1>Hand it on</h1></div>
+  <a class="link" href="context.html#sent"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#history"></use></svg>What left this computer</a>
+ </header>
+ <div class="packing">
+  <section class="bag">
+   <header class="row bag-head"><h2>Glass quote</h2><span class="minor cluster"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#laptop"></use></svg>On this computer</span></header>
+   <div class="packed">
+    <span class="meter"><i class="piece-0" style="--share:11"></i><i class="piece-1" style="--share:5"></i><i class="piece-2" style="--share:4"></i><i class="piece-3" style="--share:3"></i><i class="piece-4" style="--share:1"></i><i class="piece-5" style="--share:0.5"></i></span>
+    <div class="contents">
+     <label class="source"><input type="checkbox" checked id="agreement"><span class="typeicon pdf"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file"></use></svg></span>
+      <span>Kessler agreement.pdf<small>Clause 7.2 · Written approval</small></span></label>
+     <label class="source"><input type="checkbox" checked id="photos"><span class="typeicon images"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#images"></use></svg></span>
+      <span>Site photos (6)</span><span class="snaps"><img width="32" height="30" src="../../assets/shells.webp" alt="" class=""><img width="32" height="30" src="../../assets/lighthouse.webp" alt="" class=""><img width="32" height="30" src="../../assets/venue-hall.webp" alt="" class=""></span></label>
+     <label class="source"><input type="checkbox" checked id="proposal"><span class="typeicon word"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg></span>
+      <span>Proposal.docx<small>Updated table on page 4</small></span></label>
+     <label class="source"><input type="checkbox" checked id="budget"><span class="typeicon sheet"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-spreadsheet"></use></svg></span>
+      <span>Budget.xlsx<small>2 cells changed</small></span></label>
+     <label class="source"><input type="checkbox" checked id="quote"><span class="typeicon pdf"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file"></use></svg></span>
+      <span>Glass quote rev B.pdf</span></label>
+     <label class="source"><input type="checkbox" checked id="rules"><span class="typeicon book"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#book-open"></use></svg></span>
+      <span>Studio rules<small>Prices without VAT. British English. Never send email without asking.</small></span></label>
+     <label class="source"><input type="checkbox" checked id="draft"><span class="typeicon mail"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#mail"></use></svg></span>
+      <span>Email to Jonas<small>Draft · Not sent</small></span></label>
+    </div>
+   </div>
+   <footer class="row case-foot"><button popovertarget="space" class="cluster"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#info"></use></svg>Space in Claude’s case</button><a class="link" href="chat.html">Original chat<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up-right"></use></svg></a></footer>
+  </section>
+  <div class="seam"><button class="pass" popovertarget="manifest" aria-label="Review what crosses into the copy"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-right"></use></svg></button></div>
+  <section class="copy">
+   <header class="row"><div><h2>For a colleague</h2><small>Between Tides · Studio Halden</small></div><button class="link" popovertarget="manifest">Review contents<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg></button></header>
+   <div class="row previews">
+    <a class="result budget" href="files.html">
+     <span class="file-title"><span class="typeicon sheet"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-spreadsheet"></use></svg></span>Budget.xlsx</span>
+     <div class="preview nums"><div class="row">Glass and cases<b class="ok">€34,900</b></div><div class="row"><b>Total</b><b>€145,400</b></div></div>
+    </a>
+    <a class="result proposal" href="write.html#cost">
+     <span class="file-title"><span class="typeicon word"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg></span>Proposal.docx</span>
+     <div class="preview"><img width="280" height="80" src="../../assets/surf-aerial.webp" alt="" class="panorama"><div class="row"><b class="letter">Between Tides</b><span class="dim">6 pages</span></div></div>
+    </a>
+   </div>
+   <section>
+    <h3 class="cluster"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#pen-line"></use></svg>Note from Mara Lindqvist</h3>
+    <p class="note" role="textbox" aria-label="Note for your colleague" contenteditable="true">We’re €400 over the limit in clause 7.2. Please get Jonas’s written approval before ordering the glass.<span class="draft-info"> I’ve included the draft email.</span></p>
+   </section>
+   <section class="kept">
+    <h3 class="cluster"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye-off"></use></svg>Stays on this computer</h3>
+    <ul>
+     <li class="cluster"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder"></use></svg>Private</li>
+     <li class="cluster"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-circle"></use></svg>Chat with Claude</li>
+     <li class="cluster"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#bookmark"></use></svg>Memory about Jonas</li>
+    </ul>
+   </section>
+   <footer class="row"><span class="minor">This saves a copy without sending it.</span><button class="btn primary" popovertarget="ready"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#copy"></use></svg>Create a copy</button></footer>
+  </section>
+ </div>
+</main>
+<section popover id="space"><h2>Space in Claude’s case</h2>
+ <p>The blue strip shows how much room the selected sources take up for Claude. The draft and your note only go in your colleague’s copy.</p>
+ <a class="link" href="context.html">See the original case</a>
+</section>
+<section popover id="manifest"><h2>In your colleague’s copy</h2>
+ <p class="cluster"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#pen-line"></use></svg>Note from Mara Lindqvist</p>
+ <p class="cluster agreement-info"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file"></use></svg>Kessler agreement.pdf</p>
+ <p class="cluster photos-info"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#images"></use></svg>Site photos (6)</p>
+ <p class="cluster proposal-info"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg>Proposal.docx</p>
+ <p class="cluster budget-info"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-spreadsheet"></use></svg>Budget.xlsx</p>
+ <p class="cluster quote-info"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file"></use></svg>Glass quote rev B.pdf</p>
+ <p class="cluster rules-info"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#book-open"></use></svg>Studio rules</p>
+ <p class="cluster draft-info"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#mail"></use></svg>Email to Jonas</p>
+ <button class="btn" popovertarget="manifest">Done</button>
+</section>
+<section popover id="ready"><h2>Copy ready to share</h2>
+ <p>Glass quote · Documents / Between Tides</p><p>The original files are unchanged. Nothing has been sent.</p>
+ <footer class="row"><button class="ghost" popovertarget="ready">Back to packing</button><a class="btn primary" href="chat.html">Return to chat</a></footer>
+</section>
+</body>
+</html>

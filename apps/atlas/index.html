@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/component-map.css" />
   <link rel="stylesheet" href="/dot-matrix-page.css" />
   <link rel="stylesheet" href="/agent-context-page.css" />
+  <link rel="stylesheet" href="/standalone-page.css" />
   <script defer src="/media/composer-features.js"></script>
   <script type="module" src="/atlas-app.js"></script>
   <script type="module" src="/landscape.js"></script>
@@ -315,6 +316,8 @@
       <a class="brand" href="/"><img src="/img/projects/clanker.svg" alt="" />Clanker Atlas</a>
       <nav class="seg" role="tablist" aria-label="Atlas pages">
         <button role="tab" data-page="screens" aria-selected="true">Screens</button>
+        <button role="tab" data-page="standalone" aria-selected="false">Standalone app</button>
+        <button role="tab" data-page="films" aria-selected="false">Films</button>
         <button role="tab" data-page="hosts" aria-selected="false">In other apps</button>
         <button role="tab" data-page="walkthrough" aria-selected="false">Walkthrough</button>
         <button role="tab" data-page="style" aria-selected="false">Style guide</button>
@@ -358,6 +361,8 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg>
       </button>
     </dialog>
+
+    <main class="page" id="page-standalone" hidden></main>
 
     <main class="page" id="page-hosts" hidden>
       <nav class="list" id="hostList" aria-label="Host apps"></nav>

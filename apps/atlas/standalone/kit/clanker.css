@@ -1,0 +1,99 @@
+/* Shared base for the standalone mock-ups: the product's own colours, type and chat pieces, taken from
+   extensions/chat/media/style.css. A design may restyle or ignore the .ck- pieces; the tokens keep it in the family. */
+@font-face { font-family: 'Clanker Sans'; src: url('fonts/inter.woff2') format('woff2'); font-weight: 100 900; }
+@font-face { font-family: 'Clanker Serif'; src: url('fonts/source-serif.woff2') format('woff2'); font-weight: 200 900; }
+@font-face { font-family: 'Clanker Serif'; src: url('fonts/source-serif-italic.woff2') format('woff2'); font-weight: 200 900; font-style: italic; }
+
+:root {
+  color-scheme: dark;
+  --ink: 255 255 255;            /* use as rgb(var(--ink) / .08) for washes and hairlines */
+  --sheen: 255 255 255;
+  --chat-bg: #111216;            /* window background */
+  --surface: #1c1e24;            /* panels, bubbles, menus */
+  --surface-raised: #282a32;
+  --surface-sunk: #0c0d11;
+  --glass: rgb(26 28 34 / .72);  /* floating controls only, with --glass-blur */
+  --glass-blur: blur(24px) saturate(1.6);
+  --text-primary: #f5f5f7;
+  --text-secondary: #a3a3a9;
+  --text-tertiary: #8b8b92;
+  --border: rgb(255 255 255 / .12);
+  --hairline: rgb(255 255 255 / .07);
+  --accent: #0a84ff;             /* selection and state */
+  --accent-fill: #0071e3;        /* behind white text */
+  --on-accent: #fff;
+  --strong: #f2f2f7;             /* the one primary button */
+  --on-strong: #15161a;
+  --link: #6cb8ff;
+  --ok: #34d399;
+  --warning: #ffb340;
+  --danger: #ff6961;
+  --claude: #f97316; --codex: #8b5cf6; --gemini: #0ea5e9;
+  --shadow-float: 0 10px 26px rgb(0 0 0 / .4);
+  --shadow-window: 0 24px 64px rgb(0 0 0 / .55);
+  --radius-s: 8px; --radius-m: 12px; --radius-l: 16px; --radius-xl: 20px;
+  --ease: cubic-bezier(.16, 1, .3, 1);
+  --font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Clanker Sans', system-ui, sans-serif;
+  --font-document: 'Clanker Serif', 'New York', Georgia, serif; /* inside documents, not for app controls */
+  --font-mono: ui-monospace, 'SF Mono', 'Cascadia Code', Consolas, monospace;
+}
+:root[data-theme='light'] {
+  color-scheme: light;
+  --ink: 22 24 30;
+  --chat-bg: #f4f5f8;
+  --surface: #fff;
+  --surface-raised: #fff;
+  --surface-sunk: #e9ebf0;
+  --glass: rgb(255 255 255 / .74);
+  --text-primary: #1d1d1f;
+  --text-secondary: #5f5f66;
+  --text-tertiary: #6e6e75;
+  --border: rgb(22 24 30 / .13);
+  --hairline: rgb(22 24 30 / .08);
+  --accent: #0071e3;
+  --strong: #1d1d1f;
+  --on-strong: #fff;
+  --link: #0062c4;
+  --ok: #18864b;
+  --warning: #a85b00;
+  --danger: #c9261c;
+  --shadow-float: 0 3px 14px rgb(0 0 0 / .1);
+  --shadow-window: 0 16px 48px rgb(0 0 0 / .16);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--chat-bg); color: var(--text-primary); font: 400 14px/1.5 var(--font); -webkit-font-smoothing: antialiased; font-synthesis: none; overflow: hidden; }
+button, input, textarea, select { font: inherit; color: inherit; }
+button { border: 0; background: none; padding: 0; cursor: pointer; }
+a { color: inherit; text-decoration: none; }
+img, video { display: block; max-width: 100%; }
+h1, h2, h3, p, ul, ol, dl, dd, figure { margin: 0; }
+ul, ol { padding: 0; list-style: none; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+[contenteditable] { outline-offset: 6px; }
+.icon { width: 18px; height: 18px; flex: none; }
+.mark { width: 16px; height: 16px; flex: none; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+@media (prefers-reduced-transparency: reduce) { :root { --glass: var(--surface); --glass-blur: none; } }
+
+/* Chat pieces, as in the product: a quiet transcript on a thin spine, your message in a bubble, one squircle composer. */
+.ck-turn { position: relative; padding-left: 26px; display: grid; gap: 12px; }
+.ck-turn::before { content: ''; position: absolute; left: 7px; top: 14px; bottom: 0; width: 1.5px; background: rgb(var(--ink) / .16); }
+.ck-turn::after { content: ''; position: absolute; left: 3px; top: 10px; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid rgb(var(--ink) / .4); background: var(--chat-bg); }
+.ck-you { justify-self: end; max-width: 86%; padding: 10px 14px; border-radius: 20px; corner-shape: squircle; background: var(--surface); box-shadow: inset 0 0 0 1px var(--hairline); }
+.ck-who { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 550; color: var(--text-secondary); }
+.ck-says { max-width: 68ch; }
+.ck-says p + p { margin-top: 10px; }
+.ck-steps { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-secondary); }
+.ck-file { display: inline-flex; align-items: center; gap: 5px; color: var(--link); font-weight: 500; }
+.ck-file .icon { width: 15px; height: 15px; }
+.ck-composer { display: grid; gap: 8px; padding: 12px 8px 8px; border-radius: 20px; corner-shape: squircle; background: linear-gradient(180deg, rgb(var(--sheen) / .05), rgb(var(--sheen) / 0) 28%), var(--surface); box-shadow: inset 0 0 0 1px var(--hairline), var(--shadow-float); }
+.ck-composer textarea { width: 100%; min-height: 24px; padding: 2px 8px; border: 0; outline: 0; background: none; resize: none; field-sizing: content; }
+.ck-composer textarea::placeholder { color: var(--text-secondary); opacity: 1; }
+.ck-bar { display: flex; align-items: center; gap: 4px; }
+.ck-bar .gap { flex: 1; }
+.ck-tool { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 32px; height: 32px; padding: 0 7px; border-radius: 16px; font-size: 13px; font-weight: 500; color: var(--text-secondary); }
+.ck-tool:hover { background: rgb(var(--ink) / .07); color: var(--text-primary); }
+.ck-send { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--strong); color: var(--on-strong); }

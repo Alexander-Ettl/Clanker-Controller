@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Files · Between Tides</title>
+  <link rel="stylesheet" href="../../kit/clanker.css">
+  <link rel="stylesheet" href="site.css">
+  <script src="../../kit/frame.js" defer></script>
+</head>
+<body class="split files">
+  <section class="column" aria-label="Files">
+    <header class="mast">
+      <button class="word project" popovertarget="project"><img class="brand" width="22" height="22" src="../../kit/marks/clanker.svg" alt="">Between Tides <svg aria-hidden="true" class="icon down"><use href="../../kit/icons.svg#chevron-down"></use></svg></button>
+      <nav id="project" popover class="menu" aria-label="Between Tides">
+        <p class="meta">Documents / Between Tides</p>
+        <a class="word" href="signature.html">What changed</a>
+        <a class="word" href="chat.html">Glass quote</a>
+        <a class="word" href="agents.html">Work in progress</a>
+        <a class="word" href="context.html">What Claude can see</a>
+      </nav>
+      <a class="word" href="chat.html">Back to chat</a>
+    </header>
+    <div class="scroll story">
+      <section class="finder" aria-label="Files in Between Tides">
+        <label class="row find"><svg aria-hidden="true" class="icon"><use href="../../kit/icons.svg#search"></use></svg><input type="search" aria-label="Find a file" list="matches" autocomplete="off" placeholder="Find a file…"></label>
+        <datalist id="matches">
+          <option value="Proposal.docx"></option>
+          <option value="Budget.xlsx"></option>
+          <option value="Glass quote rev B.pdf"></option>
+          <option value="Wall texts.docx"></option>
+          <option value="Meeting notes.md"></option>
+          <option value="Teaser.mp4"></option>
+          <option value="Kessler agreement.pdf"></option>
+          <option value="Kessler hall.jpg"></option>
+          <option value="Display case 04.step"></option>
+          <option value="Photos"></option>
+          <option value="Contracts"></option>
+          <option value="Private"></option>
+        </datalist>
+        <ul class="scroll index">
+          <li class="group-label" role="presentation">Today</li>
+          <li><a href="write.html"><span class="file-glyph"><svg aria-hidden="true" class="icon"><use href="../../kit/icons.svg#file-text"></use></svg></span><span class="file-line"><b>Proposal.docx</b>, changed by Claude · 09:42</span></a></li>
+          <li><a href="files.html" class="current"><span class="file-glyph"><svg aria-hidden="true" class="icon"><use href="../../kit/icons.svg#file-spreadsheet"></use></svg></span><span class="file-line"><b>Budget.xlsx</b>, changed by Claude · 09:41</span></a></li>
+          <li><a href="#quote"><span class="file-glyph"><svg aria-hidden="true" class="icon"><use href="../../kit/icons.svg#file-text"></use></svg></span><span class="file-line"><b>Glass quote rev B.pdf</b>, added · 08:55</span></a></li>
+
+          <li class="group-label" role="presentation">Earlier</li>
+          <li><a href="#wall"><span class="file-glyph"><svg aria-hidden="true" class="icon"><use href="../../kit/icons.svg#file-text"></use></svg></span><span class="file-line"><b>Wall texts.docx</b>, shortened yesterday</span></a></li>
+          <li><a href="#notes"><span class="file-glyph"><svg aria-hidden="true" class="icon"><use href="../../kit/icons.svg#file-text"></use></svg></span><span class="file-line"><b>Meeting notes.md</b>, edited yesterday</span></a></li>
+          <li><a href="video.html"><img class="file-thumb" src="../../assets/teaser-poster.webp" alt=""><span class="file-line"><b>Teaser.mp4</b> · 0:12, yesterday</span></a></li>
+          <li><a href="pdf.html"><span class="file-glyph"><svg aria-hidden="true" class="icon"><use href="../../kit/icons.svg#file-check"></use></svg></span><span class="file-line"><b>Kessler agreement.pdf</b>, signed 8 Jan</span></a></li>
+          <li><a href="photo.html"><img class="file-thumb" src="../../assets/venue-hall.webp" alt=""><span class="file-line"><b>Kessler hall.jpg</b> · 6 January</span></a></li>
+          <li><a href="#case04"><img class="file-thumb only-light" src="../../assets/case-04-light.webp" alt=""><img class="file-thumb only-dark" src="../../assets/case-04-dark.webp" alt=""><span class="file-line"><b>Display case 04.step</b> · 3D model, 5 Jan</span></a></li>
+
+          <li class="group-label" role="presentation">Folders</li>
+          <li><a href="#photos"><img class="file-thumb" src="../../assets/tide-pools.webp" alt=""><span class="file-line"><b>Photos</b> · 214 photos, 6 January</span></a></li>
+          <li><span><span class="file-glyph"><svg aria-hidden="true" class="icon"><use href="../../kit/icons.svg#folder"></use></svg></span><span class="file-line"><b>Contracts</b> · 5 files, 8 January</span></span></li>
+          <li><a href="context.html"><span class="file-glyph"><svg aria-hidden="true" class="icon"><use href="../../kit/icons.svg#lock"></use></svg></span><span class="file-line"><b>Private</b> · off limits, 4 January</span></a></li>
+        </ul>
+      </section>
+    </div>
+    <div class="dock">
+      <a class="sentence" href="context.html">Claude has 8 things in view. Private is off limits. <svg aria-hidden="true" class="icon down"><use href="../../kit/icons.svg#chevron-right"></use></svg></a>
+      <form class="ck-composer" action="chat.html">
+        <textarea id="message" rows="1" aria-label="Message" required placeholder="Ask about these files…"></textarea>
+        <div class="ck-bar">
+          <a class="ck-tool" href="files.html" aria-label="Add a file"><svg aria-hidden="true" class="icon"><use href="../../kit/icons.svg#plus"></use></svg></a>
+          <button type="button" class="ck-tool" popovertarget="provider"><span class="row choice Claude"><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt=""> Claude</span><span class="row choice Codex"><img class="mark" width="16" height="16" src="../../kit/marks/codex.svg" alt=""> Codex</span><span class="row choice Gemini"><img class="mark" width="16" height="16" src="../../kit/marks/gemini.svg" alt=""> Gemini</span><svg aria-hidden="true" class="icon down"><use href="../../kit/icons.svg#chevron-down"></use></svg></button>
+          <div class="menu" id="provider" popover>
+            <button type="button" class="word" data-set="provider=Claude" popovertarget="provider" popovertargetaction="hide"><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt=""> Claude</button>
+            <button type="button" class="word" data-set="provider=Codex" popovertarget="provider" popovertargetaction="hide"><img class="mark" width="16" height="16" src="../../kit/marks/codex.svg" alt=""> Codex</button>
+            <button type="button" class="word" data-set="provider=Gemini" popovertarget="provider" popovertargetaction="hide"><img class="mark" width="16" height="16" src="../../kit/marks/gemini.svg" alt=""> Gemini</button>
+          </div>
+          <span class="gap"></span>
+          <button class="ck-send" aria-label="Send message" disabled><svg aria-hidden="true" class="icon"><use href="../../kit/icons.svg#arrow-up"></use></svg></button>
+          <button class="ck-send" aria-label="Send message"><svg aria-hidden="true" class="icon"><use href="../../kit/icons.svg#arrow-up"></use></svg></button>
+        </div>
+      </form>
+    </div>
+  </section>
+  <main class="sheet previews">
+    <section class="preview" id="quote">
+      <header class="tools">
+        <h2>Glass quote rev B.pdf <span class="meta">210 KB</span></h2>
+        <a class="word" href="#message">Ask</a>
+        <button class="word" popovertarget="open-quote">Open in Preview</button>
+        <a class="word close" href="chat.html">Close</a>
+        <div id="open-quote" popover class="menu">
+          <div class="meta">Documents / Between Tides</div>
+          <button class="word" popovertarget="open-quote">Open Glass quote rev B.pdf in Preview</button>
+        </div>
+      </header>
+      <article class="scroll page">
+        <div class="running row spread"><span>Quote, revision B</span><time>12 January 2027</time></div>
+        <h1>Nordglas</h1>
+        <h2>11 display case hoods</h2>
+        <p>Laminated safety glass, opened by one person: <strong>€34,900</strong></p>
+        <h2>Replaces revision A (€31,500)</h2>
+        <p>Reason: thicker glass. Valid until 29 January 2027. Delivery four weeks after the order.</p>
+      </article>
+    </section>
+
+    <section class="preview" id="wall">
+      <header class="tools">
+        <h2>Wall texts.docx <span class="meta">380 KB</span></h2>
+        <a class="word" href="signature.html">Show changes</a>
+        <a class="word" href="#message">Ask</a>
+        <button class="word" popovertarget="open-wall">Open in Word</button>
+        <a class="word close" href="chat.html">Close</a>
+        <div id="open-wall" popover class="menu">
+          <div class="meta">Documents / Between Tides</div>
+          <button class="word" popovertarget="open-wall">Open Wall texts.docx in Word</button>
+        </div>
+      </header>
+      <article class="scroll page editable" contenteditable="true" aria-label="Wall texts">
+        <div class="running row spread"><span>Between Tides</span><span>Studio Halden</span></div>
+        <h1>Wall texts</h1>
+        <p>A limpet leaves its rock to eat. Then it finds its way back to exactly the same spot.</p>
+        <br>
+        <p>It gets darker here. Give your eyes a moment.</p>
+      </article>
+    </section>
+
+    <section class="preview" id="notes">
+      <header class="tools">
+        <h2>Meeting notes.md <span class="meta">4 KB</span></h2>
+        <a class="word" href="#message">Ask</a>
+        <a class="word close" href="chat.html">Close</a>
+      </header>
+      <article class="scroll page editable" contenteditable="true" aria-label="Meeting notes">
+        <div class="running row spread"><span>Studio Halden</span><span>11 January 2027</span></div>
+        <h1>Meeting notes</h1>
+        <p>Opening remains 14 March 2027. Exhibition ready for inspection five working days before opening.</p>
+        <br>
+        <p>Jonas prefers short emails. Anything above €145,000 needs written approval from Kessler Museum first.</p>
+      </article>
+    </section>
+
+    <section class="preview" id="case04">
+      <header class="tools">
+        <h2>Display case 04.step <span class="meta">3.1 MB</span></h2>
+        <a class="word" href="#message">Ask</a>
+        <a class="word close" href="chat.html">Close</a>
+      </header>
+      <div class="scroll model-stage">
+        <figure>
+          <img class="only-light" src="../../assets/case-04-light.webp" alt="3D model of display case 04">
+          <img class="only-dark" src="../../assets/case-04-dark.webp" alt="3D model of display case 04">
+          <figcaption>Display case 04 · 3D model, 5 January 2027</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="preview" id="photos">
+      <header class="tools">
+        <h2>Photos <span class="meta">214 photos · 1.4 GB</span></h2>
+        <a class="word" href="photo.html">Open Kessler hall.jpg</a>
+        <a class="word close" href="chat.html">Close</a>
+      </header>
+      <div class="scroll contact-grid">
+        <figure><img src="../../assets/tide-pools.webp" alt="Tide pools along the shore"><figcaption>Tide pools</figcaption></figure>
+        <figure><img src="../../assets/shells.webp" alt="Shells left by the tide"><figcaption>Shells</figcaption></figure>
+        <figure><img src="../../assets/lighthouse.webp" alt="Coastal lighthouse"><figcaption>Lighthouse</figcaption></figure>
+        <figure><img src="../../assets/surf-aerial.webp" alt="Aerial view of surf"><figcaption>Surf</figcaption></figure>
+        <figure><img src="../../assets/cliffs.webp" alt="Coastal cliffs"><figcaption>Cliffs</figcaption></figure>
+        <figure><img src="../../assets/kelp-rocks.webp" alt="Kelp and rocks at low tide"><figcaption>Kelp and rocks</figcaption></figure>
+      </div>
+    </section>
+
+    <section class="preview budget">
+      <header class="tools">
+        <h2>Budget.xlsx <span class="meta">48 KB</span></h2>
+        <button class="word" data-set="edit=yes|no">Edit</button>
+        <a class="word" href="#message">Ask</a>
+        <button class="word" popovertarget="open-in">Open in Excel</button>
+        <a class="word close" href="chat.html">Close</a>
+        <div id="open-in" popover class="menu">
+          <div class="meta">Documents / Between Tides</div>
+          <button class="word" popovertarget="open-in">Open Budget.xlsx in Excel</button>
+        </div>
+      </header>
+      <div class="scroll ledger">
+        <div class="row spread">
+          <h1>Between Tides</h1>
+          <button class="link meta" data-set="cells=undo|redo"><span class="undo">Undo both changes</span><span class="redo">Redo both changes</span></button>
+        </div>
+        <div class="formula row"><b>C8</b><span contenteditable="plaintext-only" aria-label="Total formula">=SUM(C2:C7)</span></div>
+        <table aria-label="Budget, prices without VAT">
+          <colgroup><col class="line"><col class="item"><col><col></colgroup>
+          <thead>
+            <tr><th></th><th scope="col">A</th><th scope="col">B</th><th scope="col" class="selected">C</th></tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row">1</th><td>Item</td><td>Before</td><td>Now</td></tr>
+            <tr>
+              <th scope="row">2</th>
+              <td contenteditable="plaintext-only">Fabrication</td>
+              <td contenteditable="plaintext-only">€48,200</td>
+              <td contenteditable="plaintext-only" aria-label="Fabrication now">€48,200</td>
+            </tr>
+            <tr>
+              <th scope="row">3</th>
+              <td contenteditable="plaintext-only">Lighting</td>
+              <td contenteditable="plaintext-only">€17,600</td>
+              <td contenteditable="plaintext-only" aria-label="Lighting now">€17,600</td>
+            </tr>
+            <tr>
+              <th scope="row">4</th>
+              <td contenteditable="plaintext-only">Glass and cases</td>
+              <td contenteditable="plaintext-only">€31,500</td>
+              <td class="changed" contenteditable="plaintext-only" aria-label="Glass and cases now"><span class="undo">€34,900</span><span class="redo">€31,500</span></td>
+            </tr>
+            <tr>
+              <th scope="row">5</th>
+              <td contenteditable="plaintext-only">Transport and insurance</td>
+              <td contenteditable="plaintext-only">€12,900</td>
+              <td contenteditable="plaintext-only" aria-label="Transport and insurance now">€12,900</td>
+            </tr>
+            <tr>
+              <th scope="row">6</th>
+              <td contenteditable="plaintext-only">Graphics and print</td>
+              <td contenteditable="plaintext-only">€9,400</td>
+              <td contenteditable="plaintext-only" aria-label="Graphics and print now">€9,400</td>
+            </tr>
+            <tr>
+              <th scope="row">7</th>
+              <td contenteditable="plaintext-only">Installation crew</td>
+              <td contenteditable="plaintext-only">€22,400</td>
+              <td contenteditable="plaintext-only" aria-label="Installation crew now">€22,400</td>
+            </tr>
+            <tr>
+              <th scope="row" class="selected">8</th>
+              <td contenteditable="plaintext-only">Total</td>
+              <td contenteditable="plaintext-only">€142,000</td>
+              <td class="changed" contenteditable="plaintext-only" aria-label="Total now"><span class="undo">€145,400</span><span class="redo">€142,000</span></td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="ledger-note row spread"><span>Prices without VAT</span><span class="undo">Claude changed 2 cells at 09:41</span><span class="redo">Changes undone</span></div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

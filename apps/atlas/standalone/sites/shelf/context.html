@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What AI can see · Between Tides</title>
+<link rel="stylesheet" href="../../kit/clanker.css">
+<link rel="stylesheet" href="site.css">
+<script src="../../kit/frame.js" defer></script>
+<style>
+.access { display:grid; grid-template-columns: minmax(0,1.52fr) minmax(400px,1fr); min-height:0; }
+.in-view,.permissions { padding:clamp(22px,4.2vh,54px) clamp(22px,2.4vw,48px); }
+.in-view { border-right:var(--rule); background:var(--column); }
+.access h2 { font-size:clamp(19px,1.44vw,26px); letter-spacing:-.032em; }
+.summary { margin-top:5px; font-size:var(--normal); color:var(--low); }
+.items { display:flex; flex-direction:column; margin:clamp(15px,2.6vh,30px) -10px 0; }
+.item { display:grid; align-items:center; grid-template-columns:1fr 30% 6% 27px; padding:0 10px; gap:9px; min-height:clamp(55px,7.7vh,88px); border-radius:11px; }
+.item label { display:grid; grid-template-columns:18px var(--art) 1fr; gap:clamp(9px,.96vw,20px); align-items:center; cursor:pointer; font-weight:540; }
+.item input { width:16px; height:16px; margin:0; cursor:pointer; }
+.item label>.icon { justify-self:center; width:27px; height:27px; color:var(--low); stroke-width:1.55; }
+.item:hover,.sender:hover { background:rgb(var(--ink) / .04); }
+.item:has(:checked) { background:var(--tint); color:var(--picked); }
+.item:has(:checked) small { color:inherit; }
+.access { --art:clamp(39px,5.6vh,66px); }
+.access .thumb,.stack { width:var(--art); }
+.stack { display:grid; aspect-ratio:1; place-items:center; }
+.stack img { grid-area:1/1; width:86%; height:68%; object-fit:cover; border-radius:4px; border:1px solid white; box-shadow:0 1px 3px #0003; }
+.stack img:first-child { transform:translate(-8%,-10%) rotate(-12deg); }
+.stack img:nth-child(2) { transform:translate(8%,-6%) rotate(9deg); }
+.stack img:last-child { transform:translateY(7%); }
+.portion { text-align:right; font-variant-numeric:tabular-nums; }
+/* Keep the actions directly after the last selected thing. */
+.batch { order:1; margin:8px auto; width:fit-content; }
+.item:not(:has(:checked)):not(:has(~ .item :checked)) { order:2; }
+.batch .row { gap:5px; }
+.items:not(:has(:checked)) .batch,[data-forget=yes] .items:not(:has(.item:not(.row-memory) :checked)) .batch,.items:not(:has(.row-memory :checked)) .forget,
+html:not([data-add=yes]) .row-added,html:not([data-lock=yes]) .locked,html:not([data-fresh=yes]) .kept,
+[data-lock=yes] .available,[data-fresh=yes] :is(.items,.summary,.fresh,.changed,.add-file),
+[data-forget=yes] .row-memory,[data-action=remove] .item:has(:checked),[data-action=remove] .batch,
+[data-action=remove] .summary,[data-forget=yes] .summary,[data-add=yes] .summary,
+html:not(:is([data-action=remove],[data-forget=yes],[data-add=yes])) .changed { display:none; }
+.changed,.kept { margin-top:12px; }
+.permissions h2 { font-size:var(--heading); margin-bottom:12px; }
+.permissions section+section { margin-top:clamp(24px,4.3vh,56px); }
+.permissions .row>.icon { color:var(--low); }
+.permissions p+p { margin:9px 0; }
+.deliveries { border-top:var(--rule); padding-top:clamp(22px,3.8vh,44px); }
+.deliveries h2 { margin-bottom:3px; }
+.sender { display:grid; grid-template-columns:var(--art) 1fr auto; align-items:center; gap:16px; margin-inline:-10px; padding:clamp(11px,2.1vh,28px) 10px; border-radius:10px; }
+.sender .by { margin-bottom:4px; }
+.sender time { align-self:start; }
+.sender .by small { font-weight:440; }
+.sender div>small { display:block; margin-top:3px; }
+@media (max-width:1360px) {
+  .item { gap:6px; grid-template-columns:1fr 29% 6% 27px; }
+  .item label { gap:8px; }
+}
+</style>
+</head>
+<body class="context">
+<nav aria-label="Project shelves"><button class="project" popovertarget="project"><img class="mark" src="../../kit/marks/clanker.svg" width="16" height="16" alt="">Between Tides<span class="grow"></span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg></button><a class="navlink" href="files.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#layout-grid"></use></svg>Everything</a><a class="navlink" href="files.html#changes"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#history"></use></svg>Changed by AI</a><a class="navlink" href="agents.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#inbox"></use></svg>Waiting for me</a><a class="navlink" href="agents.html#progress"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#clock-3"></use></svg>In progress</a><a class="navlink" href="pdf.html#unsigned"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#signature"></use></svg>Not signed</a><span class="grow"></span><a class="navlink chosen" href="context.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye"></use></svg>What AI can see</a><div class="local"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#hard-drive"></use></svg>On this computer</div></nav>
+<main>
+<header><h1>What AI can see</h1><span class="rule"></span><a href="chat.html" class="tool"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-square"></use></svg>Glass quote</a>
+<button class="tool end" popovertarget="earlier"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#history"></use></svg>Earlier answers</button></header>
+<div class="access">
+  <section class="in-view scroll">
+    <div class="row"><h2>In view now</h2><span class="grow"></span>
+      <button class="tool fresh" title="Start fresh and keep the summary" popovertarget="fresh"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#refresh-cw"></use></svg>Start fresh</button>
+      <button class="choice add-file" popovertarget="add"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg>Add file</button>
+    </div>
+    <p class="summary">8 things · 31% of what Claude can keep in mind</p>
+    <div class="changed row">Selection updated <a class="text light-only" href="context.html?theme=light">Undo</a><a class="text dark-only" href="context.html?theme=dark">Undo</a></div>
+    <div class="kept row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-square"></use></svg>Conversation summary kept<button class="tool end" data-set="fresh=no">Undo</button></div>
+    <form class="items">
+<div class="item row-agreement">
+  <label><input type="checkbox" aria-label="Select Kessler agreement.pdf"><div class="thumb" aria-hidden="true" data-miniature><div class="mini contract"><h3>Services agreement</h3><b>7 Fees and changes</b><p>7.1 The fee covers design, fabrication and installation as described in Annex A.</p><em>7.2 If the total cost exceeds €145,000, the Studio shall obtain the Museum's written approval before placing further orders.</em><div class="autograph"><span>Jonas Feld</span><span></span></div></div></div><span>Kessler agreement.pdf</span></label>
+  <small>You added it</small><small class="portion">11%</small>
+  <a class="flag" href="pdf.html" aria-label="Open Kessler agreement.pdf"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up-right"></use></svg></a>
+</div>
+<div class="item row-thread">
+  <label><input type="checkbox" aria-label="Select This conversation"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-square"></use></svg><span>This conversation</span></label>
+  <small>Glass quote</small><small class="portion">6%</small>
+  <a class="flag" href="chat.html" aria-label="Open This conversation"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up-right"></use></svg></a>
+</div>
+<div class="item row-pictures">
+  <label><input type="checkbox" aria-label="Select Site photos (6)"><span class="stack" aria-hidden="true"><img alt="" src="../../assets/lighthouse.webp" width="56" height="42"><img alt="" src="../../assets/cliffs.webp" width="56" height="42"><img alt="" src="../../assets/surf-aerial.webp" width="56" height="42"></span><span>Site photos (6)</span></label>
+  <small>You added them</small><small class="portion">5%</small>
+  <button type="button" class="flag" aria-label="Details for Site photos (6)" popovertarget="pictures"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#info"></use></svg></button>
+</div>
+<div class="item row-proposal">
+  <label><input type="checkbox" aria-label="Select Proposal.docx"><div class="thumb" aria-hidden="true" data-miniature><div class="mini cover"><div>Studio Halden</div><h3>Between<br>Tides</h3>An exhibition for the<br>Kessler Museum<img class="" src="../../assets/surf-aerial.webp" width="960" height="540" alt=""></div></div><span>Proposal.docx</span></label>
+  <small>Claude opened it</small><small class="portion">4%</small>
+  <a class="flag" href="write.html" aria-label="Open Proposal.docx"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up-right"></use></svg></a>
+</div>
+<div class="item row-budget">
+  <label><input type="checkbox" aria-label="Select Budget.xlsx"><div class="thumb" aria-hidden="true" data-miniature><div class="mini budget"><strong>Between Tides</strong><span>Item<i>Now</i></span><span>Fabrication<i>€48,200</i></span><span>Lighting<i>€17,600</i></span><span>Glass and cases<i>€34,900</i></span><span>Transport and insurance<i>€12,900</i></span><span>Graphics and print<i>€9,400</i></span><span>Installation crew<i>€22,400</i></span><span>Total<i>€145,400</i></span></div></div><span>Budget.xlsx</span></label>
+  <small>Claude opened it</small><small class="portion">3%</small>
+  <a class="flag" href="signature.html" aria-label="Open Budget.xlsx"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up-right"></use></svg></a>
+</div>
+<div class="item row-quote">
+  <label><input type="checkbox" aria-label="Select Glass quote rev B.pdf"><div class="thumb" aria-hidden="true" data-miniature><div class="mini quote"><h3>Nordglas</h3>Quote, revision B<p>12 January 2027</p><p>11 display case hoods, laminated safety glass, opened by one person</p><strong>€34,900</strong>Valid until 29 January 2027.</div></div><span>Glass quote rev B.pdf</span></label>
+  <small>You added it</small><small class="portion">1%</small>
+  <a class="flag" href="files.html" aria-label="Open Glass quote rev B.pdf"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up-right"></use></svg></a>
+</div>
+<div class="item row-rules">
+  <label><input type="checkbox" aria-label="Select Studio rules"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#book-open"></use></svg><span>Studio rules</span></label>
+  <small>Always on</small><small class="portion">&lt;1%</small>
+  <button type="button" class="flag" aria-label="Details for Studio rules" popovertarget="rules"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#info"></use></svg></button>
+</div>
+<div class="item row-memory">
+  <label><input type="checkbox" aria-label="Select Jonas prefers short emails."><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#bookmark"></use></svg><span>Jonas prefers short emails.</span></label>
+  <small>Remembered on 8 January</small><small class="portion">&lt;1%</small>
+  <button type="button" class="flag" aria-label="Details for Jonas prefers short emails." popovertarget="memory"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#info"></use></svg></button>
+</div>
+<div class="item row-added">
+  <label><input type="checkbox" aria-label="Select Wall texts.docx"><div class="thumb" aria-hidden="true" data-miniature><div class="mini wall"><h3>Between Tides</h3><img class="" src="../../assets/shells.webp" width="960" height="540" alt=""><p>A limpet leaves its rock to eat. Then it finds its way back to exactly the same spot.</p>It gets darker here. Give your eyes a moment.</div></div><span>Wall texts.docx</span></label>
+  <small>You added it</small><small class="portion"></small>
+  <a class="flag" href="files.html" aria-label="Open Wall texts.docx"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up-right"></use></svg></a>
+</div>
+      <div class="palette batch"><div class="row">
+        <button type="button" class="tool" data-set="action=remove"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye-off"></use></svg>Remove from view</button>
+        <button type="button" class="tool forget" data-set="forget=yes"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#trash-2"></use></svg>Forget</button>
+        <button type="reset" class="tool" aria-label="Clear selection"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button>
+      </div></div>
+    </form>
+  </section>
+  <div class="permissions scroll">
+    <section><h2>Can open if needed</h2>
+      <div class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder"></use></svg>The rest of Between Tides<button class="tool text end" popovertarget="access">Change</button></div>
+    </section>
+    <section><h2>Off limits to every AI</h2>
+      <p class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#lock"></use></svg>Private</p>
+      <p class="row locked"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#lock"></use></svg>Contracts</p>
+      <p class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#lock"></use></svg>Everything outside Between Tides</p>
+    </section>
+    <section class="deliveries"><h2>Left this computer today</h2>
+      <small>Only copies were sent. The originals stay here.</small>
+      <a class="sender" href="chat.html"><div class="thumb" aria-hidden="true" data-miniature><div class="mini quote"><h3>Nordglas</h3>Quote, revision B<p>12 January 2027</p><p>11 display case hoods, laminated safety glass, opened by one person</p><strong>€34,900</strong>Valid until 29 January 2027.</div></div><div><div class="by"><img class="mark" src="../../kit/marks/claude.svg" width="16" height="16" alt="">Claude <small>Anthropic</small></div>Text from 4 files and 6 site photos<small>Glass quote</small></div><time>09:38</time></a>
+      <a class="sender" href="video.html"><div class="thumb" aria-hidden="true" data-miniature><div class="mini video"><img class="" src="../../assets/teaser-poster.webp" width="960" height="540" alt=""><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#play"></use></svg></div></div><div><div class="by"><img class="mark" src="../../kit/marks/codex.svg" width="16" height="16" alt="">Codex <small>OpenAI</small></div>12 still pictures from Teaser.mp4<small>Captions</small></div><time>09:18</time></a>
+      <a class="sender" href="agents.html#progress"><span class="stack" aria-hidden="true"><img alt="" src="../../assets/kelp-rocks.webp" width="56" height="42"><img alt="" src="../../assets/surf-aerial.webp" width="56" height="42"><img alt="" src="../../assets/cliffs.webp" width="56" height="42"></span><div><div class="by"><img class="mark" src="../../kit/marks/gemini.svg" width="16" height="16" alt="">Gemini <small>Google</small></div>131 of 214 photos<small>Sorting now</small></div><time>09:12</time></a>
+    </section>
+  </div>
+</div>
+</main>
+
+<div popover id="fresh"><h2>Start fresh?</h2><p>Claude will keep a summary of this conversation and clear the files from view.</p><div class="row"><button class="choice" popovertarget="fresh">Cancel</button><button class="choice strong" data-set="fresh=yes" popovertarget="fresh">Keep summary</button></div></div>
+<div popover id="earlier"><h2>11 January · 16:05</h2><p>For this answer, Claude had Wall texts.docx and Meeting notes.md in view, nothing else.</p></div>
+<div popover id="memory"><h2>Remembered on 8 January</h2><p>Jonas prefers short emails.</p><div class="row"><button class="choice" data-set="forget=yes" popovertarget="memory">Forget</button></div></div>
+<div popover id="pictures"><h2>Site photos (6)</h2><div class="photos"><img src="../../assets/cliffs.webp" alt="cliffs"><img src="../../assets/lighthouse.webp" alt="lighthouse"><img src="../../assets/rocks-aerial.webp" alt="rocks aerial"><img src="../../assets/tide-pools.webp" alt="tide pools"><img src="../../assets/surf-aerial.webp" alt="surf aerial"><img src="../../assets/shells.webp" alt="shells"></div></div>
+<div popover id="rules"><h2>Studio rules</h2><p contenteditable>Prices without VAT. British English. Never send email without asking.</p><div class="row"><button class="choice" popovertarget="rules">Done</button></div></div>
+<div popover id="add"><h2>Add to this conversation</h2><button class="tool" data-set="add=yes" popovertarget="add"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg>Wall texts.docx</button><a class="tool" href="files.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder-open"></use></svg>Browse Between Tides</a></div>
+<div popover id="access"><h2>Folder access</h2><p class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#lock"></use></svg>Private <small class="end">Off limits</small></p><p class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder"></use></svg>Contracts <button class="choice available end" popovertarget="access" data-set="lock=yes">Make off limits</button><button class="choice locked end" popovertarget="access" data-set="lock=no">Allow access</button></p></div>
+<div popover class="" id="project"><h2>Documents / Between Tides</h2><p>Studio Halden · Mara Lindqvist</p><a class="tool" href="files.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder-open"></use></svg>Between Tides</a><button class="tool" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder-plus"></use></svg>Add a folder</button></div>
+</body>
+</html>

@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-crop="wide">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kessler hall.jpg · Clanker</title>
+  <link rel="stylesheet" href="../../kit/clanker.css">
+  <link rel="stylesheet" href="site.css">
+  <script src="../../kit/frame.js" defer></script>
+</head>
+<body class="photo">
+  <header class="top"><div class="lights" aria-hidden="true"><i></i><i></i><i></i></div><h1>Kessler hall.jpg</h1></header>
+  <main class="stage media">
+    <div class="photo-view">
+      <img class="hall" width="1600" height="1200" src="../../assets/venue-hall.webp" alt="Sunlight in the Kessler Museum hall">
+      <div class="raw"><img width="1600" height="1200" src="../../assets/venue-hall.webp" alt="Original hall photograph"></div>
+      <div class="split-view"><span>Before</span><span>After</span><i></i><input aria-label="Before and after dividing line" data-var="--divide" type="range" min="5" max="95" value="44" data-unit="%"></div>
+      <div class="crop-box" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+    </div>
+  </main>
+
+  <footer class="dock"><div class="glass island">
+    <div class="extra retouch step row">
+      <img class="mark" width="20" height="20" alt="" src="../../kit/marks/claude.svg">
+      <span>Removing people in a new copy… The original stays untouched.</span>
+      <span class="grow"></span>
+      <button class="action small" data-set="retouch=off">Cancel</button>
+    </div>
+
+    <div class="step adjustments edited">
+      <label class="dial light">
+        <span class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#sun"></use></svg>Light<span class="reading"></span></span>
+        <span class="slider-wrap"><input aria-label="Light" type="range" data-var="--light" min="-50" max="50" value="24" step="1"></span>
+      </label>
+      <label class="dial contrast">
+        <span class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#contrast"></use></svg>Contrast<span class="reading"></span></span>
+        <span class="slider-wrap"><input aria-label="Contrast" type="range" data-var="--contrast" min="-30" max="30" value="6" step="1"></span>
+      </label>
+      <label class="dial warmth">
+        <span class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#droplet"></use></svg>Warmth<span class="reading"></span></span>
+        <span class="slider-wrap"><input aria-label="Warmth" type="range" data-var="--warmth" min="-50" max="50" value="4" step="1"></span>
+      </label>
+      <label class="dial straighten">
+        <span class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#ruler"></use></svg>Straighten<span class="reading"></span></span>
+        <span class="slider-wrap"><input aria-label="Straighten" type="range" data-var="--straighten" min="-40" max="40" value="15" step="1"></span>
+      </label>
+    </div>
+
+    <div class="step adjustments reset">
+      <label class="dial light">
+        <span class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#sun"></use></svg>Light<span class="reading"></span></span>
+        <span class="slider-wrap"><input aria-label="Light" type="range" data-var="--base-light" min="-50" max="50" value="0" step="1"></span>
+      </label>
+      <label class="dial contrast">
+        <span class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#contrast"></use></svg>Contrast<span class="reading"></span></span>
+        <span class="slider-wrap"><input aria-label="Contrast" type="range" data-var="--base-contrast" min="-30" max="30" value="0" step="1"></span>
+      </label>
+      <label class="dial warmth">
+        <span class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#droplet"></use></svg>Warmth<span class="reading"></span></span>
+        <span class="slider-wrap"><input aria-label="Warmth" type="range" data-var="--base-warmth" min="-50" max="50" value="0" step="1"></span>
+      </label>
+      <label class="dial straighten">
+        <span class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#ruler"></use></svg>Straighten<span class="reading"></span></span>
+        <span class="slider-wrap"><input aria-label="Straighten" type="range" data-var="--base-straighten" min="-40" max="40" value="0" step="1"></span>
+      </label>
+    </div>
+
+    <div class="step toolset photography">
+      <button class="ctl" data-set="compare=split|none"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#split"></use></svg>Before / After</button>
+      <i class="sep"></i>
+      <button class="ctl" data-set="compare=crop|none"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#crop"></use></svg>Crop</button>
+      <div class="extra row ratios">
+        <button class="ctl small" data-set="crop=wide">16 : 9</button>
+        <button class="ctl small" data-set="crop=square">1 : 1</button>
+        <button class="action small" data-set="compare=apply">Apply</button>
+      </div>
+      <span class="grow"></span>
+      <button class="ctl small" data-set="reset=yes|no"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#rotate-ccw"></use></svg><span class="edited">Reset</span><span class="reset">Undo reset</span></button>
+      <i class="sep"></i>
+      <button class="ctl small" data-set="open=on|off">Open in Photoshop <svg class="icon tiny" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up-right"></use></svg></button>
+    </div>
+
+    <div class="step extra providers">
+      <strong>Who should answer?</strong>
+      <span class="grow"></span>
+      <button class="ctl" data-set="who=claude"><img class="mark" width="20" height="20" alt="" src="../../kit/marks/claude.svg">Claude</button>
+      <button class="ctl" data-set="who=codex"><img class="mark" width="20" height="20" alt="" src="../../kit/marks/codex.svg">Codex</button>
+      <button class="ctl" data-set="who=gemini"><img class="mark" width="20" height="20" alt="" src="../../kit/marks/gemini.svg">Gemini</button>
+      <button class="ctl" data-set="menu=none" aria-label="Close choices" title="Close choices"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button>
+    </div>
+
+    <div class="bar">
+      <a class="ctl" href="files.html" aria-label="Browse files" title="Browse files"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#layout-grid"></use></svg></a>
+      <a class="ctl" href="chat.html" aria-label="Show chat" title="Show chat"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-circle"></use></svg></a>
+      <i class="sep"></i>
+      <input type="text" aria-label="Ask about this photo…" placeholder="Ask about this photo…" value="Remove the people on the right">
+      <a class="ctl privacy" href="context.html" aria-label="What Claude can see" title="What Claude can see"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye"></use></svg><span class="count">8</span></a>
+      <button class="ctl model" data-set="menu=ai|none" aria-label="Choose who answers" title="Choose who answers">
+        <span class="provider-now who-claude provider-default"><img class="mark" width="20" height="20" alt="" src="../../kit/marks/claude.svg"></span>
+        <span class="provider-now who-codex"><img class="mark" width="20" height="20" alt="" src="../../kit/marks/codex.svg"></span>
+        <span class="provider-now who-gemini"><img class="mark" width="20" height="20" alt="" src="../../kit/marks/gemini.svg"></span>
+        <svg class="icon tiny" aria-hidden="true"><use href="../../kit/icons.svg#chevron-up"></use></svg>
+      </button>
+      <button class="send" data-set="retouch=on|off" aria-label="Ask Claude to remove the people" title="Ask Claude to remove the people"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up"></use></svg></button>
+    </div>
+  </div><a class="glass bud" href="agents.html" aria-label="Jobs · one needs you" title="Jobs · one needs you"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#activity"></use></svg></a></footer>
+</body>
+</html>

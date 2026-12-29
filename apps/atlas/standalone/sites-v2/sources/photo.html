@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-compare="split" style="--turn:15;--light:30;--contrast:-8;--warmth:6;--split:42%">
+<head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1">
+ <title>Kessler hall.jpg · Between Tides · Clanker</title>
+ <link rel="stylesheet" href="../../kit/clanker.css">
+ <link rel="stylesheet" href="site.css">
+ <script src="../../kit/frame.js" defer></script>
+<style>
+.studio { display:grid; grid-template-columns:1fr clamp(300px,23vw,385px); }
+.mount { container-type:size; display:grid; place-items:center; padding:var(--step); }
+.print { position:relative; width:min(100cqw,133.33cqh); aspect-ratio:4/3; overflow:hidden; box-shadow:var(--lift); border-radius:4px; background:#0d1016; }
+.print img { width:100%; height:100%; object-fit:cover; display:block; }
+.print .img-after { transform:rotate(calc(var(--turn)*.1deg)) scale(calc(1 + abs(var(--turn))*.0024)); filter:brightness(calc(1 + var(--light)*.01)) contrast(calc(1 + var(--contrast)*.01)) sepia(calc(max(0, var(--warmth))*.012)) hue-rotate(calc(min(0, var(--warmth))*.4deg)); }
+.print .img-before { position:absolute; inset:0; clip-path:inset(0 calc(100% - var(--split, 42%)) 0 0); }
+.split-line { position:absolute; top:0; bottom:0; left:var(--split, 42%); width:2px; margin-left:-1px; background:#ffffff; box-shadow:0 0 8px #00000080; pointer-events:none; z-index:2; }
+.split-knob { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); width:32px; height:32px; border-radius:50%; background:#ffffff; color:#19202c; display:grid; place-items:center; box-shadow:0 2px 10px #00000055; }
+.split-knob .icon { width:16px; height:16px; }
+.split-tag { position:absolute; top:14px; background:#12161f; color:#ffffff; padding:4px 10px; border-radius:7px; font-size:12px; font-weight:560; pointer-events:none; z-index:2; }
+.tag-before { left:14px; }
+.tag-after { right:14px; }
+.split-scrubber { position:absolute; inset:0; width:100%; height:100%; margin:0; opacity:0; cursor:ew-resize; z-index:3; }
+[data-crop=on] .print { aspect-ratio:1; width:min(100cqw,100cqh); }
+[data-compare=after] :is(.img-before,.split-line,.split-tag,.split-scrubber) { display:none; }
+
+.adjust { display:flex; flex-direction:column; gap:clamp(16px,3.2vh,36px); padding:var(--pad) var(--step) var(--step); background:var(--wash); border-left:var(--line); }
+.adjust label { display:grid; gap:10px; font-size:var(--body); font-weight:510; }
+.adjust output { color:var(--muted); font-size:14px; font-weight:500; }
+.slider-wrap { position:relative; display:grid; align-items:center; height:24px; }
+.slider-track { position:absolute; inset-inline:8px; height:4px; border-radius:999px; background:var(--border); pointer-events:none; }
+.slider-zero { position:absolute; left:50%; top:-4px; width:2px; height:12px; margin-left:-1px; border-radius:1px; background:var(--stitch); }
+.slider-fill { position:absolute; top:0; bottom:0; border-radius:999px; background:var(--accent-fill); }
+.fill-turn { left:calc(50% + min(0, var(--turn)) * .5%); width:calc(abs(var(--turn)) * .5%); }
+.fill-light { left:calc(50% + min(0, var(--light)) * .5%); width:calc(abs(var(--light)) * .5%); }
+.fill-contrast { left:calc(50% + min(0, var(--contrast)) * .5%); width:calc(abs(var(--contrast)) * .5%); }
+.fill-warmth { left:calc(50% + min(0, var(--warmth)) * 1%); width:calc(abs(var(--warmth)) * 1%); }
+.slider-wrap input[type=range] { position:relative; z-index:1; width:100%; height:24px; margin:0; background:transparent; -webkit-appearance:none; appearance:none; cursor:pointer; }
+.slider-wrap input[type=range]::-webkit-slider-runnable-track { height:4px; background:transparent; }
+.slider-wrap input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; appearance:none; width:16px; height:16px; margin-top:-6px; border-radius:50%; background:var(--ground); border:2.5px solid var(--accent-fill); box-shadow:0 1px 4px #00000033; }
+[data-theme=dark] .slider-wrap input[type=range]::-webkit-slider-thumb { background:#f5f5f7; border-color:var(--blue); }
+[data-theme=dark] .slider-fill { background:var(--blue); }
+.angle { counter-reset:degrees calc(round(to-zero,var(--turn)/10,1)) tenths calc(mod(abs(var(--turn)),10)); }
+.angle:after { content:counter(degrees) "." counter(tenths) "°"; }
+.light { counter-reset:amount var(--light); }
+.contrast { counter-reset:amount var(--contrast); }
+.warmth { counter-reset:amount var(--warmth); }
+.amount:after { content:counter(amount); }
+.adjust footer { margin-top:auto; }
+.adjust footer p { margin:0 6px 12px; }
+[data-retouch=yes] .ask,html:not([data-retouch=yes]) .working { display:none; }
+.working { padding:12px 0; border-top:var(--line); }
+@media (max-height:790px) {
+ .adjust { gap:16px; padding-top:16px; }
+ .adjust label { gap:6px; }
+}
+</style>
+</head>
+<body class="photo">
+<header class="top row">
+ <button class="project cluster" popovertarget="project"><img class="emblem" width="26" height="26" src="../../kit/marks/clanker.svg" alt="Clanker">Between Tides <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg></button>
+ <nav id="project" class="menu" popover>
+ <div class="choice minor"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#hard-drive"></use></svg>Documents / Between Tides</div>
+ <a class="choice" href="chat.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-circle"></use></svg>Glass quote</a>
+ <a class="choice" href="context.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#package"></use></svg>What Claude can see</a>
+ <a class="choice" href="home.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#square-pen"></use></svg>New chat</a>
+ </nav>
+
+ <nav class="cluster">
+ <a href="files.html" class="ghost"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder"></use></svg>Files</a>
+ <a href="agents.html" class="ghost"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#layers-2"></use></svg>Jobs<span class="dot"></span></a>
+ <span class="divider"></span><a class="ghost" href="signature.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#share"></use></svg>Hand it on</a>
+ </nav>
+</header>
+<main class="focus">
+ <nav class="edges" aria-label="Case pane">
+  <a href="context.html" class="slim in"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#package"></use></svg>Case<span class="meter"><i class="piece-0" style="--share:11"></i><i class="piece-1" style="--share:6"></i><i class="piece-2" style="--share:5"></i><i class="piece-3" style="--share:4"></i><i class="piece-4" style="--share:3"></i><i class="piece-5" style="--share:1"></i><i class="piece-6" style="--share:0.5"></i><i class="piece-7" style="--share:0.5"></i></span><span class="slim-pct nums">31%</span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-left"></use></svg></a>
+ </nav>
+ <section class="file-space">
+  <header class="file-bar row">
+   <h1 class="file-title"><span class="typeicon"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#image"></use></svg></span>Kessler hall.jpg</h1>
+   <div class="cluster">
+    <span class="minor nums">4032 × 3024</span><span class="divider"></span>
+    <button class="action" data-set="crop=on|off" title="Crop to square"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#crop"></use></svg>Crop</button>
+    <button class="action" data-set="compare=split|after"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#columns-2"></use></svg>Before / After</button>
+   </div>
+   <button class="btn">Open in Photoshop <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up-right"></use></svg></button>
+  </header>
+  <div class="studio">
+   <div class="mount">
+    <figure class="print">
+     <img class="img-after" src="../../assets/venue-hall.webp" width="1600" height="1200" alt="Adjusted photo of sunlit windows and staircase in Kessler hall">
+     <img class="img-before" src="../../assets/venue-hall.webp" width="1600" height="1200" alt="" aria-hidden="true">
+     <span class="split-tag tag-before">Original</span>
+     <span class="split-tag tag-after">Adjusted</span>
+     <span class="split-line" aria-hidden="true"><span class="split-knob"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#columns-2"></use></svg></span></span>
+     <input class="split-scrubber" type="range" min="12" max="88" value="42" data-var="--split" data-unit="%" aria-label="Before and after split position">
+    </figure>
+   </div>
+   <aside class="adjust scroller">
+    <header class="row"><h2>Adjust</h2><a class="action" href="photo.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#rotate-ccw"></use></svg>Reset</a></header>
+    <label>
+     <span class="row"><span class="cluster"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#ruler"></use></svg>Straighten</span><output class="nums angle"></output></span>
+     <span class="slider-wrap">
+      <span class="slider-track"><span class="slider-zero"></span><span class="slider-fill fill-turn"></span></span>
+      <input type="range" min="-100" max="100" value="15" data-var="--turn" aria-label="Straighten in tenths of a degree">
+     </span>
+    </label>
+    <label>
+     <span class="row"><span class="cluster"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#sun"></use></svg>Light</span><output class="nums amount light"></output></span>
+     <span class="slider-wrap">
+      <span class="slider-track"><span class="slider-zero"></span><span class="slider-fill fill-light"></span></span>
+      <input type="range" min="-100" max="100" value="30" data-var="--light" aria-label="Light">
+     </span>
+    </label>
+    <label>
+     <span class="row"><span class="cluster"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#contrast"></use></svg>Contrast</span><output class="nums amount contrast"></output></span>
+     <span class="slider-wrap">
+      <span class="slider-track"><span class="slider-zero"></span><span class="slider-fill fill-contrast"></span></span>
+      <input type="range" min="-100" max="100" value="-8" data-var="--contrast" aria-label="Contrast">
+     </span>
+    </label>
+    <label>
+     <span class="row"><span class="cluster"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#droplet"></use></svg>Warmth</span><output class="nums amount warmth"></output></span>
+     <span class="slider-wrap">
+      <span class="slider-track"><span class="slider-zero"></span><span class="slider-fill fill-warmth"></span></span>
+      <input type="range" min="-50" max="50" value="6" data-var="--warmth" aria-label="Warmth">
+     </span>
+    </label>
+    <footer>
+     <p class="minor cluster"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#copy"></use></svg>Claude will work on a copy.</p>
+     <div class="ask cluster"><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt=""><textarea aria-label="Ask Claude" rows="2">Remove the people on the right</textarea><button class="ck-send" aria-label="Ask Claude" data-set="retouch=yes"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up"></use></svg></button></div>
+     <div class="working row"><span class="cluster"><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt="">Removing people…</span><button class="link" data-set="retouch=no">Cancel</button></div>
+    </footer>
+   </aside>
+  </div>
+ </section>
+ <nav class="edges" aria-label="Chat and results panes">
+  <a href="chat.html" class="slim middle"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-circle"></use></svg>Chat<span class="grow"></span><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt=""></a>
+  <a href="chat.html#results" class="slim out"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#layers-2"></use></svg>Results<span class="grow"></span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg></a>
+ </nav>
+</main>
+</body>
+</html>

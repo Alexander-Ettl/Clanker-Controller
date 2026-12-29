@@ -112,6 +112,29 @@ test('parseSpec: validates types, object shape, JSON syntax, and 64 KiB cap', ()
   assert.equal(parseSpec('{"type":"chart","pad":"' + 'a'.repeat(65 * 1024) + '"}').ok, false);
 });
 
+test('freeformUiLabHint exposes the Clanker Widget Design Kit classes, tokens, motion presets, and stays in sync with window.clanker API', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { freeformUiLabHint } = require('../lib/capabilities-hint.ts');
+  const hint = freeformUiLabHint();
+  for (const token of [
+    '.ck-field', '.ck-field-head', '.ck-label', '.ck-val', '.ck-hint',
+    '.ck-chips', '.ck-chip', '.ck-toggle', '.ck-canvas-head',
+    '.ck-seg', '.ck-tabs', '.ck-kpis', '.ck-list', '.ck-stagger', '.ck-grow-y',
+    'input[type=color]', '340–760px', 'WebAudio', 'NO nested bordered cards',
+  ]) {
+    assert.ok(hint.includes(token), `freeformUiLabHint missing ${token}`);
+  }
+  // Prevent prompt/runtime drift: every method on window.clanker in clanker-ui-blocks.ts must appear in freeformUiLabHint().
+  const src = fs.readFileSync(path.join(__dirname, '..', 'webview-src', 'scripts', 'clanker-ui-blocks.ts'), 'utf8');
+  const apiBlock = src.split('window.clanker={')[1]?.split('        };')[0] || '';
+  const methods = [...apiBlock.matchAll(/^\s{10}([a-zA-Z0-9_]+):/gm)].map((m) => m[1]);
+  assert.ok(methods.length >= 14, `expected >= 14 window.clanker methods, found ${methods.length}: ${methods.join(', ')}`);
+  for (const name of methods) {
+    assert.ok(hint.includes(name), `window.clanker.${name} is implemented in bridgeScript but missing from freeformUiLabHint()`);
+  }
+});
+
 test('haversineKm & buildMapLinks: accurate distance and keyless https handoff URLs', () => {
   const munich = { label: 'Marienplatz', lat: 48.1371, lng: 11.5754 };
   const berlin = { label: 'Brandenburg Gate', lat: 52.5163, lng: 13.3777 };

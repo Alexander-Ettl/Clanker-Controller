@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-provider="Gemini" data-view="after">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kessler hall.jpg · Page</title>
+<link rel="stylesheet" href="../../kit/clanker.css">
+<link rel="stylesheet" href="site.css">
+<script src="../../kit/frame.js" defer></script>
+<style>
+.photo { --measure:min(53vw,86vh); }
+.print { position:relative; overflow:hidden; border-radius:3px; box-shadow:var(--paper-shadow); }
+.print img { width:100%; aspect-ratio:4/3; height:auto; object-fit:cover; }
+.print-original { position:absolute; inset:0; width:100%; height:100%; display:none; pointer-events:none; }
+:root:not([data-view=before],[data-reset=yes]) .print-adjusted {
+  transform:rotate(calc(var(--angle,1.5)*1deg)) scale(calc(1 + .024 * abs(var(--angle,1.5))));
+  filter:brightness(calc(1 + var(--light,20)*.01)) contrast(calc(1 + var(--contrast,8)*.01)) sepia(calc(max(0,var(--warmth,10))*.01)) hue-rotate(calc(min(0,var(--warmth,10))*-.4deg));
+}
+[data-crop=yes]:root:not([data-view=before],[data-reset=yes]) .print img { aspect-ratio:16/9; object-fit:cover; }
+[data-view=before] .print-original { display:block; }
+[data-view=split]:root:not([data-reset=yes]) .print-original { display:block; clip-path:inset(0 calc(100% - var(--split,50%)) 0 0); }
+.split-divider { display:none; position:absolute; top:0; bottom:0; left:var(--split,50%); width:2px; transform:translateX(-50%); background:#fff; box-shadow:0 0 8px rgb(0 0 0 / .45); pointer-events:none; z-index:2; }
+.split-divider span { position:absolute; top:50%; left:50%; width:26px; height:26px; border-radius:50%; transform:translate(-50%,-50%); background:rgb(20 21 25 / .78); border:1.5px solid #fff; box-shadow:0 2px 8px rgb(0 0 0 / .35); display:grid; place-items:center; }
+.split-divider span::before { content:"‹ ›"; color:#fff; font:600 11px/1 var(--font); letter-spacing:1px; }
+.split-range { display:none; position:absolute; inset:0; width:100%; height:100%; margin:0; opacity:0; cursor:ew-resize; z-index:3; }
+[data-view=split]:root:not([data-reset=yes]) .split-divider,
+[data-view=split]:root:not([data-reset=yes]) .split-range { display:block; }
+.print-label { display:none; position:absolute; top:14px; color:#fff; background:rgb(20 21 25 / .76); backdrop-filter:blur(10px); border-radius:7px; padding:4px 10px; font:520 12.5px/1.3 var(--font); z-index:2; pointer-events:none; }
+.print-label-before { left:14px; }
+.print-label-after { right:14px; }
+[data-view=before] .print-label-before,
+[data-view=split]:root:not([data-reset=yes]) .print-label-before,
+[data-view=split]:root:not([data-reset=yes]) .print-label-after { display:block; }
+.adjustments { display:grid; grid-template-columns:repeat(4,1fr); gap:4%; padding:var(--space) 0 calc(var(--space)*.85); }
+.dial { font-size:var(--small); font-weight:530; }
+.dial .icon { width:16px; height:16px; color:var(--dim); }
+.slider-wrap { position:relative; height:22px; display:flex; align-items:center; margin-top:7px; }
+.slider-track { position:absolute; left:0; right:0; height:3px; border-radius:2px; background:var(--line); pointer-events:none; }
+.slider-zero { position:absolute; left:50%; top:50%; width:1px; height:9px; transform:translate(-50%,-50%); background:var(--dim); opacity:.6; pointer-events:none; }
+.slider-fill { position:absolute; top:50%; height:3px; transform:translateY(-50%); border-radius:2px; background:var(--blue); left:min(50%, calc(50% + (100% - 13px) * var(--v))); width:calc((100% - 13px) * abs(var(--v))); pointer-events:none; }
+.dial-angle { --v:calc(var(--angle,1.5) / 20); }
+.dial-light { --v:calc(var(--light,20) / 200); }
+.dial-contrast { --v:calc(var(--contrast,8) / 100); }
+.dial-warmth { --v:calc(var(--warmth,10) / 100); }
+.dial input[type=range] {
+  position:relative; z-index:1; width:100%; margin:0; height:22px; background:transparent;
+  appearance:none; -webkit-appearance:none; cursor:pointer;
+}
+.dial input[type=range]::-webkit-slider-runnable-track { height:3px; background:transparent; border-radius:2px; }
+.dial input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance:none; appearance:none; width:13px; height:13px; border-radius:50%; margin-top:-5px;
+  background:var(--paper); border:2px solid var(--blue); box-shadow:0 1px 3px rgb(0 0 0 / .22);
+  transition:transform .14s;
+}
+.dial input[type=range]:hover::-webkit-slider-thumb, .dial input[type=range]:focus-visible::-webkit-slider-thumb { transform:scale(1.14); }
+.dial input[type=range]::-moz-range-track { height:3px; background:transparent; }
+.dial input[type=range]::-moz-range-thumb { width:13px; height:13px; border-radius:50%; background:var(--paper); border:2px solid var(--blue); box-shadow:0 1px 3px rgb(0 0 0 / .22); }
+.value { color:var(--dim); font-variant-numeric:tabular-nums; }
+@counter-style sign { system:fixed 0; symbols:"" "−"; }
+@counter-style plus { system:fixed 0; symbols:"" "+"; }
+@counter-style half { system:fixed 0; symbols:"" ".5"; }
+.light { counter-reset:n abs(var(--light,20)) neg clamp(0,calc(-1 * var(--light,20)),1) pos clamp(0,var(--light,20),1); }
+.contrast { counter-reset:n abs(var(--contrast,8)) neg clamp(0,calc(-1 * var(--contrast,8)),1) pos clamp(0,var(--contrast,8),1); }
+.warmth { counter-reset:n abs(var(--warmth,10)) neg clamp(0,calc(-1 * var(--warmth,10)),1) pos clamp(0,var(--warmth,10),1); }
+.value::after { content:counter(pos,plus) counter(neg,sign) counter(n); }
+.angle { counter-reset:n round(down,abs(var(--angle,1.5)),1) half calc(2 * mod(abs(var(--angle,1.5)),1)) neg clamp(0,calc(-2 * var(--angle,1.5)),1) pos clamp(0,calc(2 * var(--angle,1.5)),1); }
+.angle::after { content:counter(pos,plus) counter(neg,sign) counter(n) counter(half,half) "°"; }
+.photo .note { top:28%; }
+.ask-margin { flex-direction:column; align-items:stretch; gap:8px; padding:10px 10px 9px 13px; border-radius:16px; margin-top:8px; }
+.ask-input-row { display:flex; align-items:flex-start; gap:7px; }
+.ask-input-row .query-symbol { line-height:1.25; flex:none; }
+.ask-margin textarea { font-size:calc(var(--base) - 2px); line-height:1.38; padding:1px 0; color:var(--page-ink); }
+.ask-foot { gap:4px; }
+.ask-foot .ck-tool { min-height:28px; height:28px; padding:0 6px; font-size:12.5px; }
+.ask-foot .ck-send { width:28px; height:28px; }
+.ask-foot .ck-send .icon { width:15px; height:15px; }
+.photo .note .meta { margin-top:10px; }
+.photo .original { border-top:1px solid var(--line); padding-top:14px; }
+.photo .original .text-link { margin-left:auto; }
+[data-reset=yes] :is(.adjustments,.compare,.reset,.crop), :root:not([data-reset=yes]) .reapply,
+[data-asked=yes] .ask-photo, :root:not([data-asked=yes]) .preparing { display:none; }
+[data-reset=yes] .original { margin-top:var(--space); }
+@media (max-height:790px), (max-width:1360px) {
+  .photo { --measure:82vh; }
+  .photo .filebar { gap:2px; }
+  .photo .filebar strong { white-space:nowrap; }
+  .photo .filebar .tool { padding:0 8px; gap:5px; }
+  .photo .filebar .divider { margin:0 3px; }
+  .dial .row { gap:4px; }
+  .slider-wrap { margin-top:4px; }
+  .photo .note { top:20%; }
+  .photo .original { padding-top:8px; }
+}
+</style>
+</head>
+<body class="photo expanded">
+<header class="windowbar"><img class="brand" src="../../kit/marks/clanker.svg" width="28" height="28" alt="Clanker"><div class="row crumb">Documents <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg> <strong>Between Tides</strong></div><span class="spacer"></span><a href="context.html" class="tool local" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#hard-drive"></use></svg>On this computer</a><span class="divider"></span><button class="mini" title="Page history" aria-label="Page history" popovertarget="history"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#history"></use></svg></button><a href="signature.html" class="tool share" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#share"></use></svg>Share</a></header>
+<main class="sheet">
+<div class="folio">
+<nav class="outline" aria-label="Page outline"><a href="signature.html" class="cover" title="Preview for Kessler"><img class="" width="960" height="640" src="../../assets/cliffs.webp" alt="">Between Tides</a>
+<div class="index"><a href="agents.html" class="" ><i>01</i>Still open</a>
+<a href="chat.html" class="" ><i>02</i>The glass quote</a>
+<a href="write.html" class="" ><i>03</i>Proposal</a>
+<a href="pdf.html" class=""><i>04</i>Agreement</a>
+<a href="photo.html" aria-current="page"><i>05</i>Kessler hall</a>
+<a href="video.html" class="" ><i>06</i>Teaser</a>
+</div><div class="index endmatter"><a href="context.html" class="" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#list-ordered"></use></svg>Footnotes</a>
+<a href="files.html" class="" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#paperclip"></use></svg>Appendix</a></div></nav>
+<div class="column">
+<header class="filebar row"><strong class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-image"></use></svg>Kessler hall.jpg</strong><span class="spacer"></span><button class="tool crop" data-set="crop=yes|no"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#crop"></use></svg>Crop</button><button class="tool compare" data-set="view=before|after"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye"></use></svg>Before</button><button class="tool compare" data-set="view=split|after"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#columns-2"></use></svg>Split</button><span class="divider"></span><button class="tool outlined" popovertarget="outside"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#external-link"></use></svg>Open in Photoshop</button><a href="files.html" class="mini" aria-label="Close wide view" title="Close wide view"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#minimize-2"></use></svg></a></header>
+<figure class="anchor">
+  <div class="print">
+    <img class="print-adjusted" src="../../assets/venue-hall.webp" width="1600" height="1200" alt="The interior of Kessler hall with people on the right">
+    <img class="print-original" src="../../assets/venue-hall.webp" width="1600" height="1200" alt="" aria-hidden="true">
+    <div class="split-divider" aria-hidden="true"><span></span></div>
+    <input class="split-range" type="range" min="10" max="90" value="50" data-var="--split" data-unit="%" aria-label="Before and after split position">
+    <span class="print-label print-label-before">Original</span>
+    <span class="print-label print-label-after">Adjusted</span>
+  </div>
+  <aside class="note">
+    <div class="by"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#pen-line"></use></svg>Mara Lindqvist</div>
+    <div class="ask-photo">
+      <div class="ask ask-margin">
+        <div class="ask-input-row">
+          <span class="query-symbol">?</span>
+          <textarea rows="2" aria-label="Ask about this photo" placeholder="Ask about this photo…">Remove the people on the right</textarea>
+        </div>
+        <div class="row ask-foot">
+          <button class="ck-tool" popovertarget="choose">
+            <span class="provider Gemini"><img class="mark" width="16" height="16" src="../../kit/marks/gemini.svg" alt="">Gemini</span>
+            <span class="provider Claude"><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt="">Claude</span>
+            <span class="provider Codex"><img class="mark" width="16" height="16" src="../../kit/marks/codex.svg" alt="">Codex</span>
+            <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg>
+          </button>
+          <span class="spacer"></span>
+          <button class="ck-send" title="Ask on this photo" aria-label="Ask on this photo" data-set="asked=yes"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up"></use></svg></button>
+        </div>
+      </div>
+    </div>
+    <div class="preparing"><div class="by"><img class="mark" width="16" height="16" src="../../kit/marks/gemini.svg" alt="">Gemini</div><p>Making a new version…</p><button class="text-link" data-set="asked=no">Stop</button></div>
+    <p class="meta">Saves as a new version. The original stays on this computer.</p>
+  </aside>
+  <figcaption>
+    <div class="adjustments">
+      <label class="dial dial-angle"><span class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#rotate-cw"></use></svg>Straighten<span class="spacer"></span><span class="value angle"></span></span><span class="slider-wrap"><span class="slider-track"></span><span class="slider-zero"></span><span class="slider-fill"></span><input aria-label="Straighten" type="range" min="-10" max="10" value="1.5" data-var="--angle" step="0.5"></span></label>
+      <label class="dial dial-light"><span class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#sun"></use></svg>Light<span class="spacer"></span><span class="value light"></span></span><span class="slider-wrap"><span class="slider-track"></span><span class="slider-zero"></span><span class="slider-fill"></span><input aria-label="Light" type="range" min="-100" max="100" value="20" data-var="--light"></span></label>
+      <label class="dial dial-contrast"><span class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#contrast"></use></svg>Contrast<span class="spacer"></span><span class="value contrast"></span></span><span class="slider-wrap"><span class="slider-track"></span><span class="slider-zero"></span><span class="slider-fill"></span><input aria-label="Contrast" type="range" min="-50" max="50" value="8" data-var="--contrast"></span></label>
+      <label class="dial dial-warmth"><span class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#droplet"></use></svg>Warmth<span class="spacer"></span><span class="value warmth"></span></span><span class="slider-wrap"><span class="slider-track"></span><span class="slider-zero"></span><span class="slider-fill"></span><input aria-label="Warmth" type="range" min="-50" max="50" value="10" data-var="--warmth"></span></label>
+    </div>
+    <div class="original row meta">6 January &nbsp; · &nbsp; 4032 × 3024 &nbsp; · &nbsp; 5.8 MB
+      <button class="text-link reset" data-set="reset=yes"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#rotate-ccw"></use></svg>Reset to original</button>
+      <button class="text-link reapply" data-set="reset=no"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#undo-2"></use></svg>Restore adjustments</button>
+    </div>
+  </figcaption>
+</figure>
+</div>
+</div>
+</main>
+<div id="choose" popover class="menu"><button class="tool" data-set="provider=Gemini" popovertarget="choose" popovertargetaction="hide"><img class="mark" width="16" height="16" src="../../kit/marks/gemini.svg" alt="">Gemini</button><button class="tool" data-set="provider=Claude" popovertarget="choose" popovertargetaction="hide"><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt="">Claude</button><button class="tool" data-set="provider=Codex" popovertarget="choose" popovertargetaction="hide"><img class="mark" width="16" height="16" src="../../kit/marks/codex.svg" alt="">Codex</button></div>
+<section popover id="outside" class=""><div class="row"><h2>Open in Photoshop?</h2><span class="spacer"></span><button class="mini" title="Close" aria-label="Close" popovertarget="outside" popovertargetaction="hide"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button></div><p>Kessler hall.jpg will open from Documents / Between Tides.</p><div class="row"><span class="spacer"></span><button class="tool" popovertarget="outside">Cancel</button><button class="action" popovertarget="outside">Open in Photoshop</button></div></section>
+<section popover id="history" class=""><div class="row"><h2>Page history</h2><span class="spacer"></span><button class="mini" title="Close" aria-label="Close" popovertarget="history" popovertargetaction="hide"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button></div><ol><li><b>Today, 09:42</b><a href="write.html" class="" >Claude changed the cost table on page 4 of Proposal.docx.</a></li><li><b>09:41</b><a href="chat.html" class="" >Claude changed 2 cells in Budget.xlsx.</a></li><li><b>09:20</b><a href="video.html" class="" >Codex wrote captions for Teaser.mp4.</a></li><li><b>08:55</b><a href="files.html" class="" >Mara added Glass quote rev B.pdf.</a></li><li><b>11 January, 17:20</b><a href="files.html" class="" >Mara edited Meeting notes.md.</a></li><li><b>16:05</b><a href="agents.html" class="" >Mara accepted 9 of 11 changes to Wall texts.docx.</a></li><li><b>11:30</b><a href="video.html" class="" >Mara added Teaser.mp4.</a></li><li><b>8 January, 14:10</b><a href="pdf.html" class="" >Jonas Feld signed Kessler agreement.pdf.</a></li><li><b>6 January, 10:00</b><a href="files.html" class="" >Mara added 214 photos.</a></li></ol></section>
+</body>
+</html>

@@ -1,0 +1,30 @@
+{
+  "title": "Page",
+  "idea": "The project is one living document. Ask a question on any line and the answer becomes part of the page.",
+  "theme": "light",
+  "signature": "Ready to share",
+  "notes": {
+    "home": "Start writing under the project title or turn the first line into a question.",
+    "chat": "Claude answers beneath Mara’s question, with the changed budget rows open for editing.",
+    "files": "The appendix lists files in order of appearance, followed by the rest of the folder.",
+    "write": "Mara’s correction and Claude’s suggested paragraph sit alongside the passage they change.",
+    "pdf": "The agreement opens at clause 7.2 with Mara’s reminder and Claude’s explanation in the margin.",
+    "photo": "The hall photograph opens wide on the page with light and angle adjustments just below it.",
+    "video": "Trim the teaser on its filmstrip and check both captions in the margin.",
+    "context": "Numbered footnotes show what Claude has in view, alongside access rules and a record of copies sent.",
+    "agents": "Still open brings each unfinished request back to its passage or file.",
+    "signature": "Preview the page for Kessler with the revised total in place and the omissions listed in Mara’s margin."
+  },
+  "changes": {
+    "home": "Polished first-line typography, tabular file figures, hover hit areas, and warmer dark-mode paper contrast.",
+    "chat": "Added individual quiet Undo/Restore links beside Budget.xlsx and Proposal.docx alongside Undo both.",
+    "files": "Added crisp 24×18 thumbnails in a shared leading column for Kessler hall.jpg, Teaser.mp4, Photos, and Display case 04.step.",
+    "write": "Refined suggestion margin alignment, softer status typography, and sharper dark-mode green diff contrast.",
+    "pdf": "Added a quiet Review email to Jonas link alongside Keep beneath Claude’s clause 7.2 explanation.",
+    "photo": "Fixed all four sliders to zero-centered bipolar tracks with center ticks, added an interactive Before/After split view, and turned Mara’s note into an inline ? Ask box.",
+    "video": "Grouped English, Deutsch, and Off into a compact segmented caption bar with aligned controls and refined dark-mode contrast.",
+    "context": "Removed delete controls from This conversation and Studio rules, adding a lock indicator on Studio rules and aligning every percentage column.",
+    "agents": "Added a quiet Allowances disclosure in the top-right margin revealing Claude 56%, Codex 53%, and Gemini 99% until 13:00.",
+    "signature": "Added a delicate vertical margin rule separating Kessler’s reading copy from Mara’s sharing notes with improved dark-mode sheet contrast."
+  }
+}

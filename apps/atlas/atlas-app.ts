@@ -2,6 +2,7 @@ import { setupChatResize } from './screen-resize.js';
 import { createComponentMap, type ComponentMapHandle } from './component-map.js';
 import { createDotMatrixPage, type DotMatrixPageHandle } from './dot-matrix-page.js';
 import { createAgentContextPage, type AgentContextPageHandle } from './agent-context-page.js';
+import { createStandalonePage, type StandalonePageHandle } from './standalone-page.js';
 import { ATLAS_EXTRA_SCREENS } from './baseline-manifest.js';
 import {
   COLOR_TOKENS,
@@ -17,8 +18,8 @@ import {
 } from './atlas-data.js';
 import { setupCompareComposer } from './compare-composer.js';
 
-type AtlasPage = 'screens' | 'hosts' | 'style' | 'dot-matrix' | 'context' | 'compare' | 'auto';
-type NavPage = AtlasPage | 'walkthrough';
+type AtlasPage = 'screens' | 'standalone' | 'hosts' | 'style' | 'dot-matrix' | 'context' | 'compare' | 'auto';
+type NavPage = AtlasPage | 'walkthrough' | 'films';
 type ThemeMode = 'dark' | 'light';
 
 interface ScreenEntry {
@@ -127,7 +128,7 @@ const HOSTS: readonly HostEntry[] = [
 ];
 
 const STORY_IDS = new Set<string>(['radio', 'consultant']);
-const VALID_PAGES = new Set<NavPage>(['screens', 'hosts', 'walkthrough', 'style', 'dot-matrix', 'context', 'compare', 'auto']);
+const VALID_PAGES = new Set<NavPage>(['screens', 'standalone', 'films', 'hosts', 'walkthrough', 'style', 'dot-matrix', 'context', 'compare', 'auto']);
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string): T => {
   const el = document.getElementById(id);
@@ -138,6 +139,7 @@ const byId = <T extends HTMLElement = HTMLElement>(id: string): T => {
 let componentMap: ComponentMapHandle | undefined;
 let dotMatrixPage: DotMatrixPageHandle | undefined;
 let agentContextPage: AgentContextPageHandle | undefined;
+let standalonePage: StandalonePageHandle | undefined;
 
 const state: AtlasState = {
   page: 'screens',
@@ -338,22 +340,39 @@ function showHost(id: string): void {
   history.replaceState(null, '', `#hosts/${h.id}`);
 }
 
+let standaloneTarget: [slug?: string, screen?: string, rev?: string] = [];
+
 function showPage(page: NavPage): void {
   releaseHostPreview();
   if (page === 'walkthrough') {
     state.page = 'screens';
     if (!STORY_IDS.has(state.screen)) state.screen = 'radio';
+  } else if (page === 'films') {
+    state.page = 'standalone';
+    if (!standaloneTarget.length) standaloneTarget = ['all', 'home', 'film'];
   } else {
     state.page = page;
     if (page === 'screens' && STORY_IDS.has(state.screen) && location.hash === '#screens') state.screen = 'active';
   }
   layoutScreens();
-  const pages: readonly AtlasPage[] = ['screens', 'hosts', 'style', 'dot-matrix', 'context', 'compare', 'auto'];
+  const pages: readonly AtlasPage[] = ['screens', 'standalone', 'hosts', 'style', 'dot-matrix', 'context', 'compare', 'auto'];
   for (const p of pages) byId(`page-${p}`).hidden = p !== state.page;
-  selectAttr('data-page', page === 'walkthrough' || (state.page === 'screens' && STORY_IDS.has(state.screen)) ? 'walkthrough' : state.page);
+  const activeTab = page === 'walkthrough' || (state.page === 'screens' && STORY_IDS.has(state.screen))
+    ? 'walkthrough'
+    : (page === 'films' || (state.page === 'standalone' && standaloneTarget[2] === 'film'))
+      ? 'films'
+      : state.page;
+  selectAttr('data-page', activeTab);
   const hint = document.querySelector<HTMLElement>('.top .hint');
   if (hint) hint.style.visibility = ['style', 'dot-matrix', 'context', 'compare', 'auto'].includes(state.page) ? 'hidden' : 'visible';
   if (state.page === 'screens') showScreen(state.screen);
+  if (state.page === 'standalone') {
+    standalonePage ??= createStandalonePage(copy, (inFilm) => {
+      if (state.page === 'standalone') selectAttr('data-page', inFilm ? 'films' : 'standalone');
+    });
+    void standalonePage.open(...standaloneTarget);
+    standaloneTarget = [];
+  }
   if (state.page === 'hosts') showHost(state.host);
   if (state.page === 'style') {
     history.replaceState(null, '', '#style');
@@ -391,6 +410,7 @@ function setTheme(paper: boolean): void {
   const radioStages = document.getElementById('radioStages') as HTMLAnchorElement | null;
   if (radioStages) radioStages.href = '/alarm-clock.html?theme=' + theme();
   componentMap?.themeChanged();
+  standalonePage?.themeChanged(theme());
   const msg = { deckTheme: theme() };
   for (const f of [chatFrame, byId<HTMLIFrameElement>('autoFrame')]) {
     try {
@@ -667,7 +687,15 @@ document.addEventListener('keydown', (e: KeyboardEvent) => {
     }
     return;
   }
-  if (e.key === 't' || e.key === 'T') setTheme(!state.paper);
+  if (e.key === 't' || e.key === 'T') {
+    // A standalone version opens in its own theme, which can differ from Atlas: T always flips what is on screen.
+    const shown = state.page === 'standalone' ? standalonePage?.shownTheme() : undefined;
+    setTheme(shown ? shown === 'dark' : !state.paper);
+  }
+  if (state.page === 'standalone') {
+    if (!target?.closest('[role="radiogroup"]') && standalonePage?.key(e.key)) e.preventDefault();
+    return;
+  }
   if (['style', 'dot-matrix', 'context', 'compare', 'auto'].includes(state.page)) return;
   if (e.key === 'ArrowDown' || e.key === 'j') {
     e.preventDefault();
@@ -712,9 +740,11 @@ setupCompareComposer();
 renderStyleGuide();
 
 function applyHash(): void {
-  const [rawPage, item] = location.hash.slice(1).split('/');
+  const [rawPage, item, detail, rev] = location.hash.slice(1).split('/');
   const page = VALID_PAGES.has(rawPage as NavPage) ? (rawPage as NavPage) : 'screens';
   if (page === 'hosts' && item) state.host = item;
+  if (page === 'standalone') standaloneTarget = [item || undefined, detail || undefined, rev || undefined];
+  if (page === 'films') standaloneTarget = [item || 'all', 'home', 'film'];
   if (page === 'screens' && item) state.screen = item;
   if (page === 'walkthrough') state.screen = item === 'consultant' ? 'consultant' : 'radio';
   if (page === 'compare' && COMPETITOR_STATUSES.some((s) => s.id === item)) {

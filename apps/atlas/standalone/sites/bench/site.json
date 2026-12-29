@@ -1,0 +1,18 @@
+{
+  "title": "Bench",
+  "idea": "Keep files on the left and chat on the right while the work opens between them.",
+  "theme": "dark",
+  "signature": "Side by side",
+  "notes": {
+    "home": "The proposal opens beside Mara’s new folder and one question to start with.",
+    "chat": "Review Claude’s edits in the cells and the cost table, with undo for each file.",
+    "files": "Choose a thumbnail to inspect the file without leaving the project.",
+    "write": "Edit the route on the page and compare Claude’s suggestion just below it.",
+    "pdf": "Read the highlighted clause, check Mara’s note and sign for the studio.",
+    "photo": "Move the divider to compare the original hall with the lighter, straightened version.",
+    "video": "Check both captions beside the clip and trim two seconds from each end.",
+    "context": "The file list shows what Claude sees now, what it may open and what stays private.",
+    "agents": "The email needs a decision while the photos continue sorting.",
+    "signature": "Read clause 7.2 alongside the changed total and Claude’s explanation."
+  }
+}

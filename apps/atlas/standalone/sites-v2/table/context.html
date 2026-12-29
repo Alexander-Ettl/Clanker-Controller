@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-model="Claude" data-list="off">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>What Claude can see · Clanker</title>
+  <link rel="stylesheet" href="../../kit/clanker.css">
+  <link rel="stylesheet" href="site.css">
+  <script src="../../kit/frame.js" defer></script>
+<style>
+.scope { --u:min(1vw,1.66vh); display:grid; grid-template-columns: minmax(0, 1fr) 22vw; gap:3.4vw; width:91vw; align-items:center; }
+.outline { position:relative; border:2px solid color-mix(in srgb,var(--blue) 65%,var(--desk)); border-radius:28px; padding:var(--gap); }
+.outline h1 { position:absolute; top:0; transform:translateY(-52%); font-size:clamp(20px,1.6vw,28px); background:var(--desk); padding-inline:12px; }
+.outline h1 img { width:23px; height:23px; }
+.scope-bar { margin:var(--step) 0 calc(2 * var(--step)); }
+.scope-bar .btn { padding-inline:9px; }
+.things { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:var(--gap) 1.65vw; align-items:center; max-height:57vh; overflow:auto; padding:9px;  }
+.thing { position:relative; display:grid; gap:12px;  }
+.thing .cover { height:calc(15.7 * var(--u)); }
+.thing .cover .row { font-size:5.2cqw; }
+.thing .cover p { font-size:6.1cqw; }
+.thing .cover h2 { font-size:14cqw; margin-top:11%; }
+.thing .cover img { height:48%; }
+.thing .quotepage h2 { font-size:2.1em; }
+.thing .legalpage h2 { font-size:1.55em; }
+.thing .preview { font-size:clamp(13px,1vw,17px); }
+.thing .legalpage,.thing .quotepage { font-size:calc(.72 * var(--u)); }
+.thing .excerpt { padding:9%; display:grid; gap:.7em; line-height:1.4; }
+.thing .fragment { padding:5%; font-size:.8vw; }
+.thing .fragment :is(th,td) { padding:.54em .35em; }
+.thing .move,.thing .stay { width:100%; justify-content:center; flex-wrap:wrap; gap:5px; row-gap:2px; font-size:clamp(13px,.92vw,16px); font-weight:520; padding-block:4px; }
+.thing .share-end { display:inline-flex; align-items:center; gap:4px; flex:none; }
+.thing .share { font-size:var(--label); font-weight:450; color:var(--muted); font-variant-numeric:tabular-nums; }
+.thing .move::after { content:""; position:absolute; inset:-4px; border-radius:5px; }
+.thing .move:is(:hover,:focus-visible)::after { outline:2px solid var(--blue); }
+.thing .move .icon { width:15px; color:var(--muted); }
+.list-detail,.why,.restore-item,.blocked,[data-list=on] .preview,[data-list=on] .share,.scope:has(.move[aria-pressed=true]) .estimate,[data-fresh=yes] .things,.summary-only { display:none; }
+[data-list=on] .things { padding:0 12px; }
+[data-list=on] .thing { display:grid; align-items:center; border-bottom:1px solid var(--line); grid-template-columns:1.65fr 1fr; padding:.73vh 0; }
+[data-list=on] .thing .move,[data-list=on] .thing .stay { justify-content:start; font-size:var(--copy); }
+[data-list=on] .thing .stay { padding-left:23px; }
+[data-list=on] .list-detail { display:block; font-size:13px; font-weight:400; color:var(--muted); }
+[data-list=on] .move { text-align:left; }
+[data-list=on] .move .share-end { order:-1; }
+[data-list=on] .thing:last-child { border-bottom:0; }
+[data-list=on] .why { display:flex; gap:20px; justify-content:space-between; }
+[data-list=on] .why strong { font-weight:550; }
+[data-fresh=yes] .summary-only { display:grid; gap:1em; margin:4vh auto; width:66%; padding:var(--gap); font-size:var(--copy); }
+[data-fresh=yes] .scope .things,[data-fresh=yes] .fresh,[data-fresh=yes] .estimate,[data-fresh=yes] .outside { display:none; }
+.thing:has(.move[aria-pressed=true]),.extra:has(.move[aria-pressed=false]) { display:none; }
+.extra:has(.move[aria-pressed=true]) { display:grid; }
+[data-list=on] .things { display:flex; flex-direction:column; align-items:stretch; gap:0; }
+[data-list=on] .thing { flex:none; }
+[data-list=on] .thing .move:focus-visible { outline:none; }
+[data-list=on] .thing .move::after { inset:2px -5px; }
+.scope aside { display:grid; gap:3vh; }
+.outside { display:grid; gap:var(--step); max-height:30vh; overflow:auto; padding:5px; }
+.outside .btn { justify-content:start; padding:0 8px; }
+.outside .btn .icon:last-child { margin-left:auto; }
+[data-notes=inside] .add-notes,[data-wall=inside] .add-wall,[data-lock=yes] .allowed { display:none; }
+[data-lock=yes] .blocked { display:flex; }
+.sent { padding:7%; display:grid; gap:1.4vh; }
+.sent .row { font-weight:560; }
+.sent p { margin:4px 0 0 24px; color:var(--muted); font-size:clamp(13px,1vw,16px); }
+.scope h2 { font-size:clamp(17px,1.28vw,22px); }
+.scope .drawer { right:4.5vw; }
+[data-agreement=out] .restore-agreement { display:flex; }
+[data-quote=out] .restore-quote { display:flex; }
+[data-proposal=out] .restore-proposal { display:flex; }
+[data-photos=out] .restore-photos { display:flex; }
+[data-budget=out] .restore-budget { display:flex; }
+[data-rules=out] .restore-rules { display:flex; }
+[data-memory=out] .restore-memory { display:flex; }
+@media (max-height:790px) {
+  .scope { gap:2.5vw; width:93vw; }
+  .outline { padding:21px 16px 14px; }
+  .things { gap:15px 1.45vw; max-height:62vh; }
+  .thing { gap:7px; }
+  .thing .excerpt { padding:7%; }
+  .scope-bar { margin:2px 6px 6px; }
+  .sent { gap:9px; }
+  .scope aside { margin-bottom:30px; }
+  .outside { gap:6px; max-height:31vh; }
+}
+</style>
+</head>
+<body class="context">
+<header class="bar"><div class="crumb"><div class="cluster glass"><a class="btn brand" href="files.html"><img class="mark" width="18" height="18" src="../../kit/marks/clanker.svg" alt="">Between Tides<svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg></a></div><svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg><a href="chat.html">Glass quote</a><button class="btn subtle" data-set="list=on|off"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#list"></use></svg><span class="tidy">Tidy list</span><span class="spread-out">Spread out</span></button></div>
+<nav class="cluster glass" aria-label="Project"><a class="btn " href="files.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#layout-grid"></use></svg>Table</a><a class="btn " href="chat.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#messages-square"></use></svg>Chats</a><a class="btn " href="agents.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#inbox"></use></svg>Jobs<span class="dot"></span></a><span class="divide"></span><a class="btn " href="context.html" aria-current="page"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye"></use></svg>In view</a></nav></header>
+<main>
+<div class="scope">
+  <section class="outline">
+    <h1 class="row"><img class="mark" width="18" height="18" src="../../kit/marks/claude.svg" alt="">What Claude can see</h1>
+    <div class="row scope-bar">
+      <span class="estimate muted">8 things · 31% of what Claude can keep in mind</span>
+      <button class="btn subtle end" popovertarget="past"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#history"></use></svg>Earlier</button>
+      <button class="btn fresh" data-set="fresh=yes"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#rotate-ccw"></use></svg>Start fresh with summary</button>
+    </div>
+    <ul class="things">
+      <li class="thing extra">
+        <div class="preview" aria-hidden="true"><div class="slip notebook"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#notebook-pen"></use></svg><b>Meeting notes</b><time>11 January</time></div></div>
+        <button class="move row" data-set="notes=inside|out" title="Move out of view" aria-label="Move out of view — Meeting notes.md">Meeting notes.md<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye-off"></use></svg></button>
+        <span class="why"><span>You added it</span><strong></strong></span>
+      </li>
+      <li class="thing extra">
+        <div class="preview" aria-hidden="true"><div class="stack"><div class="paper miniature wallprint" data-miniature><img class="" width="480" height="320" src="../../assets/shells.webp" alt=""><h2>Wall texts</h2><p>A limpet leaves its rock to eat. Then it finds its way back to exactly the same spot.</p><p>It gets darker here. Give your eyes a moment.</p></div></div></div>
+        <button class="move row" data-set="wall=inside|out" title="Move out of view" aria-label="Move out of view — Wall texts.docx">Wall texts.docx<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye-off"></use></svg></button>
+        <span class="why"><span>You added it</span><strong></strong></span>
+      </li>
+      <li class="thing">
+        <div class="preview" aria-hidden="true"><div class="stack"><div class="paper miniature legalpage" data-miniature><div class="contract-copy"><h2>Services agreement</h2><p>between Kessler Museum and Studio Halden</p><h3>7 &nbsp;Fees and changes</h3><p>7.1 &nbsp;The fee covers design, fabrication and installation as described in Annex A.</p><p><mark class="flag">7.2 &nbsp;If the total cost exceeds €145,000, the Studio shall obtain the Museum's written approval before placing further orders.</mark></p></div></div></div></div>
+        <button class="move row" data-set="agreement=out|inside" title="Move out of view" aria-label="Move out of view — Kessler agreement.pdf, 11%">Kessler agreement.pdf<span class="share-end"><span class="share">11%</span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye-off"></use></svg></span></button>
+        <span class="why"><span>You added it</span><strong>11%</strong></span>
+      </li>
+      <li class="thing">
+        <div class="preview" aria-hidden="true"><div class="paper miniature quotepage" data-miniature><div class="quote-copy"><h2>Nordglas</h2><p>Quote, revision B</p><time>12 January 2027</time><p class="rule">11 display case hoods, laminated safety glass, opened by one person</p><strong class="money">€34,900</strong><p class="rule">Replaces revision A (€31,500). Reason: thicker glass.</p></div></div></div>
+        <button class="move row" data-set="quote=out|inside" title="Move out of view" aria-label="Move out of view — Glass quote rev B.pdf, 1%">Glass quote rev B.pdf<span class="share-end"><span class="share">1%</span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye-off"></use></svg></span></button>
+        <span class="why"><span>You added it</span><strong>1%</strong></span>
+      </li>
+      <li class="thing">
+        <div class="preview" aria-hidden="true"><div class="stack" data-miniature><article class="paper cover"><div class="row between"><b>Studio Halden</b><span>14 March 2027</span></div><h2>Between Tides</h2><p>An exhibition for the Kessler Museum</p><img class="" width="480" height="320" src="../../assets/surf-aerial.webp" alt="The shore from above"></article></div></div>
+        <button class="move row" data-set="proposal=out|inside" title="Move out of view" aria-label="Move out of view — Proposal.docx, 4%">Proposal.docx<span class="share-end"><span class="share">4%</span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye-off"></use></svg></span></button>
+        <span class="why"><span>Claude opened it</span><strong>4%</strong></span>
+      </li>
+      <li class="thing">
+        <div class="preview" aria-hidden="true"><div class="prints"><img class="" width="480" height="320" src="../../assets/cliffs.webp" alt=""><img class="" width="480" height="320" src="../../assets/surf-aerial.webp" alt=""><img class="" width="480" height="320" src="../../assets/rocks-aerial.webp" alt=""></div></div>
+        <button class="move row" data-set="photos=out|inside" title="Move out of view" aria-label="Move out of view — 6 site photos, 5%">6 site photos<span class="share-end"><span class="share">5%</span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye-off"></use></svg></span></button>
+        <span class="why"><span>You added them</span><strong>5%</strong></span>
+      </li>
+      <li class="thing">
+        <div class="preview" aria-hidden="true"><div class="paper fragment" data-miniature><table class="spread"><tr><th>Item</th><th>Now</th></tr><tr><td>Lighting</td><td>€17,600</td></tr><tr><td>Glass and cases</td><td class="changed">€34,900</td></tr><tr><td>Total</td><td class="changed">€145,400</td></tr></table></div></div>
+        <button class="move row" data-set="budget=out|inside" title="Move out of view" aria-label="Move out of view — Budget.xlsx, 3%">Budget.xlsx<span class="share-end"><span class="share">3%</span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye-off"></use></svg></span></button>
+        <span class="why"><span>Claude opened it</span><strong>3%</strong></span>
+      </li>
+      <li class="thing">
+        <div class="preview" aria-hidden="true"><div class="slip excerpt"><b class="row"><svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#messages-square"></use></svg>Glass quote</b><p>The glass supplier sent a new quote. Update the budget and tell me if anything else has to change.</p></div></div>
+        <div class="stay row">This conversation<span class="share">6%</span></div>
+        <span class="why"><span>Glass quote</span><strong>6%</strong></span>
+      </li>
+      <li class="thing">
+        <div class="preview" aria-hidden="true"><div class="paper excerpt"><b class="row"><svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#shield-check"></use></svg>Always on</b><p>Prices without VAT. British English. Never send email without asking.</p></div></div>
+        <button class="move row" data-set="rules=out|inside" title="Move out of view" aria-label="Move out of view — Studio rules, under 1%"><span>Studio rules<span class="list-detail">Prices without VAT. British English. Never send email without asking.</span></span><span class="share-end"><span class="share">&lt;1%</span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye-off"></use></svg></span></button>
+        <span class="why"><span>Always on</span><strong>&lt;1%</strong></span>
+      </li>
+      <li class="thing">
+        <div class="preview" aria-hidden="true"><div class="slip excerpt"><time>8 January</time><p>Jonas prefers short emails.</p></div></div>
+        <button class="move row" data-set="memory=out|inside" title="Forget this memory" aria-label="Forget that Jonas prefers short emails, under 1%"><span>Remembered<span class="list-detail">Jonas prefers short emails.</span></span><span class="share-end"><span class="share">&lt;1%</span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#trash-2"></use></svg></span></button>
+        <span class="why"><span>8 January</span><strong>&lt;1%</strong></span>
+      </li>
+    </ul>
+    <article class="summary-only slip"><h2>Glass quote</h2><p>The new quote brings the total to €145,400. Clause 7.2 requires written approval. The email to Jonas is still a draft.</p><button class="btn" data-set="fresh=no">Restore previous view</button></article>
+  </section>
+  <aside>
+    <section class="outside">
+      <h2>Outside this view</h2>
+      <p class="muted small">Claude can look in the rest of Between Tides when needed. Nothing outside the folder.</p>
+      <button class="btn restore-item restore-agreement" data-set="agreement=inside"><svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg>Kessler agreement.pdf<svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#eye"></use></svg></button>
+      <button class="btn restore-item restore-quote" data-set="quote=inside"><svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg>Glass quote rev B.pdf<svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#eye"></use></svg></button>
+      <button class="btn restore-item restore-proposal" data-set="proposal=inside"><svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg>Proposal.docx<svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#eye"></use></svg></button>
+      <button class="btn restore-item restore-photos" data-set="photos=inside"><svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg>6 site photos<svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#eye"></use></svg></button>
+      <button class="btn restore-item restore-budget" data-set="budget=inside"><svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg>Budget.xlsx<svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#eye"></use></svg></button>
+      <button class="btn restore-item restore-rules" data-set="rules=inside"><svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg>Studio rules<svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#eye"></use></svg></button>
+      <button class="btn restore-item restore-memory" data-set="memory=inside"><svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#undo-2"></use></svg>Undo forget<svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#eye"></use></svg></button>
+      <button class="btn add-notes" data-set="notes=inside"><svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg>Meeting notes.md<svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#notebook-pen"></use></svg></button>
+      <button class="btn add-wall" data-set="wall=inside"><svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg>Wall texts.docx<svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg></button>
+      <button class="btn subtle" data-set="lock=yes|no"><svg class="icon sm" aria-hidden="true"><use href="../../kit/icons.svg#folder-lock"></use></svg><span class="allowed">Make Contracts off limits</span><span class="blocked">Allow Contracts again</span></button>
+    </section>
+    <section class="slip sent">
+      <h2>Left this computer today</h2>
+      <div><div class="row"><img class="mark" width="18" height="18" src="../../kit/marks/claude.svg" alt="">Claude · Anthropic<time class="end">09:38</time></div><p>Text from 4 files and 6 site photos for the glass quote</p></div>
+      <div><div class="row"><img class="mark" width="18" height="18" src="../../kit/marks/codex.svg" alt="">Codex · OpenAI<time class="end">09:18</time></div><p>12 stills from Teaser.mp4 for captions</p></div>
+      <div><div class="row"><img class="mark" width="18" height="18" src="../../kit/marks/gemini.svg" alt="">Gemini · Google<time class="end">Since 09:12</time></div><p>131 of 214 photos for sorting</p></div>
+      <small class="rule">Only copies. Originals stay here.</small>
+    </section>
+  </aside>
+  <div class="drawer row"><span class="small">Off limits to every AI</span><button class="btn folder blocked" data-set="lock=no"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder-lock"></use></svg>Contracts</button><button class="btn folder" popovertarget="private"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder-lock"></use></svg>Private</button></div>
+</div>
+</main>
+<section popover id="private"><button class="btn round subtle close" popovertarget="private" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button><h2>Off limits</h2><p>No AI can open Private or look outside Between Tides.</p></section>
+<section popover id="past"><button class="btn round subtle close" popovertarget="past" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button><h2>11 January · 16:05</h2><p>For this answer Claude had only these two files in view.</p><div class="row rule"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg>Wall texts.docx</div><div class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#notebook-pen"></use></svg>Meeting notes.md</div></section>
+</body>
+</html>

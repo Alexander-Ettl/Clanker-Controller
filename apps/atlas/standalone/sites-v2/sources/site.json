@@ -1,0 +1,30 @@
+{
+  "title": "Sources",
+  "idea": "Pack a case for each conversation, see what crosses from your computer to the AI and keep the results beside its answer.",
+  "theme": "light",
+  "signature": "Hand it on",
+  "notes": {
+    "home": "An empty case and a place to ask the first question are all Mara needs on Monday.",
+    "chat": "Follow clause 7.2 back to the agreement or undo either change in the results tray.",
+    "files": "Browse the project on this computer and choose which files to put in the case.",
+    "write": "Compare Claude’s suggestion with Mara’s own wording beside the paragraph it would replace.",
+    "pdf": "Read the highlighted clause alongside Mara’s note and Claude’s explanation before signing.",
+    "photo": "Straighten the hall, compare the light with the original and request a separate retouched copy.",
+    "video": "Check both captions beside the clip and trim the opening and closing seconds.",
+    "context": "Inspect what Claude can see, what it may open and what actually left this computer, or revisit yesterday’s answer.",
+    "agents": "Each job carries its own case across the line to the AI working on it.",
+    "signature": "Pack a copy of the sources, studio rules and results for a colleague and check what stays behind."
+  },
+  "changes": {
+    "home": "Listed Monday’s three folder items right below the composer as quiet one-click Add to case rows beside the empty briefcase.",
+    "chat": "Surfaced a crisp 31% capacity readout next to the briefcase gauge and fixed capitalization in the email draft preview.",
+    "files": "Added subtle blue In case check badges, real file thumbnails and a visual quick-preview strip for Display case 04.step and Photos.",
+    "write": "Showed Mara’s manual “gently” strikethrough edit alongside Claude’s full proposed rewrite at rest and unified Case-left, Chat/Results-right rails.",
+    "pdf": "Anchored the slim Case rail on the left with Chat and Results on the right to stop rails jumping sides, and updated Open in Acrobat to Open in Preview.",
+    "photo": "Recalibrated all four sliders to accurate zero-centered ranges with center zero-ticks, added a live draggable Before/After split compare and anchored the Case rail on the left.",
+    "video": "Aligned the collapsed side rails to the unified Case-left, Chat and Results-right layout while preserving the trimmed player and 12 stills sent link.",
+    "context": "Made per-item percentage shares, the 31% full readout and the complete Studio rules text visible by default at rest.",
+    "agents": "Polished the AI allowances button and popover with provider progress bars and refined dark-mode contrast across job briefcases.",
+    "signature": "Refined spacing, added the 25% space readout and framed the Stays on this computer items cleanly for both light and dark themes."
+  }
+}

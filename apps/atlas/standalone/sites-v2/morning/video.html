@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-language="en" data-trim="on" data-sound="muted" data-cover="surf">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Teaser.mp4 · Between Tides · Clanker</title>
+  <link rel="stylesheet" href="../../kit/clanker.css">
+  <link rel="stylesheet" href="site.css">
+  <script src="../../kit/frame.js" defer></script>
+  <style>
+    main {display:flex; flex-direction:column}
+    .cut {flex:none; display:grid; grid-template-columns:minmax(0,1fr) clamp(284px,21vw,370px); gap:3vw; width:min(94vw,calc((100vh - var(--bar) - 190px) * 16 / 9 + 24vw)); margin:auto; align-items:center; padding-block:22px}
+    .preview {position:relative; aspect-ratio:16/9; overflow:hidden; background:#0b0c11; box-shadow:var(--page-shadow)}
+    video {width:100%; height:100%}
+    [data-rotation=right] video {transform:rotate(90deg) scale(.5625)}
+    .subtitle {position:absolute; inset:auto 0 7%; text-align:center; font-size:clamp(20px,1.8vw,32px); font-weight:530; color:white; letter-spacing:-.02em}
+    .subtitle span {padding:4px 12px; border-radius:6px; background:#08090bc7}
+    [data-language=en] .de,[data-language=de] .en,.pause,.unmuted,.full,[data-playing] .play,[data-trim=off] .trimmed,[data-sound=on] .muted-icon {display:none}
+    [data-playing] .pause,[data-trim=off] .full,[data-sound=on] .unmuted {display:flex}
+    .transport {margin-block:14px; gap:6px}
+    .transport .tool {gap:6px}
+    .transport time {margin-left:2px; font-size:14px; color:var(--text-primary)}
+    .transport time span {color:var(--muted)}
+    .transport .playback {color:var(--text-primary)}
+    .playback .icon {width:20px; height:20px; fill:currentColor}
+    .strip {height:clamp(48px,6.6vh,80px); position:relative; border-radius:9px; overflow:hidden; background:url("../../assets/teaser-strip.webp") center/100% 100%; box-shadow:inset 0 0 0 1px var(--border)}
+    .playhead {position:absolute; left:50%; top:0; bottom:0; width:2px; background:#fff; box-shadow:0 0 5px rgb(0 0 0 / .75); z-index:2; pointer-events:none}
+    .selection {position:absolute; inset:0 calc(100% / 6); border:3px solid #ffc254; border-inline-width:14px; box-shadow:0 0 0 40vw #090c14ad; border-radius:7px; display:flex; align-items:center; justify-content:space-between}
+    .selection::before,.selection::after {content:""; width:3px; height:50%; background:#533614; border-radius:2px; margin-inline:-8.5px}
+    [data-trim=off] .selection {inset:0}
+    .review {display:grid; gap:var(--rhythm); align-content:center}
+    .review h2 {font-size:clamp(23px,1.9vw,34px); letter-spacing:-.04em}
+    .review .byline {margin-top:10px}
+    .review .question {margin:0; padding-bottom:var(--rhythm)}
+    .review .question p {margin-top:12px}
+    .review .question .muted {text-wrap:balance}
+    .language {display:grid; gap:6px; width:100%; text-align:left; font-size:var(--prose); padding:10px 12px; margin-inline:-12px; width:calc(100% + 24px); border-radius:10px; letter-spacing:-.015em}
+    .language .row {font-size:14px; font-weight:560; color:var(--muted)}
+    .language[aria-pressed=true] {background:var(--faint)}
+    .language[aria-pressed=true] .row,.language:hover .row {color:var(--link)}
+    .language[aria-pressed=false] svg {visibility:hidden}
+    .approve,.checked {padding-top:var(--rhythm); border-top:var(--rule)}
+    .checked,[data-checked=yes] .approve {display:none}
+    [data-checked=yes] .checked {display:flex}
+    .choices button {gap:14px; min-height:64px; width:100%; justify-content:flex-start; font-size:14px}
+    .thumb {display:inline-block; width:80px; aspect-ratio:16/9; background:url("../../assets/teaser-strip.webp") var(--frame,18.18%) center / 1200% 100%; border-radius:4px}
+    .transport .thumb {width:32px}
+    [data-cover=pools] {--frame:54.55%}
+    [data-cover=tower] {--frame:81.82%}
+    @media(max-height:800px){
+      main {display:flex; flex-direction:column}
+    .cut {flex:none;width:min(94vw,calc((100vh - var(--bar) - 158px) * 16 / 9 + 3vw + 284px)); padding-block:14px}
+      .transport {margin-block:10px}
+    }
+  </style>
+</head>
+<body class="attachment">
+<header class="top filebar">
+  <a class="tool back" href="agents.html" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-left"></use></svg>Captions for the teaser</a>
+  <h1 class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-video"></use></svg>Teaser.mp4</h1>
+  <div class="actions"><button class="tool" popovertarget="external" >Open in DaVinci Resolve<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up-right"></use></svg></button><button class="btn" data-set="reply=open|closed" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#reply"></use></svg>Reply with changes</button></div>
+</header>
+<section popover id="external" class=""><header class="line"><h2>Open in DaVinci Resolve?</h2><button class="tool" popovertarget="external" aria-label="Close" title="Close" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button></header><div class="stack"><p class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-video"></use></svg>Teaser.mp4</p><p class="muted">Documents / Between Tides</p><div class="actions"><button class="btn primary" popovertarget="external" >Open in DaVinci Resolve</button><button class="btn" popovertarget="external" >Cancel</button></div></div></section>
+<main class="scroll">
+  <div class="cut">
+    <section aria-label="Clip preview">
+      <figure class="preview">
+        <video id="clip" src="../../assets/teaser.webm#t=2,10" poster="../../assets/teaser-poster.webp" aria-label="Surf, tide pools and lighthouse" playsinline muted></video>
+        <figcaption class="subtitle"><span class="en">Twice a day, the sea leaves.</span><span class="de" lang="de">Zweimal am Tag geht das Meer.</span></figcaption>
+      </figure>
+      <div class="transport row toolbar">
+        <button class="tool playback" data-play="#clip" aria-label="Play or pause"><span class="row play"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#play"></use></svg></span><span class="pause"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#pause"></use></svg></span></button>
+        <time class="num">0:06 <span>/ 0:12</span></time>
+        <button class="tool" data-set="sound=muted|on" aria-label="Mute clip"><span class="row muted-icon"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#volume-x"></use></svg></span><span class="unmuted"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#volume-2"></use></svg></span></button>
+        <span class="divider"></span>
+        <button class="tool" data-set="trim=on|off"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#scissors"></use></svg>Trim<span class="trimmed num">0:02 – 0:10</span><span class="full num">0:00 – 0:12</span></button>
+        <span class="fill"></span>
+        <button class="tool" popovertarget="covers"><span class="thumb"></span>Cover</button>
+        <button class="tool" data-set="rotation=right|original"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#rotate-cw"></use></svg>Rotate</button>
+      </div>
+      <div class="strip" role="img" aria-label="Clip timeline, playhead at 0:06"><span class="selection"></span><span class="playhead" aria-hidden="true"></span></div>
+    </section>
+    <aside class="review">
+      <header class="question">
+        <h2>Check captions</h2>
+        <div class="byline"><img class="mark" src="../../kit/marks/codex.svg" alt=""><b>Codex</b><time>09:20</time></div>
+        <p class="muted">“Add captions in English and German”</p>
+      </header>
+      <button class="language" data-set="language=en"><span class="row">English <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye"></use></svg></span>Twice a day, the sea leaves.</button>
+      <button class="language" data-set="language=de"><span class="row">German <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye"></use></svg></span><span lang="de">Zweimal am Tag geht das Meer.</span></button>
+      <div class="actions approve">
+        <button class="btn primary" data-set="checked=yes"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg>Accept both</button>
+        <button class="tool" data-set="reply=open">Ask for changes</button>
+      </div>
+      <div class="line checked"><span class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg>Captions accepted</span><button class="text blue" data-set="checked=no">Undo</button></div>
+    </aside>
+  </div>
+</main>
+<section popover id="covers"><header class="line"><h2>Choose a cover</h2><button class="tool" aria-label="Close" popovertarget="covers"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button></header><div class="choices">
+  <button class="tool" data-set="cover=surf" popovertarget="covers"><span class="thumb" style="--frame:18.18%"></span>Surf</button>
+  <button class="tool" data-set="cover=pools" popovertarget="covers"><span class="thumb" style="--frame:54.55%"></span>Tide pools</button>
+  <button class="tool" data-set="cover=tower" popovertarget="covers"><span class="thumb" style="--frame:81.82%"></span>Lighthouse</button>
+</div></section>
+<aside class="dock"><div class="line"><b class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#reply"></use></svg>Teaser.mp4</b><button class="tool" data-set="reply=closed" aria-label="Close reply" title="Close reply" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button></div><div class="ck-composer">
+  <textarea rows="1" aria-label="Reply with changes" placeholder="Reply with changes"></textarea>
+  <div class="ck-bar"><a class="ck-tool" href="files.html" aria-label="Attach a file" title="Attach a file"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#paperclip"></use></svg></a><label class="ck-tool"><img class="mark" src="../../kit/marks/claude.svg" width="16" height="16" alt=""><img class="mark" src="../../kit/marks/codex.svg" width="16" height="16" alt=""><img class="mark" src="../../kit/marks/gemini.svg" width="16" height="16" alt=""><select aria-label="Reply to"><option>Claude</option><option selected>Codex</option><option>Gemini</option></select></label><span class="gap"></span><button class="ck-send" data-set="replied=on" aria-label="Send reply" title="Send reply" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up"></use></svg></button></div>
+</div><div class="answered line"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg>Reply sent<span class="fill"></span><button class="text blue" data-set="replied=off" >Undo</button></div></aside>
+</body>
+</html>
