@@ -1,13 +1,26 @@
-# Clanker Controller — V1 Enterprise Vision, Sovereign Hosting & Governance
+# Clanker Controller — V1 Strategy, Market Timing, Enterprise Vision & Governance
 
-Planning note capturing the commercial, German/EU data-residency, and enterprise governance direction for V1+.
+Planning note capturing our V1 market-timing thesis, marketing strategy, investor narrative, German/EU data residency, and enterprise governance direction.
 
 - **Strategic reference:** [The (Overdue) Collapse of Vibe Coding Startups](https://www.youtube.com/watch?v=GBvRH4CiZYA) — pure "vibe coding" SaaS wrappers churn out; durable value comes from real daily workflows, verifiable data residency, and safe organizational control.
-- **Related docs:** [EU compliance notes](compliance-eu.md), [Legal launch review](legal-launch-review.md), [V1 GPUI & 3D architecture](architecture-v1-gpui.md).
+- **Related docs:** [EU compliance notes](compliance-eu.md), [Legal launch review](legal-launch-review.md), [V1 GPUI & 3D architecture](architecture-v1-gpui.md), [V1 launch readiness](v1-launch-readiness.md).
 
 ---
 
-## 1. Revenue & Adoption Model (Bottom-Up → Enterprise)
+## 1. Market Timing, Philosophy & Investor Narrative (The Build Boom)
+
+Right now, everyone is building and almost nobody is marketing what they build properly. AI coding and media tools dropped the cost of making ambitious software, CAD assemblies, internal tools, and video projects near zero, so thousands of solo builders and small teams are producing wild, complex products every week. Most of those projects never find an audience because getting distribution stayed hard while building got fast.
+
+For Clanker Controller, that imbalance is an unusually good window:
+
+- **Sell the workbench during a building surge:** Whether a user's app gets ten thousand customers or zero is their distribution risk, not ours. Every one of those builders still needs a reliable control room while they build across Claude, Codex, Gemini, Copilot, CAD, PDFs, video, and multiple machines. We do not have to guess which single vertical app wins; we sit one layer underneath the whole wave.
+- **Meet builders where their pain already is (marketing strategy):** Do not pitch abstract "AI productivity" to people who are not building yet. Market directly to active builders who already juggle three terminals, hit rate limits mid-turn, lose context across laptops and desktops, and switch models manually. They feel that friction every afternoon and understand the product in thirty seconds.
+- **Close the build-to-ship gap over time (product & expansion angle):** Shipping and marketing remain the builder's responsibility, yet Clanker is already sitting on the finished code, commits, screenshots, 3D renders, and video captures. Helping builders turn what they just made into shippable artifacts (clean release notes, demo clips, landing pages, storefront copy, ad drafts, and human-approved publishing routines) turns a building tool into a build-and-ship platform without losing focus on the core workbench.
+- **Investor framing:** Disposable "vibe coding" apps churn once novelty fades because their users fail to retain or monetize. Clanker Controller captures the infrastructure layer for people who build seriously every day, starts bottom-up with zero hosting burn on users' own CLIs, and expands naturally from solo builders into teams and regulated EU enterprises (Section 3) plus shipping/distribution workflows (Section 4).
+
+---
+
+## 2. Revenue & Adoption Model (Bottom-Up → Enterprise)
 
 1. **Free / personal CLI trial (bottom-up wedge):** Individual engineers, designers, and operators try Clanker Controller with their existing CLIs (`claude`, `codex`, `agy`, `copilot`) with zero friction.
 2. **Internal champion:** Once it proves daily value, users pitch it to their team lead / IT / compliance officer.
@@ -16,7 +29,7 @@ Planning note capturing the commercial, German/EU data-residency, and enterprise
 
 ---
 
-## 2. German Data-Residency & Model Tiering
+## 3. German Data-Residency & Model Tiering
 
 Many German and EU businesses (law firms, tax/accounting, healthcare, defense/industrial engineering, Mittelstand) cannot send client or IP data to US frontier providers like Google, OpenAI, or Anthropic.
 
@@ -30,7 +43,7 @@ Many German and EU businesses (law firms, tax/accounting, healthcare, defense/in
 
 ---
 
-## 3. Beyond Coding: What Real Businesses Need
+## 4. Beyond Coding: What Real Businesses Need
 
 Enterprise buyers are not just software houses. They need agents wired safely into day-to-day operations:
 
@@ -40,7 +53,7 @@ Enterprise buyers are not just software houses. They need agents wired safely in
 
 ---
 
-## 4. The Hard Problem: Open Customization vs. Strict Security Guardrails
+## 5. The Hard Problem: Open Customization vs. Strict Security Guardrails
 
 > *"Open as much as possible, but lock down the floor so an intern — or a prompt injection — cannot break the business, leak client data, or leave us liable as the hosting provider."*
 
@@ -68,7 +81,7 @@ Enterprise buyers are not just software houses. They need agents wired safely in
 
 ---
 
-## 5. Open Planning Questions (for V1+ Discovery)
+## 6. Open Planning Questions (for V1+ Discovery)
 
 - **Licensing model:** Open-core (MIT/Apache core + commercial Enterprise policy/SSO/audit/managed-hosting layer) vs. AGPL + commercial license? (Needs sign-off under `LEGAL-01`.)
 - **Extension surface for businesses:** Prefer a signed/sandboxed **Org Plugin / Skill / MCP Pack** layer over encouraging full forks, so companies get custom workflows *and* keep upstream security updates + SLA coverage.

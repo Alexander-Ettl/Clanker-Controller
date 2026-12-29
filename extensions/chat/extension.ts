@@ -18588,11 +18588,45 @@ function activate(context: import('vscode').ExtensionContext) {
     changed: (ids: string[], gone: string[]) => chatWindowManager?.chatsArrived(ids, gone),
     onStatus: () => remotePanel.emit('changed'),
   });
+  const { SettingsSync } = require('./lib/settings-sync.ts');
+  const settingsSyncSchema = settingsSchemaFrom(context.extension.packageJSON);
+  const settingsSync = new SettingsSync({
+    nodes: remoteNodes,
+    sessionDir: SESSION_DIR,
+    schema: settingsSyncSchema,
+    through: () => String(vscode.workspace.getConfiguration('aiChatPanel').get('syncChatsThrough', '') || ''),
+    enabled: () => vscode.workspace.getConfiguration('aiChatPanel').get<boolean>('syncSettings', true) !== false,
+    awake: () => vscode.window.state.focused || [...(chatWindowManager?.runs.values() || [])].some((run) => run.turn),
+    getGlobal: (key: string) => vscode.workspace.getConfiguration('aiChatPanel').inspect(key.slice('aiChatPanel.'.length))?.globalValue,
+    setGlobal: (key: string, value: unknown) => Promise.resolve(vscode.workspace.getConfiguration('aiChatPanel').update(key.slice('aiChatPanel.'.length), value, vscode.ConfigurationTarget.Global)),
+    onApplied: () => {
+      for (const host of chatWindowManager?.hosts || []) void host.settingsPane?.pushFleet();
+      void launcher?.pushFleet();
+    },
+    onStatus: () => remotePanel.emit('changed'),
+    log,
+  });
   leaveChatSync = () => chatSync.leave();
-  context.subscriptions.push(chatSync,
-    vscode.window.onDidChangeWindowState((state) => { if (state.focused) chatSync.focused(); }),
-    vscode.workspace.onDidChangeConfiguration((event) => { if (event.affectsConfiguration('aiChatPanel.syncChatsThrough')) chatSync.restart(); }),
+  context.subscriptions.push(chatSync, settingsSync,
+    vscode.window.onDidChangeWindowState((state) => {
+      if (state.focused) {
+        chatSync.focused();
+        settingsSync.focused();
+      }
+    }),
+    vscode.workspace.onDidChangeConfiguration((event) => {
+      if (event.affectsConfiguration('aiChatPanel.syncChatsThrough')) {
+        chatSync.restart();
+        settingsSync.restart();
+      } else if (event.affectsConfiguration('aiChatPanel.syncSettings')) {
+        settingsSync.restart();
+      } else if (event.affectsConfiguration('aiChatPanel')) {
+        const changedKeys = Object.keys(settingsSyncSchema).filter((key) => event.affectsConfiguration(key));
+        if (changedKeys.length) settingsSync.noteLocalChange(changedKeys);
+      }
+    }),
   );
+  settingsSync.start();
   const remotePanel = new RemotePanel({
     chatSync,
     setChatsThrough: (id: string) => vscode.workspace.getConfiguration('aiChatPanel').update('syncChatsThrough', id || undefined, vscode.ConfigurationTarget.Global),
@@ -19969,7 +20003,10 @@ function activate(context: import('vscode').ExtensionContext) {
       }
       if (event.affectsConfiguration('aiChatPanel.detailLevel')) {
         const lvl = detailLevel();
-        for (const host of chatWindowManager.hosts) void host.panel.webview.postMessage({ type: 'detailLevel', level: lvl });
+        for (const host of chatWindowManager.hosts) {
+          void host.panel.webview.postMessage({ type: 'detailLevel', level: lvl });
+          void host.settingsPane?.pushFleet();
+        }
         void launcher.pushFleet(false);
       }
       if (event.affectsConfiguration('aiChatPanel.mediaVolume')) {

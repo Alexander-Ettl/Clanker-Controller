@@ -40,8 +40,8 @@ use crate::code_sync::{project_keys, FoldersParams};
 use crate::hub_care::ERR_FULL;
 use crate::hub_rules::ERR_RULES;
 use crate::hub_shelf::{
-    compress_json, decompress_json, hash_of, is_chat_id, short_hash, sum_of, Card, Entry, Known,
-    BATCH, ERR_SHELF, METHOD_HUB_SHELF,
+    compress_json, decompress_json, hash_of, is_chat_id, is_syncable_setting_key, short_hash,
+    sum_of, Card, Entry, Known, SettingEntry, SettingUpdate, BATCH, ERR_SHELF, METHOD_HUB_SHELF,
 };
 use crate::nodes::NodeLink;
 
@@ -86,6 +86,9 @@ static MARK_CACHE: Mutex<Option<MarkCache>> = Mutex::new(None);
 static PARSE_CACHE: Mutex<Option<Vec<CachedChat>>> = Mutex::new(None);
 /// Short-lived cache of Git project identities so repeated rounds don't respawn `git`.
 static PROJECT_KEYS_CACHE: Mutex<Option<ProjectKeysCache>> = Mutex::new(None);
+/// In-memory cursor cache for settings delta sync so 2.5s polls do zero disk I/O when unchanged.
+static SETTINGS_CURSORS: Mutex<Option<HashMap<(String, PathBuf), LocalSettingsCursor>>> =
+    Mutex::new(None);
 
 #[derive(Clone, Default)]
 struct HubCache {
@@ -102,6 +105,7 @@ struct Caps {
     tail: bool,
     batch: bool,
     z: bool,
+    settings: bool,
 }
 
 impl Caps {
@@ -118,6 +122,7 @@ impl Caps {
             tail: has("tail"),
             batch: has("batch"),
             z: has("z"),
+            settings: has("settings"),
         }
     }
 }
@@ -2770,6 +2775,207 @@ fn list_cards(node_id: &str, link: &mut NodeLink, caps: Caps) -> Result<CardList
         }
     }
     Ok((cards, epoch, rev))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsSyncParams {
+    pub node_id: String,
+    pub session_dir: PathBuf,
+    #[serde(default)]
+    pub device: String,
+    /// Only changed keys since the last round (empty on idle polls).
+    #[serde(default)]
+    pub changes: BTreeMap<String, SettingUpdate>,
+    /// Explicitly user-set keys on this computer, only used if the hub is completely empty (`rev == 0`) or first join.
+    #[serde(default)]
+    pub seed: BTreeMap<String, SettingUpdate>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct AppliedSetting {
+    at: u64,
+    computer: String,
+    hash: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct LocalSettingsCursor {
+    node_id: String,
+    epoch: String,
+    rev: u64,
+    seeded: bool,
+    applied: BTreeMap<String, AppliedSetting>,
+}
+
+fn computer_id(session_dir: &Path) -> Result<String, RpcError> {
+    let file = session_dir.join("chat-sync").join("computer");
+    if let Some(known) = fs::read_to_string(&file).ok().filter(|id| !id.is_empty()) {
+        return Ok(known);
+    }
+    let id = crate::auth::Token::generate().map_err(failed)?.expose()[..16].to_owned();
+    write_atomic(&file, id.as_bytes()).map_err(failed)?;
+    Ok(id)
+}
+
+fn settings_cursor_path(session_dir: &Path) -> PathBuf {
+    session_dir.join("chat-sync").join("settings-state.json")
+}
+
+fn load_settings_cursor(node_id: &str, session_dir: &Path) -> LocalSettingsCursor {
+    let cache_key = (node_id.to_owned(), session_dir.to_path_buf());
+    if let Some(cached) = crate::hub::lock(&SETTINGS_CURSORS)
+        .as_ref()
+        .and_then(|m| m.get(&cache_key).cloned())
+    {
+        return cached;
+    }
+    let path = settings_cursor_path(session_dir);
+    let loaded = fs::read(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<LocalSettingsCursor>(&raw).ok())
+        .filter(|c| c.node_id == node_id)
+        .unwrap_or_else(|| LocalSettingsCursor {
+            node_id: node_id.to_owned(),
+            ..LocalSettingsCursor::default()
+        });
+    crate::hub::lock(&SETTINGS_CURSORS)
+        .get_or_insert_with(HashMap::new)
+        .insert(cache_key, loaded.clone());
+    loaded
+}
+
+fn save_settings_cursor(session_dir: &Path, cursor: &LocalSettingsCursor) {
+    let cache_key = (cursor.node_id.clone(), session_dir.to_path_buf());
+    crate::hub::lock(&SETTINGS_CURSORS)
+        .get_or_insert_with(HashMap::new)
+        .insert(cache_key, cursor.clone());
+    let _ = write_json_atomic_ref(&settings_cursor_path(session_dir), cursor);
+}
+
+pub fn handle_settings(
+    params: &SettingsSyncParams,
+    with_link: impl FnOnce(
+        &mut dyn FnMut(&mut NodeLink) -> Result<Value, RpcError>,
+    ) -> Result<Value, RpcError>,
+) -> Result<Value, RpcError> {
+    let computer = computer_id(&params.session_dir)?;
+    let mut cursor = load_settings_cursor(&params.node_id, &params.session_dir);
+    let mut outgoing: BTreeMap<String, SettingUpdate> = params
+        .changes
+        .iter()
+        .filter(|(k, _)| is_syncable_setting_key(k))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    if !cursor.seeded && outgoing.is_empty() && !params.seed.is_empty() {
+        for (k, v) in &params.seed {
+            if is_syncable_setting_key(k) {
+                outgoing.insert(k.clone(), v.clone());
+            }
+        }
+    }
+
+    let mut run = |link: &mut NodeLink| -> Result<Value, RpcError> {
+        let caps = Caps::from_welcome(&link.welcome);
+        if !caps.settings {
+            return Ok(json!({ "unsupported": true }));
+        }
+        let mut req = Map::new();
+        req.insert("op".into(), json!("settings"));
+        req.insert("computer".into(), json!(computer));
+        if !params.device.is_empty() {
+            req.insert("device".into(), json!(params.device));
+        }
+        if !cursor.epoch.is_empty() {
+            req.insert("since".into(), json!(cursor.rev));
+            req.insert("epoch".into(), json!(cursor.epoch));
+        }
+        if !outgoing.is_empty() {
+            req.insert("changes".into(), serde_json::to_value(&outgoing).map_err(failed)?);
+        }
+        let res = link.call(METHOD_HUB_SHELF, Value::Object(req))?;
+        let new_epoch = res["epoch"].as_str().unwrap_or_default().to_owned();
+        let new_rev = res["rev"].as_u64().unwrap_or(cursor.rev);
+        let count = res["count"].as_u64().unwrap_or(0);
+
+        let mut cursor_dirty = !cursor.seeded
+            || cursor.epoch != new_epoch
+            || cursor.rev != new_rev
+            || !outgoing.is_empty();
+        cursor.epoch = new_epoch;
+        cursor.rev = new_rev;
+        cursor.seeded = true;
+        for (k, v) in &outgoing {
+            if v.seed {
+                continue;
+            }
+            let entry = cursor.applied.entry(k.clone()).or_default();
+            if (v.at, computer.as_str()) >= (entry.at, entry.computer.as_str()) {
+                entry.at = v.at;
+                entry.computer = computer.clone();
+                entry.hash = hash_of(&v.value);
+            }
+        }
+
+        if res["unchanged"] == true {
+            if cursor_dirty {
+                save_settings_cursor(&params.session_dir, &cursor);
+            }
+            return Ok(json!({
+                "rev": cursor.rev,
+                "unchanged": true,
+                "count": count,
+                "apply": {},
+            }));
+        }
+
+        let incoming: BTreeMap<String, SettingEntry> = res
+            .get("changes")
+            .cloned()
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default();
+
+        let mut apply = Map::new();
+        for (key, entry) in incoming {
+            if !is_syncable_setting_key(&key) {
+                continue;
+            }
+            let val_hash = hash_of(&entry.value);
+            let known = cursor.applied.get(&key);
+            let is_same_value = known.is_some_and(|k| k.hash == val_hash);
+            let is_newer_or_equal = known.is_none_or(|k| {
+                (entry.at, entry.computer.as_str()) >= (k.at, k.computer.as_str())
+            });
+            if !is_newer_or_equal {
+                continue;
+            }
+            cursor.applied.insert(
+                key.clone(),
+                AppliedSetting {
+                    at: entry.at,
+                    computer: entry.computer.clone(),
+                    hash: val_hash,
+                },
+            );
+            cursor_dirty = true;
+            if !is_same_value {
+                apply.insert(key, entry.value);
+            }
+        }
+
+        if cursor_dirty {
+            save_settings_cursor(&params.session_dir, &cursor);
+        }
+        Ok(json!({
+            "rev": cursor.rev,
+            "unchanged": apply.is_empty(),
+            "count": count,
+            "apply": Value::Object(apply),
+        }))
+    };
+    with_link(&mut run)
 }
 
 pub fn handle(

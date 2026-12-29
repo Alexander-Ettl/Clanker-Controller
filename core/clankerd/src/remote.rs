@@ -33,7 +33,7 @@ use crate::node_info::{hub_info, ToolCache};
 use crate::node_setup;
 use crate::nodes::{NodeBroker, NodeRecord};
 use crate::personal::{self, METHOD_HUB_PERSONAL};
-use crate::shelf_sync::{self, ShelfParams};
+use crate::shelf_sync::{self, SettingsSyncParams, ShelfParams};
 
 pub const METHOD_NODES_LIST: &str = "clanker/nodes.list";
 pub const METHOD_NODES_SAVE: &str = "clanker/nodes.save";
@@ -52,6 +52,8 @@ pub const METHOD_NODES_PERSONAL: &str = "clanker/nodes.personal";
 pub const METHOD_NODES_SEND_FILE: &str = "clanker/nodes.sendFile";
 /// The same chats on every computer, see `shelf_sync`.
 pub const METHOD_NODES_SHELF: &str = "clanker/nodes.shelf";
+/// Near-real-time delta settings sync across computers sharing a hub.
+pub const METHOD_NODES_SETTINGS: &str = "clanker/nodes.settings";
 pub const METHOD_HUB_INFO: &str = "clanker/hub.info";
 pub const METHOD_HUB_CHATS: &str = "clanker/hub.chats";
 pub const METHOD_HUB_CHAT: &str = "clanker/hub.chat";
@@ -449,6 +451,10 @@ impl RemoteServices {
             METHOD_NODES_SHELF => {
                 let p: ShelfParams = parse(params)?;
                 shelf_sync::handle(&p, |work| broker.with_link(&p.node_id, work))
+            }
+            METHOD_NODES_SETTINGS => {
+                let p: SettingsSyncParams = parse(params)?;
+                shelf_sync::handle_settings(&p, |work| broker.with_link(&p.node_id, work))
             }
             METHOD_NODES_PROJECTS => Ok(code_sync::project_keys(&parse(params)?)),
             METHOD_NODES_SEND_CODE => {

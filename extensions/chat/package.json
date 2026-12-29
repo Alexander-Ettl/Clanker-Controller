@@ -616,6 +616,12 @@
                     "scope": "machine",
                     "markdownDescription": "Keeps your messages and the agents' answers the same on all your computers through one of them. Set in Chat Settings > Remote on every computer that takes part. Empty: off."
                 },
+                "aiChatPanel.syncSettings": {
+                    "type": "boolean",
+                    "default": true,
+                    "scope": "machine",
+                    "markdownDescription": "Keep Clanker settings (detail level, appearance, models, voice, CAD, etc.) synchronized in near-real-time across computers sharing a hub via `syncChatsThrough`. Machine-local and security settings stay local."
+                },
                 "aiChatPanel.boundedHandoff": {
                     "type": "boolean",
                     "default": false,

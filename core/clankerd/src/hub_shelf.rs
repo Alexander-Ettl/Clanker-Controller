@@ -40,8 +40,33 @@ pub const ERR_SHELF: &str = "SHELF";
 /// How much one question or answer may carry; a frame holds several times that.
 pub const BATCH: usize = 4 * 1024 * 1024;
 /// Capabilities advertised in `welcome.hub.shelfCaps` for negotiated fast paths.
-pub const SHELF_CAPS: &[&str] = &["delta", "peek", "tail", "batch", "z"];
+pub const SHELF_CAPS: &[&str] = &["delta", "peek", "tail", "batch", "z", "settings"];
 const MAX_KEY: usize = 200;
+const MAX_SETTING_KEY: usize = 128;
+const MAX_SETTING_BYTES: usize = 64 * 1024;
+const MAX_SETTINGS_COUNT: usize = 256;
+
+/// Settings that belong to one machine (hardware, sync topology, or local security boundaries) never sync via the hub.
+const NON_SYNCABLE_SETTINGS: &[&str] = &[
+    "aiChatPanel.syncChatsThrough",
+    "aiChatPanel.syncSettings",
+    "aiChatPanel.voiceMicDevice",
+    "aiChatPanel.permissionMode",
+    "aiChatPanel.verifyCommand",
+    "aiChatPanel.allowedVscodeCommands",
+    "aiChatPanel.policyHookEnabled",
+    "aiChatPanel.policyHookCommand",
+];
+
+pub fn is_syncable_setting_key(key: &str) -> bool {
+    key.starts_with("aiChatPanel.")
+        && key.len() > "aiChatPanel.".len()
+        && key.len() <= MAX_SETTING_KEY
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        && !NON_SYNCABLE_SETTINGS.contains(&key)
+}
 /// Only compress payloads above this threshold (deflate + base64 hurts tiny payloads).
 const COMPRESS_MIN: usize = 1024;
 /// Guard against zip bombs on incoming compressed batches (4x BATCH = 16 MiB).
@@ -315,10 +340,39 @@ impl Chat {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingUpdate {
+    pub value: Value,
+    pub at: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub seed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingEntry {
+    pub value: Value,
+    pub at: u64,
+    pub rev: u64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub device: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub computer: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct SettingsStore {
+    rev: u64,
+    keys: BTreeMap<String, SettingEntry>,
+}
+
 struct ShelfState {
     epoch: String,
     rev: u64,
     chats: HashMap<String, Chat>,
+    settings: SettingsStore,
 }
 
 impl ShelfState {
@@ -413,10 +467,24 @@ enum Ask {
     },
     /// `n`: the last number the person who deletes has seen. If the chat went on since, it stays.
     Delete { id: String, n: u64 },
+    /// Per-key delta settings sync across all computers sharing this hub.
+    Settings {
+        #[serde(default)]
+        since: Option<u64>,
+        #[serde(default)]
+        epoch: Option<String>,
+        #[serde(default)]
+        computer: String,
+        #[serde(default)]
+        device: String,
+        #[serde(default)]
+        changes: BTreeMap<String, SettingUpdate>,
+    },
 }
 
 pub struct HubShelf {
     dir: PathBuf,
+    settings_file: PathBuf,
     state: Mutex<Option<ShelfState>>,
 }
 
@@ -529,12 +597,34 @@ impl HubShelf {
     pub fn new(home: &HubHome) -> Self {
         Self {
             dir: home.shelf().join("chats"),
+            settings_file: home.shelf().join("settings.json"),
             state: Mutex::new(None),
         }
     }
 
     fn file(&self, id: &str) -> PathBuf {
         self.dir.join(format!("{id}.jsonl"))
+    }
+
+    fn settings_file(&self) -> &Path {
+        &self.settings_file
+    }
+
+    fn load_settings(&self) -> SettingsStore {
+        let file = self.settings_file();
+        let Ok(raw) = fs::read(file) else {
+            return SettingsStore::default();
+        };
+        match serde_json::from_slice::<SettingsStore>(&raw) {
+            Ok(mut store) => {
+                store.keys.retain(|k, _| is_syncable_setting_key(k));
+                store
+            }
+            Err(e) => {
+                clanker_core::log_line!("clankerd: shared settings cannot be read: {e}");
+                SettingsStore::default()
+            }
+        }
     }
 
     fn files(&self, kind: &str) -> io::Result<Vec<(String, PathBuf)>> {
@@ -631,10 +721,12 @@ impl HubShelf {
             let epoch = crate::auth::Token::generate()
                 .map(|t| t.expose()[..12].to_owned())
                 .unwrap_or_else(|_| format!("{:x}", crate::state::now_unix_ms()));
+            let settings = self.load_settings();
             *guard = Some(ShelfState {
                 epoch,
                 rev: 1,
                 chats,
+                settings,
             });
         }
         work(guard.as_mut().expect("filled above"))
@@ -1024,6 +1116,115 @@ impl HubShelf {
                 chat.rev = state.rev;
                 Ok(json!({ "gone": true, "rev": state.rev }))
             }),
+            Ask::Settings {
+                since,
+                epoch,
+                computer,
+                device,
+                changes,
+            } => {
+                if !changes.is_empty() {
+                    room()?;
+                }
+                self.with(|state| {
+                    let prev_rev = state.settings.rev;
+                    let mut dirty = false;
+                    let mut written_here = std::collections::HashSet::new();
+                    let mut losers = BTreeMap::new();
+                    for (key, update) in changes {
+                        if !is_syncable_setting_key(&key) {
+                            continue;
+                        }
+                        let encoded_len = serde_json::to_vec(&update.value)
+                            .map(|b| b.len())
+                            .unwrap_or(MAX_SETTING_BYTES + 1);
+                        if encoded_len > MAX_SETTING_BYTES {
+                            continue;
+                        }
+                        if !state.settings.keys.contains_key(&key)
+                            && state.settings.keys.len() >= MAX_SETTINGS_COUNT
+                        {
+                            continue;
+                        }
+                        if let Some(existing) = state.settings.keys.get(&key) {
+                            if update.seed {
+                                if existing.value != update.value {
+                                    losers.insert(key, existing.clone());
+                                }
+                                continue;
+                            }
+                            let incoming_newer = (update.at, computer.as_str())
+                                > (existing.at, existing.computer.as_str());
+                            if !incoming_newer {
+                                if existing.value != update.value {
+                                    losers.insert(key, existing.clone());
+                                }
+                                continue;
+                            }
+                            if existing.value == update.value {
+                                continue;
+                            }
+                        }
+                        state.settings.rev += 1;
+                        let entry = SettingEntry {
+                            value: update.value,
+                            at: update.at,
+                            rev: state.settings.rev,
+                            device: device.clone(),
+                            computer: computer.clone(),
+                        };
+                        state.settings.keys.insert(key.clone(), entry);
+                        written_here.insert(key);
+                        dirty = true;
+                    }
+                    if dirty {
+                        let bytes = serde_json::to_vec_pretty(&state.settings).map_err(failed)?;
+                        write_atomic(self.settings_file(), &bytes).map_err(failed)?;
+                    }
+
+                    let same_epoch = epoch.as_deref() == Some(state.epoch.as_str());
+                    if same_epoch {
+                        if let Some(since_rev) = since {
+                            if since_rev <= prev_rev {
+                                let mut delta: BTreeMap<String, SettingEntry> = state
+                                    .settings
+                                    .keys
+                                    .iter()
+                                    .filter(|(k, e)| {
+                                        e.rev > since_rev && !written_here.contains(*k)
+                                    })
+                                    .map(|(k, e)| (k.clone(), e.clone()))
+                                    .collect();
+                                for (k, e) in losers {
+                                    delta.entry(k).or_insert(e);
+                                }
+                                if delta.is_empty() {
+                                    return Ok(json!({
+                                        "rev": state.settings.rev,
+                                        "epoch": state.epoch,
+                                        "unchanged": true,
+                                        "count": state.settings.keys.len(),
+                                    }));
+                                }
+                                return Ok(json!({
+                                    "rev": state.settings.rev,
+                                    "epoch": state.epoch,
+                                    "delta": true,
+                                    "changes": delta,
+                                    "count": state.settings.keys.len(),
+                                }));
+                            }
+                        }
+                    }
+                    Ok(json!({
+                        "rev": state.settings.rev,
+                        "epoch": state.epoch,
+                        "full": true,
+                        "changes": state.settings.keys,
+                        "count": state.settings.keys.len(),
+                    }))
+                })
+            }
         }
     }
 
@@ -1111,7 +1312,8 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let at = dir.clone();
         (dir, move || HubShelf {
-            dir: at.clone(),
+            dir: at.join("chats"),
+            settings_file: at.join("settings.json"),
             state: Mutex::new(None),
         })
     }
@@ -1294,6 +1496,116 @@ mod tests {
             json!({ "op": "getMany", "items": [{ "id": "c2", "after": 0 }, { "id": "c3", "after": 0 }], "z": false }),
         );
         assert_eq!(gm["results"].as_array().unwrap().len(), 2);
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn settings_delta_lww_denylist_and_persistence_work() {
+        let (dir, open) = world("settings");
+        let shelf = open();
+
+        // First poll returns empty full snapshot.
+        let r0 = ask(&shelf, json!({ "op": "settings" }));
+        assert_eq!(r0["full"], true);
+        assert_eq!(r0["rev"], 0);
+        let epoch = r0["epoch"].as_str().unwrap().to_owned();
+
+        // Push one allowed setting + one denied machine-local setting.
+        let r1 = ask(
+            &shelf,
+            json!({
+                "op": "settings",
+                "since": 0,
+                "epoch": epoch,
+                "computer": "laptop",
+                "device": "Zenbook",
+                "changes": {
+                    "aiChatPanel.detailLevel": { "value": 2, "at": 1000 },
+                    "aiChatPanel.syncChatsThrough": { "value": "node-1", "at": 1000 },
+                    "aiChatPanel.permissionMode": { "value": "fullAccess", "at": 1000 },
+                    "aiChatPanel.voiceMicDevice": { "value": "USB Mic", "at": 1000 }
+                }
+            }),
+        );
+        assert_eq!(r1["rev"], 1);
+        assert_eq!(r1["unchanged"], true);
+        assert_eq!(r1["count"], 1);
+
+        // Idle poll with current rev + epoch is tiny unchanged response.
+        let idle = ask(
+            &shelf,
+            json!({ "op": "settings", "since": 1, "epoch": epoch, "computer": "laptop" }),
+        );
+        assert_eq!(idle["unchanged"], true);
+        assert!(idle.get("changes").is_none());
+
+        // Second machine polls from rev 0 and gets only the 1 allowed delta.
+        let win = ask(
+            &shelf,
+            json!({ "op": "settings", "since": 0, "epoch": epoch, "computer": "win" }),
+        );
+        assert_eq!(win["delta"], true);
+        assert_eq!(win["changes"]["aiChatPanel.detailLevel"]["value"], 2);
+        assert!(win["changes"].get("aiChatPanel.syncChatsThrough").is_none());
+        assert!(win["changes"].get("aiChatPanel.permissionMode").is_none());
+
+        // Stale write loses LWW and returns the winning value back to the sender.
+        let stale = ask(
+            &shelf,
+            json!({
+                "op": "settings",
+                "since": 1,
+                "epoch": epoch,
+                "computer": "win",
+                "changes": { "aiChatPanel.detailLevel": { "value": 5, "at": 900 } }
+            }),
+        );
+        assert_eq!(stale["rev"], 1);
+        assert_eq!(stale["delta"], true);
+        assert_eq!(stale["changes"]["aiChatPanel.detailLevel"]["value"], 2);
+
+        // Newer write wins LWW and bumps rev.
+        let newer = ask(
+            &shelf,
+            json!({
+                "op": "settings",
+                "since": 1,
+                "epoch": epoch,
+                "computer": "win",
+                "device": "Alex-PC",
+                "changes": { "aiChatPanel.detailLevel": { "value": 4, "at": 2000 } }
+            }),
+        );
+        assert_eq!(newer["rev"], 2);
+        assert_eq!(newer["unchanged"], true);
+
+        // Second machine joining with seed: true never overwrites existing hub keys, and fills missing ones.
+        let join = ask(
+            &shelf,
+            json!({
+                "op": "settings",
+                "computer": "win2",
+                "device": "Win2",
+                "changes": {
+                    "aiChatPanel.detailLevel": { "value": 1, "at": 99999, "seed": true },
+                    "aiChatPanel.statusWording": { "value": "silly", "at": 99999, "seed": true }
+                }
+            }),
+        );
+        assert_eq!(join["full"], true);
+        assert_eq!(join["changes"]["aiChatPanel.detailLevel"]["value"], 4);
+        assert_eq!(join["changes"]["aiChatPanel.statusWording"]["value"], "silly");
+
+        // Persists across hub restart (new epoch forces full resync).
+        let reloaded = open();
+        let after_restart = ask(
+            &reloaded,
+            json!({ "op": "settings", "since": 2, "epoch": epoch, "computer": "laptop" }),
+        );
+        assert_eq!(after_restart["full"], true);
+        assert_eq!(after_restart["changes"]["aiChatPanel.detailLevel"]["value"], 4);
+        assert_eq!(after_restart["changes"]["aiChatPanel.statusWording"]["value"], "silly");
 
         fs::remove_dir_all(&dir).unwrap();
     }
