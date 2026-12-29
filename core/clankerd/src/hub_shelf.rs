@@ -44,13 +44,16 @@ pub const SHELF_CAPS: &[&str] = &["delta", "peek", "tail", "batch", "z", "settin
 const MAX_KEY: usize = 200;
 const MAX_SETTING_KEY: usize = 128;
 const MAX_SETTING_BYTES: usize = 64 * 1024;
+const MAX_STATE_BYTES: usize = 256 * 1024;
+const MAX_VOICE_DICT_BYTES: usize = 2 * 1024 * 1024;
 const MAX_SETTINGS_COUNT: usize = 256;
 
-/// Settings that belong to one machine (hardware, sync topology, or local security boundaries) never sync via the hub.
+/// Settings that belong to one machine (hardware, OS paths, sync topology, or local security boundaries) never sync via the hub.
 const NON_SYNCABLE_SETTINGS: &[&str] = &[
     "aiChatPanel.syncChatsThrough",
     "aiChatPanel.syncSettings",
     "aiChatPanel.voiceMicDevice",
+    "aiChatPanel.acpAgents",
     "aiChatPanel.permissionMode",
     "aiChatPanel.verifyCommand",
     "aiChatPanel.allowedVscodeCommands",
@@ -58,7 +61,33 @@ const NON_SYNCABLE_SETTINGS: &[&str] = &[
     "aiChatPanel.policyHookCommand",
 ];
 
+/// Portable Clanker state blobs synced alongside settings over the same delta revision channel.
+/// Strictly user-owned preferences and portable metadata — never provider logins, tokens, API keys, or private projects.
+const SYNCABLE_STATE_KEYS: &[&str] = &[
+    "clankerState.projects",
+    "clankerState.projectFolders",
+    "clankerState.pinnedProjectIds",
+    "clankerState.chatFolders",
+    "clankerState.pinnedChatIds",
+    "clankerState.voiceDictionary",
+    "clankerState.routingConfig",
+    "clankerState.favoriteModels",
+    "clankerState.favoriteModelSettings",
+    "clankerState.modelPrompts",
+    "clankerState.skillPrefs",
+    "clankerState.skillPinMeta",
+    "clankerState.composerLayout",
+    "clankerState.queueHeight",
+    "clankerState.scheduleMode",
+    "clankerState.contacts",
+    "clankerState.knowledge",
+    "clankerState.antigravityProjects",
+];
+
 pub fn is_syncable_setting_key(key: &str) -> bool {
+    if SYNCABLE_STATE_KEYS.contains(&key) {
+        return true;
+    }
     key.starts_with("aiChatPanel.")
         && key.len() > "aiChatPanel.".len()
         && key.len() <= MAX_SETTING_KEY
@@ -66,6 +95,14 @@ pub fn is_syncable_setting_key(key: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
         && !NON_SYNCABLE_SETTINGS.contains(&key)
+}
+
+fn max_bytes_for_setting_key(key: &str) -> usize {
+    match key {
+        "clankerState.voiceDictionary" => MAX_VOICE_DICT_BYTES,
+        k if k.starts_with("clankerState.") => MAX_STATE_BYTES,
+        _ => MAX_SETTING_BYTES,
+    }
 }
 /// Only compress payloads above this threshold (deflate + base64 hurts tiny payloads).
 const COMPRESS_MIN: usize = 1024;
@@ -1135,10 +1172,11 @@ impl HubShelf {
                         if !is_syncable_setting_key(&key) {
                             continue;
                         }
+                        let limit = max_bytes_for_setting_key(&key);
                         let encoded_len = serde_json::to_vec(&update.value)
                             .map(|b| b.len())
-                            .unwrap_or(MAX_SETTING_BYTES + 1);
-                        if encoded_len > MAX_SETTING_BYTES {
+                            .unwrap_or(limit + 1);
+                        if encoded_len > limit {
                             continue;
                         }
                         if !state.settings.keys.contains_key(&key)
@@ -1606,6 +1644,37 @@ mod tests {
         assert_eq!(after_restart["full"], true);
         assert_eq!(after_restart["changes"]["aiChatPanel.detailLevel"]["value"], 4);
         assert_eq!(after_restart["changes"]["aiChatPanel.statusWording"]["value"], "silly");
+
+        // Portable Clanker state keys (voiceDictionary, routingConfig, folders/pins) sync; unknown state keys are rejected.
+        let state_push = ask(
+            &reloaded,
+            json!({
+                "op": "settings",
+                "computer": "laptop",
+                "changes": {
+                    "clankerState.voiceDictionary": { "value": { "version": 2, "terms": [{ "term": "clankerd" }] }, "at": 3000 },
+                    "clankerState.routingConfig": { "value": { "router_mode": "auto" }, "at": 3000 },
+                    "clankerState.projects": { "value": { "version": 1, "projects": [{ "id": "p1", "name": "Clanker", "rootHint": "dev:Clanker-Controller" }] }, "at": 3000 },
+                    "clankerState.chatFolders": { "value": [{ "id": "f1", "name": "Work" }], "at": 3000 },
+                    "clankerState.pinnedChatIds": { "value": ["c1"], "at": 3000 },
+                    "clankerState.favoriteModels": { "value": ["claude-opus-4-6"], "at": 3000 },
+                    "clankerState.contacts": { "value": { "version": 1, "contacts": [] }, "at": 3000 },
+                    "clankerState.knowledge": { "value": { "repos": [] }, "at": 3000 },
+                    "aiChatPanel.acpAgents": { "value": { "opencode": { "command": "/home/alex/bin/opencode" } }, "at": 3000 },
+                    "clankerState.unknownSecret": { "value": "nope", "at": 3000 }
+                }
+            }),
+        );
+        assert!(state_push["changes"].get("clankerState.voiceDictionary").is_some());
+        assert!(state_push["changes"].get("clankerState.routingConfig").is_some());
+        assert!(state_push["changes"].get("clankerState.projects").is_some());
+        assert!(state_push["changes"].get("clankerState.chatFolders").is_some());
+        assert!(state_push["changes"].get("clankerState.pinnedChatIds").is_some());
+        assert!(state_push["changes"].get("clankerState.favoriteModels").is_some());
+        assert!(state_push["changes"].get("clankerState.contacts").is_some());
+        assert!(state_push["changes"].get("clankerState.knowledge").is_some());
+        assert!(state_push["changes"].get("aiChatPanel.acpAgents").is_none());
+        assert!(state_push["changes"].get("clankerState.unknownSecret").is_none());
 
         fs::remove_dir_all(&dir).unwrap();
     }

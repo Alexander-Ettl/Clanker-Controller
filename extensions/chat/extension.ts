@@ -18588,12 +18588,113 @@ function activate(context: import('vscode').ExtensionContext) {
     changed: (ids: string[], gone: string[]) => chatWindowManager?.chatsArrived(ids, gone),
     onStatus: () => remotePanel.emit('changed'),
   });
-  const { SettingsSync } = require('./lib/settings-sync.ts');
+  const { SettingsSync, exportPortableProjects, mergePortableProjects } = require('./lib/settings-sync.ts');
   const settingsSyncSchema = settingsSchemaFrom(context.extension.packageJSON);
+  const voiceDictFile = path.join(SESSION_DIR, 'voice-dictionary.json');
+  const contactsSyncFile = path.join(SESSION_DIR, 'contacts.json');
+  const knowledgeSyncFile = path.join(SESSION_DIR, 'knowledge.json');
+  const readJsonFileSafe = (file: string): unknown => {
+    try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return undefined; }
+  };
+  const writeJsonFileAtomic = (file: string, value: unknown): void => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.sync.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n', 'utf8');
+    fs.renameSync(tmp, file);
+  };
+  const syncGlobalState = (gsKey: string, stateKey: string, value: unknown) =>
+    Promise.resolve(context.globalState.update(gsKey, value)).then(() => settingsSync.noteLocalChange([stateKey]));
   const settingsSync = new SettingsSync({
     nodes: remoteNodes,
     sessionDir: SESSION_DIR,
     schema: settingsSyncSchema,
+    stateStores: {
+      'clankerState.projects': {
+        get: () => exportPortableProjects(projects?.list() || [], projects?.removed() || []),
+        set: (value: unknown) => {
+          const { changed, next } = mergePortableProjects(projects?.list() || [], value as AnyRecord);
+          if (changed) {
+            projects.write(next);
+            launcher?.refreshProjects?.();
+            projectFilesView?.projectsChanged?.();
+          }
+        },
+      },
+      'clankerState.voiceDictionary': {
+        get: () => readJsonFileSafe(voiceDictFile),
+        set: (value: unknown) => {
+          writeJsonFileAtomic(voiceDictFile, value);
+          launcher?.refreshVoiceDictionary?.();
+        },
+      },
+      'clankerState.routingConfig': {
+        get: () => routingRuntimeRef ? routingRuntimeRef.getConfig() : readJsonFileSafe(path.join(SESSION_DIR, 'routing-config.json')),
+        set: async (value: unknown) => {
+          if (routingRuntimeRef) await routingRuntimeRef.handleMessage({ type: 'routingSave', config: value });
+          else writeJsonFileAtomic(path.join(SESSION_DIR, 'routing-config.json'), value);
+        },
+      },
+      'clankerState.chatFolders': {
+        get: () => context.globalState.get('chatFolders'),
+        set: async (value: unknown) => { await context.globalState.update('chatFolders', value); notifyHistory(); },
+      },
+      'clankerState.pinnedChatIds': {
+        get: () => context.globalState.get('pinnedChatIds'),
+        set: async (value: unknown) => { await context.globalState.update('pinnedChatIds', value); notifyHistory(); },
+      },
+      'clankerState.projectFolders': {
+        get: () => context.globalState.get('projectFolders'),
+        set: async (value: unknown) => { await context.globalState.update('projectFolders', value); notifyHistory(); },
+      },
+      'clankerState.pinnedProjectIds': {
+        get: () => context.globalState.get('pinnedProjectIds'),
+        set: async (value: unknown) => { await context.globalState.update('pinnedProjectIds', value); notifyHistory(); },
+      },
+      'clankerState.favoriteModels': {
+        get: () => context.globalState.get('favoriteModels'),
+        set: async (value: unknown) => { await context.globalState.update('favoriteModels', value); },
+      },
+      'clankerState.favoriteModelSettings': {
+        get: () => context.globalState.get('favoriteModelSettings'),
+        set: async (value: unknown) => { await context.globalState.update('favoriteModelSettings', value); },
+      },
+      'clankerState.modelPrompts': {
+        get: () => context.globalState.get('modelPrompts'),
+        set: async (value: unknown) => { await context.globalState.update('modelPrompts', value); },
+      },
+      'clankerState.skillPrefs': {
+        get: () => context.globalState.get('skillPrefs'),
+        set: async (value: unknown) => { await context.globalState.update('skillPrefs', value); launcher?.broadcastSkills?.(); },
+      },
+      'clankerState.skillPinMeta': {
+        get: () => context.globalState.get('skillPinMeta'),
+        set: async (value: unknown) => { await context.globalState.update('skillPinMeta', value); launcher?.broadcastSkills?.(); },
+      },
+      'clankerState.composerLayout': {
+        get: () => context.globalState.get('composerLayout'),
+        set: async (value: unknown) => { await context.globalState.update('composerLayout', value); },
+      },
+      'clankerState.queueHeight': {
+        get: () => context.globalState.get('queueHeight'),
+        set: async (value: unknown) => { await context.globalState.update('queueHeight', value); },
+      },
+      'clankerState.scheduleMode': {
+        get: () => context.globalState.get('scheduleMode'),
+        set: async (value: unknown) => { if (typeof value === 'string' && ['reset', 'timer', 'calendar'].includes(value)) await context.globalState.update('scheduleMode', value); },
+      },
+      'clankerState.contacts': {
+        get: () => readJsonFileSafe(contactsSyncFile),
+        set: (value: unknown) => { writeJsonFileAtomic(contactsSyncFile, value); launcher?.broadcastPeople?.(true); },
+      },
+      'clankerState.knowledge': {
+        get: () => readJsonFileSafe(knowledgeSyncFile),
+        set: (value: unknown) => { writeJsonFileAtomic(knowledgeSyncFile, value); },
+      },
+      'clankerState.antigravityProjects': {
+        get: () => context.globalState.get('antigravityProjects'),
+        set: async (value: unknown) => { await context.globalState.update('antigravityProjects', value); },
+      },
+    },
     through: () => String(vscode.workspace.getConfiguration('aiChatPanel').get('syncChatsThrough', '') || ''),
     enabled: () => vscode.workspace.getConfiguration('aiChatPanel').get<boolean>('syncSettings', true) !== false,
     awake: () => vscode.window.state.focused || [...(chatWindowManager?.runs.values() || [])].some((run) => run.turn),
@@ -18657,18 +18758,18 @@ function activate(context: import('vscode').ExtensionContext) {
     },
     cloudProjects: {
       get: (projectId) => context.globalState.get('antigravityProjects', {})[projectId] || '',
-      set: (projectId, name) => void context.globalState.update('antigravityProjects', { ...context.globalState.get('antigravityProjects', {}), [projectId]: name }),
+      set: (projectId, name) => void syncGlobalState('antigravityProjects', 'clankerState.antigravityProjects', { ...context.globalState.get('antigravityProjects', {}), [projectId]: name }),
     },
     getScheduleMode: () => context.globalState.get('scheduleMode', 'reset'),
-    setScheduleMode: (mode) => { if (['reset', 'timer', 'calendar'].includes(mode)) void context.globalState.update('scheduleMode', mode); },
+    setScheduleMode: (mode) => { if (['reset', 'timer', 'calendar'].includes(mode)) void syncGlobalState('scheduleMode', 'clankerState.scheduleMode', mode); },
     getWelcomePresetDone: () => context.globalState.get('welcomePresetDone', Boolean(context.globalState.get('discoveredModels', []).length || context.globalState.get('favoriteModels', []).length || chatStore.hasAnyChats())),
     setWelcomePresetDone: (done) => void context.globalState.update('welcomePresetDone', Boolean(done)),
     getSkillPrefs: () => normalizeSkillPrefs(context.globalState.get('skillPrefs', {})),
     sidebarState: context.workspaceState,
-    projectPinStore: { get: () => context.globalState.get('pinnedProjectIds'), set: ids => context.globalState.update('pinnedProjectIds', ids) },
-    projectFolderStore: { get: () => context.globalState.get('projectFolders'), set: folders => context.globalState.update('projectFolders', folders) },
-    chatPinStore: { get: () => context.globalState.get('pinnedChatIds'), set: ids => context.globalState.update('pinnedChatIds', ids) },
-    chatFolderStore: { get: () => context.globalState.get('chatFolders'), set: folders => context.globalState.update('chatFolders', folders) },
+    projectPinStore: { get: () => context.globalState.get('pinnedProjectIds'), set: ids => Promise.resolve(context.globalState.update('pinnedProjectIds', ids)).then(() => settingsSync.noteLocalChange(['clankerState.pinnedProjectIds'])) },
+    projectFolderStore: { get: () => context.globalState.get('projectFolders'), set: folders => Promise.resolve(context.globalState.update('projectFolders', folders)).then(() => settingsSync.noteLocalChange(['clankerState.projectFolders'])) },
+    chatPinStore: { get: () => context.globalState.get('pinnedChatIds'), set: ids => Promise.resolve(context.globalState.update('pinnedChatIds', ids)).then(() => settingsSync.noteLocalChange(['clankerState.pinnedChatIds'])) },
+    chatFolderStore: { get: () => context.globalState.get('chatFolders'), set: folders => Promise.resolve(context.globalState.update('chatFolders', folders)).then(() => settingsSync.noteLocalChange(['clankerState.chatFolders'])) },
   });
   void chatWindowManager.ensureCtlServer().catch((error) => log.warn('ctl', 'Could not start clanker-ctl socket server:', error?.message || error));
   context.subscriptions.push({ dispose: () => chatWindowManager?.ctlServer?.close() });
@@ -19441,6 +19542,7 @@ function activate(context: import('vscode').ExtensionContext) {
     for (const host of chatWindowManager.hosts || []) void host.pushRoutingMode();
     void launcher?.pushFleet();
     for (const host of chatWindowManager.hosts || []) void host.settingsPane?.pushFleet();
+    settingsSync.noteLocalChange(['clankerState.routingConfig']);
   }));
   context.subscriptions.push(require('./lib/routing-command.ts').serve(context, routing, () => getModelCatalog(), SESSION_DIR, readQuotas));
   const getServices = () => ({
@@ -19510,9 +19612,9 @@ function activate(context: import('vscode').ExtensionContext) {
         });
       }));
     },
-    store: { get: () => context.globalState.get('favoriteModels', []), set: (entries) => void context.globalState.update('favoriteModels', entries) },
-    promptStore: { get: () => context.globalState.get('modelPrompts', {}), set: (prompts) => void context.globalState.update('modelPrompts', prompts) },
-    settingsStore: { get: () => context.globalState.get('favoriteModelSettings', {}), set: (settings) => void context.globalState.update('favoriteModelSettings', settings) },
+    store: { get: () => context.globalState.get('favoriteModels', []), set: (entries) => void syncGlobalState('favoriteModels', 'clankerState.favoriteModels', entries) },
+    promptStore: { get: () => context.globalState.get('modelPrompts', {}), set: (prompts) => void syncGlobalState('modelPrompts', 'clankerState.modelPrompts', prompts) },
+    settingsStore: { get: () => context.globalState.get('favoriteModelSettings', {}), set: (settings) => void syncGlobalState('favoriteModelSettings', 'clankerState.favoriteModelSettings', settings) },
     cacheStore: { get: () => context.globalState.get('discoveredModels', []), set: (entries) => void context.globalState.update('discoveredModels', entries) },
     seenProvidersStore: { get: () => context.globalState.get('discoveredModelProviders', []), set: (entries) => void context.globalState.update('discoveredModelProviders', entries) },
     broadcast: (message) => {
@@ -20104,11 +20206,11 @@ function activate(context: import('vscode').ExtensionContext) {
     cliHub, cliAccounts, geminiAccounts, geminiApiKeys, knowledge, providerAccounts, chatStore, projects, chatWindowManager, schedulerQueue, getModels, getPermissionMode, watchdog, notifySchedulerQueue, renameChat,
     getServices, getSessionWarmup: () => sessionWarmup.snapshot(), configureTelegram, disconnectTelegram, startTunnel: () => tunnel.start(), stopTunnel: () => tunnel.stop(), remoteGateway,
     getTelegramBridge: () => telegram, sessionManager, getCostMeter: () => costMeter, authGate,
-    skillPrefsStore: { get: () => context.globalState.get('skillPrefs', {}), set: (value) => void context.globalState.update('skillPrefs', value) },
-    skillPinMetaStore: { get: () => context.globalState.get('skillPinMeta', {}), set: (value) => void context.globalState.update('skillPinMeta', value) },
+    skillPrefsStore: { get: () => context.globalState.get('skillPrefs', {}), set: (value) => void syncGlobalState('skillPrefs', 'clankerState.skillPrefs', value) },
+    skillPinMetaStore: { get: () => context.globalState.get('skillPinMeta', {}), set: (value) => void syncGlobalState('skillPinMeta', 'clankerState.skillPinMeta', value) },
     syncSkillWatchers,
-    queueHeightStore: { get: () => context.globalState.get('queueHeight', null), set: (value) => void context.globalState.update('queueHeight', value) },
-    composerLayoutStore: { get: () => context.globalState.get('composerLayout', null), set: (value) => void context.globalState.update('composerLayout', value) },
+    queueHeightStore: { get: () => context.globalState.get('queueHeight', null), set: (value) => void syncGlobalState('queueHeight', 'clankerState.queueHeight', value) },
+    composerLayoutStore: { get: () => context.globalState.get('composerLayout', null), set: (value) => void syncGlobalState('composerLayout', 'clankerState.composerLayout', value) },
   };
   launcher = new LauncherViewProvider(context.extensionUri, launcherDeps);
   remotePanel.on('changed', () => {
@@ -20129,13 +20231,31 @@ function activate(context: import('vscode').ExtensionContext) {
       else host.pendingSharedSkill = input;
     },
   }));
-  // Refresh project and dictionary settings across IDE windows.
+  // Refresh project, dictionary, routing, contacts, and knowledge state across IDE windows and live hub sync.
   try {
     let refreshTimer;
+    const watched = new Set(['projects.json', 'voice-dictionary.json', 'routing-config.json', 'contacts.json', 'knowledge.json']);
     const watcher = fs.watch(SESSION_DIR, (_event, name) => {
-      if (name !== 'projects.json' && name !== 'voice-dictionary.json') return;
+      if (!name || !watched.has(String(name))) return;
       clearTimeout(refreshTimer);
-      refreshTimer = setTimeout(() => { if (name === 'projects.json') { launcher.refreshProjects(); projectFilesView.projectsChanged(); } else launcher.refreshVoiceDictionary(); }, 250);
+      refreshTimer = setTimeout(() => {
+        if (name === 'projects.json') {
+          launcher.refreshProjects();
+          projectFilesView.projectsChanged();
+          settingsSync.noteLocalChange(['clankerState.projects']);
+        } else if (name === 'voice-dictionary.json') {
+          launcher.refreshVoiceDictionary();
+          settingsSync.noteLocalChange(['clankerState.voiceDictionary']);
+        } else if (name === 'routing-config.json') {
+          routingRuntimeRef?.getConfig();
+          settingsSync.noteLocalChange(['clankerState.routingConfig']);
+        } else if (name === 'contacts.json') {
+          launcher?.broadcastPeople?.(true);
+          settingsSync.noteLocalChange(['clankerState.contacts']);
+        } else if (name === 'knowledge.json') {
+          settingsSync.noteLocalChange(['clankerState.knowledge']);
+        }
+      }, 250);
     });
     context.subscriptions.push({ dispose: () => { clearTimeout(refreshTimer); watcher.close(); } });
   } catch { /* no watcher: a reload shows an icon that was set outside Settings */ }

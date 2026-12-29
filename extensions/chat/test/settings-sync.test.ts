@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { SettingsSync, NON_SYNCABLE_SETTINGS, isSyncableKey } = require('../lib/settings-sync.ts');
+const { SettingsSync, NON_SYNCABLE_SETTINGS, isSyncableKey, exportPortableProjects, mergePortableProjects } = require('../lib/settings-sync.ts');
 
 const SCHEMA = {
   'aiChatPanel.detailLevel': { type: 'integer', minimum: 1, maximum: 5, default: 3 },
@@ -195,4 +195,116 @@ test('SettingsSync falls back to direct clanker/hub.shelf when local daemon lack
   assert.equal(hubCalls[1].epoch, 'ep-1');
 
   sync.dispose();
+});
+
+test('SettingsSync live-syncs voiceDictionary, routingConfig, and chat/project folders & pins without echoes', async () => {
+  const state: Record<string, any> = {
+    'clankerState.voiceDictionary': { version: 2, terms: [{ term: 'clankerd' }] },
+    'clankerState.routingConfig': { router_mode: 'manual', primary: 'cloudflare' },
+    'clankerState.chatFolders': [{ id: 'f1', name: 'Work', chatIds: ['c1'] }],
+    'clankerState.pinnedChatIds': ['c1'],
+  };
+  const calls: any[] = [];
+  let nextReply: any = { rev: 1, count: 4, unchanged: true, apply: {} };
+
+  const makeAdapter = (k: string) => ({
+    get: () => state[k],
+    set: async (v: any) => {
+      state[k] = v;
+      // Simulate watcher/globalState firing local change right after remote apply.
+      sync.noteLocalChange([k]);
+    },
+  });
+
+  const sync = new SettingsSync({
+    nodes: {
+      call: async (_m: string, payload: any) => {
+        calls.push(payload);
+        return nextReply;
+      },
+    },
+    sessionDir: '/tmp/test-session-state',
+    schema: SCHEMA,
+    stateStores: {
+      'clankerState.voiceDictionary': makeAdapter('clankerState.voiceDictionary'),
+      'clankerState.routingConfig': makeAdapter('clankerState.routingConfig'),
+      'clankerState.chatFolders': makeAdapter('clankerState.chatFolders'),
+      'clankerState.pinnedChatIds': makeAdapter('clankerState.pinnedChatIds'),
+    },
+    through: () => 'node-hub',
+    activePollMs: 60_000,
+    debouncePushMs: 10,
+    getGlobal: () => undefined,
+    setGlobal: async () => {},
+    log: { warn() {} },
+  });
+
+  // First round seeds all 4 state stores.
+  await sync.round();
+  assert.equal(calls[0].seed['clankerState.voiceDictionary'].value.terms[0].term, 'clankerd');
+  assert.equal(calls[0].seed['clankerState.routingConfig'].value.router_mode, 'manual');
+  assert.deepEqual(calls[0].seed['clankerState.pinnedChatIds'].value, ['c1']);
+
+  // Unchanged file touch does not re-queue.
+  sync.noteLocalChange(['clankerState.voiceDictionary']);
+  assert.equal(sync.pending.size, 0);
+
+  // Pinning a second chat queues ONLY pinnedChatIds.
+  state['clankerState.pinnedChatIds'] = ['c1', 'c2'];
+  sync.noteLocalChange(['clankerState.pinnedChatIds']);
+  await sync.round();
+  assert.deepEqual(Object.keys(calls[1].changes), ['clankerState.pinnedChatIds']);
+
+  // Remote voiceDictionary & routingConfig updates apply cleanly and suppress echoes.
+  nextReply = {
+    rev: 3,
+    count: 4,
+    unchanged: false,
+    apply: {
+      'clankerState.voiceDictionary': { version: 2, terms: [{ term: 'clankerd' }, { term: 'Parakeet' }] },
+      'clankerState.routingConfig': { router_mode: 'auto', primary: 'groq' },
+      'clankerState.chatFolders': [{ id: 'f1', name: 'Work', chatIds: ['c1', 'c2'] }],
+    },
+  };
+  await sync.round();
+  assert.equal(state['clankerState.voiceDictionary'].terms.length, 2);
+  assert.equal(state['clankerState.routingConfig'].router_mode, 'auto');
+  assert.equal(state['clankerState.chatFolders'][0].chatIds.length, 2);
+  assert.equal(sync.pending.size, 0, 'remote state applies must never echo back');
+
+  sync.dispose();
+});
+
+test('exportPortableProjects and mergePortableProjects translate Linux <-> Windows roots and skip private projects', () => {
+  const linuxProjects = [
+    { id: 'p1', name: 'Clanker Controller', root: '/home/alex/dev/Clanker-Controller', icon: '/home/alex/dev/Clanker-Controller/assets/logo.svg' },
+    { id: 'p2', name: 'Stauffia', root: '/home/alex/Nextcloud/Stauffia/Website' },
+    { id: 'p3', name: 'RPLS', root: '' },
+    { id: 'p4', name: 'Secret Client', root: '/home/alex/dev/secret', private: true },
+  ];
+  const exported = exportPortableProjects(linuxProjects, [], { platform: 'linux', homeDir: '/home/alex' });
+  assert.equal(exported.projects.length, 3, 'private project must be excluded');
+  assert.equal(exported.projects[0].rootHint, 'dev:Clanker-Controller');
+  assert.equal(exported.projects[0].iconRel, 'assets/logo.svg');
+  assert.equal(exported.projects[1].rootHint, 'nextcloud:Stauffia/Website');
+  assert.equal(exported.projects[2].rootHint, '');
+
+  const existingWinPaths = new Set([
+    'C:\\Dev\\Clanker-Controller',
+    'C:\\Dev\\Clanker-Controller\\assets\\logo.svg',
+    'C:\\Users\\ettla\\Nextcloud\\Stauffia\\Website',
+  ]);
+  const merged = mergePortableProjects(
+    [{ id: 'p1', name: 'Old Name', root: 'D:\\Custom\\Clanker-Controller' }],
+    exported,
+    { platform: 'win32', homeDir: 'C:\\Users\\ettla', existsSync: (p: string) => existingWinPaths.has(p) },
+  );
+  assert.equal(merged.changed, true);
+  assert.equal(merged.next.length, 3);
+  // Existing project keeps its custom local root, while adopting the updated name.
+  assert.equal(merged.next[0].root, 'D:\\Custom\\Clanker-Controller');
+  assert.equal(merged.next[0].name, 'Clanker Controller');
+  // New Nextcloud + planning projects resolve cleanly on Windows.
+  assert.equal(merged.next[1].root, 'C:\\Users\\ettla\\Nextcloud\\Stauffia\\Website');
+  assert.equal(merged.next[2].root, '');
 });

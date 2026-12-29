@@ -21,11 +21,12 @@ const ANSWER_MS = 15_000;
 const ECHO_TTL_MS = 10_000;
 const UNSUPPORTED_RETRY_MS = 5 * 60_000;
 
-/** Settings tied to one machine (hardware, sync topology, or local security boundaries) never sync via the hub. */
+/** Settings tied to one machine (hardware, OS paths, sync topology, or local security boundaries) never sync via the hub. */
 const NON_SYNCABLE_SETTINGS = new Set([
   'aiChatPanel.syncChatsThrough',
   'aiChatPanel.syncSettings',
   'aiChatPanel.voiceMicDevice',
+  'aiChatPanel.acpAgents',
   'aiChatPanel.permissionMode',
   'aiChatPanel.verifyCommand',
   'aiChatPanel.allowedVscodeCommands',
@@ -33,9 +34,163 @@ const NON_SYNCABLE_SETTINGS = new Set([
   'aiChatPanel.policyHookCommand',
 ]);
 
+/** Portable Clanker state blobs synced alongside aiChatPanel.* settings over the same delta channel. */
+const SYNCABLE_STATE_KEYS = new Set([
+  'clankerState.projects',
+  'clankerState.projectFolders',
+  'clankerState.pinnedProjectIds',
+  'clankerState.chatFolders',
+  'clankerState.pinnedChatIds',
+  'clankerState.voiceDictionary',
+  'clankerState.routingConfig',
+  'clankerState.favoriteModels',
+  'clankerState.favoriteModelSettings',
+  'clankerState.modelPrompts',
+  'clankerState.skillPrefs',
+  'clankerState.skillPinMeta',
+  'clankerState.composerLayout',
+  'clankerState.queueHeight',
+  'clankerState.scheduleMode',
+  'clankerState.contacts',
+  'clankerState.knowledge',
+  'clankerState.antigravityProjects',
+]);
+
 const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
-function isSyncableKey(key: string, schema: Record<string, any>): boolean {
+interface PortablePathOpts {
+  platform?: NodeJS.Platform;
+  homeDir?: string;
+  devRoot?: string;
+  nextcloudRoot?: string;
+  existsSync?: (p: string) => boolean;
+}
+
+function defaultRoots(opts: PortablePathOpts = {}): { devRoot: string; nextcloudRoot: string; sep: string; icase: boolean } {
+  const platform = opts.platform || process.platform;
+  const home = opts.homeDir || os.homedir();
+  const win = platform === 'win32';
+  const sep = win ? '\\' : '/';
+  const devRoot = opts.devRoot || (win ? 'C:\\Dev' : path.posix.join(home.replace(/\\/g, '/'), 'dev'));
+  const nextcloudRoot = opts.nextcloudRoot || (win ? `${home.replace(/[\\/]+$/, '')}\\Nextcloud` : path.posix.join(home.replace(/\\/g, '/'), 'Nextcloud'));
+  return { devRoot, nextcloudRoot, sep, icase: win };
+}
+
+function relativeUnder(target: string, base: string, icase: boolean): string | null {
+  if (!target || !base) return null;
+  const normT = target.replace(/\\/g, '/').replace(/\/+$/, '');
+  const normB = base.replace(/\\/g, '/').replace(/\/+$/, '');
+  const cmpT = icase ? normT.toLowerCase() : normT;
+  const cmpB = icase ? normB.toLowerCase() : normB;
+  if (cmpT === cmpB) return '';
+  if (cmpT.startsWith(cmpB + '/')) return normT.slice(normB.length + 1);
+  return null;
+}
+
+function toPortableRoot(root: string, opts: PortablePathOpts = {}): string {
+  if (!root) return '';
+  const { devRoot, nextcloudRoot, icase } = defaultRoots(opts);
+  const relDev = relativeUnder(root, devRoot, icase);
+  if (relDev !== null && relDev !== '') return `dev:${relDev}`;
+  const relNc = relativeUnder(root, nextcloudRoot, icase);
+  if (relNc !== null && relNc !== '') return `nextcloud:${relNc}`;
+  return '';
+}
+
+function fromPortableRoot(hint: string, opts: PortablePathOpts = {}): string | null {
+  if (!hint) return '';
+  const { devRoot, nextcloudRoot, sep } = defaultRoots(opts);
+  let base = '';
+  let rel = '';
+  if (hint.startsWith('dev:')) { base = devRoot; rel = hint.slice(4); }
+  else if (hint.startsWith('nextcloud:')) { base = nextcloudRoot; rel = hint.slice(10); }
+  else return null;
+  const parts = rel.split('/').filter(Boolean);
+  if (!parts.length || parts.some((part) => part === '.' || part === '..' || part.includes('\\'))) return null;
+  return base.replace(/[\\/]+$/, '') + sep + parts.join(sep);
+}
+
+/** Export non-private projects in an OS-portable form (never leaks private projects or raw OS paths). */
+function exportPortableProjects(list: Json[], removed: Json[] = [], opts: PortablePathOpts = {}): Json {
+  const { icase } = defaultRoots(opts);
+  const projects = [];
+  for (const p of list || []) {
+    if (!p?.id || p.private || p.isPrivate) continue;
+    const root = String(p.root || '');
+    const rootHint = toPortableRoot(root, opts);
+    let iconRel = '';
+    if (p.icon && root) {
+      const rel = relativeUnder(String(p.icon), root, icase);
+      if (rel) iconRel = rel;
+    }
+    projects.push({ id: String(p.id), name: String(p.name || ''), rootHint, ...(iconRel ? { iconRel } : {}) });
+  }
+  const removedIds = [...new Set((removed || []).map((r) => String(r?.id || r || '')).filter(Boolean))].slice(-200);
+  return { version: 1, projects, removedIds };
+}
+
+/** Merge remote portable projects into the local list without clobbering local OS roots or private projects. */
+function mergePortableProjects(localList: Json[], remote: Json, opts: PortablePathOpts = {}): { changed: boolean; next: Json[] } {
+  if (!remote || typeof remote !== 'object' || !Array.isArray(remote.projects)) return { changed: false, next: localList };
+  const exists = opts.existsSync || ((p: string) => fs.existsSync(p));
+  const { sep } = defaultRoots(opts);
+  const removedSet = new Set(Array.isArray(remote.removedIds) ? remote.removedIds.map(String) : []);
+  const next: Json[] = [];
+  const byId = new Map<string, Json>();
+  let changed = false;
+
+  for (const p of localList || []) {
+    if (!p?.id) continue;
+    if (!p.private && !p.isPrivate && removedSet.has(String(p.id))) {
+      changed = true;
+      continue;
+    }
+    const copy = { ...p };
+    next.push(copy);
+    byId.set(String(copy.id), copy);
+  }
+
+  for (const rp of remote.projects) {
+    if (!rp?.id || removedSet.has(String(rp.id))) continue;
+    const id = String(rp.id);
+    const existing = byId.get(id);
+    if (existing) {
+      if (rp.name && existing.name !== rp.name) {
+        existing.name = String(rp.name);
+        changed = true;
+      }
+      if (rp.iconRel && existing.root && !String(rp.iconRel).includes('..')) {
+        const iconPath = String(existing.root).replace(/[\\/]+$/, '') + sep + String(rp.iconRel).split('/').filter(Boolean).join(sep);
+        if (exists(iconPath) && existing.icon !== iconPath) {
+          existing.icon = iconPath;
+          changed = true;
+        }
+      }
+      continue;
+    }
+    const resolved = fromPortableRoot(String(rp.rootHint || ''), opts);
+    if (resolved === null) continue;
+    if (resolved && !exists(resolved)) continue;
+    const entry: Json = { id, name: String(rp.name || ''), root: resolved };
+    if (rp.iconRel && resolved && !String(rp.iconRel).includes('..')) {
+      const iconPath = resolved.replace(/[\\/]+$/, '') + sep + String(rp.iconRel).split('/').filter(Boolean).join(sep);
+      if (exists(iconPath)) entry.icon = iconPath;
+    }
+    next.push(entry);
+    byId.set(id, entry);
+    changed = true;
+  }
+
+  return { changed, next };
+}
+
+interface StateStoreAdapter {
+  get: () => unknown;
+  set: (value: unknown) => Promise<void> | void;
+}
+
+function isSyncableKey(key: string, schema: Record<string, any>, stateStores?: Record<string, StateStoreAdapter>): boolean {
+  if (SYNCABLE_STATE_KEYS.has(key) && Boolean(stateStores?.[key])) return true;
   return key.startsWith(PREFIX) && Boolean(schema[key]) && !NON_SYNCABLE_SETTINGS.has(key);
 }
 
@@ -49,6 +204,7 @@ class SettingsSync {
   sessionDir: string;
   device: string;
   schema: Record<string, any>;
+  stateStores: Record<string, StateStoreAdapter>;
   through: () => string;
   enabled: () => boolean;
   awake: () => boolean;
@@ -71,6 +227,7 @@ class SettingsSync {
   fails = 0;
   pending = new Map<string, PendingUpdate>();
   echoes = new Map<string, { json: string; until: number }>();
+  lastSentJson = new Map<string, string>();
   /** Fallback cursor when local clankerd lacks clanker/nodes.settings (talks directly to hub.shelf). */
   directHub = false;
   directEpoch = '';
@@ -83,6 +240,7 @@ class SettingsSync {
     this.sessionDir = deps.sessionDir;
     this.device = deps.device || os.hostname().replace(/\.(local|lan|home|fritz\.box)$/i, '') || 'another computer';
     this.schema = deps.schema || {};
+    this.stateStores = deps.stateStores || {};
     this.through = deps.through;
     this.enabled = deps.enabled || (() => true);
     this.awake = deps.awake || (() => true);
@@ -117,6 +275,7 @@ class SettingsSync {
     this.fails = 0;
     this.pending.clear();
     this.echoes.clear();
+    this.lastSentJson.clear();
     this.directHub = false;
     this.directEpoch = '';
     this.directRev = 0;
@@ -140,24 +299,33 @@ class SettingsSync {
     };
   }
 
-  /** Record locally changed full aiChatPanel.* keys (e.g. from onDidChangeConfiguration). */
+  readKey(key: string): unknown {
+    if (this.stateStores[key]) return this.stateStores[key].get();
+    return this.getGlobal(key);
+  }
+
+  /** Record locally changed full aiChatPanel.* or clankerState.* keys. */
   noteLocalChange(keys: string[], now = Date.now()): void {
     if (!this.activeNode() || !keys.length) return;
     let queued = false;
     for (const key of keys) {
-      if (!isSyncableKey(key, this.schema)) continue;
-      const raw = this.getGlobal(key);
+      if (!isSyncableKey(key, this.schema, this.stateStores)) continue;
+      const raw = this.readKey(key);
+      if (this.stateStores[key] && raw === undefined) continue;
       const value = raw === undefined ? null : raw;
       const encoded = JSON.stringify(value);
       const echo = this.echoes.get(key);
       if (echo) {
         if (now <= echo.until && echo.json === encoded) {
           this.echoes.delete(key);
+          this.lastSentJson.set(key, encoded);
           continue;
         }
         if (now > echo.until) this.echoes.delete(key);
       }
+      if (this.stateStores[key] && this.lastSentJson.get(key) === encoded) continue;
       this.pending.set(key, { value, at: now });
+      this.lastSentJson.set(key, encoded);
       queued = true;
     }
     if (queued) {
@@ -183,9 +351,17 @@ class SettingsSync {
   collectSeed(now = Date.now()): Record<string, { value: unknown; at: number; seed: true }> {
     const seed: Record<string, { value: unknown; at: number; seed: true }> = {};
     for (const key of Object.keys(this.schema)) {
-      if (!isSyncableKey(key, this.schema)) continue;
+      if (!isSyncableKey(key, this.schema, this.stateStores)) continue;
       const raw = this.getGlobal(key);
       if (raw !== undefined) seed[key] = { value: raw, at: now, seed: true };
+    }
+    for (const key of Object.keys(this.stateStores)) {
+      if (!isSyncableKey(key, this.schema, this.stateStores)) continue;
+      const raw = this.stateStores[key].get();
+      if (raw !== undefined && raw !== null) {
+        seed[key] = { value: raw, at: now, seed: true };
+        this.lastSentJson.set(key, JSON.stringify(raw));
+      }
     }
     return seed;
   }
@@ -310,7 +486,7 @@ class SettingsSync {
     const incoming = (res?.changes && typeof res.changes === 'object') ? res.changes as Record<string, any> : {};
     const apply: Record<string, unknown> = {};
     for (const [k, entry] of Object.entries(incoming)) {
-      if (!isSyncableKey(k, this.schema)) continue;
+      if (!isSyncableKey(k, this.schema, this.stateStores)) continue;
       const valJson = JSON.stringify(entry?.value);
       const known = this.directApplied.get(k);
       const entryAt = Number(entry?.at || 0);
@@ -347,29 +523,46 @@ class SettingsSync {
   }
 
   async applyRemote(incoming: Record<string, unknown>): Promise<string[]> {
-    const entries = Object.entries(incoming).filter(([k]) => isSyncableKey(k, this.schema));
+    const entries = Object.entries(incoming).filter(([k]) => isSyncableKey(k, this.schema, this.stateStores));
     if (!entries.length) return [];
-    const candidate = Object.fromEntries(entries);
-    const check = validate(JSON.stringify(candidate), this.schema);
-    // Validate each key individually if batch check hits one invalid entry so valid keys still apply.
+    const settingEntries = entries.filter(([k]) => !this.stateStores[k]);
+    const stateEntries = entries.filter(([k]) => Boolean(this.stateStores[k]));
     const validEntries: [string, unknown][] = [];
-    if (check.ok) {
-      for (const [k, v] of Object.entries(check.values)) validEntries.push([k, v]);
-    } else {
-      for (const [k, v] of entries) {
-        const one = validate(JSON.stringify({ [k]: v }), this.schema);
-        if (one.ok && k in one.values) validEntries.push([k, one.values[k]]);
+
+    if (settingEntries.length) {
+      const candidate = Object.fromEntries(settingEntries);
+      const check = validate(JSON.stringify(candidate), this.schema);
+      if (check.ok) {
+        for (const [k, v] of Object.entries(check.values)) validEntries.push([k, v]);
+      } else {
+        for (const [k, v] of settingEntries) {
+          const one = validate(JSON.stringify({ [k]: v }), this.schema);
+          if (one.ok && k in one.values) validEntries.push([k, one.values[k]]);
+        }
       }
     }
+    for (const [k, v] of stateEntries) {
+      if (v !== undefined) validEntries.push([k, v]);
+    }
+
     const applied: string[] = [];
     const now = Date.now();
     for (const [key, val] of validEntries) {
-      const next = val === null ? undefined : val;
-      const current = this.getGlobal(key);
-      if (sameJson(current === undefined ? null : current, val)) continue;
-      this.echoes.set(key, { json: JSON.stringify(val), until: now + ECHO_TTL_MS });
+      const adapter = this.stateStores[key];
+      const encoded = JSON.stringify(val);
+      const current = adapter ? adapter.get() : this.getGlobal(key);
+      if (sameJson(current === undefined ? null : current, val)) {
+        this.lastSentJson.set(key, encoded);
+        continue;
+      }
+      this.echoes.set(key, { json: encoded, until: now + ECHO_TTL_MS });
+      this.lastSentJson.set(key, encoded);
       try {
-        await this.setGlobal(key, next);
+        if (adapter) {
+          await adapter.set(val);
+        } else {
+          await this.setGlobal(key, val === null ? undefined : val);
+        }
         applied.push(key);
       } catch (error) {
         this.echoes.delete(key);
@@ -380,4 +573,4 @@ class SettingsSync {
   }
 }
 
-module.exports = { SettingsSync, NON_SYNCABLE_SETTINGS, isSyncableKey };
+module.exports = { SettingsSync, NON_SYNCABLE_SETTINGS, SYNCABLE_STATE_KEYS, isSyncableKey, toPortableRoot, fromPortableRoot, exportPortableProjects, mergePortableProjects };
