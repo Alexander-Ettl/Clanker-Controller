@@ -3,6 +3,7 @@
 // Binds strictly to 127.0.0.1 so it is NEVER exposed to the network or deployed publicly.
 // Usage: npm run ui:atlas   (or: node scripts/ui-atlas.mts [--port=4173])
 import { readVariants } from './atlas-variants.mts';
+import { readStandalone } from './atlas-standalone.mts';
 import { buildWiki } from './atlas-wiki.mts';
 import { buildAtlasIconCatalog } from './atlas-icons.mts';
 import { buildAgentContextInventory } from './atlas-agent-context.mts';
@@ -56,6 +57,9 @@ const MIME = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
   '.woff2': 'font/woff2',
   '.obj': 'text/plain; charset=utf-8',
   '.stl': 'application/octet-stream',
@@ -88,6 +92,23 @@ function serveFile(res, filePath, transform, contentTypeOverride, req?: http.Inc
   };
   if (req) {
     const stat = fs.statSync(filePath);
+    if (!transform && req.headers.range && ext === '.mp4') {
+      const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range);
+      if (m) {
+        const start = m[1] ? Number(m[1]) : 0;
+        const end = m[2] ? Math.min(stat.size - 1, Number(m[2])) : stat.size - 1;
+        res.writeHead(206, {
+          'Content-Type': headers['Content-Type'],
+          'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+          'Accept-Ranges': 'bytes',
+          'Content-Length': String(end - start + 1),
+          'Cache-Control': 'no-cache',
+        });
+        fs.createReadStream(filePath, { start, end }).pipe(res);
+        return;
+      }
+    }
+    headers['Accept-Ranges'] = 'bytes';
     headers.ETag = `W/"${stat.size.toString(36)}-${Math.trunc(stat.mtimeMs).toString(36)}"`;
     if (req.headers['if-none-match'] === headers.ETag) { res.writeHead(304, headers); res.end(); return; }
   }
@@ -108,6 +129,14 @@ const server = http.createServer((req, res) => {
   if (p === '/atlas/variants.json') {
     res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
     return res.end(JSON.stringify(readVariants()));
+  }
+  if (p === '/atlas/standalone.json') {
+    res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify(readStandalone()));
+  }
+  if (p.startsWith('/standalone/films/')) {
+    const filmsDir = path.join(root, '_work', 'DirectorsCut', 'Atlas-V2', 'WebFilms');
+    return serveFile(res, safeJoin(filmsDir, p.slice('/standalone/films/'.length)), undefined, undefined, req);
   }
   if (p === '/atlas/icon-sources.txt') {
     const file = path.join(root, 'apps/atlas/redesign/icons/SOURCES.md');

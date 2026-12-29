@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1">
+ <title>New chat · Between Tides · Clanker</title>
+ <link rel="stylesheet" href="../../kit/clanker.css">
+ <link rel="stylesheet" href="site.css">
+ <script src="../../kit/frame.js" defer></script>
+</head>
+<body class="home">
+<header class="top row">
+ <button class="project cluster" popovertarget="project"><img class="emblem" width="26" height="26" src="../../kit/marks/clanker.svg" alt="Clanker">Between Tides <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg></button>
+ <nav id="project" class="menu" popover>
+ <div class="choice minor"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#hard-drive"></use></svg>Documents / Between Tides</div>
+ </nav>
+ <span class="minor">Monday, 4 January 2027</span>
+</header>
+<main class="start">
+ <aside class="bag">
+  <header class="row bag-head">
+   <div class="cluster"><h2>In the case</h2><span class="minor nums unpacked">0%</span></div>
+   <button class="action" title="Add to case" aria-label="Add to case" popovertarget="add"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg></button>
+  </header>
+  <div class="packed">
+   <span class="meter" aria-hidden="true"><i class="piece-prop" style="--share:4"></i><i class="piece-bud" style="--share:3"></i></span>
+   <div class="empty">
+    <svg class="icon unpacked" aria-hidden="true"><use href="../../kit/icons.svg#folder-open"></use></svg>
+    <p class="unpacked">Choose what <span class="pick-Claude">Claude</span><span class="pick-Codex">Codex</span><span class="pick-Gemini">Gemini</span><br>can see.</p>
+    <div class="chosen">
+     <div class="source chosen-prop"><span class="typeicon word"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg></span><span class="grow">Proposal.docx<small>6 pages</small></span><button class="action" aria-label="Remove Proposal.docx" data-set="addprop=no"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button></div>
+     <div class="source chosen-bud"><span class="typeicon sheet"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-spreadsheet"></use></svg></span><span class="grow">Budget.xlsx<small>€142,000</small></span><button class="action" aria-label="Remove Budget.xlsx" data-set="addbud=no"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button></div>
+    </div>
+    <button class="btn unpacked" popovertarget="add"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg>Add files</button>
+   </div>
+  </div>
+  <small class="cluster foot-note"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye-off"></use></svg>Private is off limits</small>
+ </aside>
+ <section class="start-main">
+  <div class="cluster dim"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder"></use></svg>Documents / Between Tides</div>
+  <h1>What are we working on?</h1>
+  <div class="ck-composer">
+   <textarea rows="1" aria-label="Message" placeholder="Ask a question or describe a task…"></textarea>
+   <div class="ck-bar">
+    <button class="ck-tool" title="Add to case" aria-label="Add to case" popovertarget="add"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg></button>
+    <button class="ck-tool" popovertarget="provider"><span class="cluster pick-Claude"><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt="">Claude</span><span class="cluster pick-Codex"><img class="mark" width="16" height="16" src="../../kit/marks/codex.svg" alt="">Codex</span><span class="cluster pick-Gemini"><img class="mark" width="16" height="16" src="../../kit/marks/gemini.svg" alt="">Gemini</span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg></button>
+    <span class="gap"></span>
+    <button class="ck-tool" title="Dictate" aria-label="Dictate" data-set="mic=on|off"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#mic"></use></svg></button>
+    <a class="ck-send" aria-label="Send message" href="chat.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up"></use></svg></a>
+   </div>
+  </div>
+  <div id="provider" class="menu" popover><button class="choice" popovertarget="provider" data-set="provider=Claude"><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt="">Claude</button><button class="choice" popovertarget="provider" data-set="provider=Codex"><img class="mark" width="16" height="16" src="../../kit/marks/codex.svg" alt="">Codex</button><button class="choice" popovertarget="provider" data-set="provider=Gemini"><img class="mark" width="16" height="16" src="../../kit/marks/gemini.svg" alt="">Gemini</button></div>
+  <div class="cluster crosslink dim"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#laptop"></use></svg>Nothing has left this computer.</div>
+  <section class="folder-quick" aria-label="Files in Between Tides">
+   <header class="row">
+    <h2 class="cluster"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#hard-drive"></use></svg>On this computer</h2>
+    <a class="link" href="files.html">Browse folder<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-right"></use></svg></a>
+   </header>
+   <div class="quick-list">
+    <div class="quick-row">
+     <span class="typeicon word"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg></span>
+     <span class="file-label">Proposal.docx</span>
+     <span class="meta grow">6 pages</span>
+     <button class="btn quick-add prop-btn" data-set="addprop=yes|no"><span class="add-label cluster"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg>Add to case</span><span class="in-label"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg>In the case</span></button>
+    </div>
+    <div class="quick-row">
+     <span class="typeicon sheet"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-spreadsheet"></use></svg></span>
+     <span class="file-label">Budget.xlsx</span>
+     <span class="meta grow nums">€142,000</span>
+     <button class="btn quick-add bud-btn" data-set="addbud=yes|no"><span class="add-label cluster"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg>Add to case</span><span class="in-label"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg>In the case</span></button>
+    </div>
+    <div class="quick-row locked">
+     <span class="typeicon"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder"></use></svg></span>
+     <span class="file-label">Private</span>
+     <span class="meta grow">Off limits</span>
+     <span class="minor cluster"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye-off"></use></svg>Never sent</span>
+    </div>
+   </div>
+  </section>
+ </section>
+ <section id="add" popover>
+  <h2>Between Tides</h2>
+  <div class="quick-list" style="margin:14px 0">
+   <button class="choice prop-btn" data-set="addprop=yes|no"><span class="typeicon word"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg></span><span class="grow">Proposal.docx <small>6 pages</small></span><span class="minor add-label">Add</span><span class="in-label">Added</span></button>
+   <button class="choice bud-btn" data-set="addbud=yes|no"><span class="typeicon sheet"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-spreadsheet"></use></svg></span><span class="grow">Budget.xlsx <small>€142,000</small></span><span class="minor add-label">Add</span><span class="in-label">Added</span></button>
+   <div class="choice dim"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder"></use></svg><span class="grow">Private · Off limits</span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye-off"></use></svg></div>
+  </div>
+  <footer class="row"><a href="files.html" class="link">Browse files</a><button class="btn primary" popovertarget="add">Done</button></footer>
+ </section>
+</main>
+</body>
+</html>

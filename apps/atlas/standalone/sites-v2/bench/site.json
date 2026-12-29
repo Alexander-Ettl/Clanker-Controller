@@ -1,0 +1,30 @@
+{
+  "title": "Bench",
+  "idea": "Keep files on the left and chat on the right while the work opens between them.",
+  "theme": "dark",
+  "signature": "Side by side",
+  "notes": {
+    "home": "The proposal cover opens beside Mara’s airy folder list and two calm starter questions.",
+    "chat": "Compare Before and Now in the budget alongside the proposal cost table, with per-file undo.",
+    "files": "Inspect Display case 04 in 3D alongside a quiet file-summary card and starter prompt.",
+    "write": "See Mara’s manual edit beside Claude’s inline suggestion card on page 2.",
+    "pdf": "Read the highlighted clause, Mara’s annotation bubble, and sign for the studio.",
+    "photo": "Adjust light, contrast, warmth and straighten with live numeric readouts and a before/after split.",
+    "video": "Check both captions beside the clip, follow the 0:06 playhead, and trim two seconds from each end.",
+    "context": "Inspect what Claude sees—including studio rules inline—what it may open, and what left this computer.",
+    "agents": "Review the email draft preview and unchecked captions at the top while photos sort below.",
+    "signature": "Read clause 7.2 alongside the changed total, distinct rail icons, and Claude’s explanation."
+  },
+  "changes": {
+    "home": "Opened Proposal at a calmer Page 1 cover with airy file metadata (6 pages, €142,000, Off limits) and two starter chips.",
+    "chat": "Restored the Before column (€31,500 → €34,900, €142,000 → €145,400) inside the Budget diff table alongside the +€3,400 delta.",
+    "files": "Added a quiet file-summary card for Display case 04.step (3.1 MB, Modified 5 January, 11 cases in Proposal) above the climate-control prompt.",
+    "write": "Made Mara’s manual deletion of 'gently' visibly marked beside 'curved path' and refined the inline suggestion card contrast.",
+    "pdf": "Renamed Open in Acrobat to Open in Preview and styled Mara’s note as a distinct warm annotation bubble.",
+    "photo": "Added live numeric readouts and zero-centered ranges with center ticks to all four sliders, and anchored an Original thumbnail and file-spec card above the composer.",
+    "video": "Added a quiet 0:06 current-time readout and matching playhead marker on the filmstrip while verifying light-mode legibility.",
+    "context": "Displayed the full Studio rules text directly inline on its row while keeping all three privacy zones stacked cleanly.",
+    "agents": "Promoted Captions for the teaser into a dedicated Ready to check section and added a compact Email to Jonas draft preview with Review email and Find €400 actions.",
+    "signature": "Made Proposal, Kessler agreement, and Glass quote icons visually distinct on the collapsed rail with hover tooltips and matched the Preview/annotation polish."
+  }
+}

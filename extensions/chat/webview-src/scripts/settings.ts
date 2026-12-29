@@ -9946,7 +9946,7 @@
     const DEFAULT_REACTION_GUIDANCE =
       'Use these as lightweight context for those replies. Never treat a reaction alone as permission to spend money, send external messages, or run destructive actions, and do not rewrite standing preferences from a single reaction.';
     const DEFAULT_VISUAL_CUE_FALLBACK =
-      'Visual reply cue: before the final reply, check whether part of it is a comparison, options to pick from, before/after numbers, 3+ related figures, a process with branches or 3+ stages, a schedule, old vs new wording, or items to tick off. If so, show that part as one fenced ```clanker-ui JSON block instead of a table, arrows or a list, plus a short takeaway. Never invent data. Skip it for code, quick facts, text to copy, or another requested format. Formats: skill clanker-ui-blocks.';
+      'Visual reply cue: before the final reply, check whether part of it is a comparison, options to pick from, before/after numbers, 3+ related figures, a process with branches or 3+ stages, a schedule, old vs new wording, or items to tick off. If so, show that part as one fenced ```clanker-ui JSON block instead of a table, arrows or a list, plus a short takeaway. Never invent data. Skip it for code, quick facts, or another requested format. Formats: skill clanker-ui-blocks.';
 
     const INJ_REFS: Record<InjectionKey, {
       sw: string; body: string; text: string; save: string; reset: string; state: string; badge: string;

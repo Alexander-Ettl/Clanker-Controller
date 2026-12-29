@@ -61,10 +61,17 @@ function visualShapesHint({ freshSession = false, turnIndex = 0 } = {}) {
 function freeformUiLabHint(): string {
   return [
     'Freeform Generative UI Lab is ON:',
-    'You are encouraged to invent bespoke inline visuals and custom mini-renderers from scratch whenever a custom visual explains your thinking better or surprises the user — do not feel confined to the preset JSON block types.',
-    'Write raw HTML/CSS/JS inside a fenced ```clanker-widget block (add optional title="..." only if it helps; also works via ```clanker-ui {"type":"widget",...}).',
-    'Your widget runs in a zero-network sandbox with Clanker\'s live dark/light CSS tokens pre-injected (--bg, --surface, --recessed, --ink, --muted, --accent, --pos, --amber, --neg, --border, --corner-g3, --font-sans, --font-mono), automatic height resizing, and window.clanker ({ setDelta(summary, values), sendPrompt(prompt, label), openFile(path) }).',
-    'Keep designs flat, calm, crisp, and unboxed — great inventions can be promoted into permanent Clanker blocks.',
+    'Invent bespoke inline visuals inside a fenced ```clanker-widget block (optional title="..."; also works via ```clanker-ui {"type":"widget",...}) whenever a custom interactive visual explains better than preset JSON blocks.',
+    'Pane width is typically 340–760px (with a host Expand button for full-width view); add @media (max-width: 480px) breakpoints for dense controls.',
+    'A full Clanker-native CSS kit & live dark/light tokens are ALREADY pre-injected — start from them instead of writing boilerplate CSS, and add custom CSS/SVG/Canvas freely:',
+    'Layout: .ck-stack, .ck-stack-sm, .ck-row, .ck-between, .ck-split, .ck-grid, .ck-well (single borderless tonal surface; use sparingly), .ck-canvas-head (legend + right controls above canvas).',
+    'Controls & forms: .ck-field > .ck-field-head (.ck-label + .ck-val mono readout) + .ck-hint, .ck-chips > .ck-chip (.is-active preset pills), .ck-toggle (inline checkbox), .ck-seg (segmented tabs), .ck-tabs (underline tabs), button (.primary = high-contrast neutral pill, .accent = calm blue, .ghost = hover pill, .ck-link = flush inline link), native Clanker-styled input[type=range], input[type=color], select, input.',
+    'Data & tones: .ck-kpis > .ck-kpi (.ck-kpi-label, .ck-kpi-val, .ck-kpi-sub — unboxed hairline-divided KPIs), .ck-list > .ck-item (flat hairline rows), .ck-badge (.is-ok|.is-warn|.is-neg|.is-accent), semantic text tones (.is-ok|.is-warn|.is-neg|.is-accent directly on .ck-kpi-val, .ck-val, or td.num), pre/.ck-code, table (.num), .ck-bar > .ck-bar-fill.',
+    'Tokens: --surface, --surface-hi, --recessed, --hover, --ink, --sub, --muted, --strong, --strong-ink, --accent, --pos, --amber, --neg, --violet, --border, --border-strong, --corner-g3, --font-sans, --font-mono.',
+    'Motion (built-in spring easing, or write your own): .ck-in (rise), .ck-pop, .ck-slide-l/.ck-slide-r (tab switch), .ck-grow-x/.ck-grow-y (bars), .ck-draw (SVG path with pathLength="100"), .ck-pulse, .ck-shimmer, .ck-stagger (auto-staggers child entrances at 42ms steps).',
+    'API: window.clanker ({ watchCanvas(canvas, cssHeight, (ctx, w, h, tokens, dpr) => ...) auto-handles fitCanvas + ResizeObserver + theme redraws, fitCanvas(canvas, cssHeight), alpha(cssColor, opacity), tokens() incl. fontSans/fontMono, onTheme(fn), getState(), setState(obj) persists across reloads, setDelta(summary, values) auto-debounced 120ms, copy(text, triggerBtn?) flashes Copied + toast, download(filename, textOrBlob, mimeType?), sendPrompt(prompt, label), openFile(path), resize(), tween(from, to, ms, onFrame, ease?), countUp(el, to, opts?), loop(fn), replay(root?), ease }). Offline WebAudio (AudioContext) works inside the sandbox.',
+    'Export: to turn any clanker-ui or clanker-widget into a standalone offline .html file for sharing, run `~/.clanker/clanker-ctl ui export --in <file> --out <out.html>` (or pipe on stdin).',
+    'Taste rules: sit directly on the chat canvas — NO nested bordered cards, NO boxes around individual KPIs/rows/buttons, NO uppercase tracked eyebrows, NO colored borders on badges, and ALWAYS size <canvas> with clanker.watchCanvas(...) or clanker.fitCanvas(el, h) so text and graphics stay razor-sharp.',
   ].join(' ');
 }
 

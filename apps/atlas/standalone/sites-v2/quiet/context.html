@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>What Claude can see · Between Tides</title>
+  <link rel="stylesheet" href="../../kit/clanker.css">
+  <link rel="stylesheet" href="site.css">
+  <script src="../../kit/frame.js" defer></script>
+  <style>
+    .access .column { grid-template-rows: var(--top) minmax(0, 1fr); }
+    .access .scroll { padding: 4px 8px 24px; margin-inline: -8px; }
+    .access .thread { padding-bottom: 12px; }
+    .access .thread::before { bottom: 12px; }
+    .access h1 { margin: 8px 0 0; font-size: clamp(32px, 4.2vh, 44px); }
+    .access .lead { margin-top: 10px; font-size: clamp(17px, 2vh, 20px); line-height: 1.45; }
+    .thread section + section { margin-top: clamp(18px, 3vh, 30px); }
+    .access .byline { margin-block: 0 6px; }
+    .access .prose { font-size: clamp(16px, 1.95vh, 19px); line-height: 1.45; }
+    .access .actions { margin-top: 10px; gap: 18px; font-size: var(--small); color: var(--muted); }
+    .view-list { margin-top: 12px; border-top: 1px solid var(--rule); font-size: var(--label); }
+    .view-item {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto auto auto;
+      align-items: baseline;
+      gap: 2px 12px;
+      padding: 6px 0;
+      border-bottom: 1px solid var(--hairline);
+      line-height: 1.42;
+    }
+    .view-item .item-name { font-weight: 530; color: var(--text-primary); }
+    .view-item .item-why { font-size: var(--small); color: var(--muted); }
+    .view-item .item-share { font-size: var(--small); color: var(--muted); font-variant-numeric: tabular-nums; min-width: 54px; text-align: right; }
+    .view-item .item-act { font-size: var(--small); color: var(--muted); min-width: 52px; text-align: right; }
+    .view-item .item-act:hover { color: var(--link); }
+    .view-item .item-quote { grid-column: 1 / -1; font: 410 14.5px/1.45 var(--font-document); color: var(--muted); }
+    .view-item.removed .item-name,
+    [data-r1=yes] .row-r1 .item-name,
+    [data-r3=yes] .row-r3 .item-name,
+    [data-r4=yes] .row-r4 .item-name,
+    [data-r5=yes] .row-r5 .item-name,
+    [data-r6=yes] .row-r6 .item-name,
+    [data-memory=forgot] .row-r8 .item-name,
+    [data-memory=forgot] .row-r8 .item-quote { text-decoration: line-through; color: var(--muted); }
+    [data-r1=yes] .row-r1 .undo, [data-r3=yes] .row-r3 .undo, [data-r4=yes] .row-r4 .undo,
+    [data-r5=yes] .row-r5 .undo, [data-r6=yes] .row-r6 .undo, [data-memory=forgot] .row-r8 .undo { display: none; }
+    [data-r1=yes] .row-r1 .redo, [data-r3=yes] .row-r3 .redo, [data-r4=yes] .row-r4 .redo,
+    [data-r5=yes] .row-r5 .redo, [data-r6=yes] .row-r6 .redo, [data-memory=forgot] .row-r8 .redo { display: inline; }
+    [data-fresh=yes] .current-view { display: none; }
+    [data-fresh=yes] .summary { display: block; margin-top: 12px; }
+    .access:has(#contracts:checked) .contracts { display: inline; }
+    .sent-list li { font-size: var(--label); line-height: 1.55; padding-block: 1px; }
+    .sent-list time { display: inline-block; width: 52px; font-variant-numeric: tabular-nums; font-size: var(--small); }
+    .access .sent { margin-top: 6px; }
+    #add-files label, #folders label { padding: 5px 0; }
+    @media (max-height: 790px) {
+      .thread section + section { margin-top: 16px; }
+      .view-item { padding: 4px 0; }
+    }
+  </style>
+</head>
+<body class="access">
+  <main class="column" aria-label="What Claude can see">
+    <header class="mast">
+      <button class="word project" popovertarget="project"><img class="brand" width="22" height="22" src="../../kit/marks/clanker.svg" alt="">Between Tides <svg aria-hidden="true" class="icon down"><use href="../../kit/icons.svg#chevron-down"></use></svg></button>
+      <nav id="project" popover class="menu" aria-label="Between Tides">
+        <p class="meta">Documents / Between Tides</p>
+        <a class="word" href="signature.html">What changed</a>
+        <a class="word" href="chat.html">Glass quote</a>
+        <a class="word" href="agents.html">Work in progress</a>
+        <a class="word" href="context.html">What Claude can see</a>
+      </nav>
+      <a class="word" href="chat.html">Back to chat</a>
+    </header>
+    <div class="scroll">
+      <div class="thread">
+        <section>
+          <div class="byline stop muted"><a class="link" href="chat.html">Glass quote</a> · <button class="link" popovertarget="past">Earlier answers</button></div>
+          <h1>What Claude can see</h1>
+          <div class="current-view">
+            <p class="prose lead">8 things in view — about a third of what Claude can keep in mind (31%).</p>
+            <ul class="view-list" aria-label="Items currently in view">
+              <li class="view-item row-r1">
+                <a class="item-name link" href="pdf.html">Kessler agreement.pdf</a>
+                <span class="item-why">Mara added it</span>
+                <span class="item-share">11%</span>
+                <button class="link item-act" data-set="r1=yes|no"><span class="undo">Remove</span><span class="redo">Restore</span></button>
+              </li>
+              <li class="view-item">
+                <span class="item-name">This conversation</span>
+                <span class="item-why">Active chat</span>
+                <span class="item-share">6%</span>
+                <span class="item-act" aria-hidden="true"></span>
+              </li>
+              <li class="view-item row-r3">
+                <a class="item-name link" href="photo.html">Site photos (6)</a>
+                <span class="item-why">Mara added them</span>
+                <span class="item-share">5%</span>
+                <button class="link item-act" data-set="r3=yes|no"><span class="undo">Remove</span><span class="redo">Restore</span></button>
+              </li>
+              <li class="view-item row-r4">
+                <a class="item-name link" href="write.html">Proposal.docx</a>
+                <span class="item-why">Claude opened it</span>
+                <span class="item-share">4%</span>
+                <button class="link item-act" data-set="r4=yes|no"><span class="undo">Remove</span><span class="redo">Restore</span></button>
+              </li>
+              <li class="view-item row-r5">
+                <a class="item-name link" href="files.html">Budget.xlsx</a>
+                <span class="item-why">Claude opened it</span>
+                <span class="item-share">3%</span>
+                <button class="link item-act" data-set="r5=yes|no"><span class="undo">Remove</span><span class="redo">Restore</span></button>
+              </li>
+              <li class="view-item row-r6">
+                <a class="item-name link" href="files.html#quote">Glass quote rev B.pdf</a>
+                <span class="item-why">Mara added it</span>
+                <span class="item-share">1%</span>
+                <button class="link item-act" data-set="r6=yes|no"><span class="undo">Remove</span><span class="redo">Restore</span></button>
+              </li>
+              <li class="view-item">
+                <span class="item-name">Studio rules</span>
+                <span class="item-why">Always on</span>
+                <span class="item-share">under 1%</span>
+                <span class="item-act" aria-hidden="true"></span>
+                <span class="item-quote">“Prices without VAT. British English. Never send email without asking.”</span>
+              </li>
+              <li class="view-item row-r8">
+                <span class="item-name">Remembered</span>
+                <span class="item-why">8 January</span>
+                <span class="item-share">under 1%</span>
+                <button class="link item-act" data-set="memory=forgot|restore"><span class="undo">Forget</span><span class="redo">Undo</span></button>
+                <span class="item-quote">“Jonas prefers short emails.”</span>
+              </li>
+            </ul>
+            <div class="actions">
+              <button class="link" popovertarget="add-files">Add a file</button>
+              <button class="link" data-set="fresh=yes">Start fresh and keep the summary</button>
+            </div>
+          </div>
+          <div class="redo summary"><p class="prose">Claude has a summary of the glass quote conversation.</p><button class="link meta" data-set="fresh=no">Undo</button></div>
+        </section>
+
+        <section>
+          <h2 class="byline stop">What Claude may open</h2>
+          <p class="prose">Claude can look in Between Tides when needed. <strong>Private</strong><span class="redo contracts">, <strong>Contracts</strong></span> and everything outside the project are off limits.</p>
+          <div class="actions"><button class="link" popovertarget="folders">Change folder access</button></div>
+        </section>
+
+        <section>
+          <h2 class="byline stop">What left this computer today</h2>
+          <ul class="sent-list">
+            <li><time>09:38</time>Claude (Anthropic) received text from 4 files and 6 site photos for the glass quote.</li>
+            <li><time>09:18</time>Codex (OpenAI) received 12 stills from <a class="link" href="video.html">Teaser.mp4</a> for captions.</li>
+            <li><time>09:12</time>Gemini (Google) has received 131 of 214 site photos for sorting.</li>
+          </ul>
+          <p class="meta sent">Only copies were sent. The originals stay here.</p>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <section id="add-files" popover>
+    <div class="row spread"><h2>Add a file to this chat</h2><button class="word" popovertarget="add-files">Done</button></div>
+    <p class="meta">Files in Documents / Between Tides</p>
+    <label class="row"><input type="checkbox"> Meeting notes.md <span class="meta">4 KB</span></label>
+    <label class="row"><input type="checkbox"> Wall texts.docx <span class="meta">380 KB</span></label>
+    <label class="row"><input type="checkbox"> Display case 04.step <span class="meta">3.1 MB</span></label>
+  </section>
+  <section id="folders" popover>
+    <div class="row spread"><h2>Off limits for every AI</h2><button class="word" popovertarget="folders">Done</button></div>
+    <p>Choose folders to keep private in Between Tides.</p>
+    <label class="row"><input type="checkbox" checked disabled> Private</label>
+    <label class="row"><input type="checkbox" id="contracts"> Contracts</label>
+    <p class="meta">Changing access here cannot recall copies already sent.</p>
+  </section>
+  <section id="past" popover>
+    <div class="row spread"><h2>11 January at 16:05</h2><button class="word" popovertarget="past">Close</button></div>
+    <p>For the answer on 11 January at 16:05, Claude had <a class="link" href="signature.html">Wall texts.docx</a> and Meeting notes.md in view, nothing else.</p>
+  </section>
+</body>
+</html>

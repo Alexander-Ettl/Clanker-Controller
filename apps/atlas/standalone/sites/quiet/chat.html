@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Glass quote · Between Tides</title>
+  <link rel="stylesheet" href="../../kit/clanker.css">
+  <link rel="stylesheet" href="site.css">
+  <script src="../../kit/frame.js" defer></script>
+</head>
+<body class="chat">
+  <main class="column" aria-label="Glass quote">
+    <header class="mast">
+      <button class="word project" popovertarget="project"><img class="brand" width="22" height="22" src="../../kit/marks/clanker.svg" alt="">Between Tides <svg aria-hidden="true" class="icon down"><use href="../../kit/icons.svg#chevron-down"></use></svg></button>
+      <nav id="project" popover class="menu" aria-label="Between Tides">
+        <p class="meta">Documents / Between Tides</p>
+        <a class="word" href="signature.html">Today</a>
+        <a class="word" href="chat.html">Glass quote</a>
+        <a class="word" href="agents.html">Work in progress</a>
+        <a class="word" href="context.html">What Claude can see</a>
+      </nav>
+      <a class="word" href="files.html">Files</a>
+    </header>
+    <div class="scroll story">
+      <p class="bubble" title="Mara, 09:38">The glass supplier sent a new quote. Update the budget and tell me if anything else has to change.</p>
+      <section class="thread">
+        <div class="byline stop"><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt=""><b>Claude</b><time>09:42</time><button class="meta row" popovertarget="changes">Read 4 files and changed 2 <svg aria-hidden="true" class="icon down"><use href="../../kit/icons.svg#chevron-down"></use></svg></button></div>
+        <div class="prose">
+          <p>The new quote raises glass and cases from €31,500 to €34,900. I updated <a href="files.html">Budget.xlsx</a> and the cost table on page 4 of <a href="write.html">Proposal.docx</a>.</p>
+          <p>One thing needs you: the total is now <strong>€145,400</strong>. <a href="pdf.html">Clause 7.2</a> of the Kessler agreement asks for written approval above €145,000. I drafted a short email to the museum. It has not been sent.</p>
+        </div>
+        <div class="actions">
+          <button class="solid" popovertarget="email">Review email</button>
+          <button class="word" popovertarget="save">Find €400 to save</button>
+        </div>
+      </section>
+    </div>
+
+    <div class="dock ">
+      <a class="sentence" href="context.html">Claude has 8 things in view. Private is off limits. <svg aria-hidden="true" class="icon down"><use href="../../kit/icons.svg#chevron-right"></use></svg></a>
+      <form class="ck-composer" action="chat.html">
+        <textarea rows="1" aria-label="Message" required placeholder="Ask about Between Tides…">Can we save it on the lighting instead?</textarea>
+        <div class="ck-bar">
+          <a class="ck-tool" href="files.html" aria-label="Add a file"><svg aria-hidden="true" class="icon"><use href="../../kit/icons.svg#plus"></use></svg></a>
+          <button type="button" class="ck-tool" popovertarget="provider"><span class="row choice Claude"><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt=""> Claude</span><span class="row choice Codex"><img class="mark" width="16" height="16" src="../../kit/marks/codex.svg" alt=""> Codex</span><span class="row choice Gemini"><img class="mark" width="16" height="16" src="../../kit/marks/gemini.svg" alt=""> Gemini</span><svg aria-hidden="true" class="icon down"><use href="../../kit/icons.svg#chevron-down"></use></svg></button>
+          <div class="menu" id="provider" popover>
+            <button type="button" class="word" data-set="provider=Claude" popovertarget="provider" popovertargetaction="hide"><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt=""> Claude</button>
+            <button type="button" class="word" data-set="provider=Codex" popovertarget="provider" popovertargetaction="hide"><img class="mark" width="16" height="16" src="../../kit/marks/codex.svg" alt=""> Codex</button>
+            <button type="button" class="word" data-set="provider=Gemini" popovertarget="provider" popovertargetaction="hide"><img class="mark" width="16" height="16" src="../../kit/marks/gemini.svg" alt=""> Gemini</button>
+          </div>
+          <span class="gap"></span>
+          <button class="ck-send" aria-label="Send message" disabled><svg aria-hidden="true" class="icon"><use href="../../kit/icons.svg#arrow-up"></use></svg></button>
+          <button class="ck-send" aria-label="Send message"><svg aria-hidden="true" class="icon"><use href="../../kit/icons.svg#arrow-up"></use></svg></button>
+        </div>
+      </form>
+    </div>
+  </main>
+  <section id="changes" class="audit" popover>
+    <div class="row spread"><h2>Read 4 files and changed 2</h2><button class="word" popovertarget="changes">Close</button></div>
+    <div class="meta">Claude · 3 min 50 s</div>
+    <ul>
+      <li><a href="files.html#quote" class="link">Glass quote rev B.pdf</a></li>
+      <li class="row"><a href="files.html" class="link">Budget.xlsx</a><span class="meta">2 cells</span><button class="word" data-set="budget=undo|redo"><span class="undo">Undo</span><span class="redo">Redo</span></button></li>
+      <li class="row"><a href="write.html" class="link">Proposal.docx</a><span class="meta">1 table on page 4</span><button class="word" data-set="proposal=undo|redo"><span class="undo">Undo</span><span class="redo">Redo</span></button></li>
+      <li><a href="pdf.html" class="link">Kessler agreement.pdf</a></li>
+    </ul>
+  </section>
+  <section id="save" popover>
+    <h2>Find €400 to save</h2>
+    <p>Can we save it on the lighting instead?</p>
+    <div class="actions"><a class="solid" href="files.html">Review Budget.xlsx</a><button class="word" popovertarget="save">Back to chat</button></div>
+  </section>
+  <article class="email" id="email" popover>
+    <div class="row spread"><h2>Email to Jonas Feld</h2><button class="word" popovertarget="email">Close</button></div>
+    <p class="meta">Kessler Museum · Draft</p>
+    <div contenteditable="true" aria-label="Email draft">
+      <p>Dear Jonas,</p>
+      <p>the revised glass quote brings the total to €145,400. That is €400 above the amount in clause 7.2, so we need your written approval before we order. The quote is attached.</p>
+      <p>Best,<br>Mara</p>
+    </div>
+    <a class="link meta" href="files.html#quote">Glass quote rev B.pdf</a>
+    <div class="actions"><button class="solid" popovertarget="email">Send</button><button class="word" popovertarget="email">Save draft</button></div>
+  </article>
+</body>
+</html>

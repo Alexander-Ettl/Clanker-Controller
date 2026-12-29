@@ -9,7 +9,7 @@ You run inside Clanker Controller. Pick the row that fits and run its command.
 
 | Need | Do this |
 |---|---|
-| Show workflows, numbers, options, a formula or a route | Reply with a fenced ```` ```clanker-ui ```` JSON block (chart, plot, calculator, KPI cards, comparison, offline map, flowchart for processes and causes, timeline, checklist, redline diff) plus a 1-2 sentence takeaway. Format: skill `clanker-ui-blocks`. |
+| Show workflows, numbers, options, a formula or a route | Reply with a fenced ```` ```clanker-ui ```` JSON block (chart, plot, calculator, KPI cards, comparison, offline map, flowchart, timeline, checklist, diff) plus a 1-2 sentence takeaway (`clanker-ui-blocks`). Export any block as standalone HTML: `~/.clanker/clanker-ctl ui export --in <file> --out <out.html>`. |
 | Show a file | Write its absolute path in the reply. It becomes a badge: images and PDFs preview inline, CAD opens in the 3D viewer. To pin one on the Stage: `~/.clanker/clanker-ctl stage open <cad\|web\|github\|file> <target>`; a local dev server: `clanker-ctl preview open http://127.0.0.1:PORT/`. |
 | Screenshot or check a 3D model or 2D drawing (STL, STEP, 3MF, OBJ, GLB, FBX, USD, PLY, SPLAT, SPZ, DXF, Gerber, SVG ...) | `~/.clanker/clanker-preview render <file> --out x.png` (`sheet`, `inspect`, `validate --require-watertight --expect-size WxDxH`). `--mode cartoon` adds bold outlines (also studio, clay, xray, wireframe, hairline, technical, pbr, matcap). `--check thickness\|draft\|clearance\|overhang [--limit N]`, `--compare old.step`, `--view`, `--section`, `--quarter`, `--explode`, `--crop-to-content`, `--help`. Show the PNG path. |
 | Try sizes, joints and assembly steps on a model, A4 sheet | [Design controls](design-controls.md) |

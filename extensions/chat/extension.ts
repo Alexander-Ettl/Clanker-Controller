@@ -186,6 +186,7 @@ function refreshClaudeUsage(cwd, maxAge = USAGE_PROBE_AFTER_MS) {
   usageProbe = probeClaudeUsage(cwd).then((windows) => recordClaudeUsage(windows)).catch(() => {}).finally(() => { usageProbe = null; });
   return usageProbe;
 }
+const getQueueClipboardMod = lazyMod(() => require('./lib/queue-clipboard.ts'));
 const getMarkupMod = lazyMod(() => require('./lib/markup.ts'));
 const readMarkup = lazyFn(getMarkupMod, 'readMarkup');
 const writeMarkup = lazyFn(getMarkupMod, 'writeMarkup');
@@ -2332,7 +2333,19 @@ async function planTurn(run, message, deps) {
     reactionsText: pendingReplyReactions.text,
     reactionsEnabled: reactionsBundle.enabled,
   });
-  const combinedPrefix = [message.promptPrefix, pendingReplyReactions.text, skillNotes, knowledgeNote, uiBlocksNote, adaptiveSteeringNote, targetedUiHint, freeformUiNote].filter(Boolean).join('\n\n');
+  const sourceChatRaw = !slashAgent && !codexCommand && !message.restartRecovery && !message.questionAnswer && message.sourceChat
+    ? getQueueClipboardMod().cleanSourceChat(message.sourceChat)
+    : null;
+  let sourceChatRef = sourceChatRaw && sourceChatRaw.chatId !== run.chat.id ? sourceChatRaw : null;
+  if (sourceChatRef && (!sourceChatRef.transcriptPath || !fs.existsSync(sourceChatRef.transcriptPath))) {
+    try {
+      const liveSrc = deps.chatWindowManager?.runs?.get?.(sourceChatRef.chatId)?.chat || deps.chatStore?.load?.(sourceChatRef.chatId);
+      const written = liveSrc ? deps.chatStore?.transcript?.(liveSrc) : null;
+      if (written?.file) sourceChatRef = { ...sourceChatRef, transcriptPath: written.file };
+    } catch { /* best effort */ }
+  }
+  const sourceChatNote = sourceChatRef ? getQueueClipboardMod().formatSourceChatContext(sourceChatRef, run.chat.id) : '';
+  const combinedPrefix = [message.promptPrefix, sourceChatNote, pendingReplyReactions.text, skillNotes, knowledgeNote, uiBlocksNote, adaptiveSteeringNote, targetedUiHint, freeformUiNote].filter(Boolean).join('\n\n');
   if (!slashAgent && (combinedPrefix || message.promptSuffix || systemPrompt || modelPrompt)) promptText = [combinedPrefix, appendInstructions(promptText, { systemPrompt, modelPrompt, verify: message.promptSuffix })].filter(Boolean).join('\n\n');
   // Memory across turns and agents: the agent resumes its own session in this
   // chat (it remembers its turns), and is briefed on the turns it missed while
@@ -3822,6 +3835,13 @@ class ChatRun {
     if (!turn.pauseBefore && !this.queuePaused) void this.drain();
     return true;
   }
+  clearQueuedSourceChat(id) {
+    const turn = this.queue.find((next) => next.queued && next.id === id);
+    if (!turn || !turn.sourceChat) return false;
+    delete turn.sourceChat;
+    this.queueChanged();
+    return true;
+  }
   stop() {
     this.startVersion++; // Stop also cancels an Auto decision still in flight.
     this._pendingInterruptReason = null;
@@ -3867,6 +3887,7 @@ class ChatRun {
       ...(turn.fromOthers || this.removedOthers?.has(id) ? { fromOthers: true, from: turn.from || this.removedOthers?.get(id) } : {}),
       ...(turn.hubAttachments ? { hubAttachments: turn.hubAttachments } : {}),
       ...(cleanUiPick(turn.uiPick) ? { uiPick: cleanUiPick(turn.uiPick) } : {}),
+      ...(getQueueClipboardMod().cleanSourceChat(turn.sourceChat) ? { sourceChat: getQueueClipboardMod().cleanSourceChat(turn.sourceChat) } : {}),
       ...(turn.combined?.sources?.length ? { combined: turn.combined } : {}),
       queued: true,
     };
@@ -4037,6 +4058,7 @@ class ChatRun {
         pipeline: Boolean(t.pipeline),
         planMode: Boolean(t.planMode),
         ...(cleanUiPick(t.uiPick) ? { uiPick: cleanUiPick(t.uiPick) } : {}),
+        ...(getQueueClipboardMod().cleanSourceChat(t.sourceChat) ? { sourceChat: getQueueClipboardMod().cleanSourceChat(t.sourceChat) } : {}),
         ...(t.combined?.sources?.length ? { combined: t.combined } : {}),
         queued: true,
       }));
@@ -8114,6 +8136,8 @@ class ChatWindowHost {
         break;
       }
       case 'downloadAttachment': await this.downloadAttachment(message.path, message.name, message.dataUrl); break;
+      case 'exportUiBlock': await this.exportUiBlock(message); break;
+      case 'downloadWidgetFile': await this.downloadWidgetFile(message); break;
       case 'copyAttachment': await this.copyAttachment(message.path, { silent: message.silent === true }); break;
       case 'nameQueuedPrompt': await this.nameQueuedPrompt(message); break;
       case 'queueTurn': {
@@ -8121,6 +8145,7 @@ class ChatWindowHost {
         const turn = message.turn;
         if (run && turn?.id && typeof turn.text === 'string' && turn.text.trim()) run.enqueue({ id: String(turn.id), text: turn.text, promptTitle: cleanPromptTitle(turn.promptTitle), modelId: turn.modelId, attachments: safeAttachmentPaths(this.deps, turn.attachments), verify: Boolean(turn.verify), pipeline: Boolean(turn.pipeline), planMode: Boolean(turn.planMode),
           ...(cleanUiPick(turn.uiPick) ? { uiPick: cleanUiPick(turn.uiPick) } : {}),
+          ...(getQueueClipboardMod().cleanSourceChat(turn.sourceChat) ? { sourceChat: getQueueClipboardMod().cleanSourceChat(turn.sourceChat) } : {}),
           ...(turn.combined?.sources?.length ? { combined: turn.combined } : {}), queued: true,
           clientEditId: typeof turn.clientEditId === 'string' ? turn.clientEditId : undefined });
         break;
@@ -8143,6 +8168,10 @@ class ChatWindowHost {
       case 'requeueCombinedItems': this.requeueCombinedItems(message); break;
       case 'pauseTurnQueue': this.deps.chatWindowManager.runFor(message.chatId)?.pauseQueue(message.paused); break;
       case 'setQueuedPauseBefore': this.deps.chatWindowManager.runFor(message.chatId)?.setQueuedPauseBefore(message.id, message.pauseBefore === true); break;
+      case 'clearQueuedSourceChat': this.deps.chatWindowManager.runFor(message.chatId)?.clearQueuedSourceChat(message.id); break;
+      case 'copyQueuedPrompts': await this.copyQueuedPrompts(message); break;
+      case 'pasteQueuedPrompts': await this.pasteQueuedPrompts(message); break;
+      case 'getQueueClipboard': this.postQueueClipboard(); break;
       case 'removeQueuedTurn': this.deps.chatWindowManager.runFor(message.chatId)?.removeQueuedTurn(message.id); break;
       case 'dotsGithubPlan': {
         let reserved;
@@ -9530,6 +9559,7 @@ class ChatWindowHost {
       this.panel.webview.postMessage({ type: 'handoffBanner', chatId: run.chat.id, banner: null });
     }
     this.postTurnQueue();
+    this.postQueueClipboard();
     this.postRoutineSnapshots();
     const c3dSnap = this.deps.chatWindowManager?.claude3dBridge?.status?.(run.chat.id) || null;
     this.panel.webview.postMessage({ type: 'claude3dBanner', chatId: run.chat.id, banner: c3dSnap ? this.deps.chatWindowManager._formatClaude3dBanner(c3dSnap) : null });
@@ -11465,6 +11495,174 @@ class ChatWindowHost {
     const visibleOrder = (state.order || []).filter((key) => !key.startsWith('turn:') || visibleIds.has(key));
     this.panel.webview.postMessage({ type: 'turnQueue', chatId: run.chat.id, paused: state.paused, usageWait: Boolean(run.usageWait), order: visibleOrder, turns: visibleTurns.map((turn) => ({ ...turn, files: this.webviewFiles(turn.attachments) })) });
   }
+  postQueueClipboard() {
+    const sessionDir = peopleSessionDir(this.deps);
+    const clipboard = sessionDir ? getQueueClipboardMod().readQueueClipboardSummary(sessionDir) : null;
+    this.panel?.webview.postMessage({ type: 'queueClipboardState', clipboard });
+  }
+  broadcastQueueClipboard(summary) {
+    const manager = this.deps.chatWindowManager;
+    const seen = new Set();
+    if (manager?.runs) {
+      for (const run of manager.runs.values()) {
+        for (const host of run.hosts || []) {
+          if (seen.has(host)) continue;
+          seen.add(host);
+          host.panel?.webview.postMessage({ type: 'queueClipboardState', clipboard: summary });
+        }
+      }
+    }
+    if (!seen.has(this)) {
+      this.panel?.webview.postMessage({ type: 'queueClipboardState', clipboard: summary });
+    }
+  }
+  async copyQueuedPrompts(message: { chatId?: string; keys?: string[]; cut?: boolean } = {}) {
+    const run = this.deps.chatWindowManager.runFor(message.chatId) || this.run;
+    if (!run) return null;
+    const sessionDir = peopleSessionDir(this.deps);
+    const keys = Array.isArray(message.keys) ? [...new Set(message.keys.map(String).filter(Boolean))] : [];
+    if (!keys.length) return null;
+    const scheduler = this.deps.schedulerQueue;
+    const selectedItems: AnyRecord[] = [];
+    const cutTurnIds: string[] = [];
+    const cutTaskIds: string[] = [];
+
+    for (const key of keys) {
+      if (key.startsWith('turn:')) {
+        const id = key.slice(5);
+        const turn = (run.queue || []).find((item) => item?.queued && !item.editing && item.id === id);
+        if (!turn) continue;
+        selectedItems.push({
+          ...turn,
+          attachments: safeAttachmentPaths(run.deps, turn.attachments),
+        });
+        if (message.cut) cutTurnIds.push(id);
+      } else if (key.startsWith('scheduled:')) {
+        const id = key.slice(10);
+        const task = scheduler?.tasks?.find((item) => item?.id === id && item.chatId === run.chat.id && !item.editing && ['pending', 'queued'].includes(item.status));
+        if (!task) continue;
+        const wsRoot = run.deps.workspaceDir || this.deps.workspaceDir || '';
+        const taskAtts = (Array.isArray(task.attachments) ? task.attachments : [])
+          .map((att) => {
+            if (att?.absolutePath && fs.existsSync(att.absolutePath)) return att.absolutePath;
+            if (!att?.relativePath) return '';
+            const candidates = [
+              scheduler?.stagingDir ? path.resolve(scheduler.stagingDir, att.relativePath) : '',
+              wsRoot ? path.resolve(wsRoot, att.relativePath) : '',
+            ].filter(Boolean);
+            return candidates.find((p) => fs.existsSync(p)) || '';
+          })
+          .filter(Boolean);
+        selectedItems.push({
+          text: task.prompt || '',
+          promptTitle: task.promptTitle || '',
+          modelId: task.modelId || task.model || 'auto',
+          attachments: taskAtts,
+          planMode: Boolean(task.planMode),
+          pauseBefore: Boolean(task.pauseBefore),
+        });
+        if (message.cut) cutTaskIds.push(id);
+      }
+    }
+    if (!selectedItems.length) return null;
+
+    const isPrivateChat = Boolean(run.chat.private || run.chat.isPrivate);
+    const hasMessages = Array.isArray(run.chat.messages) && run.chat.messages.length > 0;
+    const hasContext = hasMessages && !isPrivateChat;
+    let transcriptPath = '';
+    if (hasContext) {
+      try {
+        const written = this.deps.chatStore?.transcript?.(run.chat);
+        transcriptPath = written?.file || this.deps.chatStore?.transcriptFile?.(run.chat.id) || '';
+      } catch { /* best effort */ }
+    }
+
+    const project = this.deps.projects?.get(run.chat.projectId);
+    const sourceChat = {
+      chatId: run.chat.id,
+      title: isPrivateChat ? 'Private chat' : String(run.chat.title || 'Previous chat'),
+      projectId: isPrivateChat ? '' : String(run.chat.projectId || ''),
+      projectName: isPrivateChat ? '' : String(project?.name || ''),
+      workspaceDir: isPrivateChat ? '' : String(run.deps.workspaceDir || this.deps.workspaceDir || ''),
+      transcriptPath,
+      hasContext,
+    };
+
+    try {
+      const { summary } = getQueueClipboardMod().writeQueueClipboard(sessionDir, {
+        mode: message.cut ? 'cut' : 'copy',
+        sourceChat,
+        items: selectedItems,
+      });
+      if (summary.plainText) {
+        try { await vscode.env.clipboard.writeText(summary.plainText); } catch { /* ignore headless */ }
+      }
+      if (message.cut) {
+        for (const id of cutTurnIds) run.removeQueuedTurn(id);
+        for (const id of cutTaskIds) {
+          try { await scheduler?.cancel?.(id); } catch { /* best effort */ }
+        }
+        if (cutTaskIds.length) this.deps.notifySchedulerQueue?.(false);
+      }
+      this.broadcastQueueClipboard(summary);
+      this.panel?.webview.postMessage({
+        type: 'queuePromptsCopied',
+        chatId: run.chat.id,
+        cut: Boolean(message.cut),
+        cutTurnIds,
+        cutTaskIds,
+        clipboard: summary,
+      });
+      return summary;
+    } catch (error: any) {
+      this.panel?.webview.postMessage({ type: 'notice', text: `Could not ${message.cut ? 'cut' : 'copy'} queued prompts: ${error?.message || String(error)}` });
+      return null;
+    }
+  }
+  async pasteQueuedPrompts(message: { chatId?: string; linkCrossChat?: boolean } = {}) {
+    const run = this.deps.chatWindowManager.runFor(message.chatId) || this.run;
+    if (!run) return null;
+    const sessionDir = peopleSessionDir(this.deps);
+    const targetAttachmentsDir = run.deps.attachmentsDir || this.deps.attachmentsDir;
+    const result = getQueueClipboardMod().materializeClipboardItems(sessionDir, {
+      targetChatId: run.chat.id,
+      targetAttachmentsDir,
+      linkCrossChat: message.linkCrossChat !== false,
+    });
+    if (!result || !result.items.length) {
+      this.panel?.webview.postMessage({ type: 'notice', text: 'Nothing in the prompt queue clipboard to paste.' });
+      return null;
+    }
+    const idleAndEmpty = !run.turn && !run.starting && !run.queuePaused && run.queue.filter((t) => t.queued).length === 0;
+    if (idleAndEmpty) {
+      // Never auto-fire immediately into an idle chat before the user can review pasted prompts, attachments, or cross-chat links.
+      run.queuePaused = true;
+      run._queuePausedAt = Date.now();
+    }
+    const pastedIds: string[] = [];
+    for (const item of result.items) {
+      const turn = {
+        ...item,
+        attachments: safeAttachmentPaths(run.deps, item.attachments),
+        queued: true,
+      };
+      run.queue.push(turn);
+      pastedIds.push(turn.id);
+    }
+    run.queueChanged();
+    void run.autoNameQueuedTurns();
+    if (!run.queuePaused) void run.drain();
+    this.panel?.webview.postMessage({
+      type: 'queuePromptsPasted',
+      chatId: run.chat.id,
+      pastedIds,
+      count: result.count,
+      attachmentCount: result.attachmentCount,
+      linkedSourceChat: result.linkedSourceChat,
+      pausedForReview: idleAndEmpty,
+    });
+    return { pastedIds, pausedForReview: idleAndEmpty, ...result };
+  }
   /** P17-Q: the @-mention list. The webview filters it locally, so one query per composer session. */
   async postWorkspaceFiles() {
     const root = this.deps.workspaceDir;
@@ -12525,6 +12723,88 @@ class ChatWindowHost {
       return target.fsPath;
     } catch (error) {
       vscode.window.showErrorMessage?.(`Clanker Controller: could not save file (${error.message}).`);
+      return null;
+    }
+  }
+  async exportUiBlock(message: { source?: string; format?: string; title?: string; theme?: string; kind?: string } = {}) {
+    let built;
+    try {
+      built = require('./lib/clanker-ui-export.ts').exportUiBlockContent(String(message.source || ''), {
+        format: message.format || 'html',
+        title: typeof message.title === 'string' ? message.title : '',
+        theme: message.theme === 'light' ? 'light' : 'dark',
+        kind: message.kind === 'widget' || message.kind === 'ui' ? message.kind : undefined,
+      });
+    } catch (error: any) {
+      this.panel?.webview.postMessage({ type: 'notice', text: `Could not export visual: ${error?.message || String(error)}` });
+      return null;
+    }
+    const cleanName = cleanAttachmentName(built.suggestedName).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
+    const downloadsDir = path.join(os.homedir(), 'Downloads');
+    const baseDir = this.lastDownloadDir && fs.existsSync(this.lastDownloadDir)
+      ? this.lastDownloadDir
+      : (fs.existsSync(downloadsDir) ? downloadsDir : os.homedir());
+    const filterLabel = built.extension === 'html'
+      ? 'HTML files'
+      : built.extension === 'json'
+        ? 'JSON files'
+        : 'Markdown files';
+    const target = await vscode.window.showSaveDialog({
+      defaultUri: vscode.Uri.file(path.join(baseDir, cleanName)),
+      saveLabel: 'Export',
+      filters: { [filterLabel]: [built.extension], 'All files': ['*'] },
+    });
+    if (!target?.fsPath) return null;
+    try {
+      this.lastDownloadDir = path.dirname(target.fsPath);
+      await fs.promises.writeFile(target.fsPath, built.content, 'utf8');
+      this.panel?.webview.postMessage({ type: 'attachmentDownloaded', name: path.basename(target.fsPath), path: target.fsPath });
+      return target.fsPath;
+    } catch (error: any) {
+      vscode.window.showErrorMessage?.(`Clanker Controller: could not export visual (${error.message}).`);
+      return null;
+    }
+  }
+  async downloadWidgetFile(message: { name?: string; dataUrl?: string; text?: string; mimeType?: string } = {}) {
+    const ALLOWED_EXTS = new Set(['svg', 'png', 'jpg', 'jpeg', 'webp', 'csv', 'tsv', 'json', 'txt', 'md', 'html', 'xml', 'wav']);
+    const MAX_WIDGET_DOWNLOAD_BYTES = 8 * 1024 * 1024;
+    let cleanName = cleanAttachmentName(message.name || 'export.txt').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
+    let ext = path.extname(cleanName).replace(/^\./, '').toLowerCase();
+    if (!ext || !ALLOWED_EXTS.has(ext)) {
+      cleanName = `${cleanName.replace(/\.[^.]+$/, '') || 'export'}.txt`;
+      ext = 'txt';
+    }
+    let bytes: Buffer | null = null;
+    if (typeof message.dataUrl === 'string' && /^data:[^;,]+;base64,/i.test(message.dataUrl)) {
+      const b64 = message.dataUrl.slice(message.dataUrl.indexOf(',') + 1);
+      if (b64.length <= 4 * Math.ceil(MAX_WIDGET_DOWNLOAD_BYTES / 3)) {
+        bytes = Buffer.from(b64, 'base64');
+      }
+    } else if (typeof message.text === 'string') {
+      const buf = Buffer.from(message.text, 'utf8');
+      if (buf.length <= MAX_WIDGET_DOWNLOAD_BYTES) bytes = buf;
+    }
+    if (!bytes) {
+      this.panel?.webview.postMessage({ type: 'notice', text: 'Could not download widget file: empty or exceeds 8 MiB limit.' });
+      return null;
+    }
+    const downloadsDir = path.join(os.homedir(), 'Downloads');
+    const baseDir = this.lastDownloadDir && fs.existsSync(this.lastDownloadDir)
+      ? this.lastDownloadDir
+      : (fs.existsSync(downloadsDir) ? downloadsDir : os.homedir());
+    const target = await vscode.window.showSaveDialog({
+      defaultUri: vscode.Uri.file(path.join(baseDir, cleanName)),
+      saveLabel: 'Download',
+      filters: { [`${ext.toUpperCase()} files`]: [ext], 'All files': ['*'] },
+    });
+    if (!target?.fsPath) return null;
+    try {
+      this.lastDownloadDir = path.dirname(target.fsPath);
+      await fs.promises.writeFile(target.fsPath, bytes);
+      this.panel?.webview.postMessage({ type: 'attachmentDownloaded', name: path.basename(target.fsPath), path: target.fsPath });
+      return target.fsPath;
+    } catch (error: any) {
+      vscode.window.showErrorMessage?.(`Clanker Controller: could not save widget file (${error.message}).`);
       return null;
     }
   }

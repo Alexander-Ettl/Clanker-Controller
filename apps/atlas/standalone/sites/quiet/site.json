@@ -1,0 +1,18 @@
+{
+  "title": "Quiet",
+  "idea": "One column holds the conversation. Open a file and the column moves left to make room for a single sheet.",
+  "theme": "light",
+  "signature": "First day, today",
+  "notes": {
+    "home": "A greeting, a sentence about the folder and a place to ask the first question fill Monday morning.",
+    "chat": "Claude links the revised total to the agreement and leaves the decision with Mara.",
+    "files": "Search a list of changes in date order while the selected file stays open beside it.",
+    "write": "Mara’s own edit stays in the conversation while she reads Claude’s suggestion in place.",
+    "pdf": "The explanation sits beside the highlighted clause, with Mara’s note and a place to sign on the page.",
+    "photo": "Four fine sliders sit under the hall photograph while the request for a new version waits in the composer.",
+    "video": "Two times frame the trim and both captions can be checked beside the clip.",
+    "context": "The sentence above the composer opens into what Claude sees, what it may open and what has left the computer.",
+    "agents": "Five sentences share one column and only the email waiting for Mara gets a button.",
+    "signature": "Switch dates to see what has grown between the same greeting and composer since the first morning."
+  }
+}

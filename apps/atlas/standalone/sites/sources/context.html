@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en" data-theme="light" >
+<head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1">
+ <title>What Claude can see · Between Tides · Clanker</title>
+ <link rel="stylesheet" href="../../kit/clanker.css">
+ <link rel="stylesheet" href="site.css">
+ <script src="../../kit/frame.js" defer></script>
+<style>
+
+.times { color:var(--muted); font-size:13px; font-weight:520; }
+.times a { padding:7px 14px; border-radius:9px; }
+.times a:hover { background:var(--mist); }
+:has(#past:target) #past,html:not(:has(#past:target)) #now { background:var(--sel); color:var(--blue); }
+.audit-grid { display:grid; grid-template-columns: minmax(430px,39%) 1fr; gap:clamp(48px,5.6vw,120px); min-height:calc(100% - clamp(82px,11vh,116px)); padding-top:10px; }
+.audit-grid .bag { padding:var(--pad); gap:var(--step); }
+.audit-grid h2 { font-size:var(--title); }
+.audit-grid .packed { grid-template-columns:14px 1fr; gap:22px; }
+.audit-grid .contents { justify-content:space-between; gap:0; }
+.audit-grid .source { padding-block:clamp(4px,.95vh,13px); font-size:clamp(14px,1.05vw,17px); }
+.source>.cluster { gap:14px; }
+.source:target { background:var(--sel); }
+.source .action { margin-right:-6px; }
+.source .action svg+svg, .source .action[aria-pressed=true] svg:first-child { display:none; }
+.source .action[aria-pressed=true] svg+svg { display:block; }
+.source:has(.action[aria-pressed=true]) a { text-decoration:line-through; color:var(--muted); }
+.source:has(.action[aria-pressed=true]) small,:root:not([data-shares=show]) .share { display:none; }
+.share { font-size:13px; color:var(--blue); }
+.policy { display:flex; flex-direction:column; gap:clamp(30px,5vh,70px); padding-top:var(--pad); font-size:clamp(14px,1.02vw,17px); }
+.permission { display:grid; grid-template-columns:34% 1fr; margin-top:clamp(16px,2.45vh,32px); }
+.permission .cluster { gap:12px; }
+#sent { padding-top:clamp(30px,4.2vh,64px); border-top:var(--line); }
+#sent:target h2 { color:var(--blue); }
+#sent p { margin-top:8px; }
+.ledger { margin:clamp(18px,3.8vh,48px) 0; }
+.transfer { display:grid; grid-template-columns:64px 1fr 16% 25%; align-items:center; min-height:clamp(78px,11.3vh,140px); font-weight:510; }
+.transfer+.transfer { border-top:var(--thin); }
+.past { align-items:start; }
+.old-chat p { font-size:var(--body); margin:1.5em 0; max-width:58ch; }
+html:not(:has(#past:target)) .past, :has(#past:target) .present, html:not(:has(#contracts:checked)) .also { display:none; }
+[data-omit0=yes] .piece-0,[data-omit1=yes] .piece-1,[data-omit2=yes] .piece-2,[data-omit3=yes] .piece-3,[data-omit4=yes] .piece-4,[data-omit5=yes] .piece-5,[data-omit6=yes] .piece-6,[data-omit7=yes] .piece-7 { flex-basis:0; border:0; }
+[data-fresh=yes] .source:not(:nth-child(2),:nth-child(7)),[data-fresh=yes] .meter i { display:none; }
+[data-fresh=yes] .source:nth-child(2) a:after { content:"Summary"; color:var(--blue); }
+@media (max-height:790px) {
+ .audit-grid .bag { padding:18px 22px; gap:13px; }
+ .audit-grid .source { padding-block:4px; }
+ .policy { padding-top:18px; }
+ .audit-grid { min-height:calc(100% - 70px); }
+ .ledger { margin:16px 0; }
+ .transfer { min-height:78px; }
+}
+
+</style></head>
+<body class="context">
+<header class="top row">
+ <button class="project cluster" popovertarget="project"><img class="emblem" width="26" height="26" src="../../kit/marks/clanker.svg" alt="Clanker">Between Tides <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg></button>
+ <nav id="project" class="menu" popover>
+ <div class="choice minor"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#hard-drive"></use></svg>Documents / Between Tides</div>
+ <a class="choice" href="chat.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-circle"></use></svg>Glass quote</a>
+ <a class="choice" href="context.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#package"></use></svg>What Claude can see</a>
+ <a class="choice" href="home.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#square-pen"></use></svg>New chat</a>
+ </nav>
+ 
+ <nav class="cluster">
+ <a href="files.html" class="ghost"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder"></use></svg>Files</a>
+ <a href="agents.html" class="ghost"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#layers-2"></use></svg>Jobs<span class="dot"></span></a>
+ <span class="divider"></span><a class="ghost" href="signature.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#share"></use></svg>Hand it on</a>
+ </nav>
+</header>
+<main class="audit scroller">
+ <header class="row heading">
+ <div class="cluster"><a class="action" href="chat.html" aria-label="Back to chat"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-left"></use></svg></a><h1>What Claude can see</h1></div>
+ <nav class="cluster times" aria-label="View a previous answer">
+  <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#history"></use></svg><a href="#past" id="past">11 Jan · 16:05</a><a href="#now" id="now">Now</a>
+ </nav>
+ </header>
+ <div class="audit-grid present">
+  <section class="bag">
+   <header class="row bag-head"><h2>In the case</h2>
+   <div class="cluster"><button class="ghost" data-set="shares=show|hide">Show sizes</button>
+   <a class="btn" href="files.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg>Add file</a></div></header>
+   <div class="packed">
+    <span class="meter"><i class="piece-0" style="--share:11"></i><i class="piece-1" style="--share:6"></i><i class="piece-2" style="--share:5"></i><i class="piece-3" style="--share:4"></i><i class="piece-4" style="--share:3"></i><i class="piece-5" style="--share:1"></i><i class="piece-6" style="--share:0.5"></i><i class="piece-7" style="--share:0.5"></i></span>
+    <div class="contents"><div class="source" >
+ <a class="cluster grow" href="pdf.html#clause"><span class="typeicon pdf"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file"></use></svg></span>
+ <span>Kessler agreement.pdf<small>Added by you</small></span>
+ 
+ </a>
+ <span class="share nums">11%</span>
+ <button class="action" data-set="omit0=yes|no" aria-label="Remove Kessler agreement.pdf"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#undo-2"></use></svg></button>
+</div>
+<div class="source" >
+ <a class="cluster grow" href="chat.html"><span class="typeicon message-circle"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-circle"></use></svg></span>
+ <span>This conversation</span>
+ 
+ </a>
+ <span class="share nums">6%</span>
+ <button class="action" title="Start fresh" aria-label="Start fresh" popovertarget="fresh"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#refresh-cw"></use></svg></button>
+</div>
+<div class="source" >
+ <a class="cluster grow" href="files.html#photos"><span class="typeicon images"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#images"></use></svg></span>
+ <span>Site photos (6)<small>Added by you</small></span>
+ <span class="snaps"><img width="32" height="30" src="../../assets/shells.webp" alt="" class=""><img width="32" height="30" src="../../assets/lighthouse.webp" alt="" class=""><img width="32" height="30" src="../../assets/venue-hall.webp" alt="" class=""></span>
+ </a>
+ <span class="share nums">5%</span>
+ <button class="action" data-set="omit2=yes|no" aria-label="Remove Site photos (6)"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#undo-2"></use></svg></button>
+</div>
+<div class="source" >
+ <a class="cluster grow" href="write.html"><span class="typeicon word"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg></span>
+ <span>Proposal.docx<small>Opened by Claude</small></span>
+ 
+ </a>
+ <span class="share nums">4%</span>
+ <button class="action" data-set="omit3=yes|no" aria-label="Remove Proposal.docx"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#undo-2"></use></svg></button>
+</div>
+<div class="source" >
+ <a class="cluster grow" href="files.html"><span class="typeicon sheet"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-spreadsheet"></use></svg></span>
+ <span>Budget.xlsx<small>Opened by Claude</small></span>
+ 
+ </a>
+ <span class="share nums">3%</span>
+ <button class="action" data-set="omit4=yes|no" aria-label="Remove Budget.xlsx"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#undo-2"></use></svg></button>
+</div>
+<div class="source" >
+ <a class="cluster grow" href="files.html#quote"><span class="typeicon pdf"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file"></use></svg></span>
+ <span>Glass quote rev B.pdf<small>Added by you</small></span>
+ 
+ </a>
+ <span class="share nums">1%</span>
+ <button class="action" data-set="omit5=yes|no" aria-label="Remove Glass quote rev B.pdf"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#undo-2"></use></svg></button>
+</div>
+<div class="source" id="rules">
+ <a class="cluster grow" href="#rules"><span class="typeicon book-open"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#book-open"></use></svg></span>
+ <span>Studio rules<small>Always on</small></span>
+ 
+ </a>
+ <span class="share nums">&lt;1%</span>
+ <button class="action" title="Read studio rules" aria-label="Read studio rules" popovertarget="studio"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg></button>
+</div>
+<div class="source" id="memory">
+ <a class="cluster grow" href="#memory"><span class="typeicon bookmark"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#bookmark"></use></svg></span>
+ <span>Jonas prefers short emails.<small>Remembered on 8 January</small></span>
+ 
+ </a>
+ <span class="share nums">&lt;1%</span>
+ <button class="action" data-set="omit7=yes|no" aria-label="Forget memory"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#trash-2"></use></svg><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#undo-2"></use></svg></button>
+</div></div>
+   </div>
+   <footer class="row case-foot"><button class="cluster" popovertarget="space"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#info"></use></svg>Space used</button>
+    <button class="link" popovertarget="fresh">Start fresh<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#refresh-cw"></use></svg></button></footer>
+  </section>
+  <div class="policy">
+   <section class="allowed">
+    <header class="row"><h2>On this computer</h2><button class="link" popovertarget="access">Change access</button></header>
+    <div class="permission"><span class="dim">Can look when needed</span><div class="cluster"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder-open"></use></svg>The rest of Between Tides</div></div>
+    <div class="permission"><span class="dim">Off limits</span><div class="cluster"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye-off"></use></svg><span>Private<span class="also">, Contracts</span> and everything outside the project</span></div></div>
+   </section>
+   <section id="sent">
+    <header class="row"><h2>What left this computer</h2><time>Today, 12 January</time></header>
+    <p class="dim">Only copies were sent. The originals are here.</p>
+    <div class="ledger">
+    <div class="transfer">
+     <time>09:38</time><div>Text from 4 files and 6 site photos<small>Glass quote</small></div>
+     <div class="seam"><span class="pass"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-right"></use></svg></span></div>
+     <div class="recipient cluster"><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt=""><span>Claude<small>Anthropic</small></span></div>
+    </div>
+    <div class="transfer">
+     <time>09:18</time><div>12 still pictures from Teaser.mp4<small>Captions</small></div>
+     <div class="seam"><span class="pass"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-right"></use></svg></span></div>
+     <div class="recipient cluster"><img class="mark" width="16" height="16" src="../../kit/marks/codex.svg" alt=""><span>Codex<small>OpenAI</small></span></div>
+    </div>
+    <div class="transfer">
+     <time>09:12</time><div>131 of 214 photos<small>Sorting · In progress</small></div>
+     <div class="seam"><span class="pass"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-right"></use></svg></span></div>
+     <div class="recipient cluster"><img class="mark" width="16" height="16" src="../../kit/marks/gemini.svg" alt=""><span>Gemini<small>Google</small></span></div>
+    </div></div>
+    <a class="link" href="#past"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#history"></use></svg>Look back at yesterday’s answer</a>
+   </section>
+  </div>
+ </div>
+ <div class="audit-grid past">
+  <section class="bag">
+   <h2>In the case on 11 January at 16:05</h2>
+   <div class="source"><span class="typeicon word"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg></span>Wall texts.docx</div>
+   <div class="source"><span class="typeicon file-text"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg></span>Meeting notes.md</div>
+   <p class="minor">Nothing else was in view.</p>
+   <a class="link case-foot" href="#now">Return to now<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-right"></use></svg></a>
+  </section>
+  <section class="old-chat">
+   <p class="cluster minor"><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt="">Claude · 11 January · 16:05</p><h2>Wall texts, shorter and warmer</h2>
+   <p>A limpet leaves its rock to eat. Then it finds its way back to exactly the same spot.</p><p>It gets darker here. Give your eyes a moment.</p>
+   <span class="minor">You accepted 9 of 11 changes.</span>
+  </section>
+ </div>
+</main>
+<section popover id="studio"><h2>Studio rules</h2><p contenteditable="true">Prices without VAT. British English. Never send email without asking.</p><button class="btn primary" popovertarget="studio">Done</button></section>
+<section popover id="access"><h2>Off limits for every AI</h2>
+ <label class="choice"><input type="checkbox" checked disabled>Private</label>
+ <label class="choice"><input type="checkbox" id="contracts">Contracts</label>
+ <label class="choice"><input type="checkbox" checked disabled>Outside Between Tides</label>
+ <button class="btn primary" popovertarget="access">Done</button>
+</section>
+<section popover id="space"><h2>About a third full</h2><p>These 8 things use 31% of what Claude can keep in mind. Remove a file from the case to make room. It stays on this computer.</p></section>
+<section popover id="fresh"><h2>Start fresh?</h2><p>Keep a summary of the conversation and leave the files here.</p><footer class="row"><button class="ghost" popovertarget="fresh">Cancel</button><button class="btn primary" popovertarget="fresh" data-set="fresh=yes">Keep summary</button></footer></section>
+</body>
+</html>

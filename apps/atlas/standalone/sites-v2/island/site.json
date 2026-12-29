@@ -1,0 +1,30 @@
+{
+  "title": "Island",
+  "idea": "The file fills the window. One floating question field grows into the tools for whatever is open.",
+  "theme": "dark",
+  "signature": "One island, every tool",
+  "notes": {
+    "home": "A calm Monday spread places the proposal, budget and locked Private folder side by side above the single floating island.",
+    "chat": "Both changed files stay clearly readable above the floating Liquid Glass conversation, with per-file undo and email review.",
+    "files": "Pull back to a full wall of twelve live previews sitting cleanly above the island with quick filter and in-place inspect.",
+    "write": "See Mara’s manual word edit alongside Claude’s shorter route suggestion, flanked by realistic adjacent pages.",
+    "pdf": "Read the highlighted clause and Claude’s plain-English explanation while keeping the signature line unobstructed.",
+    "photo": "Straighten the hall and lift the shadows on centered zero-tick sliders while keeping the original one click away.",
+    "video": "Check captions over the full-bleed clip and trim on a streamlined floating filmstrip island.",
+    "context": "One wide glass sheet shows what Claude sees now, what folders are off limits and what left this computer today at a glance.",
+    "agents": "The activity bud opens a calm job list with Jonas’s unsent email draft previewed right inside the top item.",
+    "signature": "Switch live between the 3D display case, proposal, agreement, hall photo and teaser as the single island morphs its tools in place."
+  },
+  "changes": {
+    "home": "Replaced the overlapping fan with a clean three-column local folder spread so Budget.xlsx’s €142,000 total is unobstructed alongside clear item subtitles.",
+    "chat": "Docked the expanded glass conversation cleanly beneath an unobstructed side-by-side view of Budget.xlsx (€34,900 / €145,400) and Proposal.docx page 4.",
+    "files": "Tightened preview grid proportions and bottom safe-area clearance so all twelve project items—including Display case 04.step, Contracts and Private—sit cleanly above the floating island.",
+    "write": "Surfaced Mara’s manual ‘gently → curved path’ edit inline alongside Claude’s suggestion and replaced dark background photos with realistic adjacent Word document pages 1 and 3.",
+    "pdf": "Anchored Claude’s plain-English explanation of clause 7.2 visible at rest inside the island and added vertical breathing room so Sign here and Add date are never crowded.",
+    "photo": "Refined Light (+24), Contrast, Warmth and Straighten (+1.5°) into centered bipolar zero-tick sliders and strengthened light-mode glass contrast over dark imagery.",
+    "video": "Streamlined the four-row island spacing and trim strip height so the full-bleed clip and caption sit higher with less chrome occlusion.",
+    "context": "Redesigned the trust sheet into an airy two-column glass surface displaying In view now, Folder access (Private off limits), Sent today and Earlier answer simultaneously without hidden tabs.",
+    "agents": "Added an inline readable preview of Jonas’s unsent email draft with Send, Review email and Find €400 actions directly under Needs you, plus a quiet Allowances summary bar.",
+    "signature": "Reimagined the showcase around Display case 04.step (full-bleed 3D CAD canvas) with a five-file live filmstrip proving how one island morphs across Word, PDF, 3D CAD, Photo and Video."
+  }
+}

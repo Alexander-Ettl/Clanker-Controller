@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en" data-theme="light" >
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Good morning · Between Tides · Clanker</title>
+  <link rel="stylesheet" href="../../kit/clanker.css">
+  <link rel="stylesheet" href="site.css">
+  <script src="../../kit/frame.js" defer></script>
+</head>
+<body class="">
+<div class="window">
+<aside class="side">
+  <header class="top"><button class="row project" popovertarget="project" ><span class="logo"><img src="../../kit/marks/clanker.svg" width="21" height="21" alt="Clanker"></span>Between Tides<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg></button></header>
+  <section popover id="project" class="menu"><header class="line"><h2>Between Tides</h2><button class="tool" popovertarget="project" aria-label="Close" title="Close" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button></header><p class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#hard-drive"></use></svg>Documents / Between Tides</p><p class="row muted"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder-lock"></use></svg>Private is off limits for every AI.</p></section>
+  <section class="intro-files">
+    <h2>On this computer</h2>
+    <div class="line docx"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg>Proposal.docx<small>6 pages</small></div>
+    <div class="line xlsx"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-spreadsheet"></use></svg>Budget.xlsx<small>€142,000</small></div>
+    <div class="line"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder-lock"></use></svg>Private<small>Off limits</small></div>
+  </section>
+  <footer class="row side-bottom small"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#hard-drive"></use></svg>Documents / Between Tides</footer>
+</aside>
+<main class="reader welcome">
+  <time class="row first-date">Monday, 4 January 2027</time>
+  <span class="post" aria-hidden="true"><span class="stamp"><span class="sunrise"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#sun"></use></svg></span><i></i><i></i><i></i></span><span class="cancel"></span></span>
+  <h1>Good morning, Mara</h1>
+  <p>What would you like to hand over?</p>
+  <div class="welcome-ask">
+    <div class="ck-composer">
+      <textarea rows="1" aria-label="Hand over a job" placeholder="Ask Claude to review Proposal.docx, check Budget.xlsx, or start a brief…"></textarea>
+      <div class="starter-draft starter-proposal"><span>Summarise Proposal.docx and flag anything missing before we send it.</span><button class="tool" data-set="starter=none" aria-label="Clear" title="Clear"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button></div>
+      <div class="starter-draft starter-budget"><span>Check Budget.xlsx (€142,000) and note the largest line items.</span><button class="tool" data-set="starter=none" aria-label="Clear" title="Clear"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button></div>
+      <div class="ck-bar">
+        <label class="ck-tool"><img class="mark" src="../../kit/marks/claude.svg" width="16" height="16" alt=""><img class="mark" src="../../kit/marks/codex.svg" width="16" height="16" alt=""><img class="mark" src="../../kit/marks/gemini.svg" width="16" height="16" alt=""><select aria-label="Who will do this job"><option selected>Claude</option><option>Codex</option><option>Gemini</option></select></label>
+        <span class="gap"></span>
+        <a class="btn primary" href="signature.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#square-pen"></use></svg>New job</a>
+      </div>
+    </div>
+    <div class="welcome-starters" aria-label="Starter ideas">
+      <button class="starter-chip" data-set="starter=proposal|none"><svg class="icon docx" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg>Review Proposal.docx</button>
+      <button class="starter-chip" data-set="starter=budget|none"><svg class="icon xlsx" aria-hidden="true"><use href="../../kit/icons.svg#file-spreadsheet"></use></svg>Check Budget.xlsx</button>
+      <a class="starter-chip" href="signature.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#clock"></use></svg>Schedule a weekday check</a>
+    </div>
+  </div>
+</main>
+</div>
+</body>
+</html>

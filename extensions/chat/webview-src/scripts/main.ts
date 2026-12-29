@@ -7606,6 +7606,21 @@
       if (uris.length) { event.preventDefault(); void requestUriDrop('attachUris', uris); return; }
     }
     const plainText = event.clipboardData?.getData?.('text/plain') || '';
+    // If the user just copied/cut prompt(s) from a Clanker queue and pastes into an empty composer (e.g. after switching chats),
+    // restore the full queued prompt(s) with attachments and cross-chat context link instead of degrading to plain text.
+    if (
+      plainText
+      && !promptInput.value.trim()
+      && !editingQueue
+      && !attachments.length
+      && queueClipboard?.count > 0
+      && queueClipboard.plainText
+      && plainText.trim() === queueClipboard.plainText.trim()
+    ) {
+      event.preventDefault();
+      pasteQueuePrompts();
+      return;
+    }
     if (plainText) {
       // Prefetch GitHub PR/Issue metadata silently while keeping the pasted link editable & highlighted inline.
       const ghRef = window.ComposerMentions?.parseGitHubRefUrl?.(plainText.trim());
@@ -11776,6 +11791,9 @@
     calendarMode: queueSvg('<rect x="2.5" y="3.5" width="11" height="10" rx="2.25"/><path d="M2.5 7h11M5.5 2v2.5M10.5 2v2.5"/>'),
     model: queueSvg('<path d="M2.75 5h10.5M2.75 11h10.5"/><circle cx="6" cy="5" r="1.5" fill="var(--popup-surface, #1c1e24)"/><circle cx="10" cy="11" r="1.5" fill="var(--popup-surface, #1c1e24)"/>'),
     copy: queueSvg('<rect x="5.5" y="5.5" width="7.75" height="7.75" rx="1.75"/><path d="M3.25 10.25V4.75a1.5 1.5 0 0 1 1.5-1.5h5.5"/>'),
+    cut: queueSvg('<circle cx="4.5" cy="11.5" r="2"/><circle cx="11.5" cy="11.5" r="2"/><path d="M5.8 9.9 11.2 2.75M10.2 9.9 4.8 2.75"/>'),
+    paste: queueSvg('<path d="M5.5 3.25H4a1.5 1.5 0 0 0-1.5 1.5v8a1.5 1.5 0 0 0 1.5 1.5h8a1.5 1.5 0 0 0 1.5-1.5v-8a1.5 1.5 0 0 0-1.5-1.5h-1.5"/><rect x="5.5" y="2" width="5" height="2.75" rx="1"/>'),
+    link: queueSvg('<path d="M6.75 9.25 9.25 6.75M5.75 10.75l-1 1a2.25 2.25 0 0 1-3.18-3.18l1.75-1.75a2.25 2.25 0 0 1 3.18 0M10.25 5.25l1-1a2.25 2.25 0 0 1 3.18 3.18l-1.75 1.75a2.25 2.25 0 0 1-3.18 0"/>'),
     select: queueSvg('<rect x="2.75" y="2.75" width="10.5" height="10.5" rx="2.5"/><path d="m5.5 8.15 1.7 1.7 3.3-3.5"/>'),
     search: queueSvg('<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/>'),
     close: queueSvg('<path d="m4.5 4.5 7 7m0-7-7 7"/>'),
@@ -12076,6 +12094,7 @@
             lastSelectedQueueKey = key;
             syncQueueSelectionUi();
           }
+          (row.querySelector('.turn-queue-text') as HTMLElement | null)?.focus({ preventScroll: true });
           if (isQueueDoubleTap(row, e)) editQueueRow(row);
         } else {
           lastQueueTap = null;
@@ -12266,6 +12285,7 @@
             lastSelectedQueueKey = key;
             syncQueueSelectionUi();
           }
+          (row.querySelector('.turn-queue-text') as HTMLElement | null)?.focus({ preventScroll: true });
           if (isQueueDoubleTap(row, e)) editQueueRow(row);
         } else {
           lastQueueTap = null;
@@ -12448,9 +12468,77 @@
     }
   }, true);
 
-  // ---------- Queue multi-select, Combine Preview modal & Auto "Group similar" ----------
+  // ---------- Queue multi-select, Clipboard (Ctrl+A/C/X/V), Combine Preview & Auto "Group similar" ----------
   const selectedQueueKeys = new Set<string>();
   let lastSelectedQueueKey = null;
+  let queueClipboard: {
+    id: string;
+    mode: 'copy' | 'cut';
+    count: number;
+    attachmentCount: number;
+    sourceChatId: string;
+    sourceChatTitle: string;
+    sourceProjectName: string;
+    plainText: string;
+  } | null = null;
+
+  function selectedQueueOrderedKeys(): string[] {
+    if (!selectedQueueKeys.size) return [];
+    const rows = [...queueStrip.querySelectorAll<ClankerQueueRowElement>('.turn-queue-item:not(.turn-queue-skeleton)')];
+    const ordered = rows
+      .filter((r) => !r.queueEntry?.editing && r.dataset.queueKey && selectedQueueKeys.has(r.dataset.queueKey))
+      .map((r) => r.dataset.queueKey);
+    return ordered.length ? ordered : [...selectedQueueKeys];
+  }
+
+  function copyOrCutQueuePrompts({ keys, cut = false }: { keys?: string[]; cut?: boolean } = {}) {
+    const pickedKeys = (Array.isArray(keys) && keys.length ? keys : selectedQueueOrderedKeys()).filter(Boolean);
+    if (!pickedKeys.length) return false;
+    if (cut) {
+      const rows = [...queueStrip.querySelectorAll<ClankerQueueRowElement>('.turn-queue-item:not(.turn-queue-skeleton)')];
+      const combinedOrder = rows.map((r) => r.dataset.queueKey).filter(Boolean);
+      const cutTurns = [];
+      for (const key of pickedKeys) {
+        if (!key.startsWith('turn:')) continue;
+        const id = key.slice(5);
+        const turnIndex = turnQueue.findIndex((t) => t.id === id);
+        if (turnIndex < 0) continue;
+        cutTurns.push({ turn: structuredClone(turnQueue[turnIndex]), turnIndex });
+      }
+      if (cutTurns.length) {
+        deletedQueueStack.push({ kind: 'deleteBatch', chatId: currentChatId, items: cutTurns, combinedOrder });
+        if (deletedQueueStack.length > MAX_QUEUE_UNDO) deletedQueueStack.shift();
+        const drop = new Set(cutTurns.map((item) => item.turn.id));
+        turnQueue = turnQueue.filter((t) => !drop.has(t.id));
+        clearQueueSelection();
+        renderTurnQueue();
+      }
+    }
+    vscode.postMessage({ type: 'copyQueuedPrompts', chatId: currentChatId, keys: pickedKeys, cut: Boolean(cut) });
+    return true;
+  }
+
+  function pasteQueuePrompts() {
+    if (!queueClipboard?.count) return false;
+    vscode.postMessage({ type: 'pasteQueuedPrompts', chatId: currentChatId });
+    return true;
+  }
+
+  function syncQueueClipboardUi() {
+    const pasteBtn = queueStrip.querySelector<HTMLButtonElement>('.queue-paste-btn');
+    if (!pasteBtn) return;
+    const count = queueClipboard?.count || 0;
+    pasteBtn.hidden = count <= 0;
+    if (count > 0) {
+      const fromDiff = Boolean(queueClipboard.sourceChatId && queueClipboard.sourceChatId !== currentChatId);
+      const label = count === 1 ? 'Paste' : `Paste ${count}`;
+      const textEl = pasteBtn.querySelector('span');
+      if (textEl && textEl.textContent !== label) textEl.textContent = label;
+      pasteBtn.title = fromDiff
+        ? `Paste ${count} prompt${count === 1 ? '' : 's'} from "${queueClipboard.sourceChatTitle || 'other chat'}" (Ctrl+V · preserves attachments & links context)`
+        : `Paste ${count} prompt${count === 1 ? '' : 's'} (Ctrl+V · preserves attachments)`;
+    }
+  }
 
   function clientCombineCheck(ids) {
     const idSet = new Set(ids);
@@ -12503,16 +12591,21 @@
     const bar = queueStrip.querySelector<HTMLElement>('.turn-queue-select-bar');
     if (bar) {
       const count = selectedQueueKeys.size;
-      const hideBar = count < 2;
+      const hideBar = count < 1;
       if (bar.hidden !== hideBar) bar.hidden = hideBar;
       if (!hideBar) {
         const ids = selectedQueuedIds();
+        const copyBtn = bar.querySelector<HTMLButtonElement>('.qc-copy-sel-btn');
+        const cutBtn = bar.querySelector<HTMLButtonElement>('.qc-cut-sel-btn');
         const combineBtn = bar.querySelector<HTMLButtonElement>('.qc-combine-btn');
         const moveBtn = bar.querySelector<HTMLButtonElement>('.qc-move-selection-btn');
-        const combineAvailable = ids.length === count;
+        const multi = count >= 2;
+        if (copyBtn) copyBtn.title = `Copy ${count === 1 ? 'prompt' : `${count} prompts`} with attachments (Ctrl+C)`;
+        if (cutBtn) cutBtn.title = `Cut ${count === 1 ? 'prompt' : `${count} prompts`} with attachments (Ctrl+X)`;
+        const combineAvailable = multi && ids.length === count;
         combineBtn.hidden = !combineAvailable;
         const check = combineAvailable ? clientCombineCheck(ids) : null;
-        moveBtn.hidden = check?.ok === true;
+        moveBtn.hidden = !multi || check?.ok === true;
         const moveLabel = `Move ${count} to top`;
         if (moveBtn.textContent !== moveLabel) moveBtn.textContent = moveLabel;
         if (check) {
@@ -12534,6 +12627,7 @@
   }
 
   function selectAllQueuePrompts() {
+    lastQueueTap = null;
     selectedQueueKeys.clear();
     for (const row of queueStrip.querySelectorAll<ClankerQueueRowElement>('.turn-queue-item:not(.turn-queue-skeleton)')) {
       if (!row.queueEntry?.editing && row.dataset.queueKey) selectedQueueKeys.add(row.dataset.queueKey);
@@ -13104,12 +13198,59 @@
   }
 
   window.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape') return;
-    if (!selectedQueueKeys.size) return;
-    if (document.querySelector('.fs-modal:not([hidden]), .island-menu.is-open, .image-context-menu')) return;
-    event.preventDefault();
-    clearQueueSelection();
-  });
+    if (event.key === 'Escape') {
+      if (!selectedQueueKeys.size) return;
+      if (document.querySelector('.fs-modal:not([hidden]), .island-menu.is-open, .image-context-menu')) return;
+      event.preventDefault();
+      clearQueueSelection();
+      return;
+    }
+    if (document.querySelector('.markup-overlay, .fs-modal:not([hidden]), dialog.cui-inspector[open]')) return;
+    const active = document.activeElement as HTMLElement | null;
+    const inEditable = Boolean(active?.matches?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]'));
+    if (inEditable) return;
+
+    const inQueue = Boolean(active && queueStrip.contains(active) && !active.closest('.turn-queue-search'));
+    const mod = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
+    const lower = event.key.toLowerCase();
+
+    if (mod && lower === 'a') {
+      if (!inQueue && !selectedQueueKeys.size) return;
+      const selectable = queueStrip.querySelector('.turn-queue-item:not(.turn-queue-skeleton)');
+      if (!selectable) return;
+      event.preventDefault();
+      event.stopPropagation();
+      selectAllQueuePrompts();
+      return;
+    }
+    if (mod && (lower === 'c' || lower === 'x')) {
+      const sel = window.getSelection?.();
+      if (sel && !sel.isCollapsed && sel.toString().trim()) return;
+      const focusedKey = inQueue ? active?.closest<HTMLElement>('.turn-queue-item')?.dataset?.queueKey : '';
+      const keys = selectedQueueKeys.size > 0 ? selectedQueueOrderedKeys() : (focusedKey ? [focusedKey] : []);
+      if (!keys.length) return;
+      event.preventDefault();
+      event.stopPropagation();
+      copyOrCutQueuePrompts({ keys, cut: lower === 'x' });
+      return;
+    }
+    if (mod && lower === 'v') {
+      if (!queueClipboard?.count) return;
+      if (!inQueue && !selectedQueueKeys.size && active && active !== document.body && !active.closest('#transcript, .turn-queue-strip, .chat-header, .rail-sidebar, .composer-dock')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      pasteQueuePrompts();
+      return;
+    }
+    if (!event.ctrlKey && !event.metaKey && !event.altKey && (event.key === 'Delete' || event.key === 'Backspace')) {
+      if (!selectedQueueKeys.size) return;
+      if (selectedQueuedIds().length === selectedQueueKeys.size) {
+        event.preventDefault();
+        event.stopPropagation();
+        deleteSelectedQueueRows();
+      }
+    }
+  }, true);
 
   // Clicking anywhere outside the prompt queue clears the selection (like clicking outside a file list),
   // while keeping selection alive for context menus, the queue model picker, and the combine modal.
@@ -13839,6 +13980,7 @@
       row.addEventListener('contextmenu', (event) => {
         event.preventDefault();
         event.stopPropagation();
+        lastQueueTap = null;
         closeQueuePreview();
         const rows = [...queueStrip.querySelectorAll<ClankerQueueRowElement>('.turn-queue-item:not(.turn-queue-skeleton)')];
         const idx = rows.indexOf(row);
@@ -13950,7 +14092,33 @@
             action: 'changePlace',
             run: () => openQueuePlacePicker(queuedTurnsFor(row), event.clientX, event.clientY),
           }] : []),
-          { icon: QUEUE_ICONS.copy, text: 'Copy', action: 'copy', run: () => { void copyToClipboard(String((scheduled ? row.queueEntry.prompt : row.queueEntry.text) || ''), 'prompt'); } },
+          {
+            icon: QUEUE_ICONS.copy,
+            text: selectedQueueKeys.size >= 2 && selectedQueueKeys.has(row.dataset.queueKey) ? `Copy ${selectedQueueKeys.size} prompts` : 'Copy',
+            hint: isMac ? '⌘C' : 'Ctrl+C',
+            action: 'copy',
+            run: () => {
+              const keys = selectedQueueKeys.has(row.dataset.queueKey) && selectedQueueKeys.size >= 2 ? selectedQueueOrderedKeys() : [row.dataset.queueKey];
+              copyOrCutQueuePrompts({ keys, cut: false });
+            },
+          },
+          {
+            icon: QUEUE_ICONS.cut,
+            text: selectedQueueKeys.size >= 2 && selectedQueueKeys.has(row.dataset.queueKey) ? `Cut ${selectedQueueKeys.size} prompts` : 'Cut',
+            hint: isMac ? '⌘X' : 'Ctrl+X',
+            action: 'cut',
+            run: () => {
+              const keys = selectedQueueKeys.has(row.dataset.queueKey) && selectedQueueKeys.size >= 2 ? selectedQueueOrderedKeys() : [row.dataset.queueKey];
+              copyOrCutQueuePrompts({ keys, cut: true });
+            },
+          },
+          ...(queueClipboard?.count ? [{
+            icon: QUEUE_ICONS.paste,
+            text: queueClipboard.count === 1 ? 'Paste prompt' : `Paste ${queueClipboard.count} prompts`,
+            hint: isMac ? '⌘V' : 'Ctrl+V',
+            action: 'paste',
+            run: () => { pasteQueuePrompts(); },
+          }] : []),
           {
             icon: QUEUE_ICONS.select,
             text: selectedQueueKeys.has(row.dataset.queueKey) ? 'Deselect prompt' : 'Select prompt',
@@ -13958,7 +14126,7 @@
             run: () => handleQueueModifierClick({ ctrlKey: true }, row),
           },
           ...(rows.length > 1 && rows.some(item => !item.queueEntry?.editing && !selectedQueueKeys.has(item.dataset.queueKey)) ? [{
-            icon: QUEUE_ICONS.select, text: 'Select all prompts', action: 'selectAllPrompts', run: selectAllQueuePrompts,
+            icon: QUEUE_ICONS.select, text: 'Select all prompts', hint: isMac ? '⌘A' : 'Ctrl+A', action: 'selectAllPrompts', run: selectAllQueuePrompts,
           }] : []),
           { divider: true },
           { icon: QUEUE_ICONS.remove, text: 'Delete', action: 'delete', danger: true, run: () => deleteQueueRow(row, scheduled) },
@@ -14065,6 +14233,31 @@
         row.insertBefore(placeBadge, row.querySelector(':scope > .turn-queue-files, :scope > .turn-queue-controls'));
       }
       row.queuePlaceKey = placeKeyNow;
+    }
+    const sourceChat = !scheduled && entry.sourceChat?.chatId && entry.sourceChat.chatId !== currentChatId ? entry.sourceChat : null;
+    const sourceChatKey = sourceChat ? `${sourceChat.chatId}:${sourceChat.title || ''}:${sourceChat.projectName || ''}` : '';
+    if (row.queueSourceChatKey !== sourceChatKey) {
+      row.querySelector('.turn-queue-source-badge')?.remove();
+      if (sourceChat) {
+        const srcBadge = document.createElement('button');
+        srcBadge.type = 'button';
+        srcBadge.className = 'turn-queue-source-badge';
+        srcBadge.innerHTML = `${QUEUE_ICONS.link}<span></span>`;
+        const shortLabel = sourceChat.title || sourceChat.projectName || 'Other chat';
+        srcBadge.querySelector('span')!.textContent = `From: ${shortLabel}`;
+        const projPart = sourceChat.projectName ? ` (${sourceChat.projectName})` : '';
+        srcBadge.title = `Context linked to "${shortLabel}"${projPart} · Click to remove link`;
+        srcBadge.setAttribute('aria-label', `Context linked to ${shortLabel}. Click to unlink`);
+        srcBadge.addEventListener('click', (event) => {
+          event.stopPropagation();
+          delete entry.sourceChat;
+          queueAction('clearQueuedSourceChat', { id: entry.id });
+          renderTurnQueue();
+          showToast('Removed cross-chat context link');
+        });
+        row.insertBefore(srcBadge, row.querySelector(':scope > .turn-queue-files, :scope > .turn-queue-controls'));
+      }
+      row.queueSourceChatKey = sourceChatKey;
     }
     const files = entry.files || (scheduled ? (entry.attachments || []).map(file => ({ name: file.name, mime: file.mimeType })) : []);
     const quotes = parsedPrompt.quotes;
@@ -14307,6 +14500,20 @@
       const selectBar = document.createElement('div');
       selectBar.className = 'turn-queue-select-bar';
       selectBar.hidden = true;
+      const copySelBtn = document.createElement('button');
+      copySelBtn.type = 'button';
+      copySelBtn.className = 'turn-queue-btn is-icon qc-copy-sel-btn';
+      copySelBtn.innerHTML = QUEUE_ICONS.copy;
+      copySelBtn.title = 'Copy selected prompts (Ctrl+C)';
+      copySelBtn.setAttribute('aria-label', 'Copy selected prompts');
+      copySelBtn.addEventListener('click', () => copyOrCutQueuePrompts({ cut: false }));
+      const cutSelBtn = document.createElement('button');
+      cutSelBtn.type = 'button';
+      cutSelBtn.className = 'turn-queue-btn is-icon qc-cut-sel-btn';
+      cutSelBtn.innerHTML = QUEUE_ICONS.cut;
+      cutSelBtn.title = 'Cut selected prompts (Ctrl+X)';
+      cutSelBtn.setAttribute('aria-label', 'Cut selected prompts');
+      cutSelBtn.addEventListener('click', () => copyOrCutQueuePrompts({ cut: true }));
       const combineBtn = document.createElement('button');
       combineBtn.type = 'button';
       combineBtn.className = 'turn-queue-btn is-primary qc-combine-btn';
@@ -14322,7 +14529,14 @@
       clearSelBtn.title = 'Clear selection (Esc)';
       clearSelBtn.setAttribute('aria-label', 'Clear selection');
       clearSelBtn.addEventListener('click', () => clearQueueSelection());
-      selectBar.append(moveBtn, combineBtn, clearSelBtn);
+      selectBar.append(copySelBtn, cutSelBtn, moveBtn, combineBtn, clearSelBtn);
+      const pasteBtn = document.createElement('button');
+      pasteBtn.type = 'button';
+      pasteBtn.className = 'turn-queue-btn queue-paste-btn';
+      pasteBtn.hidden = true;
+      pasteBtn.innerHTML = `${QUEUE_ICONS.paste}<span>Paste</span>`;
+      pasteBtn.setAttribute('aria-label', 'Paste queued prompts');
+      pasteBtn.addEventListener('click', () => pasteQueuePrompts());
       const compactBtn = document.createElement('button');
       compactBtn.type = 'button';
       compactBtn.className = 'turn-queue-btn is-icon queue-compact-btn';
@@ -14408,7 +14622,7 @@
         routineUI?.openSplitPopover(splitBtn, seeds);
       });
       // The pill sits where the search button was: opening swaps one for the other, in the header's free space.
-      head.append(title, selectBar, undoGrouping, splitBtn, compactBtn, searchBar, searchBtn, transport);
+      head.append(title, selectBar, pasteBtn, undoGrouping, splitBtn, compactBtn, searchBar, searchBtn, transport);
       queueStrip.append(head);
     }
     const title = head.querySelector(':scope > span'), label = turnQueueTitle();
@@ -14463,6 +14677,7 @@
       });
     }
     syncQueueSelectionUi();
+    syncQueueClipboardUi();
     renderQueueSearchHighlights();
     updateQueueMaxHeight();
   }
@@ -16925,7 +17140,41 @@
   function appendMarkdownHtml(frag, segment, notes) {
     if (!segment.trim()) return;
     mdParseTemplate.innerHTML = renderBlocks(segment, notes);
-    frag.appendChild(mdParseTemplate.content);
+    const content = mdParseTemplate.content;
+    // Add a quiet hover-revealed Copy button on plain assistant blockquotes so prompts, drafts,
+    // and templates quoted in Markdown are 1-click copyable without extra prompt rules.
+    for (const bq of content.querySelectorAll('blockquote:not(.quote-card):not(.md-alert)')) {
+      if (bq.parentElement?.closest('blockquote')) continue;
+      if (!bq.textContent?.trim()) continue;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'blockquote-copy-btn';
+      btn.title = 'Copy';
+      btn.setAttribute('aria-label', 'Copy quoted text');
+      btn.appendChild(cloneHtmlFragment(COPY_ICON));
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const clone = bq.cloneNode(true) as HTMLElement;
+        clone.querySelectorAll('.blockquote-copy-btn').forEach((n) => n.remove());
+        const txt = (clone.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
+        if (!txt) return;
+        const done = () => {
+          btn.replaceChildren(cloneHtmlFragment(CHECK_ICON));
+          btn.classList.add('copied');
+          btn.title = 'Copied';
+          setTimeout(() => {
+            btn.replaceChildren(cloneHtmlFragment(COPY_ICON));
+            btn.classList.remove('copied');
+            btn.title = 'Copy';
+          }, 1400);
+        };
+        if (navigator.clipboard?.writeText) {
+          navigator.clipboard.writeText(txt).then(done).catch(() => {});
+        }
+      });
+      bq.appendChild(btn);
+    }
+    frag.appendChild(content);
   }
 
   // ---------- Syntax colouring: Shiki (media/vendor/shiki) with the editor's own theme ----------
@@ -17283,6 +17532,12 @@
       loadImage: (src) => loadPreview(src),
       onStateChange: handleUiBlockStateChange,
       onActionPrompt: submitUiActionPrompt,
+      onCopyText: (text) => {
+        void copyToClipboard(text, 'text');
+      },
+      onDownloadData: (payload) => {
+        vscode.postMessage({ type: 'downloadWidgetFile', ...payload });
+      },
       onPrefillPrompt: (text) => {
         if (!text || composerEl.classList.contains('is-voice')) return;
         promptInput.value = text;
@@ -20232,29 +20487,108 @@
     }
     showToast(`Copied ${noun || 'text'}.`);
   }
-  function inspectBlockSource(source: string) {
+  function unwrapWidgetExportSource(source: string): { isWidget: boolean; title: string; code: string; prettyJson: string } {
+    try {
+      const parsed = JSON.parse(source);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const prettyJson = JSON.stringify(parsed, null, 2);
+        const title = typeof parsed.title === 'string' ? parsed.title.trim() : '';
+        if (parsed.type === 'widget') {
+          let code = typeof parsed.code === 'string' ? parsed.code.trim() : '';
+          if (!code) {
+            const parts: string[] = [];
+            if (typeof parsed.css === 'string' && parsed.css.trim()) parts.push(`<style>\n${parsed.css.trim()}\n</style>`);
+            if (typeof parsed.html === 'string' && parsed.html.trim()) parts.push(parsed.html.trim());
+            const js = typeof parsed.js === 'string' ? parsed.js : (typeof parsed.script === 'string' ? parsed.script : '');
+            if (js.trim()) parts.push(`<script>\n${js.trim()}\n</script>`);
+            code = parts.join('\n\n');
+          }
+          return { isWidget: true, title, code, prettyJson };
+        }
+        return { isWidget: false, title, code: prettyJson, prettyJson };
+      }
+    } catch {}
+    return { isWidget: true, title: '', code: String(source || '').trim(), prettyJson: String(source || '').trim() };
+  }
+  function formatBlockCodeFence(source: string, isWidget = false): string {
+    const info = unwrapWidgetExportSource(source);
+    const widget = isWidget || info.isWidget;
+    const body = (widget ? info.code : info.prettyJson).replace(/\r\n/g, '\n').trimEnd();
+    let maxTicks = 2;
+    for (const m of body.matchAll(/`{3,}/g)) {
+      if (m[0].length > maxTicks) maxTicks = m[0].length;
+    }
+    const fence = '`'.repeat(maxTicks + 1);
+    const header = widget
+      ? (info.title ? `clanker-widget title=${JSON.stringify(info.title)}` : 'clanker-widget')
+      : 'clanker-ui';
+    return `${fence}${header}\n${body}\n${fence}`;
+  }
+  function exportUiBlock(block: HTMLElement | null, source: string, format: 'html' | 'json' | 'markdown') {
+    const isWidget = block?.dataset?.cuiType === 'widget';
+    const title = block?.querySelector('.cui-title, .cui-subtitle-head')?.textContent?.trim() || '';
+    const theme = document.body.classList.contains('vscode-light') ? 'light' : 'dark';
+    vscode.postMessage({
+      type: 'exportUiBlock',
+      source,
+      format,
+      title,
+      theme,
+      kind: isWidget ? 'widget' : 'ui',
+    });
+  }
+  function inspectBlockSource(source: string, block: HTMLElement | null = null) {
+    const info = unwrapWidgetExportSource(source);
+    const isWidget = block?.dataset?.cuiType === 'widget' || info.isWidget;
     const dialog = document.createElement('dialog');
     dialog.className = 'cui-inspector';
-    dialog.setAttribute('aria-label', 'Inspect JSON');
-    dialog.innerHTML = '<header><strong>Source JSON</strong><button type="button">Copy JSON</button><button type="button">Close</button></header><pre class="cui-raw"></pre>';
-    const [copy, close] = dialog.querySelectorAll('button');
+    dialog.setAttribute('aria-label', isWidget ? 'Inspect widget source' : 'Inspect JSON');
+    const heading = isWidget ? 'Widget Source' : 'Source JSON';
+    const saveLabel = isWidget ? 'Save .md' : 'Save JSON';
+    dialog.innerHTML = `<header><strong>${heading}</strong><button type="button" data-act="html">Export HTML</button><button type="button" data-act="save">${saveLabel}</button><button type="button" data-act="copy">Copy code block</button><button type="button" data-act="close">Close</button></header><pre class="cui-raw"></pre>`;
     const pre = dialog.querySelector('pre');
-    try { pre.textContent = JSON.stringify(JSON.parse(source), null, 2); }
-    catch { pre.textContent = source; }
-    copy.onclick = () => { void copyToClipboard(source, 'JSON'); };
-    close.onclick = () => dialog.close();
+    pre.textContent = isWidget ? info.code : info.prettyJson;
+    (dialog.querySelector('[data-act="html"]') as HTMLButtonElement).onclick = () => {
+      exportUiBlock(block, source, 'html');
+    };
+    (dialog.querySelector('[data-act="save"]') as HTMLButtonElement).onclick = () => {
+      exportUiBlock(block, source, isWidget ? 'markdown' : 'json');
+    };
+    (dialog.querySelector('[data-act="copy"]') as HTMLButtonElement).onclick = () => {
+      void copyToClipboard(formatBlockCodeFence(source, isWidget), isWidget ? 'widget code block' : 'clanker-ui code block');
+    };
+    (dialog.querySelector('[data-act="close"]') as HTMLButtonElement).onclick = () => dialog.close();
     dialog.addEventListener('close', () => dialog.remove(), { once: true });
     document.body.append(dialog);
     dialog.showModal();
   }
+  function blockExportFileBase(el: HTMLElement | null, fallback = 'visual'): string {
+    const title = el?.querySelector('.cui-title, .cui-subtitle-head')?.textContent || el?.dataset?.cuiType || fallback;
+    return title.trim().replace(/[^\p{L}\p{N} _.-]+/gu, '_').slice(0, 100) || fallback;
+  }
   function downloadChartSvg(chart: HTMLElement) {
-    const title = chart.querySelector('.cui-title, .cui-subtitle-head')?.textContent || chart.dataset.cuiType || 'chart';
-    const name = title.trim().replace(/[^\p{L}\p{N} _.-]+/gu, '_').slice(0, 100) + '.svg';
+    const name = blockExportFileBase(chart, 'chart') + '.svg';
     const svg = window.ClankerUiBlocks.chartSvg(chart);
     const reader = new FileReader();
     reader.onload = () => vscode.postMessage({ type: 'downloadAttachment', name, dataUrl: reader.result });
     reader.onerror = () => showToast('Could not export this chart.', { error: true });
     reader.readAsDataURL(new Blob([svg], { type: 'image/svg+xml' }));
+  }
+  async function downloadWidgetGraphic(block: HTMLElement, kind: 'svg' | 'png') {
+    const name = blockExportFileBase(block, 'widget') + (kind === 'png' ? '.png' : '.svg');
+    try {
+      const data = await window.ClankerUiBlocks.captureWidget(block, kind);
+      if (kind === 'png') {
+        vscode.postMessage({ type: 'downloadAttachment', name, dataUrl: data });
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => vscode.postMessage({ type: 'downloadAttachment', name, dataUrl: reader.result });
+      reader.onerror = () => showToast('Could not export widget SVG.', { error: true });
+      reader.readAsDataURL(new Blob([data], { type: 'image/svg+xml' }));
+    } catch (err: any) {
+      showToast(err?.message || `Could not export widget ${kind.toUpperCase()}.`, { error: true });
+    }
   }
   function selectionUnderPointer(event) {
     const selection = window.getSelection?.();
@@ -20263,7 +20597,13 @@
     const hit = rects.some((r) => event.clientX >= r.left - 2 && event.clientX <= r.right + 2 && event.clientY >= r.top - 2 && event.clientY <= r.bottom + 2);
     return hit ? selection.toString() : '';
   }
-  function openPreviewContextMenuAt(evTarget: Element | null, clientX: number, clientY: number, selectionText = '') {
+  function openPreviewContextMenuAt(
+    evTarget: Element | null,
+    clientX: number,
+    clientY: number,
+    selectionText = '',
+    widgetCtx: { hasSvg?: boolean; hasCanvas?: boolean } | null = null,
+  ) {
     if (!window.copyTargets || !evTarget) return false;
     const targets = window.copyTargets.targetsAt(evTarget, { selection: selectionText });
     const badge = evTarget?.closest?.<HTMLElement>('#transcript .file-badge');
@@ -20324,14 +20664,77 @@
       });
     }
     const block = evTarget?.closest<HTMLElement>('.cui-card:not(.is-streaming)');
-    const source = block && window.ClankerUiBlocks?.sourceFor?.(block);
-    if (source) {
+    const blockType = block?.dataset?.cuiType || '';
+    const source = block && blockType !== 'secure' && window.ClankerUiBlocks?.sourceFor?.(block);
+    if (source && block) {
+      const isWidget = blockType === 'widget';
       const chart = evTarget.closest<HTMLElement>('.cui-subcard, .cui-card');
-      if (entries.length) entries.unshift({ divider: true });
-      entries.unshift({ icon: OPEN_ICON, text: 'Inspect JSON', action: 'inspect-json', run: () => inspectBlockSource(source) });
-      if (chart?.matches('.cui-type-chart, .cui-type-plot, .cui-type-flowchart, .cui-type-timeline')) {
-        entries.unshift({ icon: DOWNLOAD_ICON, text: 'Download SVG', action: 'download-svg', run: () => downloadChartSvg(chart) });
+      const blockEntries: any[] = [
+        {
+          icon: DOWNLOAD_ICON,
+          text: 'Export standalone HTML…',
+          action: 'export-html',
+          run: () => exportUiBlock(block, source, 'html'),
+        },
+      ];
+      if (isWidget) {
+        const caps = widgetCtx || window.ClankerUiBlocks?.widgetMediaCaps?.(block) || { hasSvg: false, hasCanvas: false };
+        if (caps.hasSvg) {
+          blockEntries.push({
+            icon: DOWNLOAD_ICON,
+            text: 'Download SVG…',
+            action: 'download-svg',
+            run: () => { void downloadWidgetGraphic(block, 'svg'); },
+          });
+        }
+        if (caps.hasCanvas) {
+          blockEntries.push({
+            icon: DOWNLOAD_ICON,
+            text: 'Download PNG…',
+            action: 'download-png',
+            run: () => { void downloadWidgetGraphic(block, 'png'); },
+          });
+        }
+        blockEntries.push({
+          icon: DOWNLOAD_ICON,
+          text: 'Export code block…',
+          action: 'export-code',
+          run: () => exportUiBlock(block, source, 'markdown'),
+        });
+      } else {
+        const canSvg = Boolean(
+          chart?.matches('.cui-type-chart, .cui-type-plot, .cui-type-flowchart, .cui-type-timeline, .cui-type-svg, .cui-type-sequence, .cui-type-heatmap, .cui-type-map')
+          || chart?.querySelector('svg'),
+        );
+        if (canSvg && chart) {
+          blockEntries.push({
+            icon: DOWNLOAD_ICON,
+            text: 'Download SVG…',
+            action: 'download-svg',
+            run: () => downloadChartSvg(chart),
+          });
+        }
+        blockEntries.push({
+          icon: DOWNLOAD_ICON,
+          text: 'Export JSON…',
+          action: 'export-json',
+          run: () => exportUiBlock(block, source, 'json'),
+        });
       }
+      blockEntries.push({
+        icon: COPY_ICON,
+        text: 'Copy code block',
+        action: 'copy-code-block',
+        run: () => { void copyToClipboard(formatBlockCodeFence(source, isWidget), isWidget ? 'widget code block' : 'clanker-ui code block'); },
+      });
+      blockEntries.push({
+        icon: OPEN_ICON,
+        text: isWidget ? 'Inspect source' : 'Inspect JSON',
+        action: 'inspect-json',
+        run: () => inspectBlockSource(source, block),
+      });
+      if (entries.length) entries.unshift({ divider: true });
+      entries.unshift(...blockEntries);
     }
     if (badge && !badge.dataset.line && (badge.dataset.ext === 'pdf'
       || ['text', 'doc', 'docx'].includes(attachmentDocKind({ name: badge.dataset.path }, { requireUri: false })))) {
@@ -20377,6 +20780,14 @@
     if (evTarget?.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return;
     event.preventDefault(); // never the generic Cut/Copy/Paste, which copies nothing unless something is selected
     openPreviewContextMenuAt(evTarget, event.clientX, event.clientY, selectionUnderPointer(event));
+  });
+
+  // Forward right-clicks inside sandboxed clanker-widget iframes into the native Visual actions menu.
+  document.addEventListener('cui-widget-contextmenu', (event: Event) => {
+    const custom = event as CustomEvent<{ clientX: number; clientY: number; hasSvg?: boolean; hasCanvas?: boolean }>;
+    const card = (event.target as Element | null)?.closest?.<HTMLElement>('.cui-card:not(.is-streaming)');
+    if (!card || !custom.detail) return;
+    openPreviewContextMenuAt(card, custom.detail.clientX, custom.detail.clientY, '', custom.detail);
   });
 
   // Touch long-press on inline image/video/PDF previews opens the same quick-actions menu (Download, Mark up, Enlarge, etc.).
@@ -31272,6 +31683,7 @@
         if (chatLoadingSkeletonFrame) { cancelAnimationFrame(chatLoadingSkeletonFrame); chatLoadingSkeletonFrame = 0; }
         deferCodeHighlighting();
         isChatSwitching = false;
+        document.body.classList.remove('cui-widget-expanded-open');
         if (message.chat?.id !== currentChatId) {
           const cleanOutgoingDraft = composerTextWithoutLiveHover(promptInput.value);
           const hadDraft = Boolean(cleanOutgoingDraft || attachments.length || replyQuotes.length || selectedSkills.length || mentioned.size || liveVoiceSession);
@@ -31418,6 +31830,44 @@
       case 'startWaiting': {
         if (isChatSwitching || (message.chatId && message.chatId !== currentChatId)) break;
         showStartWait(message);
+        break;
+      }
+      case 'queueClipboardState': {
+        queueClipboard = message.clipboard && message.clipboard.count > 0 ? message.clipboard : null;
+        syncQueueClipboardUi();
+        break;
+      }
+      case 'queuePromptsCopied': {
+        queueClipboard = message.clipboard && message.clipboard.count > 0 ? message.clipboard : null;
+        syncQueueClipboardUi();
+        const count = queueClipboard?.count || 0;
+        if (count > 0) {
+          const attPart = queueClipboard.attachmentCount > 0
+            ? ` + ${queueClipboard.attachmentCount} attachment${queueClipboard.attachmentCount === 1 ? '' : 's'}`
+            : '';
+          const verb = message.cut ? 'Cut' : 'Copied';
+          const tail = message.cut ? ' · Ctrl+V in any chat · Ctrl+Z to undo' : ' · Ctrl+V to paste';
+          showToast(`${verb} ${count === 1 ? 'prompt' : `${count} prompts`}${attPart}${tail}`);
+        }
+        break;
+      }
+      case 'queuePromptsPasted': {
+        if (message.chatId && message.chatId !== currentChatId) break;
+        const count = Number(message.count) || 0;
+        const attCount = Number(message.attachmentCount) || 0;
+        const pastedIds = Array.isArray(message.pastedIds) ? message.pastedIds : [];
+        if (pastedIds.length) {
+          selectedQueueKeys.clear();
+          for (const id of pastedIds) selectedQueueKeys.add(`turn:${id}`);
+          lastSelectedQueueKey = `turn:${pastedIds[pastedIds.length - 1]}`;
+          syncQueueSelectionUi();
+        }
+        if (count > 0) {
+          const attPart = attCount > 0 ? ` + ${attCount} attachment${attCount === 1 ? '' : 's'}` : '';
+          const linkPart = message.linkedSourceChat?.title ? ` · linked to "${message.linkedSourceChat.title}"` : '';
+          const pausePart = message.pausedForReview ? ' · paused to review' : '';
+          showToast(`Pasted ${count === 1 ? 'prompt' : `${count} prompts`}${attPart}${linkPart}${pausePart}`);
+        }
         break;
       }
       case 'turnQueue': {

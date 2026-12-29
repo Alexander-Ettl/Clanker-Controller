@@ -1,0 +1,18 @@
+{
+  "title": "Windows",
+  "idea": "Call up one bar on your desktop and open just the windows you need.",
+  "theme": "dark",
+  "signature": "From any app",
+  "notes": {
+    "home": "The bar opens on the desktop with three ways into the new folder.",
+    "chat": "The two changed cells stay in view beside the conversation about the quote.",
+    "files": "Searching for quote unfolds a readable copy of the supplier’s revision right in the bar.",
+    "write": "Edit the page directly and compare Claude’s shorter route with your wording in the margin.",
+    "pdf": "The highlighted clause, your note and the empty signature line share one view.",
+    "photo": "Compare the lighter hall with the original while adjusting it in the floating drawer.",
+    "video": "The strip keeps the chosen eight seconds between two handles beneath the playing clip.",
+    "context": "A window beside the chat shows what Claude can see, what it may open and what was sent.",
+    "agents": "Open the stack to review the draft while the other jobs continue beside it.",
+    "signature": "Call up the bar over Mail and take just the selected sentence with you."
+  }
+}

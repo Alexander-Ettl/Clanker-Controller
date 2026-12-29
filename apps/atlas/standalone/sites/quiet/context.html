@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>What Claude can see · Between Tides</title>
+  <link rel="stylesheet" href="../../kit/clanker.css">
+  <link rel="stylesheet" href="site.css">
+  <script src="../../kit/frame.js" defer></script>
+  <style>
+    .access .column { grid-template-rows: var(--top) minmax(0, 1fr); }
+    .access .scroll { padding: 8px; margin-inline: -8px; align-content: center; }
+    .access .thread { padding-bottom: 0; }
+    .access .thread::before { bottom: 12px; }
+    h1 { margin: 10px 0 0; }
+    .thread section + section { margin-top: clamp(20px, 4vh, 48px); }
+    @media (max-height: 790px) { .thread section + section { margin-top: 20px; } }
+    .access .byline { margin-block: 0 8px; }
+    .access .prose { line-height: 1.45; }
+    .current-view, .summary { margin-top: 16px; }
+    .access .actions { margin-top: 10px; gap: 20px; font-size: var(--label); color: var(--muted); }
+    .access li { line-height: 1.65; }
+    .access li time { display: inline-block; width: 58px; font-variant-numeric: tabular-nums; font-size: var(--label); }
+    .access .sent { margin-top: 8px; }
+    #view { width: 536px; }
+    #view label, #folders label { padding: 5px 0; }
+    #view .meta { margin-left: auto; }
+    #view .row .meta { text-align: right; }
+    [data-memory=forgot] .memory, [data-fresh=yes] .current-view { display: none; }
+    [data-memory=forgot] .forgot, [data-fresh=yes] .summary { display: block; }
+    .access:has(#view input[checked]:not(:checked), #view input:not([checked]):checked) .estimate,
+    [data-memory=forgot] .estimate { display: none; }
+    .access:has(#view input[checked]:not(:checked), #view input:not([checked]):checked) .updated,
+    [data-memory=forgot] .updated { display: inline; }
+    .access:has(#contracts:checked) .contracts { display: inline; }
+  </style>
+</head>
+<body class="access">
+  <main class="column" aria-label="What Claude can see">
+    <header class="mast">
+      <button class="word project" popovertarget="project"><img class="brand" width="22" height="22" src="../../kit/marks/clanker.svg" alt="">Between Tides <svg aria-hidden="true" class="icon down"><use href="../../kit/icons.svg#chevron-down"></use></svg></button>
+      <nav id="project" popover class="menu" aria-label="Between Tides">
+        <p class="meta">Documents / Between Tides</p>
+        <a class="word" href="signature.html">Today</a>
+        <a class="word" href="chat.html">Glass quote</a>
+        <a class="word" href="agents.html">Work in progress</a>
+        <a class="word" href="context.html">What Claude can see</a>
+      </nav>
+      <a class="word" href="chat.html">Back to chat</a>
+    </header>
+    <div class="scroll">
+      <div class="thread">
+        <section>
+          <div class="byline stop muted"><a class="link" href="chat.html">Glass quote</a> · <button class="link" popovertarget="past">Earlier answers</button></div>
+          <h1>What Claude can see</h1>
+          <div class="current-view">
+            <p class="prose"><span class="estimate">Claude has <button class="link" popovertarget="view">8 things in view</button> including the quote, budget, proposal and agreement. That’s about a third of what Claude can keep in mind.</span><span class="redo updated">You changed <button class="link" popovertarget="view">what’s in view</button> for this chat.</span></p>
+            <div class="actions">
+              <button class="link" popovertarget="view">Add or remove files</button>
+              <button class="link" data-set="fresh=yes">Start fresh and keep the summary</button>
+            </div>
+          </div>
+          <div class="redo summary"><p class="prose">Claude has a summary of the glass quote conversation.</p><button class="link meta" data-set="fresh=no">Undo</button></div>
+        </section>
+        <section>
+          <h2 class="byline stop">What Claude remembers</h2>
+          <p class="prose memory">“Jonas prefers short emails.”</p>
+          <div class="actions memory">Since 8 January <button class="link" data-set="memory=forgot">Forget</button></div>
+          <p class="redo forgot">Forgotten. <button class="link" data-set="memory=restore">Undo</button></p>
+        </section>
+        <section>
+          <h2 class="byline stop">What Claude may open</h2>
+          <p class="prose">Claude can look in Between Tides when needed. <strong>Private</strong><span class="redo contracts">, <strong>Contracts</strong></span> and everything outside the project are off limits.</p>
+          <div class="actions"><button class="link" popovertarget="folders">Change folder access</button></div>
+        </section>
+        <section>
+          <h2 class="byline stop">What left this computer today</h2>
+          <ul>
+            <li><time>09:38</time>Claude (Anthropic) received text from 4 files and 6 site photos for the glass quote.</li>
+            <li><time>09:18</time>Codex (OpenAI) received 12 stills from <a class="link" href="video.html">Teaser.mp4</a> for captions.</li>
+            <li><time>09:12</time>Gemini (Google) has received 131 of 214 site photos for sorting.</li>
+          </ul>
+          <p class="meta sent">Only copies were sent. The originals stay here.</p>
+        </section>
+      </div>
+    </div>
+  </main>
+  <section id="view" popover>
+    <div class="row spread"><h2>In view for this chat</h2><button class="word" popovertarget="view">Done</button></div>
+    <p class="meta estimate">31% of what Claude can keep in mind</p>
+    <label class="row"><input type="checkbox" checked>Kessler agreement.pdf <span class="meta">You added it · 11%</span></label>
+    <label class="row"><input type="checkbox" checked disabled>This conversation <span class="meta">6%</span></label>
+    <label class="row"><input type="checkbox" checked>6 site photos <span class="meta">You added them · 5%</span></label>
+    <label class="row"><input type="checkbox" checked>Proposal.docx <span class="meta">Claude opened it · 4%</span></label>
+    <label class="row"><input type="checkbox" checked>Budget.xlsx <span class="meta">Claude opened it · 3%</span></label>
+    <label class="row"><input type="checkbox" checked>Glass quote rev B.pdf <span class="meta">You added it · 1%</span></label>
+    <label class="row"><input type="checkbox" checked disabled>Studio rules <span class="meta">Always on · under 1%</span></label>
+    <div class="meta">Prices without VAT. British English. Never send email without asking.</div>
+    <label class="row memory"><input type="checkbox" checked>Jonas prefers short emails. <span class="meta">8 January · under 1%</span></label>
+    <p><b>Add a file</b></p>
+    <label class="row"><input type="checkbox">Meeting notes.md</label>
+    <label class="row"><input type="checkbox">Wall texts.docx</label>
+  </section>
+  <section id="folders" popover>
+    <div class="row spread"><h2>Off limits for every AI</h2><button class="word" popovertarget="folders">Done</button></div>
+    <p>Choose folders to keep private in Between Tides.</p>
+    <label class="row"><input type="checkbox" checked disabled>Private</label>
+    <label class="row"><input type="checkbox" id="contracts">Contracts</label>
+    <p class="meta">Changing access here cannot recall copies already sent.</p>
+  </section>
+  <section id="past" popover>
+    <div class="row spread"><h2>11 January at 16:05</h2><button class="word" popovertarget="past">Close</button></div>
+    <p>Claude had <a class="link" href="files.html#wall">Wall texts.docx</a> and Meeting notes.md in view, nothing else.</p>
+  </section>
+</body>
+</html>

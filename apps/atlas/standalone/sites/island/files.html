@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Files · Clanker</title>
+  <link rel="stylesheet" href="../../kit/clanker.css">
+  <link rel="stylesheet" href="site.css">
+  <script src="../../kit/frame.js" defer></script>
+<style>
+.wall {
+  --height:min(29vh,19vw);
+  inset:52px 0 0; overflow-y:auto; scrollbar-width:thin; scrollbar-color:var(--border) transparent;
+  display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); align-content:start;
+  padding:3vh 4vw calc(var(--bar) + var(--edge) + 5vh); gap:5vh 2.6vw;
+  scroll-padding:2vh 0 calc(var(--edge) + var(--bar) + 3vh);
+}
+.wall:not(:has(.tile:target)) { mask:linear-gradient(to bottom,transparent,#000 2%,#000 85%,#0004); }
+.tile { display:flex; justify-content:center; min-width:0; }
+.open { display:flex; flex-direction:column; align-items:center; justify-content:end; gap:14px; max-width:100%; }
+.view {
+  height:var(--height); font-size:calc(var(--height) / 30); position:relative;
+  display:grid; place-items:center; max-width:100%; letter-spacing:normal;
+  transition:transform .28s var(--ease);
+}
+.open:is(:hover,:focus-visible) .view { transform:scale(1.035) translateY(-3px); }
+.view > :is(img,article) { width:100%; height:100%; object-fit:cover; border-radius:.65em; box-shadow:var(--file-edge); }
+.filename { font-size:15px; font-weight:520; }
+.filename small { margin-left:9px; font-weight:420; }
+.portrait { width:22em; }
+.view .cover { font-size:1.55em; border-radius:.42em; }
+.letter { background:var(--paper); color:var(--print); padding:2em; font:1em/1.36 var(--font-document); text-align:left; }
+.letter:not(.invoice,.labels,.notes) { font-size:.83em; }
+.letter header { font-size:.87em; padding-bottom:.8em; border-bottom:1px solid #29303850; }
+.letter h2 { font-size:1.75em; letter-spacing:-.04em; margin:.65em 0 .1em; }
+.letter h3 { font-size:1.2em; margin-top:.85em; }
+.letter p { margin-top:.55em; }
+.letter mark { background:#ffed93; color:inherit; }
+.invoice { font: .96em/1.36 var(--font); padding:2.4em; }
+.invoice header { font-size:1.55em; color:#215284; font-weight:720; letter-spacing:-.05em; }
+.invoice p { margin-top:1.7em; }
+.invoice strong { display:block; font-size:1.6em; border-block:1px solid #29303850; padding:.45em 0; margin:.5em 0; text-align:right; }
+.labels img { width:100%; height:10em; object-fit:cover; }
+.labels p,.notes p { font-size:1.24em; }
+.notes { font-family:var(--font); }
+.ledger,.landscape,.case-view,.movie,.pile { width:38em; }
+.ledger article { background:white; color:var(--print); padding:1.85em 1.4em; height:auto; }
+.ledger h2 { font-size:2em; letter-spacing:-.05em; margin-bottom:.62em; }
+.ledger .costs { font-size:1.1em; }
+.ledger :is(td,th) { padding:.44em .55em; }
+.view > img { height:auto; border-radius:1em; }
+.landscape img { aspect-ratio:4/3; }
+.movie img,.case-view img { aspect-ratio:16/10; }
+.duration { position:absolute; display:flex; align-items:center; gap:5px; right:10px; bottom:calc(50% - min(6.55vw,var(--height) * .396) + 10px); padding:3px 7px; color:white; background:#080910b3; font:540 13px var(--font); border-radius:7px; }
+.duration svg { fill:white; width:10px; }
+[data-theme=light] .case-view img:first-child,[data-theme=dark] .case-view img:last-child { display:none; }
+.pile > * { grid-area:1/1; }
+.pile > img { width:89%; aspect-ratio:1.46; border:2px solid #fffd; }
+.pile > :nth-last-child(n+4) { display:none; }
+.pile > :nth-last-child(3) { transform:rotate(-7deg) translate(-2%,-4%); }
+.pile > :nth-last-child(2) { transform:rotate(6deg) translate(2%,-3%); }
+.pile > :last-child { transform:translateY(4%); }
+.papers { width:21em; }
+.papers > article { font-size:.91em; height:30em; }
+.private { width:30em; }
+.private .locked-folder { position:relative; font-size:2.3em; }
+.inspect,.private-link,.contract-link { display:none; }
+body:has(.tile:target) .inspect,body:has(#private:target) .private-link,body:has(#contracts:target) .contract-link { display:flex; }
+.wall:has(.tile:target) { --height:min(69vh,52vw); grid-template-columns:1fr; align-content:center; padding:0 3vw calc(var(--edge) + var(--bar) + 55px); }
+.wall:has(.tile:target) .tile:not(:target) { display:none; }
+.tile:target .open { cursor:default; }
+.tile:target article { user-select:text; pointer-events:auto; cursor:text; }
+.tile:target .view { transform:none; }
+#photos:target .pile { width:100%; grid-template-columns:repeat(3,1fr); grid-template-rows:repeat(3,1fr); gap:1vh; }
+#photos:target img { display:block; grid-area:auto; transform:none; border:none; width:100%; height:100%; min-height:0; aspect-ratio:1.8; }
+.find { position:relative; }
+.find svg { position:absolute; left:9px; pointer-events:none; }
+.find select { font:inherit; color:inherit; background:none; border:none; cursor:pointer; padding:6px 0 6px 26px; field-sizing:content; max-width:224px; }
+.find option { color:var(--text-primary); background:var(--surface); }
+body:has(.tile:target) :is(.find,.find + .sep) { display:none; }
+body:has(option:checked:not([value=""])) .find { color:var(--mark); background:var(--tint); }
+body:has(option:checked:not([value=""])) .wall:not(:has(.tile:target)) {
+  --height:min(62vh,46vw); grid-template-columns:1fr; align-content:center; mask:none; padding-top:0;
+}
+body:has(option:checked:not([value=""])) .duration { bottom:calc(50% - var(--height) * .396 + 12px); }
+@media (max-height:780px) {
+  .wall { --height:28vh; padding-top:2vh; gap:4vh 2.6vw; }
+  .wall:has(.tile:target) { --height:62vh; }
+}
+body:has(option[value="write"]:checked) .wall:not(:has(:target)) .tile:not([data-file="write"]),
+body:has(option[value="budget"]:checked) .wall:not(:has(:target)) .tile:not([data-file="budget"]),
+body:has(option[value="photo"]:checked) .wall:not(:has(:target)) .tile:not([data-file="photo"]),
+body:has(option[value="pdf"]:checked) .wall:not(:has(:target)) .tile:not([data-file="pdf"]),
+body:has(option[value="photos"]:checked) .wall:not(:has(:target)) .tile:not([data-file="photos"]),
+body:has(option[value="quote"]:checked) .wall:not(:has(:target)) .tile:not([data-file="quote"]),
+body:has(option[value="video"]:checked) .wall:not(:has(:target)) .tile:not([data-file="video"]),
+body:has(option[value="texts"]:checked) .wall:not(:has(:target)) .tile:not([data-file="texts"]),
+body:has(option[value="notes"]:checked) .wall:not(:has(:target)) .tile:not([data-file="notes"]),
+body:has(option[value="case"]:checked) .wall:not(:has(:target)) .tile:not([data-file="case"]),
+body:has(option[value="contracts"]:checked) .wall:not(:has(:target)) .tile:not([data-file="contracts"]),
+body:has(option[value="private"]:checked) .wall:not(:has(:target)) .tile:not([data-file="private"]) { display:none; }
+</style>
+</head>
+<body class="files">
+  <header class="top"><div class="lights" aria-hidden="true"><i></i><i></i><i></i></div><h1>Between Tides</h1></header>
+<main class="stage wall" id="wall" aria-label="Between Tides files">
+  <div class="tile" data-file="write">
+    <a class="open" href="write.html" aria-label="Open Proposal.docx">
+      <div class="view portrait" data-miniature><article class="cover"><img width="960" height="539" src="../../assets/surf-aerial.webp" alt=""><div><span>Studio Halden</span><strong>Between<br><em>Tides</em></strong><span>Kessler Museum</span></div></article></div>
+      <span class="filename">Proposal.docx</span>
+    </a>
+  </div>
+  <div class="tile" data-file="budget" id="budget">
+    <a class="open" href="#budget" aria-label="Open Budget.xlsx">
+      <div class="view ledger" data-miniature><article><h2>Between Tides</h2><table class="costs"><thead><tr><th>Item</th><th>Before</th><th>Now</th></tr></thead><tbody><tr><td>Fabrication</td><td>€48,200</td><td >€48,200</td></tr>
+<tr><td>Lighting</td><td>€17,600</td><td >€17,600</td></tr>
+<tr><td>Glass and cases</td><td>€31,500</td><td class="changed">€34,900</td></tr>
+<tr><td>Transport and insurance</td><td>€12,900</td><td >€12,900</td></tr>
+<tr><td>Graphics and print</td><td>€9,400</td><td >€9,400</td></tr>
+<tr><td>Installation crew</td><td>€22,400</td><td >€22,400</td></tr>
+<tr><td>Total</td><td>€142,000</td><td class="changed">€145,400</td></tr></tbody></table></article></div>
+      <span class="filename">Budget.xlsx</span>
+    </a>
+  </div>
+  <div class="tile" data-file="photo">
+    <a class="open" href="photo.html" aria-label="Open Kessler hall.jpg">
+      <div class="view landscape" data-miniature><img src="../../assets/venue-hall.webp" alt="Kessler Museum hall"></div>
+      <span class="filename">Kessler hall.jpg</span>
+    </a>
+  </div>
+  <div class="tile" data-file="pdf">
+    <a class="open" href="pdf.html" aria-label="Open Kessler agreement.pdf">
+      <div class="view portrait" data-miniature><article class="letter"><header>Kessler Museum · Studio Halden</header>
+<h2>Services agreement</h2><i>between Kessler Museum and Studio Halden</i>
+<h3>7 Fees and changes</h3><p>7.1 The fee covers design, fabrication and installation as described in Annex A.</p>
+<p><mark>7.2 If the total cost exceeds €145,000, the Studio shall obtain the Museum's written approval before placing further orders.</mark></p>
+<p>7.3 Invoices are payable within 30 days.</p><h3>8 Handover</h3><p>8.1 The exhibition shall be ready for inspection five working days before the opening.</p>
+<h3>Signatures</h3><span class="ink"><i>Jonas Feld</i></span></article></div>
+      <span class="filename">Kessler agreement.pdf</span>
+    </a>
+  </div>
+  <div class="tile" data-file="photos" id="photos">
+    <a class="open" href="#photos" aria-label="Open Photos">
+      <div class="view pile" data-miniature><img src="../../assets/workshop.webp" alt="workshop"><img src="../../assets/floor-plan.webp" alt="floor plan"><img src="../../assets/rocks-aerial.webp" alt="rocks aerial"><img src="../../assets/lighthouse.webp" alt="lighthouse"><img src="../../assets/tide-pools.webp" alt="tide pools"><img src="../../assets/kelp-rocks.webp" alt="kelp rocks"><img src="../../assets/surf-aerial.webp" alt="surf aerial"><img src="../../assets/cliffs.webp" alt="cliffs"><img src="../../assets/shells.webp" alt="shells"></div>
+      <span class="filename">Photos<small>214 photos</small></span>
+    </a>
+  </div>
+  <div class="tile" data-file="quote" id="quote">
+    <a class="open" href="#quote" aria-label="Open Glass quote rev B.pdf">
+      <div class="view portrait" data-miniature><article class="letter invoice"><header>Nordglas</header><h2>Quote, revision B</h2>12 January 2027
+<p>11 display case hoods, laminated safety glass, opened by one person</p><strong>€34,900</strong>
+<p>Replaces revision A (€31,500).<br>Reason: thicker glass.</p><p>Valid until 29 January 2027.<br>Delivery four weeks after the order.</p></article></div>
+      <span class="filename">Glass quote rev B.pdf</span>
+    </a>
+  </div>
+  <div class="tile" data-file="video">
+    <a class="open" href="video.html" aria-label="Open Teaser.mp4">
+      <div class="view movie" data-miniature><img src="../../assets/teaser-poster.webp" alt=""><span class="duration"><svg class="icon tiny" aria-hidden="true"><use href="../../kit/icons.svg#play"></use></svg>0:12</span></div>
+      <span class="filename">Teaser.mp4</span>
+    </a>
+  </div>
+  <div class="tile" data-file="texts" id="texts">
+    <a class="open" href="#texts" aria-label="Open Wall texts.docx">
+      <div class="view portrait" data-miniature><article class="letter labels"><img src="../../assets/kelp-rocks.webp" alt=""><h2>Between <em>Tides</em></h2><p>A limpet leaves its rock to eat. Then it finds its way back to exactly the same spot.</p><p>It gets darker here. Give your eyes a moment.</p></article></div>
+      <span class="filename">Wall texts.docx</span>
+    </a>
+  </div>
+  <div class="tile" data-file="notes" id="notes">
+    <a class="open" href="#notes" aria-label="Open Meeting notes.md">
+      <div class="view portrait" data-miniature><article class="letter notes"><header>Studio Halden</header><h2>Meeting notes</h2><p>Between Tides<br>Kessler Museum</p><h3>14 March 2027</h3></article></div>
+      <span class="filename">Meeting notes.md</span>
+    </a>
+  </div>
+  <div class="tile" data-file="case" id="case">
+    <a class="open" href="#case" aria-label="Open Display case 04.step">
+      <div class="view case-view" data-miniature><img src="../../assets/case-04-dark.webp" alt=""><img src="../../assets/case-04-light.webp" alt=""></div>
+      <span class="filename">Display case 04.step</span>
+    </a>
+  </div>
+  <div class="tile" data-file="contracts" id="contracts">
+    <a class="open" href="#contracts" aria-label="Open Contracts">
+      <div class="view pile papers" data-miniature><article class="letter invoice"><header>Nordglas</header><h2>Quote, revision B</h2>12 January 2027
+<p>11 display case hoods, laminated safety glass, opened by one person</p><strong>€34,900</strong>
+<p>Replaces revision A (€31,500).<br>Reason: thicker glass.</p><p>Valid until 29 January 2027.<br>Delivery four weeks after the order.</p></article><article class="letter"><header>Kessler Museum · Studio Halden</header>
+<h2>Services agreement</h2><i>between Kessler Museum and Studio Halden</i>
+<h3>7 Fees and changes</h3><p>7.1 The fee covers design, fabrication and installation as described in Annex A.</p>
+<p><mark>7.2 If the total cost exceeds €145,000, the Studio shall obtain the Museum's written approval before placing further orders.</mark></p>
+<p>7.3 Invoices are payable within 30 days.</p><h3>8 Handover</h3><p>8.1 The exhibition shall be ready for inspection five working days before the opening.</p>
+<h3>Signatures</h3><span class="ink"><i>Jonas Feld</i></span></article></div>
+      <span class="filename">Contracts<small>5 files</small></span>
+    </a>
+  </div>
+  <div class="tile" data-file="private" id="private">
+    <a class="open" href="#private" aria-label="Open Private">
+      <div class="view private" data-miniature><div class="locked-folder"><span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#lock"></use></svg>Private</span></div></div>
+      <span class="filename">Private<small>Off limits for every AI</small></span>
+    </a>
+  </div>
+</main>
+<footer class="dock"><div class="glass island">
+<div class="extra toolset step inspect"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder-open"></use></svg><strong>Between Tides</strong><span class="grow"></span>
+<a class="ctl contract-link" href="pdf.html">Kessler agreement.pdf <svg class="icon tiny" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up-right"></use></svg></a>
+<a class="ctl private-link" href="context.html">Manage access <svg class="icon tiny" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up-right"></use></svg></a>
+<a class="ctl" href="#wall" aria-label="Close preview" title="Close preview"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></a></div>
+<div class="step extra providers"><strong>Who should answer?</strong><span class="grow"></span><button class="ctl" data-set="who=claude" ><img class="mark" width="20" height="20" alt="" src="../../kit/marks/claude.svg">Claude</button><button class="ctl" data-set="who=codex" ><img class="mark" width="20" height="20" alt="" src="../../kit/marks/codex.svg">Codex</button><button class="ctl" data-set="who=gemini" ><img class="mark" width="20" height="20" alt="" src="../../kit/marks/gemini.svg">Gemini</button><button class="ctl" data-set="menu=none" aria-label="Close choices" title="Close choices" ><svg class="icon " aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button></div>
+<div class="bar"><a class="ctl" href="signature.html" title="Switch files on the filmstrip"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#film"></use></svg> Filmstrip</a><a class="ctl" href="chat.html" aria-label="Show chat" title="Show chat"><svg class="icon " aria-hidden="true"><use href="../../kit/icons.svg#message-circle"></use></svg></a><i class="sep"></i><label class="find ctl" title="Type a file name to find it"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#search"></use></svg><select aria-label="Find a file by name"><option value="">Find a file</option><option value="write">Proposal.docx</option><option value="budget">Budget.xlsx</option><option value="photo">Kessler hall.jpg</option><option value="pdf">Kessler agreement.pdf</option><option value="photos">Photos</option><option value="quote">Glass quote rev B.pdf</option><option value="video">Teaser.mp4</option><option value="texts">Wall texts.docx</option><option value="notes">Meeting notes.md</option><option value="case">Display case 04.step</option><option value="contracts">Contracts</option><option value="private">Private</option></select></label><i class="sep"></i><input type="text" aria-label="Ask Clanker…" placeholder="Ask Clanker…"  ><a class="ctl privacy" href="context.html" aria-label="What Claude can see" title="What Claude can see" ><svg class="icon " aria-hidden="true"><use href="../../kit/icons.svg#eye"></use></svg><span class="count">8</span></a><button class="ctl model" data-set="menu=ai|none" aria-label="Choose who answers" title="Choose who answers" ><span class="provider-now who-claude provider-default"><img class="mark" width="20" height="20" alt="" src="../../kit/marks/claude.svg"></span><span class="provider-now who-codex"><img class="mark" width="20" height="20" alt="" src="../../kit/marks/codex.svg"></span><span class="provider-now who-gemini"><img class="mark" width="20" height="20" alt="" src="../../kit/marks/gemini.svg"></span><svg class="icon tiny" aria-hidden="true"><use href="../../kit/icons.svg#chevron-up"></use></svg></button><a class="send" href="chat.html" aria-label="Ask in chat" title="Ask in chat" ><svg class="icon " aria-hidden="true"><use href="../../kit/icons.svg#arrow-up"></use></svg></a></div>
+</div><a class="glass bud" href="agents.html" aria-label="Jobs · one needs you" title="Jobs · one needs you" ><svg class="icon " aria-hidden="true"><use href="../../kit/icons.svg#activity"></use></svg></a></footer>
+</body>
+</html>

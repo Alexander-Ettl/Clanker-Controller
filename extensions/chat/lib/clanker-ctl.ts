@@ -141,17 +141,94 @@ async function waitForModule(params, { env = process.env, seconds }: { env?: Rec
   }
 }
 
-async function runCli(argv, { env = process.env, stdout = process.stdout, stderr = process.stderr } = {}) {
+async function readStreamText(stream: NodeJS.ReadableStream): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    stream.on('data', (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8')));
+    stream.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    stream.on('error', reject);
+  });
+}
+
+async function runCli(argv, { env = process.env, stdout = process.stdout, stderr = process.stderr, stdin = process.stdin } = {}) {
   const { pos, flags } = parseCliArgs(argv);
   const [group = '', sub = '', arg1 = ''] = pos;
   const print = (obj) => stdout.write(`${JSON.stringify(obj)}\n`);
 
-  if (!group || group === 'help' || flags.help) {
+  if (!group || group === 'help' || (group !== 'ui' && flags.help)) {
     print({
       ok: true,
       usage: ctlUsage(),
+      localCommands: [
+        'clanker-ctl ui export --in <spec.json|widget.html|reply.md> --out <file.html|file.json|file.md> [--format html|json|markdown] [--kind ui|widget] [--title "..."] [--theme dark|light] [--block <index>]',
+        'clanker-ctl ui assets',
+      ],
     });
     return 0;
+  }
+
+  if (group === 'ui') {
+    const uiExport = require('./clanker-ui-export.ts');
+    if (!sub || sub === 'help' || flags.help) {
+      print({
+        ok: true,
+        usage: [
+          'clanker-ctl ui export --in <spec.json|widget.html|reply.md> --out <file.html|file.json|file.md> [--format html|json|markdown] [--kind ui|widget] [--title "..."] [--theme dark|light] [--block <index>]',
+          'clanker-ctl ui export --out <file.html> --stdin [--kind ui|widget] [--title "..."]',
+          'clanker-ctl ui assets',
+        ],
+      });
+      return 0;
+    }
+    if (sub === 'assets') {
+      print({ ok: true, result: uiExport.resolveUiExportAssets({ env }) });
+      return 0;
+    }
+    if (sub === 'export') {
+      try {
+        const inPath = String(flags.in || arg1 || '').trim();
+        const outPath = String(flags.out || pos[3] || '').trim();
+        let rawInput = '';
+        if (typeof flags.spec === 'string' && flags.spec.trim()) {
+          rawInput = flags.spec;
+        } else if (typeof flags.code === 'string' && flags.code.trim()) {
+          rawInput = flags.code;
+        } else if (inPath && inPath !== '-') {
+          rawInput = fs.readFileSync(path.resolve(inPath), 'utf8');
+        } else if (flags.stdin || inPath === '-' || !(stdin as any)?.isTTY) {
+          rawInput = await readStreamText(stdin);
+        }
+        if (!rawInput.trim()) {
+          print({ ok: false, error: 'Missing input: pass --in <file>, --spec <json>, --code <html-or-md>, or pipe on stdin.' });
+          return 2;
+        }
+        const opts = {
+          format: typeof flags.format === 'string' ? flags.format : undefined,
+          kind: flags.kind === 'widget' || flags.kind === 'ui' ? flags.kind : undefined,
+          title: typeof flags.title === 'string' ? flags.title : undefined,
+          theme: flags.theme === 'light' ? 'light' : 'dark',
+          blockIndex: flags.block !== undefined ? Number(flags.block) : undefined,
+          env,
+        };
+        if (outPath) {
+          const result = uiExport.exportUiBlockToFile(rawInput, outPath, opts);
+          print({ ok: true, result });
+          return 0;
+        }
+        const built = uiExport.exportUiBlockContent(rawInput, opts);
+        if (flags.stdout) {
+          stdout.write(built.content);
+          return 0;
+        }
+        print({ ok: false, error: 'Missing --out <file> path (or pass --stdout to print content directly).' });
+        return 2;
+      } catch (err: any) {
+        print({ ok: false, error: String(err?.message || err) });
+        return 1;
+      }
+    }
+    stderr.write(`Unknown ui verb "${sub}". Use "ui export" or "ui assets".\n`);
+    return 2;
   }
 
   let op = '';

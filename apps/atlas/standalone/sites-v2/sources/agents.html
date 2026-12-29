@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1">
+ <title>Jobs · Between Tides · Clanker</title>
+ <link rel="stylesheet" href="../../kit/clanker.css">
+ <link rel="stylesheet" href="site.css">
+ <script src="../../kit/frame.js" defer></script>
+<style>
+.jobs { display:grid; grid-template-rows:auto auto repeat(5,minmax(98px,1fr)); }
+.job { display:grid; grid-template-columns:32% 9% 13% 1fr auto; align-items:center; }
+.job+.job { border-top:var(--thin); }
+.job h2 { font-size:clamp(17px,1.3vw,22px); }
+.job p { margin-top:6px; color:var(--muted); }
+.job .link { font-size:14px; }
+.labels { padding:0 0 12px; }
+.labels .link { grid-column:4/6; justify-self:end; }
+.labels .minor { font-weight:530; }
+.job .bag { flex-direction:row; align-items:center; padding:10px 16px; border-radius:14px; gap:14px; height:clamp(68px,9.7vh,108px); margin-top:6px; text-align:left; font-size:clamp(14px,1.06vw,17px); font-weight:540; }
+.job .bag:before { width:52px; left:calc(50% - 26px); height:8px; top:-8px; border-width:2px; }
+.job .bag:hover { border-color:var(--blue); }
+.job .meter { flex:none; width:9px; align-self:stretch; }
+.frames i { flex:1; }
+.job .bag img.still { width:24%; border-radius:5px; margin-left:auto; }
+.job .bag .snaps { margin-right:12px; }
+.job .pass:hover { background:var(--sel); }
+.job .recipient { font-weight:520; }
+.job .btn { min-width:118px; }
+.scheduled .bag { background-color:var(--wash); border-style:dashed; }
+.scheduled .pass { color:var(--muted); }
+.allowance-btn { gap:8px; padding:0 12px; min-height:34px; border:var(--line); border-radius:9px; background:var(--surface); color:var(--text-primary); }
+.allowance-btn:hover { background:var(--mist); }
+.allowance-row { display:grid; gap:6px; margin:14px 0; }
+.allowance-bar { height:6px; border-radius:999px; background:var(--mist); overflow:hidden; }
+.allowance-bar i { display:block; height:100%; border-radius:999px; background:var(--accent-fill); width:calc(var(--left) * 1%); }
+[data-theme=dark] .allowance-bar i { background:var(--blue); }
+[data-hold=yes] .running,html:not([data-hold=yes]) .paused,
+[data-later=off] .planned,html:not([data-later=off]) .stopped,
+[data-mailed=yes] .draft,html:not([data-mailed=yes]) .sent { display:none; }
+@media (max-height:790px) {
+ .jobs { padding-bottom:12px; }
+ .job .bag { padding:8px 12px; gap:10px; }
+ .job p { margin-top:3px; }
+}
+</style></head>
+<body class="agents">
+<header class="top row">
+ <button class="project cluster" popovertarget="project"><img class="emblem" width="26" height="26" src="../../kit/marks/clanker.svg" alt="Clanker">Between Tides <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg></button>
+ <nav id="project" class="menu" popover>
+ <div class="choice minor"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#hard-drive"></use></svg>Documents / Between Tides</div>
+ <a class="choice" href="chat.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-circle"></use></svg>Glass quote</a>
+ <a class="choice" href="context.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#package"></use></svg>What Claude can see</a>
+ <a class="choice" href="home.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#square-pen"></use></svg>New chat</a>
+ </nav>
+
+ <nav class="cluster">
+ <a href="files.html" class="ghost"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder"></use></svg>Files</a>
+ <a href="agents.html" aria-current="page" class="ghost"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#layers-2"></use></svg>Jobs<span class="dot draft"></span></a>
+ <span class="divider"></span><a class="ghost" href="signature.html"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#share"></use></svg>Hand it on</a>
+ </nav>
+</header>
+<main class="audit scroller jobs">
+ <header class="row heading">
+  <div class="cluster"><a class="action" href="chat.html" aria-label="Back to chat"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-left"></use></svg></a><h1>Jobs</h1></div>
+  <button class="action allowance-btn" popovertarget="allowance"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#gauge"></use></svg>AI allowances</button>
+ </header>
+ <div class="job labels">
+  <span class="minor cluster"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#laptop"></use></svg>On this computer</span><span></span><span class="minor">Working with</span>
+  <a class="link" href="context.html#sent">What left this computer<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-right"></use></svg></a>
+ </div>
+ <article class="job">
+  <a class="bag" href="context.html">
+   <span title="31% of Claude’s space" class="meter"><i class="piece-0" style="--share:11"></i><i class="piece-1" style="--share:6"></i><i class="piece-2" style="--share:5"></i><i class="piece-3" style="--share:4"></i><i class="piece-4" style="--share:3"></i><i class="piece-5" style="--share:1"></i><i class="piece-6" style="--share:0.5"></i><i class="piece-7" style="--share:0.5"></i></span>
+   <span>Glass quote, budget and proposal<small>Agreement, 6 photos, chat, rules and memory</small></span>
+  </a>
+  <div class="seam"><a class="pass" href="context.html#sent" aria-label="What Claude received for the glass quote"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-right"></use></svg></a></div>
+  <div class="recipient cluster"><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt="">Claude</div>
+  <div><h2>Email to Jonas about the extra €400</h2><p><span class="draft"><b class="amber">Needs you</b> · Read and send</span><span class="sent ok">Sent to Jonas Feld</span></p></div>
+  <button class="btn primary draft" popovertarget="email">Review email<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-right"></use></svg></button><a class="link sent" href="chat.html">Open chat</a>
+ </article>
+ <article class="job">
+  <a class="bag" href="files.html#photos">
+   <span title="131 of 214 photos sent" class="meter"><i style="--share:calc(131 / 214 * 100)"></i></span>
+   <span>Photos<small>131 of 214 sent</small></span><span class="snaps"><img width="32" height="30" src="../../assets/shells.webp" alt=""><img width="32" height="30" src="../../assets/lighthouse.webp" alt=""><img width="32" height="30" src="../../assets/venue-hall.webp" alt=""></span>
+  </a>
+  <div class="seam"><a class="pass" href="context.html#sent" aria-label="What Gemini received for sorting"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-right"></use></svg></a></div>
+  <div class="recipient cluster"><img class="mark" width="16" height="16" src="../../kit/marks/gemini.svg" alt="">Gemini</div>
+  <div><h2>Sort the site photos</h2><p><span class="running">Working · About 6 minutes left</span><span class="paused">Paused · 131 of 214 photos</span></p></div>
+  <button class="btn" data-set="hold=yes|no"><span class="running cluster"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#pause"></use></svg>Pause</span><span class="paused cluster"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#play"></use></svg>Resume</span></button>
+ </article>
+ <article class="job">
+  <a class="bag" href="video.html">
+   <span title="All 12 still pictures sent" class="meter frames"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+   <span>Teaser.mp4<small>12 still pictures sent</small></span><img class="still" width="112" src="../../assets/teaser-poster.webp" alt="">
+  </a>
+  <div class="seam"><a class="pass" href="context.html#sent" aria-label="What Codex received for captions"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-right"></use></svg></a></div>
+  <div class="recipient cluster"><img class="mark" width="16" height="16" src="../../kit/marks/codex.svg" alt="">Codex</div>
+  <div><h2>Captions for the teaser</h2><p>Done at 09:20 · Ready to check</p></div>
+  <a class="btn" href="video.html">Check captions</a>
+ </article>
+ <article class="job">
+  <a class="bag" href="context.html#past">
+   <span title="Both documents in view" class="meter"><i style="--share:50"></i><i style="--share:50"></i></span>
+   <span>Wall texts.docx<small>Meeting notes.md</small></span>
+  </a>
+  <div class="seam"><a class="pass" href="context.html#past" aria-label="What Claude saw yesterday"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-right"></use></svg></a></div>
+  <div class="recipient cluster"><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt="">Claude</div>
+  <div><h2>Shorter wall texts</h2><p>Done yesterday · 9 of 11 changes accepted</p></div>
+  <a class="link" href="context.html#past">See changes<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg></a>
+ </article>
+ <article class="job scheduled">
+  <a class="bag" href="context.html#rules">
+   <span title="No files sent yet" class="meter"></span>
+   <span>Studio rules<small>No files sent yet</small></span>
+  </a>
+  <div class="seam"><a class="pass" href="context.html#rules" aria-label="View studio rules for scheduled work"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#clock"></use></svg></a></div>
+  <div class="recipient cluster"><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt="">Claude</div>
+  <div><h2>Check delivery dates with suppliers</h2><p><span class="planned">Every weekday at 08:00 · Next tomorrow</span><span class="stopped">Schedule paused</span></p></div>
+  <button class="link" popovertarget="schedule">Schedule<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg></button>
+ </article>
+</main>
+<section popover id="allowance">
+ <header class="row"><h2>AI allowances left</h2><button class="action" aria-label="Close allowances" popovertarget="allowance"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button></header>
+ <div class="allowance-row"><div class="row"><span class="cluster"><img class="mark" width="16" height="16" src="../../kit/marks/claude.svg" alt="">Claude</span><b class="nums">56% until 13:00</b></div><div class="allowance-bar"><i style="--left:56"></i></div></div>
+ <div class="allowance-row"><div class="row"><span class="cluster"><img class="mark" width="16" height="16" src="../../kit/marks/codex.svg" alt="">Codex</span><b class="nums">53%</b></div><div class="allowance-bar"><i style="--left:53"></i></div></div>
+ <div class="allowance-row"><div class="row"><span class="cluster"><img class="mark" width="16" height="16" src="../../kit/marks/gemini.svg" alt="">Gemini</span><b class="nums">99%</b></div><div class="allowance-bar"><i style="--left:99"></i></div></div>
+</section>
+<section popover id="schedule"><h2>Check delivery dates with suppliers</h2>
+ <p>Every weekday at 08:00 with Claude.</p>
+ <footer class="row"><button class="ghost" popovertarget="schedule">Close</button><button class="btn" data-set="later=off|on" popovertarget="schedule"><span class="planned">Pause schedule</span><span class="stopped">Resume schedule</span></button></footer>
+</section>
+<section class="mail-copy" id="email" popover>
+ <header class="row"><h2>Draft to Jonas Feld</h2><button class="action" title="Close draft" aria-label="Close draft" popovertarget="email"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button></header>
+ <div class="minor">Kessler Museum · Not sent</div>
+ <div contenteditable="true"><p>Dear Jonas,</p><p>The revised glass quote brings the total to €145,400. That is €400 above the amount in clause 7.2, so we need your written approval before we order. The quote is attached.</p><p>Best,<br>Mara</p></div>
+ <a class="link" href="files.html#quote"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#paperclip"></use></svg>Glass quote rev B.pdf</a>
+ <footer class="row"><button class="ghost" popovertarget="email">Save draft</button><button class="btn primary" popovertarget="email" data-set="mailed=yes"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#send"></use></svg>Send</button></footer>
+</section>
+</body>
+</html>

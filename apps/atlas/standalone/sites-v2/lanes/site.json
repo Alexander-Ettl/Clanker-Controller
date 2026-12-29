@@ -1,0 +1,30 @@
+{
+  "title": "Lanes",
+  "idea": "Each conversation has its own lane, with its files open beside it and other work folded to a spine.",
+  "theme": "dark",
+  "signature": "Ask two, keep one",
+  "notes": {
+    "home": "One conversation sits in the middle of the window with the contents of the new folder.",
+    "chat": "Claude’s reply opens the changed cells and the proposal’s cost table side by side.",
+    "files": "The project spine opens into a folder with room for a full preview beside it.",
+    "write": "Compare the paragraph in the conversation with the suggestion in place on page 2.",
+    "pdf": "Read the highlighted clause beside its explanation and sign on the page.",
+    "photo": "Straighten and brighten the hall while keeping the request for a separate version in sight.",
+    "video": "Check the two captions beside the clip and its eight-second trim.",
+    "context": "Turn the glass quote conversation over to see what Claude has in view and what left the computer.",
+    "agents": "The draft gets the widest lane while the photos stay in view and three other jobs fold away.",
+    "signature": "Compare two ways to save €400 and keep one answer beside the revised figures."
+  },
+  "changes": {
+    "home": "Refined vertical spacing, light-mode card elevation, and a clearer shield pill on the off-limits Private folder.",
+    "chat": "Removed the two competing bottom inputs on Budget.xlsx and Proposal.docx, replacing them with quiet provenance and undo footers.",
+    "files": "Added photo micro-captions and a crisp selection ring, a 3D thumbnail and preview cue for Display case 04.step, a shielded Private badge, and replaced the duplicate right-lane input with a selection footer.",
+    "write": "Placed Mara's edited wording inline above Claude's suggestion on page 2 for effortless comparison and replaced the redundant bottom input with a quiet page footer.",
+    "pdf": "Removed the duplicate bottom input bar on the agreement lane in favour of a clean signature-status footer and sharper light-mode contrast.",
+    "photo": "Added a dashed selection marquee over the people on the right, symmetric center-zero sliders with bipolar fill, and replaced the redundant right-lane input with a status footer.",
+    "video": "Removed the duplicate bottom input bar on the video lane to give the trim timeline generous room and sharpened light-mode legibility.",
+    "context": "Replaced the composer on the historical Wall texts audit lane with a focused read-only summary footer stating the exact two files Claude saw.",
+    "agents": "Upgraded the three folded job spines with horizontal status pills and stronger visual hierarchy for Ready to check, added a quiet Allowances disclosure, removed the redundant photo input, and deepened light-mode email card separation.",
+    "signature": "Removed dormant input bars from the alternative and Budget preview lanes so only the kept answer carries the active follow-up composer."
+  }
+}

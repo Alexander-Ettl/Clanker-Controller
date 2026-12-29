@@ -17,3 +17,8 @@ const { readVariants } = await import('./atlas-variants.mts');
 const { variants, errors } = readVariants();
 assert.deepEqual(errors, [], 'Fix invalid Atlas variant files');
 console.log('Atlas variants verified (' + variants.length + ' designs).');
+
+const { readStandalone } = await import('./atlas-standalone.mts');
+const standalone = readStandalone();
+assert.deepEqual(standalone.errors, [], 'Fix the standalone versions (node scripts/atlas-standalone.mts check)');
+console.log('Standalone versions verified (' + standalone.sites.length + ' versions).');

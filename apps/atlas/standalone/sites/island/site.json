@@ -1,0 +1,18 @@
+{
+  "title": "Island",
+  "idea": "The file fills the window. One floating question field grows into the tools for whatever is open.",
+  "theme": "dark",
+  "signature": "One island, every tool",
+  "notes": {
+    "home": "A first look at the local folder puts the proposal, budget and locked Private folder within reach.",
+    "chat": "The conversation rises over the two changed files, with a way to undo each change and review the unsent email.",
+    "files": "Pull back to a wall of live previews and find a file from the same island.",
+    "write": "Edit the page directly and decide on Claude’s shorter route paragraph where it will appear.",
+    "pdf": "Read the marked clause and sign on the page with the pen tools just below.",
+    "photo": "Straighten the hall and lift the shadows while keeping the original in reach.",
+    "video": "Check the captions over the clip and trim it on the strip above the question.",
+    "context": "Open the eye count to see what Claude has in view, change access or check what left the computer.",
+    "agents": "The activity dot opens a list with the email that needs Mara first.",
+    "signature": "Switch between the proposal, agreement, hall and teaser on the filmstrip as the tools change in place."
+  }
+}

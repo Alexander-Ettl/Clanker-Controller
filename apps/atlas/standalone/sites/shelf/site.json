@@ -1,0 +1,18 @@
+{
+  "title": "Shelf",
+  "idea": "Select, then say. Pick a file, a few files or just part of one, and the tools and question follow your selection.",
+  "theme": "light",
+  "signature": "Find €400",
+  "notes": {
+    "home": "Mara starts with the three things in her folder and selects one to begin.",
+    "chat": "The conversation opens beside the two files Claude changed and the two it consulted.",
+    "files": "Three selected files share one palette for comparing, combining or asking about them.",
+    "write": "Mara can fix a phrase by hand and review Claude’s shorter paragraph in place.",
+    "pdf": "The highlighted clause keeps Mara’s note and her question beside the text she needs to sign.",
+    "photo": "Mara marks the people on the right and asks for a new version while keeping the original.",
+    "video": "A selection from 0:02 to 0:10 brings trim controls and the caption request to that stretch of film.",
+    "context": "The shelf separates what Claude has in view from what it can open and what has left the computer.",
+    "agents": "Mara can review a draft, check captions and follow the photos being sorted from their own shelves.",
+    "signature": "Trying €17,200 in the lighting cell previews a total of €145,000 before Mara changes the sheet."
+  }
+}

@@ -14,6 +14,7 @@
   "include": [
     "*.ts",
     "wiki/*.ts",
-    "hosts/*.ts"
+    "hosts/*.ts",
+    "standalone/kit/*.ts"
   ]
 }

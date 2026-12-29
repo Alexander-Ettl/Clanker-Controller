@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-tab="now">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>What Claude can see · Clanker</title>
+  <link rel="stylesheet" href="../../kit/clanker.css">
+  <link rel="stylesheet" href="site.css">
+  <script src="../../kit/frame.js" defer></script>
+<style>
+.context .dock { counter-reset:items; }
+.sheet { font-size:15px; }
+.sheet-head { padding-bottom:12px; }
+nav { padding:0 0 15px; }
+nav.step::after { left:0; right:0; }
+.panel { display:none; }
+/* Keep the eye count tied to the active chat across all three views. */
+:root:not([data-tab=now]) .now { display:block; position:absolute; visibility:hidden; height:0; overflow:hidden; }
+[data-history=yes] .summary strong { display:none; }
+[data-tab=now] .now,[data-tab=sent] .sent,[data-tab=access] .access { display:block; }
+.summary { gap:14px; padding:16px 0 8px; }
+.thing {
+  display:grid; grid-template-columns:24px minmax(0,1fr) 175px 42px 60px;
+  align-items:center; gap:9px; min-height:clamp(42px,5.25vh,54px);
+  border-bottom:1px solid var(--hairline); counter-increment:items;
+}
+.thing > .icon,.thing p,.thing button,.transfer > .icon { color:var(--muted); }
+.thing small + small { text-align:right; font-variant-numeric:tabular-nums; }
+.thing button { justify-self:end; }
+.thing a:hover,.transfer:hover { color:var(--mark); }
+.thing p { font-size:13px; margin:3px 0 5px; max-width:32ch; }
+.rules { padding-block:6px; }
+.count::after { content:counter(items); }
+.bottom-actions { padding-top:20px; }
+.restore-memory { color:var(--mark); }
+[data-more=yes] .additions { display:flex; flex-wrap:wrap; padding-top:12px; }
+[data-fresh=yes] .fresh { display:flex; padding-top:12px; counter-increment:items; }
+[data-fresh=yes] :is(.thing:not(.rules,.memory),.bottom-actions,.additions),[data-history=yes] .present { display:none; }
+[data-history=yes] .past { display:block; padding:24px 0; }
+[data-history=yes] .count::after { content:"2"; }
+[data-history=yes] .restore-memory,[data-fresh=yes] .share,[data-history=yes] .share,
+.dock:has(.thing button[aria-pressed=true]:not([data-set$="in|out"]),.restore-wall[aria-pressed=true],.restore-notes[aria-pressed=true]) .share { display:none; }
+.panel h3 { margin:24px 0 10px; font-size:17px; }
+.panel.sent p,.past p { color:var(--muted); margin:6px 0 16px; }
+.transfer { padding:16px 0; gap:16px; }
+.transfer + .transfer { border-top:1px solid var(--hairline); }
+.transfer small { display:block; margin-top:4px; }
+.transfer .mark { width:24px; height:24px; }
+.locked,[data-contracts=locked] .permitted { display:none; }
+[data-contracts=locked] .locked { display:flex; }
+@media (max-height:800px) {
+  .thing { min-height:37px; }
+  .summary { padding:9px 0 4px; }
+  .bottom-actions { padding-top:12px; }
+  nav { padding-bottom:9px; }
+}
+[data-agreement=out] .thing.agreement, :root:not([data-agreement=out]) .restore-agreement { display:none; }
+[data-pictures=out] .thing.pictures, :root:not([data-pictures=out]) .restore-pictures { display:none; }
+[data-proposal=out] .thing.proposal, :root:not([data-proposal=out]) .restore-proposal { display:none; }
+[data-cost=out] .thing.cost, :root:not([data-cost=out]) .restore-cost { display:none; }
+[data-quote=out] .thing.quote, :root:not([data-quote=out]) .restore-quote { display:none; }
+[data-memory=out] .thing.memory, :root:not([data-memory=out]) .restore-memory { display:none; }
+:root:not([data-wall=in]) .thing.wall, [data-wall=in] .restore-wall { display:none; }
+:root:not([data-notes=in]) .thing.notes, [data-notes=in] .restore-notes { display:none; }
+</style>
+</head>
+<body class="context">
+  <header class="top"><div class="lights" aria-hidden="true"><i></i><i></i><i></i></div><h1>Between Tides</h1></header>
+<main class="stage"><div class="spread" aria-hidden="true"><article class="ledger"><h2>Budget.xlsx</h2><table class="costs"><thead><tr><th>Item</th><th>Before</th><th>Now</th></tr></thead><tbody><tr><td>Fabrication</td><td>€48,200</td><td >€48,200</td></tr>
+<tr><td>Lighting</td><td>€17,600</td><td >€17,600</td></tr>
+<tr><td>Glass and cases</td><td>€31,500</td><td class="changed">€34,900</td></tr>
+<tr><td>Transport and insurance</td><td>€12,900</td><td >€12,900</td></tr>
+<tr><td>Graphics and print</td><td>€9,400</td><td >€9,400</td></tr>
+<tr><td>Installation crew</td><td>€22,400</td><td >€22,400</td></tr>
+<tr><td>Total</td><td>€142,000</td><td class="changed">€145,400</td></tr></tbody></table></article><article class="print"><div class="folio"><span>Proposal.docx</span><span>4 / 6</span></div><img class="" width="960" height="640" src="../../assets/cliffs.webp" alt=""><h2>Between <em>Tides</em></h2><table class="costs"><thead><tr><th>Item</th><th>Before</th><th>Now</th></tr></thead><tbody><tr><td>Fabrication</td><td>€48,200</td><td >€48,200</td></tr>
+<tr><td>Lighting</td><td>€17,600</td><td >€17,600</td></tr>
+<tr><td>Glass and cases</td><td>€31,500</td><td class="changed">€34,900</td></tr>
+<tr><td>Transport and insurance</td><td>€12,900</td><td >€12,900</td></tr>
+<tr><td>Graphics and print</td><td>€9,400</td><td >€9,400</td></tr>
+<tr><td>Installation crew</td><td>€22,400</td><td >€22,400</td></tr>
+<tr><td>Total</td><td>€142,000</td><td class="changed">€145,400</td></tr></tbody></table></article></div><a class="veil" href="chat.html" aria-label="Return to chat" title="Return to chat" ></a></main>
+<footer class="dock"><div class="glass island">
+<section class="sheet step">
+  <div class="sheet-head"><h2>What Claude can see</h2><a class="ctl" href="chat.html" aria-label="Return to chat" title="Return to chat"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-down"></use></svg></a></div>
+  <nav class="row step" aria-label="File access">
+    <button class="ctl" data-set="tab=now"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye"></use></svg> In view now</button>
+    <button class="ctl" data-set="tab=access"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder-lock"></use></svg> Folder access</button>
+    <button class="ctl" data-set="tab=sent"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up-right"></use></svg> Sent today</button>
+  </nav>
+  <section class="panel now">
+    <div class="summary row"><strong>Glass quote</strong><small class="share">31% of what Claude can keep in mind</small>
+    <span class="grow"></span><button class="ctl small" data-set="history=yes|no"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#history"></use></svg> Earlier answer</button></div>
+    <div class="past extra"><b>11 January · 16:05</b><p>Claude had <a class="text-link" href="files.html#texts">Wall texts.docx</a> and <a class="text-link" href="files.html#notes">Meeting notes.md</a> in view, nothing else.</p></div>
+    <div class="present">
+    <div class="thing agreement">
+  <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg><div><a href="pdf.html">Kessler agreement.pdf</a></div>
+  <small>Added by you</small><small>11%</small>
+  <button class="ctl small" data-set="agreement=out|in" aria-label="Remove Kessler agreement.pdf" title="Remove Kessler agreement.pdf"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button>
+</div>
+<div class="thing talk">
+  <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-circle"></use></svg><div><a href="chat.html">This conversation</a></div>
+  <small>Glass quote</small><small>6%</small>
+  
+</div>
+<div class="thing pictures">
+  <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#images"></use></svg><div><a href="files.html#photos">Site photos (6)</a></div>
+  <small>Added by you</small><small>5%</small>
+  <button class="ctl small" data-set="pictures=out|in" aria-label="Remove Site photos (6)" title="Remove Site photos (6)"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button>
+</div>
+<div class="thing proposal">
+  <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg><div><a href="write.html">Proposal.docx</a></div>
+  <small>Opened by Claude</small><small>4%</small>
+  <button class="ctl small" data-set="proposal=out|in" aria-label="Remove Proposal.docx" title="Remove Proposal.docx"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button>
+</div>
+<div class="thing cost">
+  <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-spreadsheet"></use></svg><div><a href="files.html#budget">Budget.xlsx</a></div>
+  <small>Opened by Claude</small><small>3%</small>
+  <button class="ctl small" data-set="cost=out|in" aria-label="Remove Budget.xlsx" title="Remove Budget.xlsx"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button>
+</div>
+<div class="thing quote">
+  <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg><div><a href="files.html#quote">Glass quote rev B.pdf</a></div>
+  <small>Added by you</small><small>1%</small>
+  <button class="ctl small" data-set="quote=out|in" aria-label="Remove Glass quote rev B.pdf" title="Remove Glass quote rev B.pdf"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button>
+</div>
+<div class="thing rules">
+  <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#shield-check"></use></svg><div>Studio rules<p>Prices without VAT. British English. Never send email without asking.</p></div>
+  <small>Always on</small><small>&lt;1%</small>
+  
+</div>
+<div class="thing memory">
+  <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#brain"></use></svg><div>Jonas prefers short emails.</div>
+  <small>Remembered on 8 January</small><small>&lt;1%</small>
+  <button class="ctl small" data-set="memory=out|in">Forget</button>
+</div>
+<div class="thing wall">
+  <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg><div><a href="files.html#texts">Wall texts.docx</a></div>
+  <small>Added by you</small><small></small>
+  <button class="ctl small" data-set="wall=in|out" aria-label="Remove Wall texts.docx" title="Remove Wall texts.docx"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button>
+</div>
+<div class="thing notes">
+  <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#notebook-pen"></use></svg><div><a href="files.html#notes">Meeting notes.md</a></div>
+  <small>Added by you</small><small></small>
+  <button class="ctl small" data-set="notes=in|out" aria-label="Remove Meeting notes.md" title="Remove Meeting notes.md"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button>
+</div>
+    <div class="fresh extra row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-circle"></use></svg> Glass quote summary <span class="grow"></span><button class="ctl" data-set="fresh=no">Undo</button></div>
+    <div class="additions extra"><button class="ctl restore-agreement" data-set="agreement=out|in"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg>Kessler agreement.pdf</button>
+<button class="ctl restore-pictures" data-set="pictures=out|in"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg>Site photos (6)</button>
+<button class="ctl restore-proposal" data-set="proposal=out|in"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg>Proposal.docx</button>
+<button class="ctl restore-cost" data-set="cost=out|in"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg>Budget.xlsx</button>
+<button class="ctl restore-quote" data-set="quote=out|in"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg>Glass quote rev B.pdf</button>
+
+<button class="ctl restore-wall" data-set="wall=in|out"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg>Wall texts.docx</button>
+<button class="ctl restore-notes" data-set="notes=in|out"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg>Meeting notes.md</button></div>
+    <div class="row bottom-actions">
+      <button class="action" data-set="more=yes|no"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg> Add a file</button>
+      <span class="grow"></span>
+      <button class="ctl start" data-set="fresh=yes"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#refresh-cw"></use></svg> Start fresh with summary</button>
+    </div>
+    </div>
+  </section>
+  <section class="panel access">
+    <h3>Can look when needed</h3>
+    <div class="transfer row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder-open"></use></svg><div class="grow">Between Tides<small>In Documents on this computer</small></div></div>
+    <div class="transfer row permitted"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder"></use></svg><span class="grow">Contracts</span><button class="action" data-set="contracts=locked">Make off limits</button></div>
+    <h3>Off limits for every AI</h3>
+    <div class="transfer row locked"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder-lock"></use></svg><span class="grow">Contracts</span><button class="action" data-set="contracts=open">Allow access</button></div>
+    <div class="transfer row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder-lock"></use></svg> Private</div>
+    <div class="transfer row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#hard-drive"></use></svg> Everything outside Between Tides</div>
+  </section>
+  <section class="panel sent">
+    <h3>What left this computer</h3>
+    <p>Only copies were sent. The originals stay here.</p>
+    <a class="transfer row" href="chat.html"><time>09:38</time><img class="mark" width="20" height="20" alt="Claude" src="../../kit/marks/claude.svg"><div class="grow">Text from 4 files and 6 site photos<small>Claude (Anthropic) · Glass quote</small></div><svg class="icon tiny" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg></a>
+<a class="transfer row" href="video.html"><time>09:18</time><img class="mark" width="20" height="20" alt="Codex" src="../../kit/marks/codex.svg"><div class="grow">12 still pictures from Teaser.mp4<small>Codex (OpenAI) · Captions</small></div><svg class="icon tiny" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg></a>
+<a class="transfer row" href="agents.html"><time>09:12</time><img class="mark" width="20" height="20" alt="Gemini" src="../../kit/marks/gemini.svg"><div class="grow">131 of 214 photos<small>Gemini (Google) · Sorting in progress</small></div><svg class="icon tiny" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg></a>
+  </section>
+</section>
+<div class="step extra providers"><strong>Who should answer?</strong><span class="grow"></span><button class="ctl" data-set="who=claude" ><img class="mark" width="20" height="20" alt="" src="../../kit/marks/claude.svg">Claude</button><button class="ctl" data-set="who=codex" ><img class="mark" width="20" height="20" alt="" src="../../kit/marks/codex.svg">Codex</button><button class="ctl" data-set="who=gemini" ><img class="mark" width="20" height="20" alt="" src="../../kit/marks/gemini.svg">Gemini</button><button class="ctl" data-set="menu=none" aria-label="Close choices" title="Close choices" ><svg class="icon " aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button></div>
+<div class="bar"><a class="ctl" href="files.html" aria-label="Browse files" title="Browse files" ><svg class="icon " aria-hidden="true"><use href="../../kit/icons.svg#layout-grid"></use></svg></a><a class="ctl" href="chat.html" aria-label="Show chat" title="Show chat"><svg class="icon " aria-hidden="true"><use href="../../kit/icons.svg#message-circle"></use></svg></a><i class="sep"></i><input type="text" aria-label="Ask about the glass quote…" placeholder="Ask about the glass quote…"  ><a class="ctl privacy" href="chat.html" aria-current="page" aria-label="Close file access" title="Close file access" ><svg class="icon " aria-hidden="true"><use href="../../kit/icons.svg#eye"></use></svg><span class="count"></span></a><button class="ctl model" data-set="menu=ai|none" aria-label="Choose who answers" title="Choose who answers" ><span class="provider-now who-claude provider-default"><img class="mark" width="20" height="20" alt="" src="../../kit/marks/claude.svg"></span><span class="provider-now who-codex"><img class="mark" width="20" height="20" alt="" src="../../kit/marks/codex.svg"></span><span class="provider-now who-gemini"><img class="mark" width="20" height="20" alt="" src="../../kit/marks/gemini.svg"></span><svg class="icon tiny" aria-hidden="true"><use href="../../kit/icons.svg#chevron-up"></use></svg></button><a class="send" href="chat.html" aria-label="Ask in chat" title="Ask in chat" ><svg class="icon " aria-hidden="true"><use href="../../kit/icons.svg#arrow-up"></use></svg></a></div>
+</div><a class="glass bud" href="agents.html" aria-label="Jobs · one needs you" title="Jobs · one needs you" ><svg class="icon " aria-hidden="true"><use href="../../kit/icons.svg#activity"></use></svg></a></footer>
+</body>
+</html>

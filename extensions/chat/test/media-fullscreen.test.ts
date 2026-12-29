@@ -110,7 +110,10 @@ test('createMediaFullscreenManager detaches to compact auxiliary window and ente
     });
 
     // Simulate the webview mounting in the newly moved auxiliary window.
-    await new Promise((r) => setTimeout(r, 15));
+    const deadline = Date.now() + 2000;
+    while (panels.length < 1 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
     assert.equal(panels.length, 1);
     await panels[0].emitMessage({ type: 'mounted' });
     const ok = await openPromise;

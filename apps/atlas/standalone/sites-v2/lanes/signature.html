@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-provider="Claude" data-field="auto" data-keep="lighting">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ask two, keep one · Clanker</title>
+<link rel="stylesheet" href="../../kit/clanker.css">
+<link rel="stylesheet" href="site.css">
+<script src="../../kit/frame.js" defer></script>
+<style>
+.other, [data-solo=yes] .answer .kept .primary, :root:not([data-solo=yes]) .compare-both,
+[data-solo=yes][data-keep=lighting] .answer.print,
+[data-solo=yes][data-keep=print] .answer.lighting { display:none; }
+[data-solo=yes][data-keep=lighting] .other.print,
+[data-solo=yes][data-keep=print] .other.lighting { display:flex; }
+[data-solo=yes] .signature .answer { flex-basis:var(--reading); }
+.answer { flex:0 0 clamp(355px,26vw,485px); }
+[data-keep=lighting] .answer.lighting,[data-keep=print] .answer.print { flex-basis:clamp(390px,30vw,550px); }
+[data-keep=lighting] .print,[data-keep=print] .lighting { background:var(--binding); }
+[data-keep=lighting] .lighting .choose,[data-keep=print] .print .choose,
+[data-keep=lighting] .print .kept,[data-keep=print] .lighting .kept,
+[data-keep=lighting] .printing,[data-keep=print] .fixture { display:none; }
+[data-keep=lighting] .lighting .alt-foot,[data-keep=print] .print .alt-foot,
+[data-keep=lighting] .print .active-foot,[data-keep=print] .lighting .active-foot { display:none; }
+.active-foot .ck-composer { display:grid; }
+.answer .head .mark { width:21px; height:21px; }
+.answer .head .sub { margin-left:24px; }
+.answer .reply h2 { font-size:clamp(23px,1.8vw,32px); margin-bottom:12px; }
+.answer .amounts { padding:calc(2.4 * var(--step)) 0; border-block:1px solid var(--hairline); margin-block:calc(var(--step) * 3); }
+.amounts .row { justify-content:space-between; }
+.amounts .row + .row { margin-top:12px; }
+.amounts .row:first-child { font-size:1.13em; }
+.answer .by.kept { font-weight:550; }
+.forecast { background:var(--work); flex:1 0 425px; }
+.forecast .head::after { display:none; }
+.forecast .by { margin:4px 0 0 27px; }
+.forecast .scroll { padding-inline:calc(var(--inset) - 6px); padding-bottom:calc(1.5 * var(--step)); }
+.forecast .grid td { height:clamp(40px,6vh,68px); padding:0 10px; }
+.forecast .grid td:nth-child(2) { text-align:right; }
+.forecast .grid tbody tr:first-child td { font-weight:400; }
+.forecast .grid th:not(:first-child) { text-align:right; padding-right:10px; }
+.forecast .grid th:first-child { text-align:left; padding-left:10px; }
+.forecast .grid tr .updated { outline:none; }
+.forecast .grid tr:last-child { border-top:2px solid var(--border); font-weight:610; }
+[data-keep=lighting] .forecast .bulbs,[data-keep=print] .forecast .graphics { background:var(--select); color:var(--new); font-weight:610; }
+.forecast .lane-foot .by { margin:0; }
+[data-theme=light] .forecast .grid { --link:#084f9e; --new:#135c42; }
+@media(max-width:1360px) {
+  .forecast .grid td { padding-inline:6px; }
+  .forecast .head { gap:4px; padding-inline:16px; }
+}
+</style>
+</head>
+<body>
+<main class="signature">
+<a href="files.html" class="spine project"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder"></use></svg><b>Between Tides</b><span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#hard-drive"></use></svg>On this computer</span><svg class="icon unfold" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg></a>
+<button class="spine other lighting" data-set="solo=no" aria-label="Compare again with Claude"><img class="mark" src="../../kit/marks/claude.svg" alt=""><b>Claude · Lighting</b><span>Compare again</span><svg class="icon unfold" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg></button>
+<section class="lane answer lighting">
+<header class="head"><div><h1 class="name"><img class="mark" width="20" height="20" src="../../kit/marks/claude.svg" alt="">Claude</h1><a href="chat.html" class="sub"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-circle"></use></svg>Glass quote<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg></a></div><div class="tools"><span class="by kept ok"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#circle-check"></use></svg>Kept</span><a href="context.html" class="ico" aria-label="What is in view" title="What is in view"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye"></use></svg></a></div></header>
+<div class="scroll pad story">
+<div class="ck-you">Where can we save €400?</div>
+<div class="reply">
+<div class="who"><img class="mark" width="20" height="20" src="../../kit/marks/claude.svg" alt="">Claude</div>
+<h2>Lighting</h2><p>Use one fewer type of fixture along the route. That brings lighting down to €17,200.</p>
+<div class="amounts nums">
+<div class="row"><span class="muted">€17,600</span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-right"></use></svg><strong>€17,200</strong></div>
+<div class="row"><span class="muted">New total</span><strong>€145,000</strong></div>
+</div>
+<button data-set="keep=lighting" class="action choose"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#bookmark"></use></svg>Keep this answer</button>
+<div class="kept"><button class="action primary" data-set="solo=yes"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-circle"></use></svg>Continue with Claude</button><button class="action compare-both" data-set="solo=no"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#columns-2"></use></svg>Compare again</button></div>
+</div>
+</div>
+<footer class="foot active-foot"><div class="ck-composer"><textarea rows="1" aria-label="Ask Claude a follow-up…" placeholder="Ask Claude a follow-up…"></textarea><div class="ck-bar"><button popovertarget="attach" class="ico" aria-label="Add a file" title="Add a file"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg></button><span class="by"><img class="mark" width="20" height="20" src="../../kit/marks/claude.svg" alt="">Claude</span><span class="gap"></span><button class="ico" aria-label="Dictate" title="Dictate"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#mic"></use></svg></button><button class="ck-send" aria-label="Send" title="Send"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up"></use></svg></button></div></div></footer>
+<footer class="lane-foot alt-foot"><span class="by">Alternative · €17,200</span><button data-set="keep=lighting" class="btn push">Switch to Claude</button></footer>
+</section>
+<button class="spine other print" data-set="solo=no" aria-label="Compare again with Codex"><img class="mark" src="../../kit/marks/codex.svg" alt=""><b>Codex · Graphics and print</b><span>Compare again</span><svg class="icon unfold" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg></button>
+<section class="lane answer print">
+<header class="head"><div><h1 class="name"><img class="mark" width="20" height="20" src="../../kit/marks/codex.svg" alt="">Codex</h1><a href="chat.html" class="sub"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-circle"></use></svg>Glass quote<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg></a></div><div class="tools"><span class="by kept ok"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#circle-check"></use></svg>Kept</span><a href="context.html" class="ico" aria-label="What is in view" title="What is in view"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#eye"></use></svg></a></div></header>
+<div class="scroll pad story">
+<div class="ck-you">Where can we save €400?</div>
+<div class="reply">
+<div class="who"><img class="mark" width="20" height="20" src="../../kit/marks/codex.svg" alt="">Codex</div>
+<h2>Graphics and print</h2><p>Keep the lighting as planned. Set a limit of €9,000 for graphics and print.</p>
+<div class="amounts nums">
+<div class="row"><span class="muted">€9,400</span><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-right"></use></svg><strong>€9,000</strong></div>
+<div class="row"><span class="muted">New total</span><strong>€145,000</strong></div>
+</div>
+<button data-set="keep=print" class="action choose"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#bookmark"></use></svg>Keep this answer</button>
+<div class="kept"><button class="action primary" data-set="solo=yes"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#message-circle"></use></svg>Continue with Codex</button><button class="action compare-both" data-set="solo=no"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#columns-2"></use></svg>Compare again</button></div>
+</div>
+</div>
+<footer class="foot active-foot"><div class="ck-composer"><textarea rows="1" aria-label="Ask Codex a follow-up…" placeholder="Ask Codex a follow-up…"></textarea><div class="ck-bar"><button popovertarget="attach" class="ico" aria-label="Add a file" title="Add a file"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#plus"></use></svg></button><span class="by"><img class="mark" width="20" height="20" src="../../kit/marks/codex.svg" alt="">Codex</span><span class="gap"></span><button class="ico" aria-label="Dictate" title="Dictate"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#mic"></use></svg></button><button class="ck-send" aria-label="Send" title="Send"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#arrow-up"></use></svg></button></div></div></footer>
+<footer class="lane-foot alt-foot"><span class="by">Alternative · €9,000</span><button data-set="keep=print" class="btn push">Switch to Codex</button></footer>
+</section>
+<section class="lane forecast">
+<header class="head"><div><h1 class="name"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-spreadsheet"></use></svg>Budget.xlsx</h1><div class="by">Preview · <span class="fixture">Claude</span><span class="printing">Codex</span></div></div><div class="tools"><a href="chat.html" class="btn"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#undo-2"></use></svg>Back to budget</a><a href="agents.html" class="ico" aria-label="All jobs" title="All jobs"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#columns-3"></use></svg></a></div></header>
+<div class="scroll">
+<div class="worksheet"><table class="grid" aria-label="Budget preview"><colgroup><col style="width:49%"><col><col></colgroup>
+<thead><tr><th>Item</th><th>Now</th><th>Proposed</th></tr></thead>
+<tbody>
+<tr><td>Fabrication</td><td>€48,200</td><td>€48,200</td></tr>
+<tr class="bulbs"><td>Lighting</td><td>€17,600</td><td><span class="fixture">€17,200</span><span class="printing">€17,600</span></td></tr>
+<tr><td>Glass and cases</td><td>€34,900</td><td>€34,900</td></tr>
+<tr><td>Transport and insurance</td><td>€12,900</td><td>€12,900</td></tr>
+<tr class="graphics"><td>Graphics and print</td><td>€9,400</td><td><span class="printing">€9,000</span><span class="fixture">€9,400</span></td></tr>
+<tr><td>Installation crew</td><td>€22,400</td><td>€22,400</td></tr>
+<tr><td>Total</td><td>€145,400</td><td class="updated">€145,000</td></tr>
+</tbody></table></div>
+</div>
+<footer class="lane-foot"><a href="pdf.html" class="sub"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-check"></use></svg>Clause 7.2<svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg></a><span class="by ok push"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg>Within €145,000</span></footer>
+</section>
+</main>
+<section popover id="attach"><div class="row"><h2>Between Tides</h2><span class="push"></span><button popovertarget="attach" class="ico" aria-label="Close" title="Close"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button></div><button popovertarget="attach" class="row line"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg>Proposal.docx</button><button popovertarget="attach" class="row line"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-spreadsheet"></use></svg>Budget.xlsx</button><button popovertarget="attach" class="row line"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-check"></use></svg>Kessler agreement.pdf</button><button popovertarget="attach" class="row line"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg>Glass quote rev B.pdf</button><button popovertarget="attach" class="row line"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-text"></use></svg>Wall texts.docx</button><button popovertarget="attach" class="row line"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#image"></use></svg>Kessler hall.jpg</button><button popovertarget="attach" class="row line"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#film"></use></svg>Teaser.mp4</button><button popovertarget="attach" class="row line"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#box"></use></svg>Display case 04.step</button><button popovertarget="attach" class="row line"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#notebook-pen"></use></svg>Meeting notes.md</button><button popovertarget="attach" class="row line"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#images"></use></svg>Photos</button><button popovertarget="attach" class="row line"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder"></use></svg>Contracts</button><span class="by"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#folder-lock"></use></svg>Private is off limits</span></section>
+</body>
+</html>

@@ -2,7 +2,11 @@
 
 Run `npm run ui:atlas` and open the local address it prints. Atlas loads the extension’s chat renderer with sample conversations and makes no model calls. Pick a screen in the list, press the arrow keys to step through them, or press **T** to switch between the dark and light theme. **Open alone** loads the same screen in its own tab. [Screen definitions](../../../apps/atlas/atlas-app.ts#L65-L105) · [Screen selection](../../../apps/atlas/atlas-app.ts#L235-L272)
 
-Each screen has a **Workflow guide** link to the matching chapter of this guide. The pages along the top are **Screens**, **In other apps**, **Walkthrough**, **Style guide**, **Dot matrix**, **Context**, **Compare** and **Auto routing**.
+Each screen has a **Workflow guide** link to the matching chapter of this guide. The pages along the top are **Screens**, **Standalone app**, **Films**, **In other apps**, **Walkthrough**, **Style guide**, **Dot matrix**, **Context**, **Compare** and **Auto routing**.
+
+## Standalone app & Films
+
+**Standalone app** holds ten static versions of a possible widescreen app (Version 1 and Version 2), all showing the same ten moments with the same invented project. **All side by side** compares one moment across versions; click one to step inside and use its own links. Left and Right change the moment, Up and Down the version, **V** switches v1/v2, **F** switches to the narrated **Films** walkthrough (40 customer scenarios across all 10 concepts), and **T** flips the theme. Star the screens you like and use **Copy picks** to hand the list to an agent. These are design studies, not features. [How they are made](../../../apps/atlas/standalone/README.md#L1-L20)
 
 ## Screens
 

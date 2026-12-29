@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-trim="yes" data-language="en" data-cover="surf">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Teaser.mp4 · Page</title>
+<link rel="stylesheet" href="../../kit/clanker.css">
+<link rel="stylesheet" href="site.css">
+<script src="../../kit/frame.js" defer></script>
+<style>
+.video { --measure:min(56vw,100vh); }
+.cinema { position:relative; background:#111; overflow:hidden; border-radius:3px; box-shadow:var(--paper-shadow); }
+.cinema video { width:100%; aspect-ratio:16/9; object-fit:contain; height:auto; }
+[data-turn=yes] video { transform:rotate(90deg) scale(.5625); }
+.subtitle-line { position:absolute; bottom:8%; width:100%; text-align:center; }
+.subtitle-line span { background:#101115dc; color:#fff; font:500 calc(1.05 * var(--base))/1.6 var(--font); padding:4px 10px; border-radius:4px; }
+.controls .sound, .controls .muted { display:inline-flex; align-items:center; gap:6px; }
+[data-language=de] .english, [data-language=en] .german, [data-language=off] .subtitle-line,
+[data-trim=yes] .full, [data-trim=no] .trimmed, [data-mute=yes] .controls .sound, :root:not([data-mute=yes]) .controls .muted,
+[data-checked=yes] .checking, :root:not([data-checked=yes]) .approved { display:none; }
+.video .note { top:32%; }
+.video .instruction { padding-bottom:16px; border-bottom:1px solid var(--line); }
+.video .translation { font:440 var(--base)/1.4 var(--font-document); margin:4px 0 16px; color:var(--page-ink); }
+.approved { color:var(--kept); }
+.video .controls { margin:calc(.66 * var(--space)) 0; gap:6px; font-variant-numeric:tabular-nums; }
+.bar-sep { height:18px; border-left:1px solid var(--line); margin:0 4px; }
+.caption-bar { gap:2px; padding:2px; border-radius:10px; background:var(--wash); box-shadow:inset 0 0 0 1px var(--light-line); }
+.caption-bar .tool { min-height:28px; padding:0 10px; border-radius:8px; color:var(--dim); }
+.caption-bar .tool:hover { color:var(--page-ink); }
+.caption-bar .tool[aria-pressed=true] { background:var(--surface); color:var(--blue); box-shadow:0 1px 2px rgb(0 0 0 / .08), inset 0 0 0 1px var(--light-line); }
+[data-theme=dark] .caption-bar .tool[aria-pressed=true] { background:var(--blue-wash); color:var(--blue); box-shadow:none; }
+.transport { background:var(--strong); color:var(--on-strong); border-radius:50%; width:36px; height:36px; margin-right:6px; }
+.transport:hover { color:var(--on-strong); background:var(--blue); }
+.transport .pause { display:none; }
+[data-playing] .transport .play { display:none; }
+[data-playing] .transport .pause { display:flex; }
+@supports selector(video:paused) {
+  .cinema:has(video:paused) + .controls .play { display:flex; }
+  .cinema:has(video:paused) + .controls .pause { display:none; }
+}
+.strip { position:relative; border-radius:5px; }
+.strip img { width:100%; height:clamp(46px,6.6vh,74px); object-fit:fill; border-radius:5px; }
+.cut { position:absolute; inset:-3px 16.66667%; border:3px solid var(--blue); border-inline-width:11px; border-radius:6px; box-shadow:0 0 0 1px var(--paper); }
+.cut::before, .cut::after { content:""; position:absolute; top:30%; height:40%; width:3px; background:var(--paper); border-radius:2px; left:-7px; }
+.cut::after { left:auto; right:-7px; }
+[data-trim=yes] .strip img { mask-image:linear-gradient(to right,#0005 16.66667%,#000 16.66667% 83.33333%,#0005 83.33333%); }
+.timeline { padding-top:11px; justify-content:space-between; font-variant-numeric:tabular-nums; }
+.timeline strong { font-weight:580; color:var(--blue); position:absolute; left:16.66667%; transform:translateX(-50%); }
+.timeline strong:last-child { left:83.33333%; }
+.cover-frame { display:inline-block; width:34px; height:22px; border-radius:3px; background:url("../../assets/teaser-strip.webp") 18.18% center/1200% 100%; }
+[data-cover=pools] .cover-frame, .cover-frame.pools { background-position:54.55% center; }
+[data-cover=light] .cover-frame, .cover-frame.light { background-position:81.82% center; }
+#covers .cover-frame.surf { background-position:18.18% center; }
+#covers .cover-frame.pools { background-position:54.55% center; }
+#covers .cover-frame { width:100%; height:auto; aspect-ratio:16/9; }
+#covers .row:last-child button { flex:1; padding:6px; display:grid; }
+@media(max-height:790px) {
+  .video .note { top:17%; }
+  .video .translation { margin-bottom:10px; }
+}
+</style>
+</head>
+<body class="video expanded">
+<header class="windowbar"><img class="brand" src="../../kit/marks/clanker.svg" width="28" height="28" alt="Clanker"><div class="row crumb">Documents <svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#chevron-right"></use></svg> <strong>Between Tides</strong></div><span class="spacer"></span><a href="context.html" class="tool local" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#hard-drive"></use></svg>On this computer</a><span class="divider"></span><button class="mini" title="Page history" aria-label="Page history" popovertarget="history"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#history"></use></svg></button><a href="signature.html" class="tool share" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#share"></use></svg>Share</a></header>
+<main class="sheet">
+<div class="folio">
+<nav class="outline" aria-label="Page outline"><a href="signature.html" class="cover" title="Preview for Kessler"><img class="" width="960" height="640" src="../../assets/cliffs.webp" alt="">Between Tides</a>
+<div class="index"><a href="agents.html" class="" ><i>01</i>Still open</a>
+<a href="chat.html" class="" ><i>02</i>The glass quote</a>
+<a href="write.html" class="" ><i>03</i>Proposal</a>
+<a href="pdf.html" class=""><i>04</i>Agreement</a>
+<a href="photo.html" class="" ><i>05</i>Kessler hall</a>
+<a href="video.html" aria-current="page"><i>06</i>Teaser</a>
+</div><div class="index endmatter"><a href="context.html" class="" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#list-ordered"></use></svg>Footnotes</a>
+<a href="files.html" class="" ><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#paperclip"></use></svg>Appendix</a></div></nav>
+<div class="column">
+<header class="filebar row"><strong class="row"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#file-video"></use></svg>Teaser.mp4</strong><span class="spacer"></span><button class="mini" aria-label="Rotate clip" title="Rotate clip" data-set="turn=yes|no"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#rotate-cw"></use></svg></button><button class="tool" popovertarget="covers"><span class="cover-frame"></span>Cover</button><span class="divider"></span><button class="tool outlined" popovertarget="outside"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#external-link"></use></svg>Open in DaVinci Resolve</button><a href="files.html" class="mini" aria-label="Close wide view" title="Close wide view"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#minimize-2"></use></svg></a></header>
+<figure class="anchor">
+  <div class="cinema">
+    <video id="clip" src="../../assets/teaser.webm#t=2,10" poster="../../assets/teaser-poster.webp" preload="none" playsinline aria-label="Between Tides teaser"></video>
+    <div class="subtitle-line"><span class="english">Twice a day, the sea leaves.</span><span class="german" lang="de">Zweimal am Tag geht das Meer.</span></div>
+  </div>
+  <div class="controls row">
+    <button class="transport" data-play="#clip" aria-label="Play or pause teaser"><span class="play"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#play"></use></svg></span><span class="pause"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#pause"></use></svg></span></button>
+    <span class="trimmed">0:02 – 0:10</span><span class="full">0:00 – 0:12</span>
+    <button class="tool" data-set="mute=yes|no"><span class="sound"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#volume-2"></use></svg> Mute</span><span class="muted"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#volume-x"></use></svg> Muted</span></button>
+    <span class="spacer"></span>
+    <button class="tool" data-set="trim=no|yes"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#scissors"></use></svg><span class="trimmed">Undo trim</span><span class="full">Trim to 0:02 – 0:10</span></button>
+    <span class="bar-sep" aria-hidden="true"></span>
+    <div class="caption-bar row" role="group" aria-label="Captions"><button class="tool" data-set="language=en"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#captions"></use></svg>English</button><button class="tool" data-set="language=de">Deutsch</button><button class="tool" data-set="language=off">Off</button></div>
+  </div>
+  <div class="strip"><img src="../../assets/teaser-strip.webp" alt="Surf, tide pools and lighthouse"><div class="cut trimmed"></div></div>
+  <figcaption class="timeline row meta anchor">0:00<span>0:04</span><span>0:08</span>0:12<strong class="trimmed">0:02</strong><strong class="trimmed">0:10</strong></figcaption>
+  <aside class="note">
+    <div class="by"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#pen-line"></use></svg>Mara Lindqvist</div>
+    <p class="instruction">“Add captions in English and German”</p>
+    <div class="by"><img class="mark" width="16" height="16" src="../../kit/marks/codex.svg" alt="">Codex<time>09:20</time></div>
+    <p class="checking">Ready to check</p>
+    <p class="approved"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg> Captions accepted</p>
+    <p class="meta">English</p>
+    <p class="translation" contenteditable="true" aria-label="English caption">Twice a day, the sea leaves.</p>
+    <p class="meta">Deutsch</p>
+    <p class="translation" lang="de" contenteditable="true" aria-label="German caption">Zweimal am Tag geht das Meer.</p>
+    <button class="action checking" data-set="checked=yes"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#check"></use></svg>Accept captions</button>
+    <button class="text-link approved" data-set="checked=no"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#undo-2"></use></svg>Undo</button>
+  </aside>
+</figure>
+</div>
+</div>
+</main>
+<section popover id="outside" class=""><div class="row"><h2>Open in DaVinci Resolve?</h2><span class="spacer"></span><button class="mini" title="Close" aria-label="Close" popovertarget="outside" popovertargetaction="hide"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button></div><p>Teaser.mp4 will open from Documents / Between Tides.</p><div class="row"><span class="spacer"></span><button class="tool" popovertarget="outside">Cancel</button><button class="action" popovertarget="outside">Open in DaVinci Resolve</button></div></section>
+<section popover id="covers" class=""><div class="row"><h2>Cover frame</h2><span class="spacer"></span><button class="mini" aria-label="Close" title="Close" popovertarget="covers"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button></div>
+<p>Choose a still for Teaser.mp4.</p><div class="row"><button class="tool" data-set="cover=surf" popovertarget="covers"><span class="cover-frame surf"></span>Surf</button><button class="tool" data-set="cover=pools" popovertarget="covers"><span class="cover-frame pools"></span>Tide pools</button><button class="tool" data-set="cover=light" popovertarget="covers"><span class="cover-frame light"></span>Lighthouse</button></div></section>
+<section popover id="history" class=""><div class="row"><h2>Page history</h2><span class="spacer"></span><button class="mini" title="Close" aria-label="Close" popovertarget="history" popovertargetaction="hide"><svg class="icon" aria-hidden="true"><use href="../../kit/icons.svg#x"></use></svg></button></div><ol><li><b>Today, 09:42</b><a href="write.html" class="" >Claude changed the cost table on page 4 of Proposal.docx.</a></li><li><b>09:41</b><a href="chat.html" class="" >Claude changed 2 cells in Budget.xlsx.</a></li><li><b>09:20</b><a href="video.html" class="" >Codex wrote captions for Teaser.mp4.</a></li><li><b>08:55</b><a href="files.html" class="" >Mara added Glass quote rev B.pdf.</a></li><li><b>11 January, 17:20</b><a href="files.html" class="" >Mara edited Meeting notes.md.</a></li><li><b>16:05</b><a href="agents.html" class="" >Mara accepted 9 of 11 changes to Wall texts.docx.</a></li><li><b>11:30</b><a href="video.html" class="" >Mara added Teaser.mp4.</a></li><li><b>8 January, 14:10</b><a href="pdf.html" class="" >Jonas Feld signed Kessler agreement.pdf.</a></li><li><b>6 January, 10:00</b><a href="files.html" class="" >Mara added 214 photos.</a></li></ol></section>
+</body>
+</html>
