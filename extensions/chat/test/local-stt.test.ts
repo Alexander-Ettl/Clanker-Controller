@@ -42,14 +42,23 @@ function fakeSpawn({ stdout = '', stderr = '', code = 0, calls = [] } = {}) {
   };
 }
 
-test('model catalog offers distinct English-only and Multilingual models with Hugging Face URLs', () => {
+test('model catalog offers curated NVIDIA Parakeet default plus Whisper fallbacks with ratings', () => {
   const english = LOCAL_STT_MODELS.filter((m) => m.group === 'english');
   const multilingual = LOCAL_STT_MODELS.filter((m) => m.group === 'multilingual');
-  assert.ok(english.length >= 2, 'at least two English-only models');
+  assert.equal(DEFAULT_LOCAL_MODEL, 'parakeet-tdt-0.6b-v3');
+  assert.ok(english.length >= 1, 'at least one English-only model');
   assert.ok(multilingual.length >= 2, 'at least two Multilingual models');
   assert.ok(english.every((m) => m.language === 'en'));
   assert.ok(multilingual.every((m) => m.language === 'auto'));
   assert.equal(modelById('unknown-model').id, DEFAULT_LOCAL_MODEL);
+  assert.equal(modelById('small.en').id, DEFAULT_LOCAL_MODEL, 'removed legacy IDs fall back to default');
+  assert.equal(LOCAL_STT_MODELS[0].id, DEFAULT_LOCAL_MODEL);
+  for (const model of LOCAL_STT_MODELS) {
+    assert.ok(model.quality >= 1 && model.quality <= 5);
+    assert.ok(model.speed >= 1 && model.speed <= 5);
+    assert.ok(model.footprint >= 1 && model.footprint <= 5);
+    assert.ok(typeof model.languages === 'string' && model.languages.length > 0);
+  }
   for (const model of LOCAL_STT_MODELS.filter((entry) => !entry.engine)) {
     assert.match(modelDownloadUrl(model), /^https:\/\/huggingface\.co\/ggerganov\/whisper\.cpp\/resolve\/main\/ggml-.*\.bin$/);
   }
@@ -91,7 +100,7 @@ test('LocalSttManager downloads model atomically, reports progress, transcribes 
   const spawnCalls = [];
   const fakeModelBytes = Buffer.from('GGML-FAKE-WEIGHTS-DATA');
   const fetchImpl = async (url) => {
-    assert.equal(url, modelDownloadUrl(modelById('small.en')));
+    assert.equal(url, modelDownloadUrl(modelById('small')));
     return {
       ok: true,
       status: 200,
@@ -110,18 +119,18 @@ test('LocalSttManager downloads model atomically, reports progress, transcribes 
   });
 
   try {
-    assert.equal(manager.snapshot('small.en').ready, false);
-    assert.equal(manager.snapshot('small.en').runtime.installed, true);
+    assert.equal(manager.snapshot('small').ready, false);
+    assert.equal(manager.snapshot('small').runtime.installed, true);
 
-    const installed = await manager.install('small.en');
-    assert.deepEqual(installed, { ok: true, model: 'small.en' });
-    assert.equal(manager.snapshot('small.en').ready, true);
+    const installed = await manager.install('small');
+    assert.deepEqual(installed, { ok: true, model: 'small' });
+    assert.equal(manager.snapshot('small').ready, true);
     assert.ok(progressEvents.length >= 1, 'emitted install progress');
-    assert.equal(fs.existsSync(`${manager.modelPath('small.en')}.tmp`), false, 'no leftover .tmp file');
+    assert.equal(fs.existsSync(`${manager.modelPath('small')}.tmp`), false, 'no leftover .tmp file');
 
     const wav = path.join(root, 'sample.wav');
     fs.writeFileSync(wav, Buffer.alloc(64));
-    const text = await manager.transcribe(wav, { modelId: 'small.en', vocabularyPrompt: 'Clanker, Visor' });
+    const text = await manager.transcribe(wav, { modelId: 'small', language: 'en', vocabularyPrompt: 'Clanker, Visor' });
     assert.equal(text, 'Fix Clanker Controller cursor insertion.');
     assert.equal(spawnCalls.length, 1);
     assert.equal(spawnCalls[0].command, fakeRuntime);
@@ -129,9 +138,9 @@ test('LocalSttManager downloads model atomically, reports progress, transcribes 
     assert.equal(spawnCalls[0].args[spawnCalls[0].args.indexOf('-l') + 1], 'en');
     assert.equal(spawnCalls[0].args[spawnCalls[0].args.indexOf('--prompt') + 1], 'Clanker, Visor');
 
-    manager.removeModel('small.en');
-    assert.equal(manager.snapshot('small.en').ready, false);
-    await assert.rejects(() => manager.transcribe(wav, { modelId: 'small.en' }), /not downloaded yet/i);
+    manager.removeModel('small');
+    assert.equal(manager.snapshot('small').ready, false);
+    await assert.rejects(() => manager.transcribe(wav, { modelId: 'small' }), /not downloaded yet/i);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -185,14 +194,14 @@ test('local dictation pipeline runs completely offline without GROQ_API_KEY and 
       rootDir: root,
       spawnImpl: fakeSpawn({ stdout: 'Fully local dictation works without Groq.' }),
     });
-    fs.mkdirSync(path.dirname(manager.modelPath('base.en')), { recursive: true });
-    fs.writeFileSync(manager.modelPath('base.en'), Buffer.from('weights'));
+    fs.mkdirSync(path.dirname(manager.modelPath('small')), { recursive: true });
+    fs.writeFileSync(manager.modelPath('small'), Buffer.from('weights'));
 
     const recDir = newRecordingDir(path.join(root, 'voice'));
     fs.writeFileSync(path.join(recDir, 'seg-000.wav'), Buffer.alloc(128));
 
     const pipeline = new DictationPipeline(recDir, {
-      transcribe: withSilenceTrim((file) => manager.transcribe(file, { modelId: 'base.en' }), { format: 'wav' }),
+      transcribe: withSilenceTrim((file) => manager.transcribe(file, { modelId: 'small' }), { format: 'wav' }),
       clean: async (text) => text,
       split: (text) => [text],
     });
@@ -238,7 +247,7 @@ test('settings offer every on-device model', () => {
 
 test('Parakeet models come from fixed revisions with a size and checksum for every file', () => {
   const parakeet = LOCAL_STT_MODELS.filter((model) => model.engine === 'sherpa');
-  assert.deepEqual(parakeet.map((model) => [model.id, model.group]), [['parakeet-unified-en-0.6b', 'english'], ['parakeet-tdt-0.6b-v3', 'multilingual']]);
+  assert.deepEqual(parakeet.map((model) => [model.id, model.group]), [['parakeet-tdt-0.6b-v3', 'multilingual'], ['parakeet-unified-en-0.6b', 'english']]);
   for (const part of parakeet.flatMap(modelFiles)) {
     assert.match(part.url, /^https:\/\/huggingface\.co\/[^/]+\/[^/]+\/resolve\/[0-9a-f]{40}\//);
     assert.match(part.sha256, /^[0-9a-f]{64}$/);
@@ -327,10 +336,10 @@ test('Parakeet needs its own runtime and every file of the model', async () => {
     }
     assert.equal(manager.snapshot(id).ready, true);
     assert.equal(manager.snapshot(id).runtime.name, 'sherpa-onnx');
-    assert.equal(manager.snapshot('small.en').ready, false, 'whisper.cpp is a separate install');
-    assert.deepEqual([staysLoaded(id), staysLoaded('small.en'), staysLoaded('')], [true, false, false]);
+    assert.equal(manager.snapshot('small').ready, false, 'whisper.cpp is a separate install');
+    assert.deepEqual([staysLoaded(id), staysLoaded('small'), staysLoaded('')], [true, false, true]);
     assert.deepEqual(calls, []);
-    manager.warm('small.en');
+    manager.warm('small');
     manager.warm(id);
     assert.deepEqual(calls.map(([name, model]) => [name, model.modelDir]), [['warm', manager.modelPath(id)]]);
 

@@ -36,6 +36,22 @@ try {
     assert.ok(metrics.sw <= metrics.iw + 1, `${label} overflow: ${metrics.sw} > ${metrics.iw}`);
   };
 
+  const market = JSON.parse(fs.readFileSync(path.join(root, 'apps/proposal/public/landscape.json'), 'utf8'));
+  const tasks = page.locator('#marketTasks details');
+  await tasks.first().waitFor();
+  assert.equal(await tasks.count(), market.rows.length);
+  for (const product of ['T3 Code', 'Conductor', 'Claude Code']) {
+    await page.selectOption('#marketFilter', product);
+    const matches = market.rows.filter(row => row.peers.some(([name]) => name === product));
+    assert.equal(await tasks.count(), matches.length);
+    assert.ok(matches.length > 0);
+    assert.deepEqual(await tasks.locator('summary b').allTextContents(), matches.map(row => row.job));
+    assert.equal(await tasks.locator('a[href^="https://"]').count(), matches.length);
+    assert.equal(await page.locator('#marketTasks details[open]').count(), matches.length);
+  }
+  await page.selectOption('#marketFilter', '');
+  assert.equal(await tasks.count(), market.rows.length);
+
   const total = await page.evaluate(() => window.COMPETITOR_MATRIX.length);
   assert.ok(total >= 30, 'baseline comparisons are present');
   assert.equal(await page.locator('#compareRows tr').count(), total);
@@ -63,6 +79,10 @@ try {
   await page.locator('[data-cmp-provider="claude"]').click();
   const claudeHaveCount = await page.locator('#compareRows tr').count();
   assert.ok(claudeHaveCount > 0 && claudeHaveCount <= haveCount, `expected Claude parity rows (got ${claudeHaveCount})`);
+
+  const verifiedClaude = await page.evaluate(() => window.COMPETITOR_MATRIX.filter(row =>
+    row.status === 'have' && ['yes', 'part'].includes(row.providers.claude[0])).length);
+  assert.equal(claudeHaveCount, verifiedClaude, 'a provider filter excludes unverified cells');
 
   await page.locator('#compareSearch').fill('Shift+Tab');
   assert.equal(await page.locator('#compareRows tr').count(), 1, 'search narrows to Plan Mode');

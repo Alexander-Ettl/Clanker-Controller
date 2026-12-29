@@ -103,6 +103,7 @@ interface MediaFullscreenManagerOptions {
 interface PreparedEntry {
   kind: 'video' | 'image';
   servePath: string;
+  serveRevision?: string;
   originalPath: string;
   dataUri: string;
   name: string;
@@ -248,7 +249,7 @@ function renderFullscreenHtml(cspSource: string, payload: {
     right: 16px;
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-end;
     gap: 12px;
     pointer-events: none;
   }
@@ -265,30 +266,6 @@ function renderFullscreenHtml(cspSource: string, payload: {
     -webkit-backdrop-filter: blur(22px) saturate(150%);
     box-shadow: 0 10px 30px rgba(0, 0, 0, 0.42);
     max-width: min(68vw, 720px);
-  }
-  .fs-title-pill { padding: 6px 13px; gap: 10px; min-width: 0; }
-  .fs-name {
-    font-size: 13px;
-    font-weight: 600;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .fs-meta {
-    font-size: 12px;
-    color: var(--muted);
-    white-space: nowrap;
-    flex-shrink: 0;
-  }
-  .fs-counter {
-    font-size: 11.5px;
-    font-weight: 600;
-    padding: 2px 7px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.10);
-    color: var(--ink);
-    white-space: nowrap;
-    flex-shrink: 0;
   }
 
   .fs-btn {
@@ -309,7 +286,7 @@ function renderFullscreenHtml(cspSource: string, payload: {
     transition: background 0.14s ease, color 0.14s ease;
     flex-shrink: 0;
   }
-  .fs-btn[hidden], .fs-counter[hidden] { display: none; }
+  .fs-btn[hidden] { display: none; }
   .fs-btn:hover { background: var(--glass-hover); }
   .fs-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   .fs-btn.is-active { background: rgba(78, 161, 255, 0.24); color: #9fd0ff; }
@@ -382,13 +359,20 @@ function renderFullscreenHtml(cspSource: string, payload: {
     height: 4px;
   }
   .fs-time {
-    font-size: 11.5px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+    font-weight: 520;
     font-variant-numeric: tabular-nums;
-    color: var(--muted);
+    letter-spacing: -0.01em;
+    color: var(--ink);
     white-space: nowrap;
-    padding: 0 4px;
+    padding: 0 5px;
     flex-shrink: 0;
   }
+  .fs-time-sep { color: rgba(255, 255, 255, 0.42); font-weight: 400; }
+  .fs-time-dur { color: rgba(255, 255, 255, 0.66); }
   .fs-vol-wrap {
     display: inline-flex;
     align-items: center;
@@ -422,11 +406,6 @@ function renderFullscreenHtml(cspSource: string, payload: {
   <div class="fs-center-flash" id="flash" aria-hidden="true"></div>
 
   <div class="fs-hud fs-top" id="topHud">
-    <div class="fs-pill fs-title-pill">
-      <span class="fs-name" id="titleName"></span>
-      <span class="fs-meta" id="titleMeta"></span>
-      <span class="fs-counter" id="titleCounter" hidden></span>
-    </div>
     <div class="fs-pill">
       <button type="button" class="fs-btn" id="btnBg" title="Cycle image backdrop (B)" aria-label="Cycle image backdrop" hidden>Backdrop</button>
       <button type="button" class="fs-btn" id="btnDownload" title="Download" aria-label="Download"></button>
@@ -451,8 +430,10 @@ function renderFullscreenHtml(cspSource: string, payload: {
 
   const svg = (b) => '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + b + '</svg>';
   const ICONS = {
-    play: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5 3.4c0-.65.72-1.04 1.27-.69l6.7 4.26a.82.82 0 0 1 0 1.38l-6.7 4.26A.82.82 0 0 1 5 11.92V3.4Z"/></svg>',
+    play: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5.15 3.35c0-.66.72-1.05 1.28-.7l6.25 4.0a.84.84 0 0 1 0 1.4l-6.25 4.0a.84.84 0 0 1-1.28-.7V3.35Z"/></svg>',
     pause: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="4" y="3.25" width="3" height="9.5" rx="1"/><rect x="9" y="3.25" width="3" height="9.5" rx="1"/></svg>',
+    stepBack: svg('<path d="M9.75 4.25 6 8l3.75 3.75"/>'),
+    stepFwd: svg('<path d="M6.25 4.25 10 8l-3.75 3.75"/>'),
     volume: svg('<path d="M2.75 6.25h2.4L8.5 3.5v9l-3.35-2.75h-2.4z"/><path d="M11 5.6a3.4 3.4 0 0 1 0 4.8"/>'),
     muted: svg('<path d="M2.75 6.25h2.4L8.5 3.5v9l-3.35-2.75h-2.4z"/><path d="m11 6 3 4m0-4-3 4"/>'),
     loop: svg('<path d="M11.5 3.5H5.25A2.75 2.75 0 0 0 2.5 6.25v.5"/><path d="m10 2 1.75 1.5L10 5"/><path d="M4.5 12.5h6.25a2.75 2.75 0 0 0 2.75-2.75v-.5"/><path d="m6 14-1.75-1.5L6 11"/>'),
@@ -469,9 +450,6 @@ function renderFullscreenHtml(cspSource: string, payload: {
   const root = document.getElementById('root');
   const stage = document.getElementById('stage');
   const flash = document.getElementById('flash');
-  const titleName = document.getElementById('titleName');
-  const titleMeta = document.getElementById('titleMeta');
-  const titleCounter = document.getElementById('titleCounter');
   const btnBg = document.getElementById('btnBg');
   const btnDownload = document.getElementById('btnDownload');
   const btnOpen = document.getElementById('btnOpen');
@@ -500,21 +478,12 @@ function renderFullscreenHtml(cspSource: string, payload: {
   let hudHover = false;
 
   const formatTime = (sec) => {
-    if (!Number.isFinite(sec) || sec < 0) return '0:00.0';
-    const tenths = Math.round(sec * 10);
-    const whole = Math.floor(tenths / 10);
-    const frac = tenths % 10;
+    if (!Number.isFinite(sec) || sec < 0) return '0:00';
+    const whole = Math.floor(sec);
     const h = Math.floor(whole / 3600);
     const m = Math.floor((whole % 3600) / 60);
     const s = String(whole % 60).padStart(2, '0');
-    return (h ? h + ':' + String(m).padStart(2, '0') + ':' + s : m + ':' + s) + '.' + frac;
-  };
-  const formatBytes = (b) => {
-    const n = Number(b);
-    if (!Number.isFinite(n) || n <= 0) return '';
-    if (n < 1024) return n + ' B';
-    if (n < 1048576) return Math.round(n / 1024) + ' KB';
-    return (n / 1048576).toFixed(1) + ' MB';
+    return h ? h + ':' + String(m).padStart(2, '0') + ':' + s : m + ':' + s;
   };
 
   function showFlash(iconHtml) {
@@ -586,28 +555,46 @@ function renderFullscreenHtml(cspSource: string, payload: {
   }
 
   function cycleImageBackdrop() {
-    if (!activeImage) return;
+    if (!activeImage || btnBg.hidden) return;
     imgBgMode = (imgBgMode + 1) % 3;
     stage.classList.toggle('is-checker', imgBgMode === 1);
     stage.classList.toggle('is-light-bg', imgBgMode === 2);
   }
 
-  function updateMeta(item, extraParts = []) {
-    titleName.textContent = item.name || 'Media';
-    titleName.title = item.path || item.name || '';
-    const parts = [...extraParts];
-    if (item.proxy) parts.push('Proxy');
-    const sz = formatBytes(item.size);
-    if (sz) parts.push(sz);
-    titleMeta.textContent = parts.join(' · ');
+  function detectImageTransparency(img, uri) {
+    const sample = (source, nw, nh) => {
+      const scale = Math.min(1, 256 / Math.max(nw, nh, 1));
+      const w = Math.max(1, Math.round(nw * scale));
+      const h = Math.max(1, Math.round(nh * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return false;
+      ctx.clearRect(0, 0, w, h);
+      ctx.drawImage(source, 0, 0, w, h);
+      const { data } = ctx.getImageData(0, 0, w, h);
+      for (let i = 3; i < data.length; i += 4) if (data[i] < 245) return true;
+      return false;
+    };
+    try {
+      return Promise.resolve(sample(img, img.naturalWidth, img.naturalHeight));
+    } catch {
+      if (!uri) return Promise.resolve(false);
+      return fetch(uri).then((r) => r.blob()).then((blob) => createImageBitmap(blob)).then((bm) => {
+        try { return sample(bm, bm.width, bm.height); } finally { bm.close(); }
+      }).catch(() => false);
+    }
+  }
+
+  function updateMeta(item) {
+    document.title = item.name || 'Media';
     const multi = items.length > 1;
-    titleCounter.hidden = !multi;
-    if (multi) titleCounter.textContent = (index + 1) + ' / ' + items.length;
     btnPrev.hidden = !multi;
     btnNext.hidden = !multi;
     btnOpen.hidden = !item.path;
     btnDownload.hidden = !item.path && !item.uri;
-    btnBg.hidden = item.kind !== 'image';
+    btnBg.hidden = item.kind !== 'image' || item.ext !== 'svg';
   }
 
   function renderCurrent(useInitialPlayback = false) {
@@ -676,9 +663,9 @@ function renderFullscreenHtml(cspSource: string, payload: {
     const playBtn = document.createElement('button');
     playBtn.type = 'button'; playBtn.className = 'fs-btn'; playBtn.title = 'Play / Pause (Space)'; playBtn.innerHTML = ICONS.play;
     const stepBack = document.createElement('button');
-    stepBack.type = 'button'; stepBack.className = 'fs-btn'; stepBack.title = 'Previous frame (,)'; stepBack.textContent = '‹';
+    stepBack.type = 'button'; stepBack.className = 'fs-btn'; stepBack.title = 'Previous frame (,)'; stepBack.innerHTML = ICONS.stepBack;
     const stepFwd = document.createElement('button');
-    stepFwd.type = 'button'; stepFwd.className = 'fs-btn'; stepFwd.title = 'Next frame (.)'; stepFwd.textContent = '›';
+    stepFwd.type = 'button'; stepFwd.className = 'fs-btn'; stepFwd.title = 'Next frame (.)'; stepFwd.innerHTML = ICONS.stepFwd;
     const scrubWrap = document.createElement('div');
     scrubWrap.className = 'fs-scrub-wrap';
     const seek = document.createElement('input');
@@ -686,7 +673,8 @@ function renderFullscreenHtml(cspSource: string, payload: {
     seek.setAttribute('aria-label', 'Seek');
     scrubWrap.append(seek);
     const timeEl = document.createElement('span');
-    timeEl.className = 'fs-time'; timeEl.textContent = '0:00.0 / 0:00.0';
+    timeEl.className = 'fs-time';
+    timeEl.innerHTML = '<span>0:00</span><span class="fs-time-sep">/</span><span class="fs-time-dur">0:00</span>';
     const speedBtn = document.createElement('button');
     speedBtn.type = 'button'; speedBtn.className = 'fs-btn'; speedBtn.title = 'Playback speed';
     speedBtn.textContent = (video.playbackRate || 1) + '×';
@@ -716,7 +704,9 @@ function renderFullscreenHtml(cspSource: string, payload: {
       const cur = video.currentTime || 0;
       const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
       if (!scrubbing && dur) seek.value = String(Math.round((cur / dur) * 1000));
-      timeEl.textContent = dur ? formatTime(cur) + ' / ' + formatTime(dur) : formatTime(cur);
+      timeEl.innerHTML = dur
+        ? '<span>' + formatTime(cur) + '</span><span class="fs-time-sep">/</span><span class="fs-time-dur">' + formatTime(dur) + '</span>'
+        : '<span>' + formatTime(cur) + '</span>';
     };
     const syncPlay = () => {
       const playing = !video.paused;
@@ -788,10 +778,7 @@ function renderFullscreenHtml(cspSource: string, payload: {
     video.addEventListener('ended', syncPlay);
     video.addEventListener('timeupdate', syncTime);
     video.addEventListener('loadedmetadata', () => {
-      const parts = [];
-      if (video.videoWidth && video.videoHeight) parts.push(video.videoWidth + '×' + video.videoHeight);
-      if (fps) parts.push(Number(fps.toFixed(2)) + 'fps');
-      updateMeta(item, parts);
+      updateMeta(item);
       if (typeof handoff.currentTime === 'number' && handoff.currentTime > 0 && Number.isFinite(video.duration)) {
         video.currentTime = Math.min(video.duration, handoff.currentTime);
       }
@@ -801,10 +788,7 @@ function renderFullscreenHtml(cspSource: string, payload: {
       }
     });
 
-    const metaInit = [];
-    if (item.width && item.height) metaInit.push(item.width + '×' + item.height);
-    if (item.fps) metaInit.push(Number(Number(item.fps).toFixed(2)) + 'fps');
-    updateMeta(item, metaInit);
+    updateMeta(item);
   }
 
   function renderImage(item) {
@@ -841,11 +825,18 @@ function renderFullscreenHtml(cspSource: string, payload: {
     exitSmall.addEventListener('click', closeViewer);
 
     img.addEventListener('load', () => {
-      const parts = [];
-      if (img.naturalWidth && img.naturalHeight) parts.push(img.naturalWidth + '×' + img.naturalHeight);
-      updateMeta(item, parts);
+      updateMeta(item);
+      if (item.ext !== 'svg' && /^(?:png|webp|gif|apng|ico|avif)$/i.test(item.ext || '')) {
+        void detectImageTransparency(img, item.uri).then((transparent) => {
+          if (activeImage !== img || !transparent) return;
+          btnBg.hidden = false;
+          imgBgMode = 1;
+          stage.classList.add('is-checker');
+          stage.classList.remove('is-light-bg');
+        });
+      }
     });
-    updateMeta(item, item.width && item.height ? [item.width + '×' + item.height] : []);
+    updateMeta(item);
   }
 
   let panning = false, panX = 0, panY = 0;
@@ -1003,9 +994,12 @@ function createMediaFullscreenManager(vscodeApi: any, options: MediaFullscreenMa
           }
         }
         if (i === eagerIndex) resolvedIndex = out.length;
+        const serveStat = servePath && servePath !== resolvedPath ? await fs.promises.stat(servePath).catch(() => stat) : stat;
+        const serveRevision = serveStat ? `preview=${serveStat.ino || 0}-${serveStat.mtimeMs}-${serveStat.ctimeMs || 0}-${serveStat.size}` : '';
         out.push({
           kind: inferredKind,
           servePath,
+          serveRevision,
           originalPath: resolvedPath,
           dataUri: '',
           name: String(raw.name || path.basename(resolvedPath)),
@@ -1061,9 +1055,13 @@ function createMediaFullscreenManager(vscodeApi: any, options: MediaFullscreenMa
 
   function resolveForWebview(webview: any, entries: PreparedEntry[]): ResolvedFullscreenItem[] {
     return entries.map((entry) => {
-      const uri = entry.servePath && webview?.asWebviewUri && vscodeApi?.Uri?.file
-        ? String(webview.asWebviewUri(vscodeApi.Uri.file(entry.servePath)))
-        : entry.dataUri;
+      let uri = entry.dataUri;
+      if (entry.servePath && webview?.asWebviewUri && vscodeApi?.Uri?.file) {
+        const fileUri = vscodeApi.Uri.file(entry.servePath);
+        const targetUri = entry.serveRevision && typeof fileUri?.with === 'function' ? fileUri.with({ query: entry.serveRevision }) : fileUri;
+        uri = String(webview.asWebviewUri(targetUri));
+        if (entry.serveRevision && typeof fileUri?.with !== 'function' && !uri.includes('?')) uri += `?${entry.serveRevision}`;
+      }
       return {
         kind: entry.kind,
         uri,
@@ -1154,6 +1152,8 @@ function createMediaFullscreenManager(vscodeApi: any, options: MediaFullscreenMa
           }
         }
         entry.servePath = servePath;
+        const serveStat = await fs.promises.stat(servePath).catch(() => null);
+        entry.serveRevision = serveStat ? `preview=${serveStat.ino || 0}-${serveStat.mtimeMs}-${serveStat.ctimeMs || 0}-${serveStat.size}` : '';
         entry.fps = fps;
         entry.width = width;
         entry.height = height;

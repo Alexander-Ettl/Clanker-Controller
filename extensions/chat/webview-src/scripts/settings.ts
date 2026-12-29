@@ -338,13 +338,19 @@
     $('setupDemoNext').addEventListener('click', () => showStep('setupStyle'));
     $('setupStyleBack').addEventListener('click', showExample);
 
-    // Step 1: Recommended switches the options on (opt out in step 4); Custom leaves them as they are (opt in).
+    // Step 1: Recommended switches the options on (opt out in step 4) and sets detail level 2 (Clean); Custom leaves them as they are (opt in).
     // Only what this onboarding switched on is switched back off when someone returns and picks Custom.
     let mode = 'recommended';
     const appliedByRecommended = new Set();
+    let detailAppliedByRecommended = false;
+    let detailBeforeRecommended = null;
     const setOption = (key, type, enabled) => {
       $(key).setAttribute('aria-checked', String(enabled));
       vscode.postMessage({ type, enabled });
+    };
+    const setDetail = (level) => {
+      if (typeof window.setClankerDetailLevel === 'function') window.setClankerDetailLevel(level, { persist: true });
+      else vscode.postMessage({ type: 'setDetailLevel', level });
     };
     function renderMode() {
       const copy = SETUP_MODES[mode];
@@ -381,6 +387,18 @@
         const on = $(key).getAttribute('aria-checked') === 'true';
         if (mode === 'recommended' && !on) { setOption(key, type, true); appliedByRecommended.add(key); }
         if (mode === 'custom' && appliedByRecommended.has(key)) { if (on) setOption(key, type, false); appliedByRecommended.delete(key); }
+      }
+      if (mode === 'recommended' && !detailAppliedByRecommended) {
+        const cur = Math.min(5, Math.max(1, Math.round(Number(document.body.dataset.detailLevel || window.DETAIL_LEVEL) || 3)));
+        if (cur !== 2) {
+          detailBeforeRecommended = cur;
+          setDetail(2);
+          detailAppliedByRecommended = true;
+        }
+      } else if (mode === 'custom' && detailAppliedByRecommended) {
+        if (detailBeforeRecommended != null) setDetail(detailBeforeRecommended);
+        detailAppliedByRecommended = false;
+        detailBeforeRecommended = null;
       }
       showStep('setupConnections');
     });
@@ -1330,7 +1348,7 @@
             <button class="cs-btn is-small" data-role="openExternalSessions" type="button">Scan &amp; import…</button>
           </div>
           <div class="cs-row cs-row-wrap">
-            <div class="cs-info"><span class="cs-title">Recommended settings</span><span class="cs-desc">Apply recommendations to settings you haven’t set. This can enable editor shortcuts, open Clanker on startup, apply Linux memory limits, update idle CLIs, warm usage windows, and use Groq for missing chat titles when connected.</span></div>
+            <div class="cs-info"><span class="cs-title">Recommended settings</span><span class="cs-desc">Apply recommendations to settings you haven’t set. This can enable editor shortcuts, open Clanker on startup, apply Linux memory limits, update idle CLIs, warm usage windows, set Clean detail level (2), and use Groq for missing chat titles when connected.</span></div>
             <button class="cs-btn is-small" data-role="applyRecommendedSettings" type="button">Apply recommendations</button>
           </div>
           <p class="cs-status cs-status-flush" data-role="recommendedSettingsStatus" role="status" aria-live="polite"></p>
@@ -1543,11 +1561,11 @@
             <div class="cs-row">
               <div class="cs-info">
                 <div class="cs-title-line"><span class="cs-title">Local model</span><span class="cs-tag" data-role="voiceLocalTag">Not installed</span></div>
-                <span class="cs-desc" data-role="voiceLocalDesc">Nothing is bundled by default. Pick English-only or Multilingual and install on demand.</span>
+                <span class="cs-desc" data-role="voiceLocalDesc">Nothing is bundled by default. Pick a model below and install on demand.</span>
               </div>
             </div>
+            <div class="cs-vm-table" data-role="voiceLocalModel" role="radiogroup" aria-label="Local speech model"></div>
             <div class="cs-actions cs-voice-local-controls">
-              <select class="cs-select cs-voice-local-select" data-role="voiceLocalModel" aria-label="Local speech model"></select>
               <button class="cs-btn is-primary" data-role="voiceLocalInstall" type="button">Install &amp; download</button>
               <button class="cs-btn is-quiet" data-role="voiceLocalRemove" type="button" hidden>Remove model</button>
             </div>
@@ -2291,8 +2309,10 @@
       const progressWrap = decisionEl('decisionLocalProgress');
       progressWrap.hidden = !busy || !local.progress;
       if (busy && local.progress) {
-        const pct = typeof local.progress.percent === 'number' ? Math.max(4, Math.min(100, local.progress.percent)) : 35;
-        decisionEl('decisionLocalBar').style.width = `${pct}%`;
+        const bar = decisionEl('decisionLocalBar');
+        const determinate = typeof local.progress.percent === 'number' && Number.isFinite(local.progress.percent);
+        bar.classList.toggle('is-indeterminate', !determinate);
+        bar.style.width = determinate ? `${Math.max(2, Math.min(100, local.progress.percent))}%` : '';
         decisionEl('decisionLocalProgressLine').textContent = local.progress.message || 'Installing…';
       }
 
@@ -2731,7 +2751,24 @@
         <option value="qwen/qwen3.8-27b">Qwen 3.8 27B · Preview</option>
         <option value="openai/gpt-oss-20b">GPT-OSS 20B</option>
       </select>`);
-    apiProviders.append(localCard, $('groqAccount'), cloudflareSlot, hostedModel);
+    const COLAB_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4.54 9.46L2.19 7.1a6.93 6.93 0 0 0 0 9.79l2.36-2.36A3.59 3.59 0 0 1 4.54 9.46z" fill="#E8710A"/><path d="M2.19 7.1L4.54 9.46a3.59 3.59 0 0 1 5.08 0l1.71-2.93h.01l-.1-.08A6.93 6.93 0 0 0 2.19 7.1z" fill="#F9AB00"/><path d="M11.34 17.46l-1.72-2.93a3.59 3.59 0 0 1-5.08 0L2.19 16.9a6.93 6.93 0 0 0 9.05.64l.1-.08z" fill="#F9AB00"/><path d="M12 7.1a6.93 6.93 0 0 0 0 9.79l2.36-2.36a3.59 3.59 0 1 1 5.08-5.08L21.8 7.1A6.93 6.93 0 0 0 12 7.1z" fill="#F9AB00"/><path d="M21.81 7.1l-2.36 2.36a3.59 3.59 0 0 1-5.08 5.08L12 16.89a6.93 6.93 0 0 0 9.81-9.79z" fill="#E8710A"/></svg>';
+    const colabCard = el('details', 'cs-provider cs-api cs-colab', `
+      <summary class="cs-row">
+        <span class="cs-icon">${COLAB_ICON}<i class="cs-dot" data-role="colabDot"></i></span>
+        <div class="cs-info"><span class="cs-title-line"><span class="cs-title">Google Colab</span><code class="cs-ver">GPU</code></span><span class="cs-models" data-role="colabSub">Cloud GPUs · Parallel Blender rendering — sign in with Google</span></div>
+        <span class="cs-state" data-role="colabTag">Not signed in</span>${ICON.chevron}
+      </summary>
+      <p class="cs-provider-note" data-role="colabDesc">Sign in with one or more Google accounts to render Blender scenes in parallel on Colab GPUs. Credentials stay isolated per account — no terminal needed.</p>
+      <div class="cs-colab-list" data-role="colabList" hidden></div>
+      <div class="cs-actions cs-colab-actions">
+        <button class="cs-btn is-primary" data-role="colabSignIn" type="button">Sign in with Google</button>
+        <button class="cs-btn is-small" data-role="colabCheckUsage" type="button" hidden>${ICON.refresh}<span>Check usage</span></button>
+        <button class="cs-btn is-small" data-role="colabOpenUrl" type="button" hidden>Open browser again</button>
+        <button class="cs-btn is-small is-quiet" data-role="colabCopyUrl" type="button" hidden>Copy link</button>
+        <button class="cs-btn is-small is-quiet" data-role="colabCancel" type="button" hidden>Cancel</button>
+      </div>
+      <p class="cs-status" data-role="colabStatus" role="status"></p>`);
+    apiProviders.append(localCard, $('groqAccount'), cloudflareSlot, colabCard, hostedModel);
     apiGroup.append(apiProviders);
     const unifiedProvidersGroup = el('div', 'cs-grp cs-unified-providers', `
       <div class="cs-grp-head">
@@ -3257,7 +3294,7 @@
       }
       if ((target === 'accounts' || target === 'models') && !modelsRequested) { modelsRequested = true; vscode.postMessage({ type: 'refreshModels' }); }
       if (target === 'models' || target === 'accounts') vscode.postMessage({ type: 'requestAcpAgents' });
-      if (target === 'accounts') vscode.postMessage({ type: 'requestCliConnections' });
+      if (target === 'accounts') { vscode.postMessage({ type: 'requestCliConnections' }); vscode.postMessage({ type: 'requestColabAccounts' }); }
       if (target === 'skills') vscode.postMessage({ type: 'modulesList' });
       if (target === 'safety') {
         vscode.postMessage({ type: 'secureRecipientsList' });
@@ -5957,7 +5994,7 @@
       1: 'Level 1 (Minimal) — answers, current Update To-Dos progress, media, and approvals only.',
       2: 'Level 2 (Clean) — + Update To-Dos checklists, the latest thought once it is newer than the last to-do update, and collapsed step summaries.',
       3: 'Level 3 (Balanced) — default view with the current thought and active steps; earlier thoughts and steps roll into a single collapsed step count.',
-      4: 'Level 4 (Detailed) — unfolds step bundles and shows full durations, counts, and model chips.',
+      4: 'Level 4 (Detailed) — unfolds step bundles and shows full durations, token context, counts, and model chips.',
       5: 'Level 5 (Everything) — unfiltered diagnostic view including raw/flagged provider events.',
     };
     const detailPills = [...stage.querySelectorAll('[data-detail]')];
@@ -6156,15 +6193,28 @@
       custom: 'Any OpenAI-compatible transcription & cleanup endpoint (OpenAI, Mistral, Together, local server).',
       local: 'Private on-device transcription with Whisper or NVIDIA Parakeet. With Parakeet, text appears while you speak, unless you choose Format with LLM.',
     };
+    const DEFAULT_LOCAL_MODEL_ID = 'parakeet-tdt-0.6b-v3';
     const FALLBACK_LOCAL_MODELS = [
-      { id: 'base.en', label: 'Base · Fast', group: 'english', sizeMb: 60, ramGb: 0.3, description: 'Quick English transcription with low memory use.' },
-      { id: 'small.en', label: 'Small · Balanced', group: 'english', sizeMb: 190, ramGb: 0.5, description: 'Recommended English default: accurate and light on RAM.' },
-      { id: 'medium.en', label: 'Medium · Accurate', group: 'english', sizeMb: 539, ramGb: 1.5, description: 'Higher English accuracy; needs ~1.5 GB free RAM.' },
-      { id: 'parakeet-unified-en-0.6b', label: 'NVIDIA Parakeet Unified', group: 'english', sizeMb: 663, ramGb: 1.3, description: 'NVIDIA’s English model with punctuation. Your dictionary only helps with Format with LLM.' },
-      { id: 'small', label: 'Small · Fast', group: 'multilingual', sizeMb: 190, ramGb: 0.5, description: 'Multilingual (auto-detects 90+ languages) with modest RAM use.' },
-      { id: 'large-v3-turbo', label: 'Large v3 Turbo · Best', group: 'multilingual', sizeMb: 574, ramGb: 1.6, description: 'Best local multilingual quality; needs ~1.6 GB free RAM.' },
-      { id: 'parakeet-tdt-0.6b-v3', label: 'NVIDIA Parakeet TDT v3', group: 'multilingual', sizeMb: 672, ramGb: 1.3, description: 'Detects 25 European languages, with punctuation. Your dictionary only helps with Format with LLM.' },
+      { id: 'parakeet-tdt-0.6b-v3', label: 'NVIDIA Parakeet v3', group: 'multilingual', languages: '25 European', engine: 'sherpa', recommended: true, quality: 5, speed: 5, footprint: 3, sizeMb: 672, ramGb: 1.3, description: 'Recommended default: fast live dictation across 25 European languages with punctuation. Dictionary applies with Format with LLM.' },
+      { id: 'parakeet-unified-en-0.6b', label: 'NVIDIA Parakeet EN', group: 'english', languages: 'English only', engine: 'sherpa', quality: 5, speed: 5, footprint: 3, sizeMb: 663, ramGb: 1.3, description: 'NVIDIA’s English-only model with punctuation and live dictation. Dictionary applies with Format with LLM.' },
+      { id: 'large-v3-turbo', label: 'Whisper Large v3 Turbo', group: 'multilingual', languages: '99+ global', quality: 4, speed: 3, footprint: 4, sizeMb: 574, ramGb: 1.6, description: 'Broadest language coverage (99+ languages) with custom voice dictionary prompting.' },
+      { id: 'small', label: 'Whisper Small', group: 'multilingual', languages: '99+ global', quality: 3, speed: 4, footprint: 1, sizeMb: 190, ramGb: 0.5, description: 'Lightweight multilingual fallback for low-RAM machines (~0.5 GB free RAM).' },
     ];
+    const STAR_SVG = '<svg viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M6 1.1l1.48 3 3.31.48-2.4 2.34.57 3.3L6 8.66l-2.96 1.56.57-3.3-2.4-2.34 3.31-.48L6 1.1z"/></svg>';
+    const renderStars = (score: number, label: string) => {
+      const n = Math.max(1, Math.min(5, Math.round(Number(score) || 3)));
+      let out = `<span class="cs-vm-stars" title="${label}: ${n}/5" aria-label="${label} ${n} of 5">`;
+      for (let i = 1; i <= 5; i++) out += `<i class="cs-vm-star${i <= n ? ' is-on' : ''}">${STAR_SVG}</i>`;
+      return `${out}</span>`;
+    };
+    const renderFootprint = (footprint: number, sizeMb: number, ramGb: number) => {
+      const n = Math.max(1, Math.min(5, Math.round(Number(footprint) || (ramGb >= 1.5 ? 4 : ramGb >= 1.0 ? 3 : ramGb >= 0.5 ? 2 : 1))));
+      const level = n <= 1 ? 'Light' : n <= 2 ? 'Low' : n <= 3 ? 'Moderate' : 'Higher';
+      let dots = `<span class="cs-vm-dots is-lvl-${n}" title="Resource usage: ${level} (~${sizeMb} MB disk, ~${ramGb} GB RAM)" aria-hidden="true">`;
+      for (let i = 1; i <= 5; i++) dots += `<i class="${i <= n ? 'is-on' : ''}"></i>`;
+      dots += '</span>';
+      return `${dots}<span class="cs-vm-size-meta">${sizeMb} MB · ${ramGb} GB</span>`;
+    };
     const HOTKEY_HINT = 'Press the keys. Esc cancels, Backspace clears.';
     const GROQ_INTRO = 'Paste an API key to connect your account.';
     let voiceState = null;
@@ -6464,40 +6514,65 @@
 
       const local = state.localStt || {};
       const models = Array.isArray(local.models) && local.models.length ? local.models : FALLBACK_LOCAL_MODELS;
-      const selectedId = state.localModel || local.selectedModel || 'small.en';
-      const select = $('voiceLocalModel');
-      const sig = JSON.stringify(models.map((m) => [m.id, Boolean(m.installed)]));
-      if (select.dataset.sig !== sig) {
-        select.dataset.sig = sig;
-        const groups = [
-          ['English only', models.filter((m) => m.group === 'english')],
-          ['Multilingual', models.filter((m) => m.group === 'multilingual')],
-        ];
-        select.replaceChildren(...groups.map(([label, entries]) => {
-          const group = document.createElement('optgroup');
-          group.label = label;
-          for (const entry of entries) {
-            const option = document.createElement('option');
-            option.value = entry.id;
-            option.textContent = `${entry.label} (~${entry.sizeMb} MB, ~${entry.ramGb} GB RAM)${entry.installed ? ' · Installed' : ''}`;
-            group.append(option);
-          }
-          return group;
-        }));
+      const requestedId = state.localModel || local.selectedModel || DEFAULT_LOCAL_MODEL_ID;
+      const chosen = models.find((entry) => entry.id === requestedId) || models[0];
+      const selectedId = chosen?.id || DEFAULT_LOCAL_MODEL_ID;
+      const table = $('voiceLocalModel');
+      const busy = Boolean(local.busy);
+      const sig = JSON.stringify([selectedId, busy, models.map((m) => [m.id, m.label, Boolean(m.installed), Boolean(m.recommended), m.quality, m.speed, m.footprint, m.sizeMb, m.ramGb])]);
+      table.dataset.selected = selectedId;
+      if (table.dataset.sig !== sig) {
+        table.dataset.sig = sig;
+        const head = document.createElement('div');
+        head.className = 'cs-vm-head';
+        head.setAttribute('aria-hidden', 'true');
+        head.innerHTML = '<span>Model</span><span>Quality</span><span>Speed</span><span class="cs-vm-col-right">Size &amp; RAM</span>';
+        const rows = models.map((entry) => {
+          const fallbackMeta = FALLBACK_LOCAL_MODELS.find((m) => m.id === entry.id);
+          const quality = entry.quality ?? fallbackMeta?.quality ?? 3;
+          const speed = entry.speed ?? fallbackMeta?.speed ?? 3;
+          const footprint = entry.footprint ?? fallbackMeta?.footprint ?? (entry.ramGb >= 1.5 ? 4 : entry.ramGb >= 1.0 ? 3 : 1);
+          const langs = entry.languages || fallbackMeta?.languages || (entry.group === 'english' ? 'English only' : 'Multilingual');
+          const modeNote = (entry.engine || fallbackMeta?.engine) === 'sherpa' ? 'Live' : entry.id === 'small' ? 'Light' : 'Dictionary';
+          const isSelected = entry.id === selectedId;
+          const row = document.createElement('button');
+          row.type = 'button';
+          row.className = `cs-vm-row${isSelected ? ' is-selected' : ''}${entry.installed ? ' is-installed' : ''}`;
+          row.setAttribute('role', 'radio');
+          row.setAttribute('aria-checked', isSelected ? 'true' : 'false');
+          row.dataset.modelId = entry.id;
+          row.tabIndex = isSelected ? 0 : -1;
+          row.disabled = busy;
+          const badges = [
+            entry.recommended || fallbackMeta?.recommended ? '<span class="cs-vm-badge is-rec">Default</span>' : '',
+            entry.installed ? '<span class="cs-vm-badge is-inst">Installed</span>' : '',
+          ].filter(Boolean).join('');
+          row.innerHTML =
+            `<span class="cs-vm-name-cell">` +
+              `<span class="cs-vm-radio" aria-hidden="true"></span>` +
+              `<span class="cs-vm-name-body">` +
+                `<span class="cs-vm-title-row"><span class="cs-vm-name"></span>${badges}</span>` +
+                `<span class="cs-vm-sub"></span>` +
+              `</span>` +
+            `</span>` +
+            `<span class="cs-vm-meter-cell">${renderStars(quality, 'Quality')}</span>` +
+            `<span class="cs-vm-meter-cell">${renderStars(speed, 'Speed')}</span>` +
+            `<span class="cs-vm-size-cell">${renderFootprint(footprint, entry.sizeMb, entry.ramGb)}</span>`;
+          row.querySelector('.cs-vm-name')!.textContent = entry.label;
+          row.querySelector('.cs-vm-sub')!.textContent = `${langs} · ${modeNote}`;
+          return row;
+        });
+        table.replaceChildren(head, ...rows);
       }
-      select.value = selectedId;
-      select.disabled = Boolean(local.busy);
 
-      const chosen = models.find((entry) => entry.id === selectedId) || models[0];
       const runtimeReady = Boolean(local.runtime?.installed);
       const modelReady = Boolean(chosen?.installed);
       const ready = runtimeReady && modelReady;
-      const busy = Boolean(local.busy);
 
       setTag($('voiceLocalTag'), busy ? '' : ready ? 'ok' : '', busy ? 'Installing…' : ready ? 'Ready' : runtimeReady ? 'Model needed' : 'Not installed');
       $('voiceLocalDesc').textContent = chosen
-        ? `${chosen.description} (${chosen.group === 'english' ? 'English only' : 'Multilingual'} · ~${chosen.sizeMb} MB disk, ~${chosen.ramGb} GB RAM).`
-        : 'Pick English-only or Multilingual and install on demand.';
+        ? chosen.description
+        : 'Pick a local speech model and install on demand.';
 
       const installBtn = $('voiceLocalInstall');
       installBtn.hidden = ready && !busy;
@@ -6511,8 +6586,10 @@
       const progressWrap = $('voiceLocalProgress');
       progressWrap.hidden = !busy || !local.progress;
       if (busy && local.progress) {
-        const pct = typeof local.progress.percent === 'number' ? Math.max(4, Math.min(100, local.progress.percent)) : 35;
-        $('voiceLocalBar').style.width = `${pct}%`;
+        const bar = $('voiceLocalBar');
+        const determinate = typeof local.progress.percent === 'number' && Number.isFinite(local.progress.percent);
+        bar.classList.toggle('is-indeterminate', !determinate);
+        bar.style.width = determinate ? `${Math.max(2, Math.min(100, local.progress.percent))}%` : '';
         $('voiceLocalProgressLine').textContent = local.progress.message || 'Installing…';
       }
 
@@ -6894,18 +6971,37 @@
       voiceState = { ...(voiceState || {}), cloudflareModel: model };
       vscode.postMessage({ type: 'setVoiceCloudflareModel', model });
     });
-    $('voiceLocalModel').addEventListener('change', () => {
-      const model = $('voiceLocalModel').value;
+    const selectLocalModel = (model: string) => {
+      if (!model || voiceState?.localStt?.busy) return;
       voiceState = { ...(voiceState || {}), localModel: model };
       renderVoiceEngine(voiceState);
       vscode.postMessage({ type: 'setVoiceLocalModel', model });
+    };
+    $('voiceLocalModel').addEventListener('click', (event) => {
+      const row = (event.target as HTMLElement)?.closest?.('.cs-vm-row') as HTMLElement | null;
+      if (row?.dataset.modelId) selectLocalModel(row.dataset.modelId);
+    });
+    $('voiceLocalModel').addEventListener('keydown', (event) => {
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Home' && event.key !== 'End') return;
+      const rows: HTMLButtonElement[] = [...$('voiceLocalModel').querySelectorAll('.cs-vm-row:not(:disabled)')];
+      if (!rows.length) return;
+      const current = rows.findIndex((row) => row.dataset.modelId === $('voiceLocalModel').dataset.selected);
+      const nextIndex = event.key === 'Home' ? 0
+        : event.key === 'End' ? rows.length - 1
+          : (current + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length;
+      event.preventDefault();
+      const target = rows[nextIndex];
+      if (target?.dataset.modelId) {
+        selectLocalModel(target.dataset.modelId);
+        ($('voiceLocalModel').querySelector(`.cs-vm-row[data-model-id="${CSS.escape(target.dataset.modelId)}"]`) as HTMLElement | null)?.focus();
+      }
     });
     $('voiceLocalInstall').addEventListener('click', () => {
-      const model = $('voiceLocalModel').value || 'small.en';
+      const model = $('voiceLocalModel').dataset.selected || DEFAULT_LOCAL_MODEL_ID;
       vscode.postMessage({ type: 'installLocalStt', model });
     });
     $('voiceLocalRemove').addEventListener('click', () => {
-      const model = $('voiceLocalModel').value || 'small.en';
+      const model = $('voiceLocalModel').dataset.selected || DEFAULT_LOCAL_MODEL_ID;
       vscode.postMessage({ type: 'removeLocalSttModel', model });
     });
 
@@ -7011,6 +7107,132 @@
         panel.querySelector<HTMLElement>('[data-act="cancel"]').focus({ preventScroll: true });
       });
     }
+    let colabState: any = null;
+    function renderColab(data: any) {
+      if (!data) return;
+      colabState = data;
+      const accounts = Array.isArray(data.accounts) ? data.accounts : [];
+      const count = accounts.length;
+      const signingIn = Boolean(data.signingIn);
+      const installing = Boolean(data.installing);
+      const checking = Boolean(data.checking);
+      const busyNow = signingIn || installing;
+      const totalCcu = accounts.reduce((sum: number, a: any) => sum + (typeof a.usage?.balance === 'number' ? a.usage.balance : 0), 0);
+      const hasBalance = accounts.some((a: any) => typeof a.usage?.balance === 'number');
+
+      const tag = $('colabTag');
+      if (installing) { tag.textContent = 'Installing…'; tag.className = 'cs-state'; }
+      else if (signingIn) { tag.textContent = 'Signing in…'; tag.className = 'cs-state'; }
+      else if (count > 0) { tag.textContent = `${count} account${count === 1 ? '' : 's'}`; tag.className = 'cs-state is-ok'; }
+      else { tag.textContent = 'Not signed in'; tag.className = 'cs-state is-warn'; }
+
+      const dot = $('colabDot');
+      if (dot) dot.className = `cs-dot ${count > 0 ? 'is-ok' : 'is-warn'}`;
+
+      const sub = $('colabSub');
+      if (sub) {
+        sub.textContent = count > 0
+          ? `${count} Google account${count === 1 ? '' : 's'}${hasBalance ? ` · ${totalCcu.toFixed(1).replace(/\.0$/, '')} CCU` : ''} · Parallel GPU rendering`
+          : 'Cloud GPUs · Parallel Blender rendering — sign in with Google';
+      }
+
+      const listEl = $('colabList');
+      listEl.hidden = count === 0;
+      if (count > 0) {
+        listEl.replaceChildren(...accounts.map((acct: any) => {
+          const row = document.createElement('div');
+          row.className = 'cs-colab-row';
+          row.dataset.account = acct.name;
+          const info = document.createElement('div');
+          info.className = 'cs-colab-info';
+          const primary = document.createElement('span');
+          primary.className = 'cs-colab-email';
+          primary.textContent = acct.email || acct.name;
+          info.append(primary);
+          if (acct.email && acct.name && acct.email !== acct.name) {
+            const slug = document.createElement('span');
+            slug.className = 'cs-colab-slug';
+            slug.textContent = acct.name;
+            info.append(slug);
+          }
+          const meta = document.createElement('div');
+          meta.className = 'cs-colab-meta';
+          if (acct.usage && (typeof acct.usage.balance === 'number' || typeof acct.usage.activeAssignments === 'number')) {
+            const pill = document.createElement('span');
+            pill.className = `cs-colab-usage${acct.usage.activeAssignments ? ' is-active' : ''}`;
+            const parts: string[] = [];
+            if (typeof acct.usage.balance === 'number') parts.push(`${acct.usage.balance.toFixed(1).replace(/\.0$/, '')} CCU`);
+            if (typeof acct.usage.activeAssignments === 'number') {
+              parts.push(acct.usage.activeAssignments > 0 ? `${acct.usage.activeAssignments} GPU active` : 'Idle');
+            }
+            pill.textContent = parts.join(' · ');
+            meta.append(pill);
+          }
+          const reauthBtn = document.createElement('button');
+          reauthBtn.type = 'button';
+          reauthBtn.className = 'cs-btn is-small is-quiet';
+          reauthBtn.textContent = 'Re-sign in';
+          reauthBtn.disabled = busyNow;
+          reauthBtn.addEventListener('click', () => vscode.postMessage({ type: 'colabSignIn', name: acct.name }));
+          const rmBtn = document.createElement('button');
+          rmBtn.type = 'button';
+          rmBtn.className = 'cs-btn is-small is-quiet is-danger';
+          rmBtn.textContent = 'Remove';
+          rmBtn.disabled = busyNow;
+          rmBtn.addEventListener('click', () => vscode.postMessage({ type: 'colabRemoveAccount', name: acct.name }));
+          meta.append(reauthBtn, rmBtn);
+          row.append(info, meta);
+          return row;
+        }));
+      } else {
+        listEl.replaceChildren();
+      }
+
+      const signInBtn = $('colabSignIn');
+      signInBtn.disabled = busyNow;
+      signInBtn.textContent = installing
+        ? 'Installing Colab CLI…'
+        : signingIn
+          ? 'Waiting for Google…'
+          : count > 0
+            ? 'Add Google account'
+            : 'Sign in with Google';
+
+      const checkBtn = $('colabCheckUsage');
+      checkBtn.hidden = count === 0 || busyNow;
+      checkBtn.disabled = checking || busyNow;
+      checkBtn.querySelector('span').textContent = checking ? 'Checking…' : 'Check usage';
+
+      $('colabOpenUrl').hidden = !signingIn || !data.authUrl;
+      $('colabCopyUrl').hidden = !signingIn || !data.authUrl;
+      $('colabCancel').hidden = !signingIn;
+
+      const status = $('colabStatus');
+      if (data.error) {
+        status.className = 'cs-status is-error';
+        status.textContent = data.error;
+      } else if (data.status) {
+        status.className = `cs-status${!busyNow && count > 0 ? ' is-ok' : ''}`;
+        status.textContent = data.status;
+      } else {
+        status.className = 'cs-status';
+        status.textContent = '';
+      }
+    }
+    $('colabSignIn').addEventListener('click', () => vscode.postMessage({ type: 'colabSignIn' }));
+    $('colabCancel').addEventListener('click', () => vscode.postMessage({ type: 'colabCancelSignIn' }));
+    $('colabOpenUrl').addEventListener('click', () => vscode.postMessage({ type: 'colabOpenAuthUrl' }));
+    $('colabCopyUrl').addEventListener('click', () => {
+      vscode.postMessage({ type: 'colabCopyAuthUrl' });
+      const status = $('colabStatus');
+      status.className = 'cs-status is-ok';
+      status.textContent = 'Sign-in link copied to clipboard.';
+    });
+    $('colabCheckUsage').addEventListener('click', () => {
+      if (colabState) renderColab({ ...colabState, checking: true });
+      vscode.postMessage({ type: 'colabCheckUsage' });
+    });
+
     function groqResult({ action, ok, error }) {
       if (action === 'save') {
         $('groqSave').disabled = false;
@@ -11553,7 +11775,7 @@
       if (msg?.error) probeState.error = msg.error;
       renderProbeUi();
     };
-    return { modules, typingPrefs, fleet, resets, quotas, cliStatus, cliConnections, geminiApiKeyError, geminiApiKeyRefreshed, showTab, syncSidebarControls, voice, hotkeyConflicts, hotkeyProbeHit, hotkeyProbeEnded, micDevices, micTestState, micTestChunk, stopMicTest, projectIcons, postTurnSettings, focusPostTurn, remoteGateway, remoteNodes, acpAgents, acpProbeResult, skills, skillEntry, openSkill, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, videoPresets, videoHarnessDocResult, videoRoutineInstalled, voiceDictionary, groqResult, customProviderResult, settingsFileResult, repairResult, routingResult, apiValue, usageHistory, secureRecipientsList, secureRecipientsError, secureKeygenResult, secureDecryptFilePicked, secureDecryptResult, clearSecureDialogs, secretDropState, secretDropError, policyHook: renderPolicyHook,
+    return { modules, typingPrefs, fleet, resets, quotas, cliStatus, cliConnections, colab: renderColab, geminiApiKeyError, geminiApiKeyRefreshed, showTab, syncSidebarControls, voice, hotkeyConflicts, hotkeyProbeHit, hotkeyProbeEnded, micDevices, micTestState, micTestChunk, stopMicTest, projectIcons, postTurnSettings, focusPostTurn, remoteGateway, remoteNodes, acpAgents, acpProbeResult, skills, skillEntry, openSkill, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, videoPresets, videoHarnessDocResult, videoRoutineInstalled, voiceDictionary, groqResult, customProviderResult, settingsFileResult, repairResult, routingResult, apiValue, usageHistory, secureRecipientsList, secureRecipientsError, secureKeygenResult, secureDecryptFilePicked, secureDecryptResult, clearSecureDialogs, secretDropState, secretDropError, policyHook: renderPolicyHook,
       localDecision(payload) {
         if (!payload) return;
         renderDecisionEngine({

@@ -895,9 +895,9 @@
                 },
                 "aiChatPanel.voiceLocalModel": {
                     "type": "string",
-                    "enum": ["base.en", "small.en", "medium.en", "parakeet-unified-en-0.6b", "small", "large-v3-turbo", "parakeet-tdt-0.6b-v3"],
-                    "default": "small.en",
-                    "markdownDescription": "On-device speech model used when `aiChatPanel.voiceProvider` is `local`. English only: Whisper `*.en` and `parakeet-unified-en-0.6b`. Multilingual: Whisper `small` and `large-v3-turbo`, and `parakeet-tdt-0.6b-v3` (25 European languages). Downloaded on demand outside this workspace."
+                    "enum": ["parakeet-tdt-0.6b-v3", "parakeet-unified-en-0.6b", "large-v3-turbo", "small"],
+                    "default": "parakeet-tdt-0.6b-v3",
+                    "markdownDescription": "On-device speech model used when `aiChatPanel.voiceProvider` is `local`. Default `parakeet-tdt-0.6b-v3` (NVIDIA Parakeet v3, 25 European languages, live streaming); `parakeet-unified-en-0.6b` (English only, live streaming); Whisper `large-v3-turbo` and `small` (99+ languages, custom dictionary prompting). Downloaded on demand outside this workspace."
                 },
                 "aiChatPanel.typingAssist": {
                     "type": "object",

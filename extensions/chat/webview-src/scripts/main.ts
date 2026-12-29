@@ -2481,9 +2481,10 @@
       const cardMarkup = card && localPath && canMarkupChatImage(card.dataset.ext)
         ? () => openChatImageMarkup(localPath, card.dataset.label, card._preview || null) : null;
       const cardOpen = card && localPath ? () => vscode.postMessage({ type: 'openFile', path: localPath }) : null;
+      const cardFullscreen = card ? () => openChatAttachmentFullscreen(card, card._preview) : null;
       openImageContextMenu(event.clientX, event.clientY, { uri: img.src, name, ...(localPath ? { path: localPath } : {}) }, img, null, cardMarkup,
         () => { if (!isMain) closeModal(agentsModal); answerPreview({ path: localPath, name, mediaKind: 'image', bubble }); },
-        { onOpen: cardOpen, heading: card ? shownName(name) : '' });
+        { onOpen: cardOpen, onFullscreen: cardFullscreen, heading: card ? shownName(name) : '' });
     });
   }
   bindTranscriptInteractions(transcriptEl, { isMain: true });
@@ -5530,13 +5531,14 @@
 
   let closeImageMenu = null;
   let queueMenuRow = null;
-  function openImageContextMenu(x, y, attachment, imageEl, onRename, onMarkup = null, onAnswer = null, { onOpen = null, heading = '' } = {}) {
+  function openImageContextMenu(x, y, attachment, imageEl, onRename, onMarkup = null, onAnswer = null, { onOpen = null, onFullscreen = null, heading = '' } = {}) {
     const entries = [];
     if (onAnswer) entries.push({ icon: REPLY_ICON, text: 'Answer', action: 'answer', run: onAnswer });
     entries.push(
       { icon: COPY_ICON, text: 'Copy', action: 'copy', run: () => { void copyImageToClipboard(attachment, imageEl); } },
       { icon: DOWNLOAD_ICON, text: 'Download', action: 'download', run: () => downloadAttachment(attachment) },
     );
+    if (onFullscreen) entries.push({ icon: FULLSCREEN_ICON, text: 'Fullscreen', action: 'fullscreen', run: onFullscreen });
     if (onOpen) entries.push({ icon: OPEN_ICON, text: 'Open in VS Code', action: 'open', run: onOpen });
     if (attachment?.path) {
       entries.push({ icon: FOLDER_ICON, text: window.FILE_MANAGER_LABEL || 'Reveal in File Manager', action: 'reveal', run: () => vscode.postMessage({ type: 'revealFile', path: attachment.path }) });
@@ -5656,6 +5658,7 @@
       const restore = menu.contains(document.activeElement);
       closeImageMenu = null;
       queueMenuRow = null;
+      if (menu.classList.contains('is-place-picker') && !renderingQueuePlacePicker) pendingQueuePlacePicker = null;
       if (scrollRaf) { cancelAnimationFrame(scrollRaf); scrollRaf = 0; }
       document.removeEventListener('pointerdown', onPointerDown, true);
       document.removeEventListener('keydown', onKeyDown, true);
@@ -5739,6 +5742,64 @@
   // Preview-only fill (SVG) and background colours, picked on the markup editor's colour wheel or typed as hex. The file
   // is never changed. `colors` belongs to the lightbox, so a choice carries across a gallery.
   const PREVIEW_WHEEL_PRESETS = [['#ffffff', 'White'], ['#000000', 'Black'], ['#ff6b6b', 'Coral'], ['#ff9f0a', 'Amber'], ['#2dd4bf', 'Mint'], ['#38bdf8', 'Sky']];
+  const transparencyCache = new Map<string, boolean>();
+  function scanCanvasTransparency(source: CanvasImageSource, naturalW: number, naturalH: number): boolean {
+    const scale = Math.min(1, 256 / Math.max(naturalW, naturalH, 1));
+    const w = Math.max(1, Math.round(naturalW * scale));
+    const h = Math.max(1, Math.round(naturalH * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return false;
+    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(source, 0, 0, w, h);
+    const { data } = ctx.getImageData(0, 0, w, h);
+    for (let i = 3; i < data.length; i += 4) {
+      if (data[i] < 245) return true;
+    }
+    return false;
+  }
+  async function imageHasTransparency(image: HTMLImageElement, src: string): Promise<boolean> {
+    if (src && transparencyCache.has(src)) return transparencyCache.get(src)!;
+    if (!image.complete || !image.naturalWidth) {
+      const ok = await new Promise<boolean>((resolve) => {
+        const onLoad = () => { cleanup(); resolve(image.naturalWidth > 0); };
+        const onError = () => { cleanup(); resolve(false); };
+        const cleanup = () => { image.removeEventListener('load', onLoad); image.removeEventListener('error', onError); };
+        image.addEventListener('load', onLoad, { once: true });
+        image.addEventListener('error', onError, { once: true });
+      });
+      if (!ok) return false;
+    }
+    let result = false;
+    try {
+      result = scanCanvasTransparency(image, image.naturalWidth, image.naturalHeight);
+    } catch {
+      // Cross-origin webview resource URIs taint direct canvas reads; fetch -> ImageBitmap keeps pixels readable.
+      if (src) {
+        try {
+          const blob = await (await fetch(src)).blob();
+          const bitmap = await createImageBitmap(blob);
+          try {
+            result = scanCanvasTransparency(bitmap, bitmap.width, bitmap.height);
+          } finally {
+            bitmap.close();
+          }
+        } catch {
+          result = false;
+        }
+      }
+    }
+    if (src) {
+      if (transparencyCache.size >= 64) {
+        const oldest = transparencyCache.keys().next().value;
+        if (oldest !== undefined) transparencyCache.delete(oldest);
+      }
+      transparencyCache.set(src, result);
+    }
+    return result;
+  }
   function imageColorBar(host, image, src, svg, colors) {
     const { colorWheel, normalizeHex } = window.attachmentMarkup;
     const defaults = { fill: '#000000', background: '#ffffff' };
@@ -5751,9 +5812,11 @@
     const syncExpanded = () => { for (const [key, c] of Object.entries<any>(controls)) c.btn.setAttribute('aria-expanded', String(wheel.isOpen && key === active)); };
     const wheel = colorWheel(host, {
       presets: PREVIEW_WHEEL_PRESETS,
+      clearLabel: 'Checker (transparent)',
       above: bar,
       ignoreOutside: (target) => Object.values<any>(controls).some(c => c.btn.contains(target)),
       onPick: (hex) => set(active, hex),
+      onClear: () => { if (active === 'background') set('background', null); },
       onToggle: syncExpanded,
       onDismiss: (event) => { dismissedAt = event.timeStamp; },
     });
@@ -5779,6 +5842,14 @@
       const { btn, hex } = controls[key], value = colors[key];
       btn.classList.toggle('has-custom', Boolean(value));
       btn.style.setProperty('--custom-color', value || 'transparent');
+      if (key === 'background') {
+        const desc = value
+          ? `Background: ${value.toUpperCase()} — click to change color`
+          : 'Background: Checker — click to pick a color';
+        btn.title = desc;
+        btn.setAttribute('aria-label', desc);
+        if (active === 'background') wheel.setClearOption?.(true, !value);
+      }
       if (!fromInput) hex.value = value ? value.toUpperCase() : '';
       reset.disabled = !(svg && colors.fill) && !colors.background;
     }
@@ -5798,11 +5869,15 @@
       name.className = 'image-color-label';
       name.htmlFor = inputId;
       name.textContent = label;
-      const btn = lightboxButton('markup-wheel-btn', `${label} color wheel`, '<span class="markup-wheel-btn-dot"></span>');
+      const isBg = key === 'background';
+      const btn = isBg
+        ? lightboxButton('image-bg-swatch-btn', 'Background: Checker — click to pick a color', '<span class="image-bg-swatch-fill"></span>')
+        : lightboxButton('markup-wheel-btn', `${label} color wheel`, '<span class="markup-wheel-btn-dot"></span>');
       btn.setAttribute('aria-haspopup', 'dialog');
       btn.addEventListener('click', () => {
         active = key;
         wheel.setColor(colors[key] || defaults[key]);
+        wheel.setClearOption?.(isBg, isBg && !colors.background);
         wheel.toggle(btn);
         syncExpanded();
       });
@@ -5820,7 +5895,7 @@
       bar.append(group);
     }
     if (svg) control('fill', 'Fill', 'Original');
-    control('background', 'Background', 'None');
+    control('background', 'Background', 'Checker');
     const resetGroup = document.createElement('div');
     resetGroup.className = 'markup-group';
     resetGroup.append(reset);
@@ -5952,8 +6027,11 @@
     const previousFocus = document.activeElement;
     const box = document.createElement('div');
     box.className = 'image-lightbox';
+    box.tabIndex = -1;
     box.setAttribute('role', 'dialog');
     box.setAttribute('aria-modal', 'true');
+    const shell = document.createElement('div');
+    shell.className = 'image-lightbox-shell';
     const frame = document.createElement('div');
     frame.className = 'image-lightbox-frame';
     const topBar = document.createElement('div');
@@ -5968,9 +6046,9 @@
     closeBtn.type = 'button';
     closeBtn.className = 'image-lightbox-close';
     closeBtn.setAttribute('aria-label', 'Close preview');
-    closeBtn.innerHTML = '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+    closeBtn.innerHTML = '<svg viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M4.5 4.5l9 9M13.5 4.5l-9 9" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/></svg>';
     topBar.append(topNavSlot, label, closeBtn);
-    let viewer = null, navigation = null, closed = false, clearPointComment = null, svgView = null, colorBar = null, launchFullscreen: (() => void) | null = null;
+    let viewer = null, navigation = null, closed = false, clearPointComment = null, svgView = null, colorBar = null, launchFullscreen: (() => void) | null = null, renderSeq = 0;
     const colors = { fill: null, background: null };
     const refreshSvg: EventListener = (ev) => {
       const { detail } = ev as CustomEvent;
@@ -5997,6 +6075,7 @@
     };
 
     function render(src, caption, pdf, attachment, onChipRenamed, extra) {
+      const seq = ++renderSeq;
       const restoreFocus = frame.contains(document.activeElement);
       clearPointComment?.();
       navigation?.dispose();
@@ -6007,6 +6086,7 @@
       launchFullscreen = null;
       const sourcePath = extra.openPath || attachment?.path;
       viewer = extra.viewer || (pdf ? window.attachmentPdf.viewer(src, caption, 'page', {
+        initialPage: extra.initialPage,
         onSave: sourcePath ? review => savePreviewReview(sourcePath, attachment?.revision, review) : null,
       }) : null);
       const image = viewer?.element || document.createElement('img');
@@ -6046,6 +6126,48 @@
         downloadBtn.addEventListener('click', (event) => { event.stopPropagation(); downloadAttachment(targetAttachment); });
         const lightboxVideo = image.querySelector?.('video') as HTMLVideoElement | null;
         const isVideoLightbox = Boolean(lightboxVideo || targetAttachment.kind === 'video' || inlineMediaKindForExt(targetAttachment.name?.split('.').pop()) === 'video');
+        if (isVideoLightbox && window.attachmentMarkup && targetAttachment.path) {
+          const snapBtn = lightboxButton('image-lightbox-markup', 'Grab & mark up current video frame', CAMERA_ICON, 'Mark up frame');
+          snapBtn.addEventListener('click', (event) => {
+            event.stopPropagation();
+            const vid = image.querySelector?.('video') as HTMLVideoElement | null;
+            if (!vid) { showToast('Wait for this video to finish loading.', { error: true }); return; }
+            vid.pause();
+            const w = vid.videoWidth || 640;
+            const h = vid.videoHeight || 360;
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            if (ctx) { try { ctx.drawImage(vid, 0, 0, w, h); } catch {} }
+            let dataUrl = '';
+            try { dataUrl = canvas.toDataURL('image/png'); } catch { return; }
+            const fps = Number(targetAttachment.fps || targetAttachment.probe?.fps) > 0 ? Number(targetAttachment.fps || targetAttachment.probe?.fps) : 30;
+            const timeSec = Number((vid.currentTime || 0).toFixed(3));
+            const dur = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : 0;
+            const fmt = window.inlineMedia?.formatTimePrecise || ((s) => `${s.toFixed(1)}s`);
+            close();
+            openVideoMarkup({
+              path: targetAttachment.path,
+              name: targetAttachment.name || caption,
+              snap: {
+                dataUrl,
+                width: w,
+                height: h,
+                video: {
+                  clipPath: targetAttachment.path,
+                  clipName: targetAttachment.name || caption,
+                  timeSec,
+                  timecode: fmt(timeSec),
+                  frame: Math.round(timeSec * fps),
+                  fps: Number(fps.toFixed(3)),
+                  duration: dur ? Number(dur.toFixed(3)) : undefined,
+                },
+              },
+            });
+          });
+          toolbar.append(snapBtn);
+        }
         let fullscreenBtn: HTMLButtonElement | null = null;
         if (isVideoLightbox && (targetAttachment.path || targetAttachment.uri)) {
           launchFullscreen = () => {
@@ -6097,9 +6219,19 @@
         downloadBtn.addEventListener('click', (event) => { event.stopPropagation(); downloadAttachment(targetAttachment); });
         image.src = src;
         const isSvg = isSvgAttachment(targetAttachment);
-        const isPng = !isSvg && isPngAttachment(targetAttachment, src);
-        if (isSvg) image.classList.add('attachment-svg-preview');
-        if ((isSvg || isPng) && window.attachmentMarkup?.colorWheel) colorBar = imageColorBar(box, image, src, isSvg, colors);
+        const mayHaveAlpha = !isSvg && canHaveAlphaAttachment(targetAttachment, src);
+        if (isSvg) {
+          image.classList.add('attachment-svg-preview');
+          if (window.attachmentMarkup?.colorWheel) colorBar = imageColorBar(box, image, src, true, colors);
+        } else if (mayHaveAlpha && window.attachmentMarkup?.colorWheel) {
+          // Only reveal the checkerboard backdrop and background color picker once actual transparent pixels are confirmed.
+          void imageHasTransparency(image, src).then((transparent) => {
+            if (closed || seq !== renderSeq || !transparent) return;
+            image.classList.add('has-transparency-checker');
+            colorBar = imageColorBar(box, image, src, false, colors);
+            if (toolbar.parentElement === frame) frame.insertBefore(colorBar.element, toolbar);
+          });
+        }
         image.addEventListener('contextmenu', (event) => {
           event.preventDefault();
           event.stopPropagation();
@@ -6282,10 +6414,11 @@
           clearPointComment = null;
         };
       }
-      if (restoreFocus) closeBtn.focus({ preventScroll: true });
+      if (restoreFocus) box.focus({ preventScroll: true });
     }
 
-    box.append(frame);
+    shell.append(frame);
+    box.append(shell);
     const navigable = gallery?.items.length > 1;
     let index = gallery?.index ?? 0;
     if (gallery) {
@@ -6300,17 +6433,12 @@
       nav.className = 'image-lightbox-nav';
       nav.setAttribute('role', 'group');
       nav.setAttribute('aria-label', 'Attachment navigation');
-      const prev = lightboxButton('image-lightbox-step', 'Previous image', CHEVRON_SVG);
-      const next = lightboxButton('image-lightbox-step', 'Next image', CHEVRON_SVG);
-      prev.setAttribute('aria-keyshortcuts', 'ArrowLeft <');
-      next.setAttribute('aria-keyshortcuts', 'ArrowRight >');
-      prev.title = 'Previous (← or <)';
-      next.title = 'Next (→ or >)';
       const count = document.createElement('span');
       count.className = 'image-lightbox-count';
 
-      edgePrev = lightboxButton('image-lightbox-edge is-prev', 'Previous image', CHEVRON_SVG);
-      edgeNext = lightboxButton('image-lightbox-edge is-next', 'Next image', CHEVRON_SVG);
+      const FLOAT_CHEVRON = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9.5 5.5 16 12l-6.5 6.5" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+      edgePrev = lightboxButton('image-lightbox-edge is-prev', 'Previous item', FLOAT_CHEVRON);
+      edgeNext = lightboxButton('image-lightbox-edge is-next', 'Next item', FLOAT_CHEVRON);
       edgePrev.setAttribute('aria-keyshortcuts', 'ArrowLeft <');
       edgeNext.setAttribute('aria-keyshortcuts', 'ArrowRight >');
       edgePrev.title = 'Previous (←)';
@@ -6319,8 +6447,6 @@
       updateNavigation = () => {
         const atStart = index === 0;
         const atEnd = index === gallery.items.length - 1;
-        prev.setAttribute('aria-disabled', String(atStart));
-        next.setAttribute('aria-disabled', String(atEnd));
         edgePrev?.setAttribute('aria-disabled', String(atStart));
         edgeNext?.setAttribute('aria-disabled', String(atEnd));
         count.textContent = `${index + 1} / ${gallery.items.length}`;
@@ -6329,13 +6455,12 @@
         event.stopPropagation();
         move(delta);
       };
-      prev.addEventListener('click', stepBy(-1));
-      next.addEventListener('click', stepBy(1));
       edgePrev.addEventListener('click', stepBy(-1));
       edgeNext.addEventListener('click', stepBy(1));
-      nav.append(prev, next, count);
+      nav.append(count);
       topNavSlot.append(nav);
-      box.append(edgePrev, edgeNext);
+      shell.prepend(edgePrev);
+      shell.append(edgeNext);
     }
     let visit = 0;
     function warmNeighbor(targetIndex: number) {
@@ -6352,13 +6477,19 @@
         const previewArgs = gallery.preview(item, reply, close) as [any, any, any, any, any, any];
         render(...previewArgs);
       };
-      if (item.kind === 'chat' && item.file && isWatchedPreviewExt(item.ext)) {
-        show({ loading: true });
-        void loadPreview(item.file, { fallbackPaths: item.fallbackPaths, fresh: true }).then(show);
-      } else if (item.kind === 'chip' || !item.file || item.reply || previewCache.has(item.file)) show(item.reply || previewCache.get(item.file));
-      else {
-        show({ loading: true });
-        void loadPreview(item.file, { fallbackPaths: item.fallbackPaths }).then(show);
+      if (item.kind === 'chip' || !item.file) {
+        show(item.reply);
+      } else {
+        const initial = item.reply || previewCache.get(item.file) || null;
+        if (initial) {
+          show(initial);
+          void loadPreview(item.file, { fallbackPaths: item.fallbackPaths }).then((reply) => {
+            if (reply && !reply.error && !previewUnchanged(initial, reply)) show(reply);
+          });
+        } else {
+          show({ loading: true });
+          void loadPreview(item.file, { fallbackPaths: item.fallbackPaths }).then(show);
+        }
       }
       if (navigable) {
         warmNeighbor(index + 1);
@@ -6391,14 +6522,31 @@
         launchFullscreen();
         return;
       }
-      const step = (event.key === 'ArrowLeft' && !event.shiftKey) || event.key === '<' ? -1
-        : (event.key === 'ArrowRight' && !event.shiftKey) || event.key === '>' ? 1 : 0;
-      if (navigable && step
-        && !event.altKey && !event.metaKey && !event.ctrlKey
-        && !(event.target as Element | null)?.closest?.('input, select, textarea, audio, video, [contenteditable], [role="slider"]')) {
-        event.preventDefault();
-        event.stopPropagation();
-        move(step);
+      const arrowStep = (event.key === 'ArrowLeft' && !event.shiftKey) ? -1
+        : (event.key === 'ArrowRight' && !event.shiftKey) ? 1 : 0;
+      const galleryOnlyStep = event.key === '<' ? -1 : event.key === '>' ? 1 : 0;
+      const editableTarget = (event.target as Element | null)?.closest?.('input, select, textarea, audio, video, [contenteditable], [role="slider"]');
+      if ((arrowStep || galleryOnlyStep) && !event.altKey && !event.metaKey && !event.ctrlKey && !editableTarget) {
+        if (arrowStep) {
+          // Context-aware navigation: when a slide deck / presentation / multi-page PDF is open,
+          // Left/Right steps through its slides/pages first instead of leaving the document.
+          const slidePrev = frame.querySelector<HTMLButtonElement>('.pptx-nav-btn[aria-label="Previous slide"], .pdf-page-group button[aria-label^="Previous"]');
+          const slideNext = frame.querySelector<HTMLButtonElement>('.pptx-nav-btn[aria-label="Next slide"], .pdf-page-group button[aria-label^="Next"]');
+          const hasSlideDeck = Boolean(slidePrev && slideNext && (!slidePrev.disabled || !slideNext.disabled));
+          if (hasSlideDeck) {
+            const targetBtn = arrowStep < 0 ? slidePrev : slideNext;
+            event.preventDefault();
+            event.stopPropagation();
+            if (targetBtn && !targetBtn.disabled) targetBtn.click();
+            return;
+          }
+        }
+        const delta = galleryOnlyStep || arrowStep;
+        if (navigable && delta) {
+          event.preventDefault();
+          event.stopPropagation();
+          move(delta);
+        }
       }
       if (event.key === 'Tab') {
         const focusable = [...box.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), audio[controls], video[controls], [tabindex="0"]')]
@@ -6411,13 +6559,13 @@
     closeBtn.addEventListener('click', () => close());
     box.addEventListener('click', (event) => {
       // A click that only dismissed the colour wheel leaves the preview open.
-      if ((event.target === box || event.target === frame || event.target === toolbar || event.target === label) && !colorBar?.dismissedJustNow(event)) close();
+      if ((event.target === box || event.target === shell || event.target === frame || event.target === toolbar || event.target === label) && !colorBar?.dismissedJustNow(event)) close();
     });
     if (gallery) visitItem();
     else render(src, caption, pdf, attachment, onChipRenamed, extra);
     document.addEventListener('keydown', onKey, true);
     document.body.appendChild(box);
-    requestAnimationFrame(() => { if (!closed) { box.classList.add('is-open'); closeBtn.focus({ preventScroll: true }); } });
+    requestAnimationFrame(() => { if (!closed) { box.classList.add('is-open'); box.focus({ preventScroll: true }); } });
   }
   function openAttachedFileGallery(chip) {
     const userMsg = chip.closest('.msg-user');
@@ -6474,7 +6622,10 @@
     input.addEventListener('blur', () => finish(true));
   }
   const isSvgAttachment = (attachment) => attachment.mime === 'image/svg+xml' || /\.svg$/i.test(attachment.name);
-  const isPngAttachment = (attachment, src = '') => attachment?.mime === 'image/png' || /\.png$/i.test(attachment?.name || '') || /\.png$/i.test(attachment?.path || '') || /^data:image\/png\b/i.test(src);
+  const canHaveAlphaAttachment = (attachment, src = '') => /^image\/(?:png|webp|gif|apng|x-icon|vnd\.microsoft\.icon|avif)$/i.test(attachment?.mime || '')
+    || /\.(?:png|webp|gif|apng|ico|avif)$/i.test(attachment?.name || '')
+    || /\.(?:png|webp|gif|apng|ico|avif)$/i.test(attachment?.path || '')
+    || /^data:image\/(?:png|webp|gif|apng|x-icon|avif)\b/i.test(src);
 
   // A composer chip (with remove) or, without onRemove, a sent bubble's read-only pill.
   function attachmentChip(attachment: ClankerAttachmentItem, onRemove?: ((ev?: any) => void) | null, { passive = false } = {}) {
@@ -10383,7 +10534,7 @@
   }
 
   const sideExchanges = new Map<string, HTMLElement>();
-  function ensureSideExchangeCard(id: string, { prompt = '', mode = 'side_question', modelLabel = '' } = {}) {
+  function ensureSideExchangeCard(id: string, { prompt = '', mode = 'side_question', modelLabel = '', at = '' }: { prompt?: string; mode?: string; modelLabel?: string; at?: string } = {}) {
     let card = sideExchanges.get(id);
     if (card && card.isConnected) return card;
     card = document.createElement('section');
@@ -10393,7 +10544,7 @@
     card.setAttribute('aria-label', 'Your message, sent while the task keeps running');
 
     // The same bubble as any other message of yours. It stays inside the running turn, so no new model name follows it.
-    const { group } = buildUserMessageGroup(prompt, { at: new Date().toISOString() });
+    const { group } = buildUserMessageGroup(prompt, { at: at || new Date().toISOString() });
     const note = document.createElement('span');
     note.className = 'side-exchange-note';
     note.setAttribute('role', 'status');
@@ -11264,6 +11415,13 @@
       showToast(`Restored the model for ${restore.length} prompt${restore.length === 1 ? '' : 's'}`);
       return true;
     }
+    if (saved.kind === 'placeBatch') {
+      const live = new Set(turnQueue.map((t) => t.id));
+      const restore = saved.prev.filter((entry) => live.has(entry.id));
+      applyQueuedPlaces(restore);
+      showToast(`Restored the machine for ${restore.length} prompt${restore.length === 1 ? '' : 's'}`);
+      return true;
+    }
     if (saved.kind === 'deleteBatch') {
       const items = Array.isArray(saved.items) ? saved.items : [];
       for (const item of [...items].sort((a, b) => a.turnIndex - b.turnIndex)) {
@@ -11442,12 +11600,77 @@
   // Rows a model change covers: the whole selection when this row is part of it, otherwise just this row. Queued and
   // scheduled prompts alike, as { kind, id, modelId }.
   function queuedTurnsFor(row) {
-    const live = new Map<string, { kind: string; id: string; modelId: any }>([
-      ...turnQueue.filter((t) => !t.editing).map((t): [string, any] => [`turn:${t.id}`, { kind: 'turn', id: t.id, modelId: t.modelId }]),
+    const live = new Map<string, { kind: string; id: string; modelId: any; placeId?: string; placeLabel?: string; placePlatform?: string }>([
+      ...turnQueue.filter((t) => !t.editing).map((t): [string, any] => [`turn:${t.id}`, { kind: 'turn', id: t.id, modelId: t.modelId, placeId: t.placeId || '', placeLabel: t.placeLabel || '', placePlatform: t.placePlatform || '' }]),
       ...scheduledHere().filter((t) => !t.editing).map((t): [string, any] => [`scheduled:${t.id}`, { kind: 'scheduled', id: t.id, modelId: t.modelId || t.model }]),
     ]);
     const group = selectedQueueKeys.has(row.dataset.queueKey) && selectedQueueKeys.size >= 2 ? [...selectedQueueKeys].map((key) => live.get(key)).filter(Boolean) : [];
     return group.length >= 2 ? group : [live.get(row.dataset.queueKey)].filter(Boolean);
+  }
+  let queuePlaceOptionsCache: any = null;
+  let pendingQueuePlacePicker: { turns: any[]; x: number; y: number; anchor: any } | null = null;
+  let renderingQueuePlacePicker = false;
+  const currentChatPlaceKey = () => chatPlace?.place?.nodeId || 'here';
+  const canPickQueuePlace = () => Boolean(
+    chatPlace?.others > 0
+    || chatPlace?.cloud
+    || chatPlace?.place
+    || queuePlaceOptionsCache?.nodes?.length
+    || (queuePlaceOptionsCache?.cloud && !queuePlaceOptionsCache.cloud.off),
+  );
+  const queuePlaceIcon = (placeId: string, platform = '') => {
+    if (placeId === 'here') return places.icon('here');
+    if (placeId === 'cloud') return places.icon('cloud');
+    return places.icon(places.iconName({ platform }));
+  };
+  function renderQueuePlacePicker(payload) {
+    const req = pendingQueuePlacePicker;
+    if (!req || !payload || payload.chatId !== currentChatId) return;
+    const turns = req.turns.filter((t) => t.kind === 'turn');
+    if (!turns.length) { pendingQueuePlacePicker = null; return; }
+    const chatKey = payload.current?.nodeId || currentChatPlaceKey();
+    const effective = new Set(turns.map((t) => t.placeId || chatKey));
+    const current = effective.size === 1 ? [...effective][0] : null;
+    const entries = [
+      {
+        icon: `<span class="queue-place-icon">${places.icon('here')}</span>`,
+        text: 'This computer',
+        action: 'queuePlace',
+        selected: current === 'here',
+        run: () => { pendingQueuePlacePicker = null; setQueuedPlaces(turns, { placeId: 'here', placeLabel: 'This computer', placePlatform: 'here' }); },
+      },
+      ...(payload.cloud ? [{
+        icon: `<span class="queue-place-icon">${places.icon('cloud')}</span>`,
+        text: payload.cloud.label || 'Cloud',
+        action: 'queuePlace',
+        disabled: Boolean(payload.cloud.off),
+        title: payload.cloud.host || '',
+        selected: current === 'cloud',
+        run: () => { pendingQueuePlacePicker = null; setQueuedPlaces(turns, { placeId: 'cloud', placeLabel: payload.cloud.label || 'Cloud', placePlatform: 'cloud' }); },
+      }] : []),
+      ...((Array.isArray(payload.nodes) ? payload.nodes : []).map((node) => ({
+        icon: `<span class="queue-place-icon">${queuePlaceIcon(node.id, node.platform || '')}</span>`,
+        text: node.label || node.id,
+        action: 'queuePlace',
+        title: node.problem || node.host || '',
+        selected: current === node.id,
+        run: () => { pendingQueuePlacePicker = null; setQueuedPlaces(turns, { placeId: node.id, placeLabel: node.label || node.id, placePlatform: node.platform || '' }); },
+      }))),
+    ];
+    const heading = turns.length > 1 ? `Run ${turns.length} queued prompts on` : 'Run this prompt on';
+    renderingQueuePlacePicker = true;
+    try {
+      showContextMenu(req.x, req.y, heading, entries, null, { heading, anchor: req.anchor, className: 'is-place-picker' });
+    } finally {
+      renderingQueuePlacePicker = false;
+    }
+  }
+  function openQueuePlacePicker(turns, x, y, anchor = null) {
+    const queued = (turns || []).filter((t) => t.kind === 'turn');
+    if (!queued.length) return;
+    pendingQueuePlacePicker = { turns: queued, x, y, anchor };
+    vscode.postMessage({ type: 'queuePlaceMenu', chatId: currentChatId });
+    if (queuePlaceOptionsCache?.chatId === currentChatId) renderQueuePlacePicker(queuePlaceOptionsCache);
   }
   function openQueueModelPicker(turns, x, y, anchor = null) {
     const models = new Set(turns.map((t) => t.modelId));
@@ -11778,6 +12001,7 @@
       const restore = menu.contains(document.activeElement);
       closeImageMenu = null;
       queueMenuRow = null;
+      if (menu.classList.contains('is-place-picker') && !renderingQueuePlacePicker) pendingQueuePlacePicker = null;
       document.removeEventListener('pointerdown', onPointerDown, true);
       document.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('blur', dismiss);
@@ -11823,6 +12047,46 @@
     overlayModelPicks();
     if (turns.length) queueAction('setQueuedModels', { changes: turns.map(({ id, modelId }) => ({ id, modelId })) });
     if (scheduledChanges.length) vscode.postMessage({ type: 'setScheduledModels', changes: scheduledChanges.map(({ id, modelId }) => ({ id, modelId })) });
+    renderTurnQueue();
+  }
+  const pendingPlacePicks = new Map(); // turnId -> { placeId, placeLabel, placePlatform, at }
+  function overlayPlacePicks() {
+    if (!pendingPlacePicks.size) return;
+    const now = Date.now();
+    for (const turn of turnQueue) {
+      const pick = pendingPlacePicks.get(turn.id);
+      if (!pick) continue;
+      if (now - pick.at > 15000 || (turn.placeId || '') === (pick.placeId || '')) {
+        pendingPlacePicks.delete(turn.id);
+        continue;
+      }
+      if (pick.placeId) {
+        turn.placeId = pick.placeId;
+        turn.placeLabel = pick.placeLabel;
+        if (pick.placePlatform) turn.placePlatform = pick.placePlatform;
+        else delete turn.placePlatform;
+      } else {
+        delete turn.placeId;
+        delete turn.placeLabel;
+        delete turn.placePlatform;
+      }
+    }
+  }
+  function setQueuedPlaces(targets, pick) {
+    const queued = (targets || []).filter((t) => t.kind === 'turn');
+    if (!queued.length) return;
+    const prev = queued.map((t) => ({ id: t.id, placeId: t.placeId || '', placeLabel: t.placeLabel || '', placePlatform: t.placePlatform || '' }));
+    deletedQueueStack.push({ kind: 'placeBatch', chatId: currentChatId, prev });
+    if (deletedQueueStack.length > MAX_QUEUE_UNDO) deletedQueueStack.shift();
+    applyQueuedPlaces(prev.map((entry) => ({ id: entry.id, placeId: pick.placeId, placeLabel: pick.placeLabel, placePlatform: pick.placePlatform || '' })));
+    showToast(`${prev.length} prompt${prev.length === 1 ? '' : 's'} will run on ${pick.placeLabel} · Ctrl+Z to undo`);
+  }
+  function applyQueuedPlaces(changes) {
+    if (!changes.length) return;
+    const picked = Date.now();
+    for (const change of changes) pendingPlacePicks.set(change.id, { placeId: change.placeId || '', placeLabel: change.placeLabel || '', placePlatform: change.placePlatform || '', at: picked });
+    overlayPlacePicks();
+    queueAction('setQueuedPlaces', { changes: changes.map(({ id, placeId, placeLabel, placePlatform }) => ({ id, placeId, placeLabel, placePlatform })) });
     renderTurnQueue();
   }
   function moveSelectedToTop() {
@@ -12632,6 +12896,14 @@
             icon: QUEUE_ICONS.model, text: `Change model for ${count} prompts…`, action: 'changeModelSelected',
             run: () => openQueueModelPicker(queuedTurnsFor(row), event.clientX, event.clientY),
           });
+          if (canPickQueuePlace() && ids.length) {
+            menuItems.push({
+              icon: places.icon(places.iconName(chatPlace?.place)),
+              text: `Run ${ids.length} prompt${ids.length === 1 ? '' : 's'} on…`,
+              action: 'changePlaceSelected',
+              run: () => openQueuePlacePicker(queuedTurnsFor(row), event.clientX, event.clientY),
+            });
+          }
           menuItems.push({ icon: QUEUE_ICONS.up, text: `Move ${count} to top`, action: 'moveSelectedTop', run: moveSelectedToTop });
           if (ids.length === count) menuItems.push({
             icon: QUEUE_ICONS.remove, text: `Delete ${count} selected`, action: 'deleteSelected', danger: true, run: deleteSelectedQueueRows,
@@ -12702,6 +12974,12 @@
           },
           { divider: true },
           { icon: QUEUE_ICONS.model, text: 'Change model', action: 'changeModel', run: () => changeModel({ x: event.clientX, y: event.clientY }) },
+          ...(!scheduled && canPickQueuePlace() ? [{
+            icon: places.icon(places.iconName(chatPlace?.place)),
+            text: 'Run on…',
+            action: 'changePlace',
+            run: () => openQueuePlacePicker(queuedTurnsFor(row), event.clientX, event.clientY),
+          }] : []),
           { icon: QUEUE_ICONS.copy, text: 'Copy', action: 'copy', run: () => { void copyToClipboard(String((scheduled ? row.queueEntry.prompt : row.queueEntry.text) || ''), 'prompt'); } },
           {
             icon: QUEUE_ICONS.select,
@@ -12716,7 +12994,8 @@
           { icon: QUEUE_ICONS.remove, text: 'Delete', action: 'delete', danger: true, run: () => deleteQueueRow(row, scheduled) },
         );
         const bulkModel = menuItems.some(item => item.action === 'changeModelSelected');
-        showContextMenu(event.clientX, event.clientY, 'Queued prompt actions', bulkModel ? menuItems.filter(item => item.action !== 'changeModel') : menuItems, row, { className: 'is-queue-menu' });
+        const bulkPlace = menuItems.some(item => item.action === 'changePlaceSelected');
+        showContextMenu(event.clientX, event.clientY, 'Queued prompt actions', menuItems.filter(item => !(bulkModel && item.action === 'changeModel') && !(bulkPlace && item.action === 'changePlace')), row, { className: 'is-queue-menu' });
       });
     }
     // Keep controls mounted; their handlers always read the latest host snapshot.
@@ -12792,6 +13071,30 @@
         row.insertBefore(badge, row.querySelector(':scope > .turn-queue-files, :scope > .turn-queue-controls'));
       }
       row.queueCombinedKey = combinedKey;
+    }
+    const chatKeyNow = currentChatPlaceKey();
+    const anyRemoteOverride = !scheduled && turnQueue.some((t) => t.placeId && t.placeId !== chatKeyNow);
+    const showPlace = !scheduled && entry.placeId && (entry.placeId !== chatKeyNow || anyRemoteOverride);
+    const placeKeyNow = showPlace ? `${entry.placeId}:${entry.placeLabel || ''}:${entry.placePlatform || ''}` : '';
+    if (row.queuePlaceKey !== placeKeyNow) {
+      row.querySelector('.turn-queue-place-badge')?.remove();
+      if (showPlace) {
+        const placeBadge = document.createElement('button');
+        placeBadge.type = 'button';
+        placeBadge.className = 'turn-queue-place-badge';
+        placeBadge.innerHTML = `${queuePlaceIcon(entry.placeId, entry.placePlatform || '')}<span></span>`;
+        const labelText = entry.placeLabel || (entry.placeId === 'here' ? 'This computer' : entry.placeId === 'cloud' ? 'Cloud' : entry.placeId);
+        placeBadge.querySelector('span')!.textContent = labelText;
+        placeBadge.title = `Will run on ${labelText} · Click to change machine`;
+        placeBadge.setAttribute('aria-label', `Will run on ${labelText}. Click to change machine`);
+        placeBadge.addEventListener('click', (event) => {
+          event.stopPropagation();
+          const rect = placeBadge.getBoundingClientRect();
+          openQueuePlacePicker(queuedTurnsFor(row), rect.left, rect.bottom + 4, rect);
+        });
+        row.insertBefore(placeBadge, row.querySelector(':scope > .turn-queue-files, :scope > .turn-queue-controls'));
+      }
+      row.queuePlaceKey = placeKeyNow;
     }
     const files = entry.files || (scheduled ? (entry.attachments || []).map(file => ({ name: file.name, mime: file.mimeType })) : []);
     const quotes = parsedPrompt.quotes;
@@ -14731,10 +15034,7 @@
   const FULLSCREEN_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg>';
   function chatImageCardHtml({ file, ext, label, explicit }) {
     const shown = label || file.split(/[\\/]/).pop() || file;
-    const markBtn = canMarkupChatImage(ext)
-      ? `<button type="button" class="chat-image-markup" title="Mark up &amp; answer" aria-label="Mark up ${escapeHtml(shown)}">${MARKUP_ICON}</button>`
-      : '';
-    return `<figure class="chat-image-card is-loading${ext === 'svg' ? ' is-svg' : ''}" data-path="${escapeHtml(file)}" data-label="${escapeHtml(shown)}" data-ext="${escapeHtml(ext)}" data-explicit="${explicit ? '1' : '0'}" aria-busy="true"><div class="chat-image-head"><figcaption class="chat-image-caption" title="${escapeHtml(shown)}">${escapeHtml(shown)}</figcaption><div class="chat-image-actions">${markBtn}<button type="button" class="chat-image-download" title="Download" aria-label="Download ${escapeHtml(shown)}">${DOWNLOAD_ICON}</button><button type="button" class="chat-image-popout" title="Open in VS Code" aria-label="Open ${escapeHtml(shown)} in VS Code">${OPEN_ICON}</button><button type="button" class="chat-image-fullscreen" title="Fullscreen" aria-label="Fullscreen ${escapeHtml(shown)}">${FULLSCREEN_ICON}</button></div></div><button type="button" class="chat-image-stage" aria-label="Preview ${escapeHtml(shown)}" title="${escapeHtml(shown)}"><span class="chat-image-skeleton" aria-hidden="true">${IMAGE_SKEL_ICON}</span></button><div class="chat-image-folio-bar"><div class="chat-image-folio-pill">${markBtn}<button type="button" class="chat-image-download" title="Download" aria-label="Download ${escapeHtml(shown)}">${DOWNLOAD_ICON}</button><button type="button" class="chat-image-popout" title="Open in VS Code" aria-label="Open ${escapeHtml(shown)} in VS Code">${OPEN_ICON}</button></div><div class="chat-image-folio-pill"><button type="button" class="chat-image-expand" title="Expand preview" aria-label="Expand ${escapeHtml(shown)}">${EXPAND_ICON}</button><button type="button" class="chat-image-fullscreen" title="Fullscreen" aria-label="Fullscreen ${escapeHtml(shown)}">${FULLSCREEN_ICON}</button></div></div></figure>`;
+    return `<figure class="chat-image-card is-loading${ext === 'svg' ? ' is-svg' : ''}" data-path="${escapeHtml(file)}" data-label="${escapeHtml(shown)}" data-ext="${escapeHtml(ext)}" data-explicit="${explicit ? '1' : '0'}" aria-busy="true"><button type="button" class="chat-image-stage" aria-label="Preview ${escapeHtml(shown)}" title="${escapeHtml(shown)}"><span class="chat-image-skeleton" aria-hidden="true">${IMAGE_SKEL_ICON}</span></button></figure>`;
   }
   function fileBadge(ref: string, label?: string, { explicit = false, bare = false } = {}) {
     if (!ref || /^(https?|mailto|javascript|data):|^#/i.test(String(ref).trim())) return null;
@@ -14933,7 +15233,8 @@
       return [attachment.uri, label, false, attachment, null, options];
     }
     if (attachment.uri && (reply.kind === 'pdf' || ext === 'pdf') && window.attachmentPdf?.viewer) {
-      return [attachment.uri, label, true, attachment, null, options];
+      const initialPage = Number(item.initialPage || item.card?._pdfPage) || 1;
+      return [attachment.uri, label, true, attachment, null, { ...options, initialPage }];
     }
     const hooks = {
       ...cadPreviewHooks({ path: attachment.path, name: attachment.name || label, source: 'chat', close }),
@@ -15128,13 +15429,14 @@
     vscode.postMessage({ type: 'openMediaFullscreen', ...built, ...(playback ? { playback } : {}) });
   }
 
-  function openChatAttachmentGallery(card: Element, reply?: any) {
+  function openChatAttachmentGallery(card: Element, reply?: any, opts?: { pageNumber?: number }) {
     const el = card as ClankerPreviewElement;
     const { path: file, ext, label } = el.dataset;
     if (!file) return;
     const originFallbacks = parseFallbackPaths(el.dataset.fallbackPaths);
     const msg = el.closest('.msg');
-    const origin = { kind: 'chat', file, ext, label: label || el.querySelector('span')?.textContent?.trim() || baseName(file), reply: reply || el._preview, card: el, fallbackPaths: originFallbacks, msg };
+    const initialPage = Number(opts?.pageNumber || (el as any)._pdfPage) || undefined;
+    const origin = { kind: 'chat', file, ext, label: label || el.querySelector('span')?.textContent?.trim() || baseName(file), reply: reply || el._preview, card: el, fallbackPaths: originFallbacks, msg, ...(initialPage ? { initialPage } : {}) };
     openTranscriptGallery(origin);
   }
   // Chat media, file badges, and external links are handled uniformly via bindTranscriptInteractions().
@@ -16932,7 +17234,7 @@
     inlineManifoldFrame = requestAnimationFrame(() => {
       inlineManifoldFrame = null;
       for (const group of inlineAgentGroups) {
-        if (group.el.isConnected && group.mode === 'group') syncInlineManifolds(group);
+        if (group.el.isConnected && (group.mode === 'group' || group.mode === 'single')) syncInlineManifolds(group);
       }
     });
   }
@@ -17006,8 +17308,8 @@
       return;
     }
     if (refs.forkWrap && refs.forkWrap.hidden) refs.forkWrap.hidden = false;
-    const colCount = width < 245 ? 1 : width < 540 ? Math.min(count, 2) : width >= 680 && count >= 4 ? 4 : Math.min(count, 3);
-    if (refs.grid.style.getPropertyValue('--ia-cols') !== String(colCount)) {
+    const colCount = group.mode === 'single' ? 1 : width < 245 ? 1 : width < 540 ? Math.min(count, 2) : width >= 680 && count >= 4 ? 4 : Math.min(count, 3);
+    if (group.mode !== 'single' && refs.grid.style.getPropertyValue('--ia-cols') !== String(colCount)) {
       refs.grid.style.setProperty('--ia-cols', String(colCount));
     }
     const colEls = [...refs.grid.querySelectorAll(':scope > .ia-col')];
@@ -17015,7 +17317,7 @@
     const topY = colEls[0].offsetTop;
     const bottomY = colEls[colEls.length - 1].offsetTop;
     const parentX = 7.75;
-    const h = 26;
+    const h = group.mode === 'single' ? 20 : 26;
     const DASH_PITCH = 7; // matches 2.5px + 1.5px round caps = 4px pill, 3px gap (identical to .ia-col-spine)
     // Exact unit-reach G3 90-degree bend: kappa(u) = 15*pi*u^2*(1-u)^2 => G0, G1, G2, G3 (kappa = kappa' = 0 at joins).
     const G3_ARC_RATIO = 1.69945;
@@ -17287,46 +17589,62 @@
       if (group.mode !== 'single') {
         group.mode = 'single';
         group.colsById.clear();
-        group.el.innerHTML = `<div class="ia-single"><span class="ia-node-diamond" aria-hidden="true"></span><button type="button" class="ia-single-btn"><span class="ia-agent-identity"></span><span class="ia-single-name"></span><span class="ia-single-model"><span class="ia-mark" aria-hidden="true"></span><span class="ia-single-sub"></span></span><span class="ia-status-pill"><dot-matrix class="ia-spinner" hidden></dot-matrix><span class="ia-dot" aria-hidden="true"></span><span class="ia-col-status-label pending-label" hidden></span><span class="ia-col-detail" hidden></span><span class="ia-status-text"></span><span class="ia-plain-status"></span></span>${IA_OPEN_SVG}</button></div>`;
-        const btn = group.el.querySelector('.ia-single-btn');
+        group.el.innerHTML = `<div class="ia-single"><div class="ia-manifold is-fork"><svg aria-hidden="true"></svg></div><div class="ia-single-grid"><div class="ia-col"><span class="ia-col-spine" aria-hidden="true"></span><button type="button" class="ia-col-btn ia-single-btn"><span class="ia-agent-identity"></span><span class="ia-plain-status"></span><span class="ia-col-top"><span class="ia-col-name"></span>${IA_OPEN_SVG}</span><span class="ia-col-model"><span class="ia-mark" aria-hidden="true"></span><span class="ia-col-model-text"></span></span><span class="ia-col-meta"><dot-matrix class="ia-spinner" hidden></dot-matrix><span class="ia-dot" aria-hidden="true"></span><span class="ia-col-status-label pending-label" hidden></span><span class="ia-col-detail" hidden></span><span class="ia-col-meta-text"></span></span><span class="ia-col-telemetry"><span class="ia-col-stats"></span><span class="ia-col-time"></span></span></button></div></div><div class="ia-manifold is-converge" hidden><svg aria-hidden="true"></svg></div></div>`;
+        const colEl = group.el.querySelector('.ia-col');
+        const btn = colEl.querySelector('.ia-single-btn');
         btn.addEventListener('click', () => openAgentById(btn.dataset.agentId));
         group.refs = {
-          diamond: group.el.querySelector('.ia-node-diamond'),
+          singleEl: group.el.querySelector('.ia-single'),
+          forkWrap: group.el.querySelector('.ia-manifold.is-fork'),
+          forkSvg: group.el.querySelector('.ia-manifold.is-fork svg'),
+          grid: group.el.querySelector('.ia-single-grid'),
+          convergeWrap: group.el.querySelector('.ia-manifold.is-converge'),
+          convergeSvg: group.el.querySelector('.ia-manifold.is-converge svg'),
+          colEl,
+          spine: colEl.querySelector('.ia-col-spine'),
           btn,
-          name: btn.querySelector('.ia-single-name'),
           identity: btn.querySelector('.ia-agent-identity'),
           plainStatus: btn.querySelector('.ia-plain-status'),
-          modelWrap: btn.querySelector('.ia-single-model'),
+          name: btn.querySelector('.ia-col-name'),
+          model: btn.querySelector('.ia-col-model'),
           mark: btn.querySelector('.ia-mark'),
-          sub: btn.querySelector('.ia-single-sub'),
-          pill: btn.querySelector('.ia-status-pill'),
+          modelText: btn.querySelector('.ia-col-model-text'),
+          meta: btn.querySelector('.ia-col-meta'),
           spinner: btn.querySelector('.ia-spinner'),
           dot: btn.querySelector('.ia-dot'),
           statusLabel: btn.querySelector('.ia-col-status-label'),
           detail: btn.querySelector('.ia-col-detail'),
-          statusText: btn.querySelector('.ia-status-text'),
+          metaText: btn.querySelector('.ia-col-meta-text'),
+          telemetry: btn.querySelector('.ia-col-telemetry'),
+          stats: btn.querySelector('.ia-col-stats'),
+          time: btn.querySelector('.ia-col-time'),
         };
       }
       const { refs } = group;
       const tone = inlineAgentTone(agent);
       const name = inlineAgentTitle(agent, false);
-      const sub = agentModelLabel(agent) || providerDisplayName(agent.provider) || (agent.subagentType && agent.subagentType !== name ? agent.subagentType : '');
+      const modelLabel = agentModelLabel(agent) || providerDisplayName(agent.provider) || (agent.subagentType && agent.subagentType !== name ? agent.subagentType : '');
       const activity = inlineAgentActivity(agent);
-      refs.btn.dataset.agentId = agent.id;
-      refs.btn.dataset.agent = agent.provider || 'claude';
       const plain = inlineAgentPlainStatus(agent);
       const identity = providerDisplayName(agent.provider) || 'Agent';
       const doing = inlineActivityWords(activity, plain);
+      refs.colEl.dataset.agentId = agent.id;
+      refs.colEl.dataset.agent = agent.provider || 'claude';
+      refs.colEl.dataset.tone = tone || '';
+      refs.btn.dataset.agentId = agent.id;
+      refs.btn.dataset.agent = agent.provider || 'claude';
+      refs.btn.classList.toggle('is-err', tone === 'is-err');
+      refs.btn.classList.toggle('is-run', tone === 'is-run');
       refs.btn.setAttribute('aria-label', `Inspect ${identity}: ${name} · ${doing}`);
-      refs.btn.title = activity.running ? `${doing}\nClick to inspect` : 'Inspect agent';
+      refs.btn.title = `${name}${modelLabel ? ` · ${modelLabel}` : ''}${activity.running ? `\n${doing}` : ''}\nClick to inspect`;
+      refs.spine.className = `ia-col-spine${tone ? ` ${tone}` : ''}`;
       setAgentText(refs.identity, identity);
       setAgentText(refs.plainStatus, plain);
-      refs.diamond.className = `ia-node-diamond${tone ? ` ${tone}` : ''}`;
       paintInlineMark(refs.mark, agent);
       setAgentText(refs.name, name);
-      setAgentText(refs.sub, sub);
-      refs.modelWrap.hidden = !sub;
-      refs.pill.className = `ia-status-pill${tone ? ` ${tone}` : ''}`;
+      setAgentText(refs.modelText, modelLabel);
+      refs.model.hidden = !modelLabel;
+      refs.meta.className = `ia-col-meta${tone ? ` ${tone}` : ''}`;
       refs.spinner.hidden = !activity.running;
       refs.spinner.setAttribute('activity', activity.activity || 'working');
       refs.dot.hidden = activity.running;
@@ -17334,9 +17652,15 @@
       refs.statusLabel.hidden = !activity.running;
       setAgentText(refs.statusLabel, activity.label);
       paintInlineDetail(refs.detail, activity);
-      const singleMeta = activity.running ? activity.meta : [activity.label, activity.statsText].filter(Boolean).join(' · ');
-      setAgentText(refs.statusText, singleMeta);
-      refs.statusText.hidden = !singleMeta;
+      const settledLabel = activity.running ? '' : activity.label;
+      setAgentText(refs.metaText, settledLabel);
+      refs.metaText.hidden = !settledLabel;
+      setAgentText(refs.stats, activity.statsText);
+      refs.stats.hidden = !activity.statsText;
+      setAgentText(refs.time, activity.timeText);
+      refs.time.hidden = !activity.timeText;
+      refs.telemetry.hidden = !activity.statsText && !activity.timeText;
+      scheduleInlineManifolds();
       return;
     }
 
@@ -18611,12 +18935,9 @@
     const hit = rects.some((r) => event.clientX >= r.left - 2 && event.clientX <= r.right + 2 && event.clientY >= r.top - 2 && event.clientY <= r.bottom + 2);
     return hit ? selection.toString() : '';
   }
-  document.addEventListener('contextmenu', (event) => {
-    if (event.defaultPrevented || event.shiftKey || event.pointerType === 'touch' || !window.copyTargets || (event.target as Element)?.closest?.('.cui-inspector')) return;
-    const evTarget = event.target as Element | null;
-    if (evTarget?.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return;
-    const targets = window.copyTargets.targetsAt(evTarget, { selection: selectionUnderPointer(event) });
-    event.preventDefault(); // never the generic Cut/Copy/Paste, which copies nothing unless something is selected
+  function openPreviewContextMenuAt(evTarget: Element | null, clientX: number, clientY: number, selectionText = '') {
+    if (!window.copyTargets || !evTarget) return false;
+    const targets = window.copyTargets.targetsAt(evTarget, { selection: selectionText });
     const badge = evTarget?.closest?.<HTMLElement>('#transcript .file-badge');
     const badgeFallbackPaths = parseFallbackPaths(evTarget?.closest?.<HTMLElement>('.file-badge')?.dataset?.fallbackPaths);
     const fbOpt = badgeFallbackPaths.length ? { fallbackPaths: badgeFallbackPaths } : {};
@@ -18647,6 +18968,33 @@
         default: return { icon: COPY_ICON, text: target.label, action: 'copy', hint: target.hint, run: () => { void copyToClipboard(target.text, target.noun); } };
       }
     });
+    const mediaCard = evTarget?.closest?.<ClankerPreviewElement>('.chat-image-card:not(.is-generating), .chat-media-card');
+    if (mediaCard) {
+      const isImg = mediaCard.classList.contains('chat-image-card');
+      const isVid = mediaCard.dataset.mediaKind === 'video';
+      if (isImg || isVid) {
+        entries.unshift({
+          icon: FULLSCREEN_ICON,
+          text: 'Fullscreen',
+          action: 'fullscreen',
+          run: () => {
+            const vid = mediaCard._videoEl;
+            const pb = vid ? { path: mediaCard._preview?.path || mediaCard.dataset.path || '', currentTime: vid.currentTime || 0, playing: !vid.paused, playbackRate: vid.playbackRate || 1, muted: vid.muted, volume: vid.volume, loop: vid.loop } : undefined;
+            try { vid?.pause(); } catch {}
+            openChatAttachmentFullscreen(mediaCard, mediaCard._preview, pb);
+          },
+        });
+      }
+      entries.unshift({
+        icon: EXPAND_ICON,
+        text: 'Enlarge preview',
+        action: 'enlarge-preview',
+        run: () => {
+          try { mediaCard._videoEl?.pause(); } catch {}
+          openChatAttachmentGallery(mediaCard, mediaCard._preview);
+        },
+      });
+    }
     const block = evTarget?.closest<HTMLElement>('.cui-card:not(.is-streaming)');
     const source = block && window.ClankerUiBlocks?.sourceFor?.(block);
     if (source) {
@@ -18680,9 +19028,85 @@
       if (entries.length) entries.unshift(bgEntry, { divider: true });
       else entries.unshift(bgEntry);
     }
-    if (!entries.length) { closeImageMenu?.(); return; }
-    showContextMenu(event.clientX, event.clientY, (runningToolCard || pendingTaskPill) ? 'Task actions' : quoteCard ? 'Quote actions' : block ? 'Visual actions' : 'Copy actions', entries);
+    const reactableReply = !quoteCard && !runningToolCard && !mediaCard ? evTarget?.closest<HTMLElement>('.msg-assistant[data-reply-reactable="1"]') : null;
+    if (reactableReply) {
+      entries.push({
+        icon: REACT_ICON,
+        text: 'React',
+        action: 'react',
+        run: () => openReplyReactionPicker(reactableReply, { x: clientX, y: clientY }),
+      });
+    }
+    if (!entries.length) { closeImageMenu?.(); return false; }
+    showContextMenu(clientX, clientY, (runningToolCard || pendingTaskPill) ? 'Task actions' : quoteCard ? 'Quote actions' : mediaCard ? 'Preview actions' : block ? 'Visual actions' : 'Copy actions', entries);
+    return true;
+  }
+
+  document.addEventListener('contextmenu', (event) => {
+    const evTarget = event.target as Element | null;
+    const isMediaSurface = Boolean(evTarget?.closest?.('.chat-image-card:not(.is-generating), .chat-media-card'));
+    if (event.defaultPrevented || event.shiftKey || (event.pointerType === 'touch' && !isMediaSurface) || !window.copyTargets || evTarget?.closest?.('.cui-inspector')) return;
+    if (evTarget?.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return;
+    event.preventDefault(); // never the generic Cut/Copy/Paste, which copies nothing unless something is selected
+    openPreviewContextMenuAt(evTarget, event.clientX, event.clientY, selectionUnderPointer(event));
   });
+
+  // Touch long-press on inline image/video/PDF previews opens the same quick-actions menu (Download, Mark up, Enlarge, etc.).
+  (() => {
+    let holdTimer = 0;
+    let holdTarget: Element | null = null;
+    let holdPointerId: number | null = null;
+    let startX = 0;
+    let startY = 0;
+    let firedLongPress = false;
+    const clearHold = () => {
+      if (holdTimer) { clearTimeout(holdTimer); holdTimer = 0; }
+      holdTarget = null;
+      holdPointerId = null;
+    };
+    document.addEventListener('pointerdown', (event) => {
+      if (event.pointerType !== 'touch') return;
+      const target = (event.target as Element | null)?.closest?.('.chat-image-card:not(.is-generating), .chat-media-card');
+      if (!target || (event.target as Element | null)?.closest?.('button, input')) return;
+      clearHold();
+      holdTarget = target;
+      holdPointerId = event.pointerId;
+      startX = event.clientX;
+      startY = event.clientY;
+      firedLongPress = false;
+      holdTimer = window.setTimeout(() => {
+        holdTimer = 0;
+        if (!holdTarget?.isConnected) return;
+        firedLongPress = true;
+        const imgCard = holdTarget.matches('.chat-image-card') ? holdTarget as ClankerPreviewElement : null;
+        const img = imgCard?.querySelector<HTMLImageElement>('.chat-image-stage img');
+        if (imgCard && img?.src) {
+          const localPath = imgCard._preview?.path || imgCard.dataset.path || '';
+          const name = imgCard.dataset.label || img.alt || baseName(localPath) || 'image.png';
+          const bubble = imgCard.closest('.msg');
+          const cardMarkup = localPath && canMarkupChatImage(imgCard.dataset.ext)
+            ? () => openChatImageMarkup(localPath, imgCard.dataset.label, imgCard._preview || null) : null;
+          openImageContextMenu(startX, startY, { uri: img.src, name, ...(localPath ? { path: localPath } : {}) }, img, null, cardMarkup,
+            () => answerPreview({ path: localPath, name, mediaKind: 'image', bubble }),
+            { onOpen: localPath ? () => vscode.postMessage({ type: 'openFile', path: localPath }) : null, onFullscreen: () => openChatAttachmentFullscreen(imgCard, imgCard._preview), heading: shownName(name) });
+          return;
+        }
+        openPreviewContextMenuAt(holdTarget, startX, startY, '');
+      }, 480);
+    }, { passive: true });
+    document.addEventListener('pointermove', (event) => {
+      if (holdPointerId === null || event.pointerId !== holdPointerId) return;
+      if (Math.hypot(event.clientX - startX, event.clientY - startY) > 10) clearHold();
+    }, { passive: true });
+    document.addEventListener('pointerup', clearHold, { passive: true });
+    document.addEventListener('pointercancel', clearHold, { passive: true });
+    document.addEventListener('click', (event) => {
+      if (!firedLongPress) return;
+      firedLongPress = false;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, true);
+  })();
 
   function formatTime(at) {
     return at ? window.chatTime.messageTime(at, { locale: TIME_PREFS.locale, hourCycle: HOUR_CYCLE }) : '';
@@ -19374,6 +19798,21 @@
       .forEach((node) => node.classList.add('is-settled'));
   }
 
+  function brandIconForSwitchEndpoint({ agent = '', label = '', mode = '' }: { agent?: string; label?: string; mode?: string } = {}): string {
+    const brands = window.BRAND_ICONS || {};
+    const icons = window.AGENT_ICONS || {};
+    const text = String(label || '');
+    if (/\bantigravity\b/i.test(text)) return brands.antigravity || icons.gemini || '';
+    if (/\bgemini\b/i.test(text)) return brands.gemini || icons.gemini || '';
+    if (/\bclaude\s+code\b/i.test(text)) return brands.claudeCode || icons.claude || '';
+    if (/\b(claude|opus|sonnet|haiku)\b/i.test(text)) return brands.claude || icons.claude || '';
+    if (/\b(codex|gpt|o[134])\b/i.test(text)) return brands.codex || icons.codex || '';
+    if (/\bgrok\b/i.test(text)) return brands.grok || icons.grok || '';
+    if (mode === 'api') return brands.gemini || icons.gemini || '';
+    if (mode === 'subscription') return brands.antigravity || icons.gemini || '';
+    return (agent && icons[agent]) || '';
+  }
+
   function insertContextHandoff(turn, handoff, afterEl = null) {
     if (!handoff?.from?.label || !handoff?.to?.label) return;
     if (afterEl) {
@@ -19397,6 +19836,14 @@
       node.className = `model-handoff-model is-${side}`;
       node.dataset.agent = agent;
       node.title = label;
+      const svg = brandIconForSwitchEndpoint({ agent, label });
+      if (svg) {
+        const icon = document.createElement('span');
+        icon.className = 'model-handoff-icon';
+        icon.setAttribute('aria-hidden', 'true');
+        icon.innerHTML = svg;
+        node.append(icon);
+      }
       const name = document.createElement('span');
       name.className = 'model-handoff-label';
       name.textContent = label;
@@ -19444,6 +19891,14 @@
     const endpoint = (side, spec) => {
       const node = document.createElement('span');
       node.className = `model-handoff-model billing-switch-end is-${side} is-${spec.mode || 'subscription'}`;
+      const svg = brandIconForSwitchEndpoint({ agent: spec.agent || 'gemini', label: spec.label, mode: spec.mode || 'subscription' });
+      if (svg) {
+        const icon = document.createElement('span');
+        icon.className = 'model-handoff-icon';
+        icon.setAttribute('aria-hidden', 'true');
+        icon.innerHTML = svg;
+        node.append(icon);
+      }
       const label = document.createElement('span');
       label.className = 'model-handoff-label';
       label.textContent = spec.hint ? `${spec.label} · …${spec.hint}` : spec.label;
@@ -19722,9 +20177,10 @@
       existingRedo?.remove();
     }
   }
-  function openReplyReactionPicker(bubble, anchorEl) {
-    if (!bubble || !anchorEl) return;
-    if (activeReplyReactPicker && activeReplyReactPicker.anchor === anchorEl) {
+  function openReplyReactionPicker(bubble, anchor) {
+    if (!bubble || !anchor) return;
+    const isElement = anchor instanceof Element;
+    if (isElement && activeReplyReactPicker && activeReplyReactPicker.anchor === anchor) {
       closeReplyReactionPicker();
       return;
     }
@@ -19754,7 +20210,9 @@
       picker.append(btn);
     }
     document.body.append(picker);
-    const rect = anchorEl.getBoundingClientRect();
+    const rect = isElement
+      ? anchor.getBoundingClientRect()
+      : { left: anchor.x, right: anchor.x, top: anchor.y, bottom: anchor.y, width: 0, height: 0 };
     const pickerRect = picker.getBoundingClientRect();
     const pad = 10;
     const left = Math.max(pad, Math.min(window.innerWidth - pickerRect.width - pad, rect.left + rect.width / 2 - pickerRect.width / 2));
@@ -19763,7 +20221,7 @@
     picker.style.left = `${Math.round(left)}px`;
     picker.style.top = `${Math.round(top)}px`;
     const onOutside = (ev) => {
-      if (!picker.contains(ev.target) && !anchorEl.contains(ev.target)) closeReplyReactionPicker();
+      if (!picker.contains(ev.target) && !(isElement && anchor.contains(ev.target))) closeReplyReactionPicker();
     };
     const onKey = (ev) => { if (ev.key === 'Escape') closeReplyReactionPicker(); };
     const onScroll = () => closeReplyReactionPicker();
@@ -19774,7 +20232,7 @@
     }, 0);
     activeReplyReactPicker = {
       el: picker,
-      anchor: anchorEl,
+      anchor: isElement ? anchor : null,
       cleanup: () => {
         document.removeEventListener('pointerdown', onOutside, true);
         document.removeEventListener('keydown', onKey, true);
@@ -20278,11 +20736,14 @@
     const width = grid.clientWidth;
     if (!width) return;
     const cards = [...grid.querySelectorAll<HTMLElement>('.chat-image-card:not([hidden]), .chat-media-card:not([hidden])')];
-    let row = [], total = 0;
+    let row = [], total = 0, prevRowScale = 1;
     function fitRow() {
+      if (!row.length) return;
+      const rowScale = Math.min(1, width / total, prevRowScale);
+      if (rowScale < prevRowScale) prevRowScale = rowScale;
       let used = 0, edge = 0;
       for (const { card, preferred } of row) {
-        edge += preferred * Math.min(1, width / total);
+        edge += preferred * rowScale;
         const end = Math.min(48, Math.round(edge / width * 48));
         card.style.gridColumnEnd = `span ${Math.max(1, end - used)}`;
         used = end;
@@ -21530,7 +21991,7 @@
     return {
       openFile: (filePath) => vscode.postMessage({ type: 'openFile', path: filePath }),
       onDownload: (att) => downloadAttachment(att),
-      onExpand: () => openChatAttachmentGallery(card, reply),
+      onExpand: (opts) => openChatAttachmentGallery(card, reply, opts),
       onFullscreen: (payload) => openChatAttachmentFullscreen(card, reply, payload?.playback),
       onAnswerRange: ({ kind = 'audio', path: filePath, name, start, end, duration, startPct, endPct }) => {
         const fmt = window.inlineMedia?.formatTimePrecise || ((s) => `${s.toFixed(1)}s`);
@@ -21923,11 +22384,7 @@
         const source = last.closest('.turn')?.querySelector('.msg-agent-label, .turn-agent, .msg-role')?.textContent?.trim()?.split(/\s*[·•]\s*/)[0] || 'AI';
         addReplyQuote(bubbleRaw(last).trim(), source, { bubble: last });
       });
-      const reactBtn = iconAction(REACT_ICON, 'React to this reply', (btn) => {
-        openReplyReactionPicker(last, btn);
-      });
-      reactBtn.classList.add('msg-react-btn');
-      last.append(messageActions(at, () => bubbleRaw(last).trim(), [answerBtn, reactBtn]));
+      last.append(messageActions(at, () => bubbleRaw(last).trim(), [answerBtn]));
     }
     const lastRaw = bubbleRaw(last);
     const limitHit = limitHitThisTurn || isLimitNotice(lastRaw);
@@ -22724,30 +23181,45 @@
     }
     window.dispatchEvent(new CustomEvent('clanker-svg-preview', { detail: update }));
   }
-  const isWatchedPreviewExt = ext => ext === 'pdf' || (ext !== 'svg' && CHAT_IMAGE_EXTS.has(ext));
+  const samePreviewPath = (a, b) => Boolean(a && b && (a === b || normImageKey(a).toLowerCase() === normImageKey(b).toLowerCase()));
+  const previewUnchanged = (prev, next) => Boolean(
+    prev && next
+    && prev.uri === next.uri
+    && prev.hash === next.hash
+    && prev.revision === next.revision
+    && prev.size === next.size
+  );
+  function syncPreviewCards(reply) {
+    if (!reply || reply.error || !reply.path) return;
+    const cards = [...transcriptEl.querySelectorAll<ClankerPreviewElement>('.chat-image-card.is-ready, .chat-media-card.is-ready')]
+      .filter((card) => samePreviewPath(card._preview?.path || card.dataset.path, reply.path));
+    for (const card of cards) {
+      if (!card.isConnected || previewUnchanged(card._preview, reply)) continue;
+      if (card.classList.contains('chat-media-card')) {
+        window.inlineMedia?.hydrateCard(card, reply, mediaHooks(card, reply));
+      } else {
+        const image = card.querySelector('.chat-image-stage img');
+        if (!image) continue;
+        card._preview = reply;
+        if (reply.width && reply.height) setChatImageSize(card, reply.width, reply.height);
+        setPreviewImageSource(image, reply);
+      }
+    }
+  }
   const documentPreviewRefreshes = new Map();
   async function refreshDocumentPreview(file) {
-    for (const [key, reply] of previewCache) if (reply.path === file) previewCache.delete(key);
-    const cards = [...transcriptEl.querySelectorAll<ClankerPreviewElement>('.chat-image-card.is-ready, .chat-media-card[data-ext="pdf"].is-ready')]
-      .filter(card => card._preview?.path === file);
+    for (const [key, reply] of previewCache) {
+      if (samePreviewPath(reply?.path || key, file)) previewCache.delete(key);
+    }
+    const cards = [...transcriptEl.querySelectorAll<ClankerPreviewElement>('.chat-image-card.is-ready, .chat-media-card.is-ready')]
+      .filter((card) => samePreviewPath(card._preview?.path || card.dataset.path, file));
     if (!cards.length) return;
     const ticket = {};
     documentPreviewRefreshes.set(file, ticket);
     try {
-      const reply = await loadPreview(file, { fresh: true, imageSize: cards.some(card => card.classList.contains('chat-image-card')) });
-      if (documentPreviewRefreshes.get(file) !== ticket || reply.error || !reply.uri) return;
-      for (const card of cards) {
-        if (!card.isConnected || card._preview.uri === reply.uri) continue;
-        if (reply.kind === 'pdf') {
-          window.inlineMedia.hydrateCard(card, reply, mediaHooks(card, reply));
-        } else {
-          const image = card.querySelector('.chat-image-stage img');
-          if (!image) continue;
-          card._preview = reply;
-          if (reply.width && reply.height) setChatImageSize(card, reply.width, reply.height);
-          setPreviewImageSource(image, reply);
-        }
-      }
+      const reply = await loadPreview(file, { fresh: true, imageSize: cards.some((card) => card.classList.contains('chat-image-card')) });
+      if (documentPreviewRefreshes.get(file) !== ticket || reply.error || (!reply.uri && !reply.otio && reply.kind !== 'table')) return;
+      syncPreviewCards(reply);
     } finally {
       if (documentPreviewRefreshes.get(file) === ticket) documentPreviewRefreshes.delete(file);
     }
@@ -22758,9 +23230,8 @@
     const transcodeAudio = optObj ? Boolean(optObj.transcodeAudio) : false;
     const fresh = optObj ? Boolean(optObj.fresh) : false;
     const fallbackPaths = optObj && Array.isArray(optObj.fallbackPaths) ? optObj.fallbackPaths.filter((v) => typeof v === 'string' && v) : [];
-    const cached = previewCache.get(file);
-    const watched = cached && (cached.kind === 'pdf' || (cached.kind === 'image' && cached.mime !== 'image/svg+xml'));
-    if (!officeLayout && !transcodeAudio && !fresh && cached && !watched) return Promise.resolve(cached);
+    const cached = previewCache.get(file) || [...previewCache.values()].find((r) => samePreviewPath(r?.path, file)) || null;
+    const knownRevision = !officeLayout && !transcodeAudio && !fresh && cached?.revision && cached.mime !== 'image/svg+xml' ? cached.revision : '';
     return new Promise((resolve) => {
       const chatId = currentChatId;
       const requestId = `peek-${++previewSeq}`;
@@ -22773,14 +23244,24 @@
         onImageSize,
         finish(reply) {
           clearTimeout(timer);
+          if (reply?.unchanged && cached) {
+            resolve(cached);
+            return;
+          }
           if (!reply.error && !officeLayout && chatId === currentChatId) {
             previewCache.set(file, reply);
+            if (reply.path) {
+              for (const [key, prev] of previewCache) {
+                if (key !== file && samePreviewPath(prev?.path || key, reply.path)) previewCache.set(key, reply);
+              }
+            }
             if (previewCache.size > 20) previewCache.delete(previewCache.keys().next().value);
+            if (cached && !previewUnchanged(cached, reply)) syncPreviewCards(reply);
           }
           resolve(reply);
         },
       });
-      vscode.postMessage({ type: 'previewFile', path: file, requestId, ...(onImageSize || optObj?.imageSize ? { imageSize: true } : {}), ...(fallbackPaths.length ? { fallbackPaths } : {}), ...(optObj?.bare ? { bare: true } : {}), ...(officeLayout ? { officeLayout: true } : {}), ...(transcodeAudio ? { transcodeAudio: true } : {}) });
+      vscode.postMessage({ type: 'previewFile', path: file, requestId, ...(knownRevision ? { knownRevision } : {}), ...(onImageSize || optObj?.imageSize ? { imageSize: true } : {}), ...(fallbackPaths.length ? { fallbackPaths } : {}), ...(optObj?.bare ? { bare: true } : {}), ...(officeLayout ? { officeLayout: true } : {}), ...(transcodeAudio ? { transcodeAudio: true } : {}) });
     });
   }
   const blenderRenderWaiting = new Map();
@@ -23161,7 +23642,6 @@
     });
     const doneCount = parsed.filter((entry) => entry.state === 'done').length;
     const total = parsed.length;
-    const pct = total ? Math.round((doneCount / total) * 100) : 0;
 
     const wrap = document.createElement('div');
     wrap.className = `todo-checklist${doneCount === total ? ' is-complete' : ''}`;
@@ -23174,18 +23654,7 @@
     const headCount = document.createElement('span');
     headCount.className = 'todo-head-count';
     headCount.textContent = `${doneCount} / ${total}`;
-    const bar = document.createElement('span');
-    bar.className = 'todo-head-bar';
-    bar.setAttribute('role', 'progressbar');
-    bar.setAttribute('aria-label', 'Task progress');
-    bar.setAttribute('aria-valuenow', String(doneCount));
-    bar.setAttribute('aria-valuemin', '0');
-    bar.setAttribute('aria-valuemax', String(total));
-    const fill = document.createElement('span');
-    fill.className = 'todo-head-bar-fill';
-    fill.style.width = `${pct}%`;
-    bar.append(fill);
-    head.append(headTitle, headCount, bar);
+    head.append(headTitle, headCount);
 
     const list = document.createElement('ul');
     list.className = 'todo-steps';
@@ -24244,29 +24713,15 @@
     if (output?.lazy && !diffLines) { lazyToolOutputs.set(details, output.lazy); details.classList.add('is-lazy'); }
     details.appendChild(body);
     if (kind === 'todo') {
-      const collapseTodo = (focusSummary = false) => {
+      const collapseTodo = () => {
         if (!details.open || details.classList.contains('is-closing')) return;
         details.dataset.userCollapsed = '1';
-        collapseTodoCard(details, {
-          onDone: () => { if (focusSummary) summary.focus?.({ preventScroll: true }); },
-        });
+        collapseTodoCard(details);
       };
-      const closeBtn = document.createElement('button');
-      closeBtn.type = 'button';
-      closeBtn.className = 'todo-close';
-      closeBtn.title = 'Collapse';
-      closeBtn.setAttribute('aria-label', 'Collapse checklist');
-      closeBtn.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 10 8 6 12 10"/></svg>';
-      closeBtn.addEventListener('click', (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        collapseTodo(event.detail === 0);
-      });
-      details.appendChild(closeBtn);
       body.addEventListener('click', (event) => {
         if ((event.target as Element | null)?.closest('a, button')) return;
         if (window.getSelection?.()?.toString()) return;
-        collapseTodo(false);
+        collapseTodo();
       });
     }
     details.addEventListener('toggle', () => {
@@ -26171,7 +26626,7 @@
     historyRequest++;
     settleFindLoad(false);
     pendingAssistantBodies.clear();
-    toolCards.clear(); pendingCards.clear(); openToolCard = null;
+    toolCards.clear(); pendingCards.clear(); sideExchanges.clear(); openToolCard = null;
     for (const key of [...liveImageGens.keys()]) removeImageGen(key);
     if (imageGenTick) { clearInterval(imageGenTick); imageGenTick = null; }
     disposeLiveCadCards();
@@ -26354,6 +26809,31 @@
       }
       return state.fold;
     };
+    const storedSideExchange = (message) => {
+      const id = String(message?.id || '');
+      if (!id) return null;
+      const card = ensureSideExchangeCard(id, {
+        prompt: String(message.prompt || ''),
+        mode: message.mode === 'steer' ? 'steer' : 'side_question',
+        modelLabel: String(message.modelLabel || ''),
+        at: typeof message.at === 'string' ? message.at : '',
+      });
+      const status = String(message.status || 'running');
+      if (status === 'streaming') {
+        updateSideExchangeCard(id, { status: 'streaming', delta: String(message.answer || ''), modelLabel: message.modelLabel });
+      } else if (status === 'injected' || status === 'done' || status === 'error') {
+        updateSideExchangeCard(id, {
+          status,
+          note: message.note,
+          answer: message.answer,
+          error: message.error,
+          modelLabel: message.modelLabel,
+        });
+      } else {
+        card.dataset.status = 'running';
+      }
+      return card;
+    };
     const placed = new Set();
     let hiddenCompactTurn = false;
     const prevRestoreRoot = restoreRoot;
@@ -26407,10 +26887,12 @@
           let from = 0;
           const isLiveTurn = index === live;
           let lastFollowing = index;
-          for (let scan = index + 1; (messages[scan]?.role === 'tool' || messages[scan]?.role === 'thought') && Number.isFinite(messages[scan].offset); scan++) lastFollowing = scan;
-          for (let next = index + 1; (messages[next]?.role === 'tool' || messages[next]?.role === 'thought') && Number.isFinite(messages[next].offset); next++) {
+          const isFollowing = (entry) => entry && (entry.role === 'tool' || entry.role === 'thought' || entry.role === 'side_exchange') && Number.isFinite(entry.offset);
+          for (let scan = index + 1; isFollowing(messages[scan]); scan++) lastFollowing = scan;
+          for (let next = index + 1; isFollowing(messages[next]); next++) {
             appendAssistantDelta(text.slice(from, messages[next].offset), message.agent, message.modelLabel, message.roleName);
             if (messages[next].role === 'thought') storedThought(messages[next], isLiveTurn, next === lastFollowing);
+            else if (messages[next].role === 'side_exchange') storedSideExchange(messages[next]);
             else storedTool(messages[next], next);
             placed.add(next);
             from = messages[next].offset;
@@ -26442,6 +26924,7 @@
         }
         else if (message.role === 'tool' && !placed.has(index)) storedTool(message, index);
         else if (message.role === 'thought' && !placed.has(index)) storedThought(message, false, false);
+        else if (message.role === 'side_exchange' && !placed.has(index)) storedSideExchange(message);
         else if (message.role === 'routine' && message.runId) {
           flush();
           const card = routineUI?.renderStoredPointer(message);
@@ -28658,6 +29141,12 @@
         if (placeMenu.dataset.chatId !== currentChatId) closePlaceMenu(); // it was opened for the chat that was here before
         chatPlace = message;
         renderChatPlace();
+        renderTurnQueue();
+        break;
+      case 'queuePlaceOptions':
+        if (message.chatId !== currentChatId) break;
+        queuePlaceOptionsCache = message;
+        if (pendingQueuePlacePicker) renderQueuePlacePicker(message);
         break;
       case 'placeBusy':
         if (message.chatId !== currentChatId) break;
@@ -28918,6 +29407,7 @@
         const transportFocused = document.activeElement?.matches('.queue-transport');
         turnQueue = receiveQueueTurns(message.turns, currentChatId);
         overlayModelPicks();
+        overlayPlacePicks();
         receiveQueueOrder(message.order);
         for (const warning of transcriptEl.querySelectorAll<HTMLElement>('.queue-usage-warning')) if (!turnQueue.some(turn => turn.id === warning.dataset.queueId)) warning.remove();
         for (const button of transcriptEl.querySelectorAll<HTMLElement>('.continue-at-reset')) if (hasQueuedContinue(button.dataset.resetAgent)) button.remove();
@@ -29920,6 +30410,7 @@
           prompt: String(message.prompt || ''),
           mode: message.mode === 'steer' ? 'steer' : 'side_question',
           modelLabel: String(message.modelLabel || ''),
+          at: typeof message.at === 'string' ? message.at : '',
         });
         card.dataset.status = 'running';
         scrollTranscriptToEnd();
@@ -29930,6 +30421,15 @@
         if (!id) break;
         updateSideExchangeCard(id, message);
         scrollTranscriptToEnd();
+        break;
+      }
+      case 'sideExchangeRemove': {
+        const id = String(message.id || '');
+        const card = id ? sideExchanges.get(id) : null;
+        if (card) {
+          sideExchanges.delete(id);
+          card.remove();
+        }
         break;
       }
       case 'turn_emote': {
@@ -30115,6 +30615,7 @@
       case 'dictionaryChanged': typingAssist?.reset({ keepIgnore: true }); break;
       case 'voiceDictionary': chatSettings.voiceDictionary(message); break;
       case 'groqResult': chatSettings.groqResult(message); break;
+      case 'colab': chatSettings.colab?.(message.colab); break;
       case 'customProviderResult': chatSettings.customProviderResult(message); break;
       case 'localTextModelResult': chatSettings.localTextModelResult(message); break;
       case 'localDecision': chatSettings.localDecision(message); break;

@@ -165,7 +165,7 @@ function DeveloperPaneView() {
             <div class="cs-info">
               <span class="cs-title">Recommended settings</span>
               <span class="cs-desc">
-                Apply recommendations to settings you haven’t set. This can enable editor shortcuts, open Clanker on startup, apply Linux memory limits, update idle CLIs, warm usage windows, and use Groq for missing chat titles when connected.
+                Apply recommendations to settings you haven’t set. This can enable editor shortcuts, open Clanker on startup, apply Linux memory limits, update idle CLIs, warm usage windows, set Clean detail level (2), and use Groq for missing chat titles when connected.
               </span>
             </div>
             <button

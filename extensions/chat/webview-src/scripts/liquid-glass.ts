@@ -54,6 +54,7 @@
     const o = opts || {};
     const peak = o.spec == null ? 0.8 : o.spec, px = o.px || 1;
     const shadeAmt = o.shade == null ? SHADE : o.shade;
+    const squircle = Boolean(o.squircle);
     w = Math.max(1, Math.round(w)); h = Math.max(1, Math.round(h));
     r = Math.max(0, Math.min(r, w / 2, h / 2));
     bezel = Math.max(1, bezel);
@@ -77,12 +78,23 @@
         const qx = Math.abs(pxx) - ix, qy = Math.abs(pyy) - iy;
         if (qx < 0 && qy < 0 && Math.max(qx, qy) < deep) continue; // deep inside: calm glass, nothing to draw
         const ox = Math.max(qx, 0), oy = Math.max(qy, 0);
-        const outside = ox === 0 ? oy : oy === 0 ? ox : Math.hypot(ox, oy);
-        const sdf = outside + Math.min(Math.max(qx, qy), 0) - r; // < 0 inside
-        let nx, ny; // outward normal
-        if (outside > 0) { nx = (ox / outside) * Math.sign(pxx || 1); ny = (oy / outside) * Math.sign(pyy || 1); }
-        else if (qx > qy) { nx = Math.sign(pxx || 1); ny = 0; }
-        else { nx = 0; ny = Math.sign(pyy || 1); }
+        let sdf, nx, ny; // sdf < 0 inside; (nx, ny) outward normal
+        if (squircle && ox > 0 && oy > 0) {
+          // Exact superellipse(2) (|x/r|^4 + |y/r|^4 = 1), matching CSS corner-shape: squircle.
+          const ox2 = ox * ox, oy2 = oy * oy, ox3 = ox2 * ox, oy3 = oy2 * oy;
+          const o4 = ox2 * ox2 + oy2 * oy2;
+          const outside = Math.pow(o4, 0.25);
+          const g = Math.hypot(ox3, oy3);
+          sdf = g > 0 ? ((outside - r) * Math.pow(o4, 0.75)) / g : -r;
+          nx = g > 0 ? (ox3 / g) * Math.sign(pxx || 1) : Math.sign(pxx || 1);
+          ny = g > 0 ? (oy3 / g) * Math.sign(pyy || 1) : 0;
+        } else {
+          const outside = ox === 0 ? oy : oy === 0 ? ox : Math.hypot(ox, oy);
+          sdf = outside + Math.min(Math.max(qx, qy), 0) - r; // < 0 inside
+          if (outside > 0) { nx = (ox / outside) * Math.sign(pxx || 1); ny = (oy / outside) * Math.sign(pyy || 1); }
+          else if (qx > qy) { nx = Math.sign(pxx || 1); ny = 0; }
+          else { nx = 0; ny = Math.sign(pyy || 1); }
+        }
         const d = Math.max(-sdf, 0); // how far inside the rim, in map pixels
         const s = strength(d / bezel);
         const i = (y * w + x) * 4;
@@ -143,14 +155,14 @@
     return out;
   }
 
-  function lensTile(w, h, r, bezel, cache) {
+  function lensTile(w, h, r, bezel, cache, squircle = false) {
     w = Math.max(1, Math.round(w)); h = Math.max(1, Math.round(h));
     const rr = Math.max(0, Math.min(r, w / 2, h / 2)), bz = Math.max(1, bezel), edge = Math.max(rr, bz);
     const keep = Math.ceil(edge) + 2, wr = Math.min(w, 2 * keep + 2); // wr: the width that is really computed
-    const key = `${wr}|${h}|${Math.round(rr * 4)}|${Math.round(bz * 4)}`;
+    const key = `${wr}|${h}|${Math.round(rr * 4)}|${Math.round(bz * 4)}|${squircle ? 1 : 0}`;
     let body = cache && cache.get(key);
     if (!body) {
-      const map = buildLens(wr, h, rr, bz, { spec: 0 }).map;
+      const map = buildLens(wr, h, rr, bz, { spec: 0, squircle }).map;
       const ring = new Uint8ClampedArray(map.length), solid = new Uint8ClampedArray(map.length);
       ring.fill(255); solid.fill(255);
       for (let i = 0; i < map.length; i += 4) {
@@ -234,9 +246,23 @@
      A shape is { x, y, w, h, rx, ry, o } in px relative to the glass layer; o is its opacity (a bud fading in). */
   const GOO = '<feGaussianBlur in="SourceGraphic" stdDeviation="5" result="blur"/><feColorMatrix in="blur" type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 18 -7" result="S"/>';
   const num = (v) => (Math.round(v * 100) / 100).toString();
-  // A rounded rectangle; s.flat squares off the bottom (the model menu sits on the composer's top edge).
+  // Cubic Bezier inset from corner vertex for CSS corner-shape: squircle (superellipse(2), |x/r|^4 + |y/r|^4 = 1).
+  const SQUIRCLE_C = 1 - (8 * Math.pow(2, -0.25) - 4) / 3;
+  function squirclePath(x, y, w, h, rxIn, ryIn, flat = false) {
+    const rx = Math.max(0, Math.min(rxIn, w / 2));
+    const ry = Math.max(0, Math.min(ryIn, flat ? h : h / 2));
+    const x1 = x + w, y1 = y + h;
+    if (!(rx > 0 && ry > 0)) return `M${num(x)} ${num(y)}H${num(x1)}V${num(y1)}H${num(x)}Z`;
+    const cx = rx * SQUIRCLE_C, cy = ry * SQUIRCLE_C;
+    if (flat) {
+      return `M${num(x)} ${num(y1)}V${num(y + ry)}C${num(x)} ${num(y + cy)} ${num(x + cx)} ${num(y)} ${num(x + rx)} ${num(y)}H${num(x1 - rx)}C${num(x1 - cx)} ${num(y)} ${num(x1)} ${num(y + cy)} ${num(x1)} ${num(y + ry)}V${num(y1)}Z`;
+    }
+    return `M${num(x + rx)} ${num(y)}H${num(x1 - rx)}C${num(x1 - cx)} ${num(y)} ${num(x1)} ${num(y + cy)} ${num(x1)} ${num(y + ry)}V${num(y1 - ry)}C${num(x1)} ${num(y1 - cy)} ${num(x1 - cx)} ${num(y1)} ${num(x1 - rx)} ${num(y1)}H${num(x + rx)}C${num(x + cx)} ${num(y1)} ${num(x)} ${num(y1 - cy)} ${num(x)} ${num(y1 - ry)}V${num(y + ry)}C${num(x)} ${num(y + cy)} ${num(x + cx)} ${num(y)} ${num(x + rx)} ${num(y)}Z`;
+  }
+  // A rounded or squircle rectangle; s.flat squares off the bottom (the model menu sits on the composer's top edge).
   const shapeRects = (shapes) => shapes.map((s) => {
     const w = Math.max(0, s.w), h = Math.max(0, s.h), o = num(s.o == null ? 1 : s.o);
+    if (s.squircle) return `<path d="${squirclePath(s.x, s.y, w, h, s.rx, s.ry, Boolean(s.flat))}" fill-opacity="${o}"/>`;
     if (!s.flat) return `<rect x="${num(s.x)}" y="${num(s.y)}" width="${num(w)}" height="${num(h)}" rx="${num(s.rx)}" ry="${num(s.ry)}" fill-opacity="${o}"/>`;
     const rx = Math.min(s.rx, w / 2), ry = Math.min(s.ry, h), r = s.x + w, b = s.y + h;
     return `<path d="M${num(s.x)} ${num(b)}V${num(s.y + ry)}A${num(rx)} ${num(ry)} 0 0 1 ${num(s.x + rx)} ${num(s.y)}H${num(r - rx)}A${num(rx)} ${num(ry)} 0 0 1 ${num(r)} ${num(s.y + ry)}V${num(b)}Z" fill-opacity="${o}"/>`;
@@ -384,14 +410,14 @@
       return encodeCanvas(canvas);
     }
 
-    function filterKey(kind, w: number, h: number, r: number) {
+    function filterKey(kind, w: number, h: number, r: number, squircle: boolean) {
       // Cap map pixel ratio to 1x on large surfaces (> 36k CSS px^2) to cut GPU upload & memory 4x.
       const px = w * h > 36000 ? 1 : Math.min(2, Math.max(1, Math.ceil(root.devicePixelRatio || 1)));
       const dark = !doc.body.classList.contains('vscode-light');
-      return { px, dark, key: [kind.sel, w, h, Math.round(r), px, dark].join('|') };
+      return { px, dark, key: [kind.sel, w, h, Math.round(r), px, dark, squircle ? 1 : 0].join('|') };
     }
 
-    function getOrBuildFilter(key: string, kind, w: number, h: number, r: number, px: number, dark: boolean) {
+    function getOrBuildFilter(key: string, kind, w: number, h: number, r: number, px: number, dark: boolean, squircle: boolean) {
       const existing = filters.get(key);
       if (existing) return Promise.resolve(existing);
       let inflight = building.get(key);
@@ -399,7 +425,7 @@
         inflight = (async () => {
           const bezel = Math.min(kind.bezel, Math.min(w, h) / 2);
           const mw = w * px, mh = h * px;
-          const { map, spec } = buildLens(mw, mh, r * px, bezel * px, { spec: kind.spec * (dark ? 0.4 : 1), shade: dark ? SHADE : 0.04, px });
+          const { map, spec } = buildLens(mw, mh, r * px, bezel * px, { spec: kind.spec * (dark ? 0.4 : 1), shade: dark ? SHADE : 0.04, px, squircle });
           const [mapUri, specUri] = await Promise.all([
             encodePixels(map, mw, mh),
             kind.spec > 0 ? encodePixels(spec, mw, mh) : Promise.resolve(''),
@@ -480,12 +506,13 @@
       const old = tracked.get(el);
       if (w < 8 || h < 8 || !old) return Promise.resolve(false); // hidden or collapsed: keep what it had
       const r = cornerRadius(el, w, h);
-      const { px, dark, key } = filterKey(kind, w, h, r);
+      const squircle = /squircle|superellipse\(2(?:\.0+)?\)/.test(String((getComputedStyle(el) as any).cornerShape || ''));
+      const { px, dark, key } = filterKey(kind, w, h, r, squircle);
       if (old.key === key) { old.pendingKey = key; return Promise.resolve(true); }
       old.pendingKey = key;
       const cached = filters.get(key);
       if (cached) return Promise.resolve(commitFilter(el, kind, key, cached));
-      return getOrBuildFilter(key, kind, w, h, r, px, dark).then((entry) => entry ? commitFilter(el, kind, key, entry) : false);
+      return getOrBuildFilter(key, kind, w, h, r, px, dark, squircle).then((entry) => entry ? commitFilter(el, kind, key, entry) : false);
     }
 
     const pending = new Set<Element>();
@@ -661,12 +688,14 @@
         }
         if (!active) { surface.hidden = true; syncDividerCut(null); return; }
         const b = active.getBoundingClientRect(), cs = getComputedStyle(active);
-        const sig = [b.x, b.y, b.width, b.height, cs.borderRadius].join('|');
+        const cornerShape = String((cs as any).cornerShape || '');
+        const sig = [b.x, b.y, b.width, b.height, cs.borderRadius, cornerShape].join('|');
         if (sig !== signature) {
           signature = sig; changed = true;
           surface.style.left = `${b.x}px`; surface.style.top = `${b.y}px`;
           surface.style.width = `${b.width}px`; surface.style.height = `${b.height}px`;
           surface.style.borderRadius = cs.borderRadius;
+          (surface.style as any).cornerShape = cornerShape;
           clearTimeout(settle);
           surface.style.backdropFilter = (surface.style as any).webkitBackdropFilter = frostBlur;
           if (!lightweight) settle = setTimeout(() => {
@@ -806,8 +835,12 @@
       if (tintMasked) { setMask(tint, ''); tintMasked = false; }
     };
     const layerMask = (url: string, x: number, y: number, w: string, h: string) => `${url} ${x}px ${y}px / ${w} ${h} no-repeat`;
-    const crispSilhouette = (w: number, h: number, s) =>
-      `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${num(w)}" height="${num(h)}" viewBox="0 0 ${num(w)} ${num(h)}"><rect x="${num(s.x)}" y="${num(s.y)}" width="${num(s.w)}" height="${num(s.h)}" rx="${num(s.rx)}" ry="${num(s.ry)}" fill="#000"/></svg>`)}")`;
+    const crispSilhouette = (w: number, h: number, s) => {
+      const geom = s.squircle
+        ? `<path d="${squirclePath(s.x, s.y, s.w, s.h, s.rx, s.ry, Boolean(s.flat))}" fill="#000"/>`
+        : `<rect x="${num(s.x)}" y="${num(s.y)}" width="${num(s.w)}" height="${num(s.h)}" rx="${num(s.rx)}" ry="${num(s.ry)}" fill="#000"/>`;
+      return `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${num(w)}" height="${num(h)}" viewBox="0 0 ${num(w)} ${num(h)}">${geom}</svg>`)}")`;
+    };
 
     let lastSeamsSig = '';
     const renderCssSeams = (seams, body, light: boolean) => {
@@ -959,14 +992,14 @@
         const composerR = Math.min(rawComposerR, cow / 2, coh / 2);
         const sx = anchor.width / cow, sy = anchor.height / coh;
         const foot = Math.max(6, Math.min(anchor.height - composerR, composerR + 2));
-        const found = [{ left: anchor.left, top: anchor.top, w: anchor.width, h: anchor.height, rx: composerR * sx, ry: composerR * sy, o: 1, flat: false }];
+        const found = [{ left: anchor.left, top: anchor.top, w: anchor.width, h: anchor.height, rx: composerR * sx, ry: composerR * sy, o: 1, flat: false, squircle: true }];
         for (const m of menuEntries) {
-          found.push({ left: m.b.left, top: m.b.top, w: m.b.width, h: m.b.height + foot, rx: m.rShown, ry: m.rShown, o: 1, flat: true });
+          found.push({ left: m.b.left, top: m.b.top, w: m.b.width, h: m.b.height + foot, rx: m.rShown, ry: m.rShown, o: 1, flat: true, squircle: true });
         }
         let left = anchor.left, top = anchor.top, right = anchor.right, bottom = anchor.bottom;
         for (const f of found) { left = Math.min(left, f.left); top = Math.min(top, f.top); right = Math.max(right, f.left + f.w); bottom = Math.max(bottom, f.top + f.h); }
         const ox = left - PAD, oy = top - PAD, w = right - left + PAD * 2, h = bottom - top + PAD * 2;
-        const shapes = found.map((f) => ({ x: f.left - ox, y: f.top - oy, w: f.w, h: f.h, rx: f.rx, ry: f.ry, o: f.o, flat: f.flat }));
+        const shapes = found.map((f) => ({ x: f.left - ox, y: f.top - oy, w: f.w, h: f.h, rx: f.rx, ry: f.ry, o: f.o, flat: f.flat, squircle: f.squircle }));
         const sig = [ox, oy, w, h, light, ...shapes.map((s) => [s.x, s.y, s.w, s.h, s.rx, s.ry, s.o].map((n) => Math.round(n * 4) / 4).join(','))].join('|');
         // Phase 2 (writes):
         if (glass.hidden) glass.hidden = false;
@@ -1044,7 +1077,7 @@
       const stack = stackShapes(found.map((f) => ({ x: f.left, y: f.top, w: f.w, h: f.h, rx: f.rx, ry: f.ry, o: f.o })));
       const body = stack.body;
       const ox = body.x, oy = body.y, w = body.w, h = body.h;
-      const shape = { x: 0, y: 0, w, h, rx: body.rx, ry: body.ry, o: 1, flat: false };
+      const shape = { x: 0, y: 0, w, h, rx: body.rx, ry: body.ry, o: 1, flat: false, squircle: true };
       const seamShapes = stack.seams.map((m) => ({ ...m, x: m.x - ox, y: m.y - oy }));
       const hasBuds = Boolean(composerRect && composerRect.top > oy + 1);
       const composerSeam = hasBuds ? `${num(composerRect.top - oy)}px` : '0px';
@@ -1087,7 +1120,7 @@
     let rimNodes = [], rimSeq = 0;
     const tileFor = (s, px: number) => {
       const tw = Math.round(s.w) * px, th = Math.round(s.h) * px, bz = Math.min(BEZEL, Math.min(s.w, s.h) / 2) * px;
-      const t = lensTile(tw, s.flat ? th + Math.ceil(bz) : th, s.rx * px, bz, tiles);
+      const t = lensTile(tw, s.flat ? th + Math.ceil(bz) : th, s.rx * px, bz, tiles, Boolean(s.squircle));
       return s.flat ? { ...t, h: th } : t;
     };
     function clearRim() {
@@ -1239,7 +1272,7 @@
     kick();
   }
 
-  const api = { stackShapes, seamMarkup, buildLens, buildMap, strength, KINDS, islandMask, islandLight, rimBoxes, lensTile, composeBox, disjointBoxes, BEZEL, DEPTH, RIM_FRAC };
+  const api = { stackShapes, seamMarkup, squirclePath, buildLens, buildMap, strength, KINDS, islandMask, islandLight, rimBoxes, lensTile, composeBox, disjointBoxes, BEZEL, DEPTH, RIM_FRAC };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else {
     root.LiquidGlass = api;

@@ -187,7 +187,7 @@ test('openFileWithSiblings resolves only the active video upfront and lazily res
     assert.ok(msg, 'expected itemResolved message for sibling video');
     assert.equal(msg.item.name, 'clip-10.mp4');
     assert.equal(msg.item.fps, 24);
-    assert.match(msg.item.uri, /clip-10\.mp4$/);
+    assert.match(msg.item.uri, /clip-10\.mp4\?preview=/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

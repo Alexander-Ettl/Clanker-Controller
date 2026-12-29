@@ -131,16 +131,88 @@ try {
   await photoCard.locator('.chat-image-stage img').waitFor();
   await page.waitForTimeout(450);
 
-  // Verify video fullscreen button is visible & non-overlapping in controls bar.
+  // Verify video fills 100% of the card's inner width (no right-side gap) and clips to its rounded corners.
+  const checkVideoGeometry = async (label: string) => {
+    const geom = await videoCard.evaluate((card: HTMLElement) => {
+      const stage = card.querySelector('.chat-video-stage') as HTMLElement;
+      const vid = card.querySelector('video') as HTMLElement;
+      const cs = getComputedStyle(card);
+      const cr = card.getBoundingClientRect();
+      const sr = stage.getBoundingClientRect();
+      const vr = vid.getBoundingClientRect();
+      const bl = parseFloat(cs.borderLeftWidth) || 0;
+      const br = parseFloat(cs.borderRightWidth) || 0;
+      const bt = parseFloat(cs.borderTopWidth) || 0;
+      const bb = parseFloat(cs.borderBottomWidth) || 0;
+      return {
+        cardOverflow: cs.overflow,
+        stageRadius: getComputedStyle(stage).borderRadius,
+        leftGap: Math.abs(sr.left - (cr.left + bl)),
+        rightGap: Math.abs((cr.right - br) - sr.right),
+        topGap: Math.abs(sr.top - (cr.top + bt)),
+        bottomGap: Math.abs((cr.bottom - bb) - sr.bottom),
+        videoRightGap: Math.abs(sr.right - vr.right),
+      };
+    });
+    assert.equal(geom.cardOverflow, 'hidden', `${label}: video card stays overflow:hidden to clip corners`);
+    assert.ok(geom.rightGap <= 1.5, `${label}: zero right gap between stage and card border (got ${geom.rightGap}px)`);
+    assert.ok(geom.leftGap <= 1.5, `${label}: zero left gap (got ${geom.leftGap}px)`);
+    assert.ok(geom.videoRightGap <= 1.5, `${label}: video fills stage right edge (got ${geom.videoRightGap}px)`);
+  };
+  await checkVideoGeometry('sidebar-520');
+
+  // Start playback so the bottom timeline bar pops in, then pause so the 2s clip stays in started state during hover checks.
+  await videoCard.locator('.chat-video-overlay').click();
+  await page.waitForTimeout(160);
+  await videoCard.locator('.media-play-sm').click();
+  await page.waitForTimeout(160);
+
+  // Hover volume button and verify popover opens upward, stays 100% inside card & viewport, and never breaks rounded corners.
+  await videoCard.locator('.media-mute').hover();
+  await page.waitForTimeout(260);
+  await checkVideoGeometry('sidebar-520-vol-hover');
+  const volGeom = await videoCard.evaluate((card: HTMLElement) => {
+    const cr = card.getBoundingClientRect();
+    const pop = card.querySelector('.media-vol-pop') as HTMLElement;
+    const mute = card.querySelector('.media-mute') as HTMLElement;
+    const pr = pop.getBoundingClientRect();
+    const mr = mute.getBoundingClientRect();
+    return {
+      opacity: parseFloat(getComputedStyle(pop).opacity),
+      popTop: pr.top,
+      popBottom: pr.bottom,
+      muteTop: mr.top,
+      cardTop: cr.top,
+      cardBottom: cr.bottom,
+    };
+  });
+  assert.ok(volGeom.opacity > 0.9, `volume popover visible on hover (opacity=${volGeom.opacity})`);
+  assert.ok(volGeom.popBottom <= volGeom.muteTop + 2, `volume popover opens upward above mute button (${volGeom.popBottom} <= ${volGeom.muteTop})`);
+  assert.ok(volGeom.popTop >= volGeom.cardTop && volGeom.popBottom <= volGeom.cardBottom, `volume popover stays unclipped inside video card (${volGeom.popTop}..${volGeom.popBottom} within ${volGeom.cardTop}..${volGeom.cardBottom})`);
+  await videoCard.screenshot({ path: path.join(outDir, 'chat-video-vol-hover-dark.png') });
+  await page.mouse.move(4, 4);
+  await page.waitForTimeout(220);
+
+  // Also test at wide editor width (900px) where max-height: 290px previously triggered aspect-ratio width shrinking.
+  await page.setViewportSize({ width: 900, height: 820 });
+  await page.waitForTimeout(250);
+  await checkVideoGeometry('wide-900');
+  await videoCard.locator('.media-vol-wrap').hover();
+  await page.waitForTimeout(260);
+  await videoCard.screenshot({ path: path.join(outDir, 'chat-video-vol-hover-wide.png') });
+  await page.setViewportSize({ width: 520, height: 820 });
+  await page.mouse.move(4, 4);
+  await page.waitForTimeout(250);
+
+  // Verify video fullscreen button is visible & non-overlapping in controls bar once playing.
   const vidFsBtn = videoCard.locator('.media-fullscreen');
   await vidFsBtn.waitFor({ state: 'visible' });
   const vidFsBox = (await vidFsBtn.boundingBox())!;
   const controlsBox = (await videoCard.locator('.media-controls').boundingBox())!;
   assert.ok(vidFsBox.x + vidFsBox.width <= controlsBox.x + controlsBox.width + 2, 'video fullscreen button fits inside controls bar');
 
-  // Verify photo fullscreen button is visible inside the folio pill.
-  const photoFsBtn = photoCard.locator('.chat-image-folio-bar .chat-image-fullscreen');
-  await photoFsBtn.waitFor({ state: 'visible' });
+  // Inline photo card keeps zero overlay buttons; Fullscreen lives in the enlarged lightbox and context menu.
+  assert.equal(await photoCard.locator('.chat-image-folio-bar').count(), 0);
 
   await videoCard.screenshot({ path: path.join(outDir, 'chat-video-card-dark.png') });
   await photoCard.screenshot({ path: path.join(outDir, 'chat-photo-card-dark.png') });
@@ -159,8 +231,11 @@ try {
   const syncedTime = await videoCard.locator('video').evaluate((v: HTMLVideoElement) => v.currentTime);
   assert.ok(Math.abs(syncedTime - 1.2) < 0.2, `inline video synced back to 1.2s (got ${syncedTime})`);
 
-  // Click photo fullscreen button directly.
-  await photoFsBtn.click();
+  // Open photo lightbox and trigger fullscreen from its toolbar.
+  await photoCard.locator('.chat-image-stage').click();
+  const lightboxFsBtn = page.locator('.image-lightbox.is-open .image-lightbox-fullscreen');
+  await lightboxFsBtn.waitFor({ state: 'visible' });
+  await lightboxFsBtn.click();
   const fsMessages2 = await page.evaluate(() => (window as any).sent.filter((m: any) => m.type === 'openMediaFullscreen'));
   assert.equal(fsMessages2.length, 2, 'photo fullscreen button emits openMediaFullscreen');
   assert.equal(fsMessages2[1].items[fsMessages2[1].index].kind, 'image');
@@ -178,6 +253,111 @@ try {
 
   assert.deepEqual(problems, []);
   await page.close();
+
+  // 1b. Replicate the exact 3-video layout (wide 820px grid + 340px narrow sidebar):
+  //     all 3 videos must share the exact same width, Fullscreen must stay inside the pill on every card,
+  //     timecode must use clean sans-serif m:ss, and frame-step + center play SVGs must be centered.
+  const gridTest = await openChat(browser, { width: 820, height: 760, scale: 2, realTime: true });
+  const emitGrid = (data: any) => gridTest.page.evaluate((d) => window.dispatchEvent(new MessageEvent('message', { data: d })), data);
+  const v1 = path.join(root, 'clip-a.mp4');
+  const v2 = path.join(root, 'clip-b.mp4');
+  const v3 = path.join(root, 'clip-c.mp4');
+  // Create a bright white second video to match the screenshot where an overflowing white icon vanished.
+  execFileSync('ffmpeg', [
+    '-y', '-v', 'error',
+    '-f', 'lavfi', '-i', 'color=c=white:s=640x360:r=30:d=58',
+    '-t', '2',
+    '-pix_fmt', 'yuv420p',
+    '-c:v', 'libx264', '-preset', 'ultrafast', '-movflags', '+faststart',
+    v2,
+  ]);
+  const v2DataUrl = `data:video/mp4;base64,${(await fs.readFile(v2)).toString('base64')}`;
+  await fs.copyFile(mp4Path, v1);
+  await fs.copyFile(mp4Path, v3);
+
+  await gridTest.page.exposeFunction('serveGridPreview', (message: any) => {
+    const isWhite = message.path.endsWith('clip-b.mp4');
+    void emitGrid({
+      type: 'filePreview',
+      requestId: message.requestId,
+      path: message.path,
+      name: path.basename(message.path),
+      kind: 'video',
+      mime: 'video/mp4',
+      uri: isWhite ? v2DataUrl : mp4DataUrl,
+      size: mp4Bytes.length,
+      fps: 30,
+      probe: { fps: 30, duration: 67.5 },
+    });
+  });
+  await gridTest.page.evaluate(() => {
+    const push = (window as any).sent.push.bind((window as any).sent);
+    (window as any).sent.push = (...messages: any[]) => {
+      for (const message of messages) if (message.type === 'previewFile') void (window as any).serveGridPreview(message);
+      return push(...messages);
+    };
+  });
+
+  await emitGrid({
+    type: 'chatLoaded',
+    chat: {
+      id: 'three-video-grid',
+      modelId: 'auto',
+      messages: [
+        { role: 'assistant', text: `Three renders:\n\n[${v1}](${v1})\n[${v2}](${v2})\n[${v3}](${v3})` },
+      ],
+    },
+  });
+  const gridCards = gridTest.page.locator('.chat-media-card[data-media-kind="video"]');
+  await gridCards.nth(2).locator('video').waitFor();
+  await gridTest.page.waitForTimeout(550);
+
+  const metrics = await gridCards.evaluateAll((cards: HTMLElement[]) => cards.map((card) => {
+    const cr = card.getBoundingClientRect();
+    const ctrl = card.querySelector('.media-controls')!.getBoundingClientRect();
+    const fsBtn = card.querySelector('.media-fullscreen')!.getBoundingClientRect();
+    const step = card.querySelector('.media-frame-step')!.getBoundingClientRect();
+    const overlay = card.querySelector('.chat-video-overlay')!.getBoundingClientRect();
+    const overlaySvg = card.querySelector('.chat-video-overlay svg')!.getBoundingClientRect();
+    const timeEl = card.querySelector('.media-time') as HTMLElement;
+    const timeText = timeEl.textContent?.trim() || '';
+    const timeFont = getComputedStyle(timeEl).fontFamily;
+    return {
+      width: Math.round(cr.width),
+      height: Math.round(cr.height),
+      fsRightOver: fsBtn.right - ctrl.right,
+      fsVisible: fsBtn.width > 0 && fsBtn.height > 0,
+      stepCenterDeltaY: Math.abs((step.top + step.height / 2) - (ctrl.top + ctrl.height / 2)),
+      playSvgDeltaX: Math.abs((overlaySvg.left + overlaySvg.width / 2) - (overlay.left + overlay.width / 2)),
+      playSvgDeltaY: Math.abs((overlaySvg.top + overlaySvg.height / 2) - (overlay.top + overlay.height / 2)),
+      timeText,
+      timeFont,
+    };
+  }));
+  assert.equal(metrics.length, 3);
+  assert.ok(Math.abs(metrics[0].width - metrics[1].width) <= 2 && Math.abs(metrics[0].width - metrics[2].width) <= 2,
+    `all 3 video cards must have identical width: ${JSON.stringify(metrics.map((m) => m.width))}`);
+  for (const [i, m] of metrics.entries()) {
+    assert.equal(m.fsVisible, true, `card ${i}: fullscreen button visible`);
+    assert.ok(m.fsRightOver <= 1, `card ${i}: fullscreen button inside controls pill (over=${m.fsRightOver}px)`);
+    assert.ok(m.stepCenterDeltaY <= 1.5, `card ${i}: frame-step arrows vertically centered (dy=${m.stepCenterDeltaY}px)`);
+    assert.ok(m.playSvgDeltaX <= 1 && m.playSvgDeltaY <= 1, `card ${i}: center play SVG centered (dx=${m.playSvgDeltaX}, dy=${m.playSvgDeltaY})`);
+    assert.ok(!/\.\d/.test(m.timeText), `card ${i}: clean YouTube/Apple m:ss timecode without tenths (got "${m.timeText}")`);
+  }
+  const shelf = gridTest.page.locator('.attachment-tiles').first();
+  await shelf.screenshot({ path: path.join(outDir, 'three-videos-grid-dark.png') });
+
+  // Also verify narrow 340px sidebar: Fullscreen button still stays strictly inside the pill.
+  await gridTest.page.setViewportSize({ width: 340, height: 760 });
+  await gridTest.page.waitForTimeout(350);
+  const narrowFsOver = await gridCards.first().evaluate((card: HTMLElement) => {
+    const ctrl = card.querySelector('.media-controls')!.getBoundingClientRect();
+    const fsBtn = card.querySelector('.media-fullscreen')!.getBoundingClientRect();
+    return { w: fsBtn.width, over: fsBtn.right - ctrl.right };
+  });
+  assert.ok(narrowFsOver.w > 0 && narrowFsOver.over <= 1, `340px sidebar keeps fullscreen inside pill: ${JSON.stringify(narrowFsOver)}`);
+  assert.deepEqual(gridTest.problems, []);
+  await gridTest.page.close();
 
   // 2. Test the actual Fullscreen Media Viewer HTML in a 1280x720 viewport.
   const fsPage = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 2 });
@@ -199,13 +379,16 @@ try {
   await fsPage.goto(`http://127.0.0.1:${port}/viewer.html`, { waitUntil: 'load' });
   await fsPage.locator('video.fs-video').waitFor();
   await fsPage.waitForTimeout(400);
+  assert.equal(await fsPage.locator('.fs-title-pill').count(), 0, 'top-left title header pill is removed');
+  const topPillBox = (await fsPage.locator('#topHud .fs-pill').boundingBox())!;
+  assert.ok(topPillBox.x > 900, `action pill stays anchored top-right (x=${topPillBox.x})`);
   await fsPage.screenshot({ path: path.join(outDir, 'fullscreen-video-viewer.png') });
 
   // Switch to photo via Next button, zoom in, capture screenshot, then Escape to close.
   await fsPage.locator('#btnNext').click();
   await fsPage.locator('img.fs-image').waitFor();
   await fsPage.waitForTimeout(250);
-  assert.equal((await fsPage.locator('#titleCounter').textContent())?.trim(), '2 / 2');
+  assert.equal(await fsPage.title(), 'studio-frame.png');
   await fsPage.screenshot({ path: path.join(outDir, 'fullscreen-photo-viewer.png') });
 
   await fsPage.keyboard.press('+');

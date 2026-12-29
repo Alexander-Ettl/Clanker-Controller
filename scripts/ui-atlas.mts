@@ -177,7 +177,7 @@ const server = http.createServer((req, res) => {
   }
 
   // 3. Shared scenario data & project icons
-  if (p === '/scenario.json' || p === '/favicon.svg' || p.startsWith('/img/')) {
+  if (p === '/landscape.json' || p === '/scenario.json' || p === '/favicon.svg' || p.startsWith('/img/')) {
     return serveFile(res, safeJoin(deckPublic, p.slice(1)), undefined, undefined, req);
   }
 

@@ -131,7 +131,7 @@ if (includeStrategy) {
 
 fs.mkdirSync(path.join(publicDir, 'presentation'), { recursive: true });
 fs.copyFileSync(path.join(deckPublic, 'index.html'), path.join(publicDir, 'presentation', 'index.html'));
-for (const file of ['favicon.svg', 'scenario.json', 'v1-ui.html', 'v1-visuals.html', 'v02-mock.html']) {
+for (const file of ['favicon.svg', 'landscape.json', 'scenario.json', 'v1-ui.html', 'v1-visuals.html', 'v02-mock.html']) {
   const src = path.join(deckPublic, file);
   if (fs.existsSync(src)) fs.copyFileSync(src, path.join(publicDir, file));
 }
@@ -187,7 +187,7 @@ const iconSources = fs.readFileSync(path.join(iconStudies, 'SOURCES.md'), 'utf8'
 writeText(path.join(publicDir, 'atlas', 'icon-sources.txt'), iconSources
   .replaceAll('](licenses/', '](/redesign/icons/licenses/')
   .replace('](index.html)', '](/redesign/icons/index.html)'));
-for (const tsName of ['atlas-app', 'alarm-clock', 'component-variants', 'atlas-data', 'atlas-bridge', 'baseline-manifest', 'compare-composer', 'component-map', 'component-search', 'component-specimens', 'dot-matrix-catalog', 'dot-matrix-page', 'agent-context-page', 'screen-resize', 'icon-catalog']) {
+for (const tsName of ['atlas-app', 'landscape', 'alarm-clock', 'component-variants', 'atlas-data', 'atlas-bridge', 'baseline-manifest', 'compare-composer', 'component-map', 'component-search', 'component-specimens', 'dot-matrix-catalog', 'dot-matrix-page', 'agent-context-page', 'screen-resize', 'icon-catalog']) {
   const src = fs.readFileSync(path.join(atlasDir, `${tsName}.ts`), 'utf8');
   const js = esbuild.transformSync(src, { loader: 'ts', target: 'es2022', sourcefile: `${tsName}.ts` }).code;
   fs.writeFileSync(path.join(publicDir, `${tsName}.js`), js, 'utf8');

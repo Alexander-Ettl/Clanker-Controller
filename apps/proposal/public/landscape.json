@@ -1,0 +1,172 @@
+{
+  "reviewed": "2026-12-29",
+  "rows": [
+    {
+      "job": "Correct a detail",
+      "verdict": "Promising",
+      "summary": "Annotate web previews or add a live CAD viewer via plugin.",
+      "clanker": "Pin a note on a CAD part. Check the revision from the same angle.",
+      "why": "A designer can check the exact feature they asked to change. Test whether a second reviewer can find it without another explanation.",
+      "detail": "Quote an audio range, mark up a PDF or pin a CAD coordinate in a draft. Test the correction across agents. A 3D viewer alone is already available elsewhere.",
+      "guide": "chat/composer-and-editor-input",
+      "peers": [
+        [
+          "Antigravity",
+          "Workspace",
+          "https://antigravity.google/docs/marketplace/",
+          "Google lists a CAD and Simulation plugin with live 3D viewing. This does not establish equivalent point feedback or revision tracking."
+        ],
+        [
+          "T3 Code",
+          "Orchestrator",
+          "https://t3.codes/docs/browser",
+          "Pick elements, annotate browser previews and record the screen."
+        ]
+      ]
+    },
+    {
+      "job": "Change agents",
+      "verdict": "Shared",
+      "summary": "Switch providers in a thread or connect external agents.",
+      "clanker": "Return to a provider’s own session with a briefing on missed turns.",
+      "why": "Ask a second model to challenge the plan. Then check whether the original agent can apply the correction without a pasted recap.",
+      "detail": "If native resume fails, Clanker can start a fresh session with a broader briefing. Providers still need their own accounts.",
+      "guide": "providers/turns-and-handoffs",
+      "peers": [
+        [
+          "T3 Code",
+          "Orchestrator",
+          "https://t3.codes/docs",
+          "Switch providers in one thread and delegate across harnesses."
+        ],
+        [
+          "Zed",
+          "Workspace",
+          "https://zed.dev/docs/ai/external-agents",
+          "Run external agents through ACP with their own runtime and sign-in."
+        ]
+      ]
+    },
+    {
+      "job": "Split the work",
+      "verdict": "Shared",
+      "summary": "Delegate across models or isolate parallel jobs in worktrees.",
+      "clanker": "Ask three vendors to review one decision or run parallel tasks in separate branches.",
+      "why": "Give each reviewer the same evidence. Can the owner see which agents disagreed, check their reasoning and act on it?",
+      "detail": "Council needs connected Claude, Codex and Gemini accounts. A Markdown Routine can isolate parallel tasks in Git worktrees. Independent opinions still require verification.",
+      "guide": "integrations/remote-and-editor-bridges",
+      "peers": [
+        [
+          "T3 Code",
+          "Orchestrator",
+          "https://t3.codes/docs/subagents",
+          "Delegate to another provider, model, isolated worktree or linked machine."
+        ],
+        [
+          "Vibe Kanban",
+          "Orchestrator",
+          "https://www.vibekanban.com/docs/getting-started",
+          "Create worktrees for selected repositories and launch a coding agent in each workspace."
+        ],
+        [
+          "OpenCode",
+          "Harness",
+          "https://opencode.ai/docs/agents/",
+          "Assign different models and permissions to named subagents."
+        ]
+      ]
+    },
+    {
+      "job": "Hit a usage limit",
+      "verdict": "Promising",
+      "summary": "Track account limits, reset times and estimated costs.",
+      "clanker": "Auto can reroute queued work. A pinned provider can wait for reset.",
+      "why": "A queued job can keep moving without an operator watching the meter. Test a real limit, then verify the next agent kept the project and instructions.",
+      "detail": "Requires automatic continuation and an eligible alternative or a known reset. Network failures pause the queue. API-equivalent estimates are not invoices.",
+      "guide": "scheduling/queued-and-repeating-prompts",
+      "peers": [
+        [
+          "T3 Code",
+          "Orchestrator",
+          "https://t3.codes/docs/usage",
+          "Inspect subscription limits, remaining quota, reset credits and API-equivalent costs."
+        ]
+      ]
+    },
+    {
+      "job": "Start work later",
+      "verdict": "Trade-off",
+      "summary": "Schedule tasks or start cloud agents from external events.",
+      "clanker": "Pause before a queued step. A local runner can work with the editor closed.",
+      "why": "For a morning review, a scheduled prompt may be enough. For each new incident, compare a direct event trigger with maintaining a local runner.",
+      "detail": "The optional closed-editor runner needs an available host. It stops for missing approval. Cursor documents managed event triggers and T3 Code offers scripted workflows in Labs.",
+      "guide": "scheduling/queued-and-repeating-prompts",
+      "peers": [
+        [
+          "Cursor",
+          "Workspace",
+          "https://cursor.com/changelog/03-05-26",
+          "Start cloud automations from Slack, GitHub, PagerDuty or a webhook."
+        ],
+        [
+          "Codex",
+          "Harness",
+          "https://openai.com/index/introducing-the-codex-app/",
+          "The Codex app offers automations and parallel worktrees."
+        ],
+        [
+          "T3 Code",
+          "Orchestrator",
+          "https://t3.codes/docs/workflows",
+          "Labs workflows chain triggers, code, approvals and agent runs."
+        ]
+      ]
+    },
+    {
+      "job": "Share a workspace",
+      "verdict": "Trade-off",
+      "summary": "Share a live sandbox or hand a GitHub issue to a cloud agent.",
+      "clanker": "Local worktrees, SSH and provider clouds. Shared hosting depends on the provider.",
+      "why": "Can two colleagues steer the same remote job together? If the team only needs a code review, compare the handoff with its existing pull request queue.",
+      "detail": "A Clanker chat can keep its own Git worktree. That isolates file changes. It does not give a team a managed multiplayer sandbox.",
+      "guide": "chat/projects-and-worktrees",
+      "peers": [
+        [
+          "Conductor",
+          "Orchestrator",
+          "https://www.conductor.build/",
+          "Share an isolated cloud workspace and prompt agents together in real time."
+        ],
+        [
+          "Copilot",
+          "Harness",
+          "https://docs.github.com/en/copilot/how-tos/use-copilot-agents/cloud-agent/use-cloud-agent-on-github",
+          "Delegate from a repository or issue to a cloud agent and review its pull request."
+        ],
+        [
+          "Paradev",
+          "Orchestrator",
+          "https://paradev.com/",
+          "Run multiple coding agents in local or cloud workspaces. Formerly Superset."
+        ]
+      ]
+    },
+    {
+      "job": "Restrict access",
+      "verdict": "Gap",
+      "summary": "Constrain shell commands with filesystem and network rules.",
+      "clanker": "Permissions vary by provider. No common per-chat sandbox switch.",
+      "why": "A team changing agents needs to know which files and services the next one can reach. Verify the selected provider’s actual boundaries.",
+      "detail": "Approval prompts and Git worktrees do not enforce a network boundary. A consistent filesystem and network policy across providers remains a product gap.",
+      "guide": "safety/permissions-and-turn-undo",
+      "peers": [
+        [
+          "Claude Code",
+          "Harness",
+          "https://code.claude.com/docs/en/sandboxing",
+          "Configure Bash isolation on supported platforms, including network restrictions."
+        ]
+      ]
+    }
+  ]
+}

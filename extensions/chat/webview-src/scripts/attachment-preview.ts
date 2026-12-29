@@ -3,10 +3,21 @@
   interface PdfThumbnail {
     uri: string;
     pages: number;
+    width?: number;
+    height?: number;
+  }
+
+  interface PdfSheetPage {
+    uri: string;
+    pageNumber: number;
+    numPages: number;
+    width: number;
+    height: number;
   }
 
   interface PdfViewerOptions {
     onSave?: (marks: any[]) => Promise<void> | void;
+    initialPage?: number;
   }
 
   const ICONS = {
@@ -33,6 +44,70 @@
   let extrasPromise: Promise<{ cMapUrl: string; standardFontDataUrl: string } | null> | null;
   let extrasReqSeq = 0;
   const thumbnails = new Map<string, Promise<PdfThumbnail>>();
+  const sheetDocs = new Map<string, { task: any; pdfPromise: Promise<any>; pages: Map<string, Promise<PdfSheetPage>>; lastUsed: number }>();
+  const MAX_SHEET_DOCS = 6;
+
+  function acquireSheetDoc(uri: string) {
+    let entry = sheetDocs.get(uri);
+    if (entry) {
+      entry.lastUsed = Date.now();
+      return entry;
+    }
+    if (sheetDocs.size >= MAX_SHEET_DOCS) {
+      let oldestKey = '';
+      let oldestTime = Infinity;
+      for (const [k, v] of sheetDocs) {
+        if (v.lastUsed < oldestTime) { oldestTime = v.lastUsed; oldestKey = k; }
+      }
+      if (oldestKey) {
+        const old = sheetDocs.get(oldestKey);
+        sheetDocs.delete(oldestKey);
+        if (old?.task) void old.task.destroy().catch(() => {});
+      }
+    }
+    const created: { task: any; pdfPromise: Promise<any>; pages: Map<string, Promise<PdfSheetPage>>; lastUsed: number } = {
+      task: null,
+      pdfPromise: null as any,
+      pages: new Map(),
+      lastUsed: Date.now(),
+    };
+    created.pdfPromise = (async () => {
+      const task = await load(uri);
+      created.task = task;
+      return await task.promise;
+    })();
+    created.pdfPromise.catch(() => {
+      if (sheetDocs.get(uri) === created) sheetDocs.delete(uri);
+    });
+    sheetDocs.set(uri, created);
+    return created;
+  }
+
+  function renderSheetPage(uri: string, number = 1, width = 880): Promise<PdfSheetPage> {
+    const entry = acquireSheetDoc(uri);
+    const reqPage = Math.max(1, Math.round(Number(number) || 1));
+    const clampedWidth = Math.max(320, Math.min(1400, Math.round(Number(width) || 880)));
+    const key = `${reqPage}@${clampedWidth}`;
+    if (!entry.pages.has(key)) {
+      const job = (async () => {
+        const pdf = await entry.pdfPromise;
+        const pageNumber = Math.max(1, Math.min(reqPage, pdf.numPages));
+        const page = await pdf.getPage(pageNumber);
+        const vp = page.getViewport({ scale: 1 });
+        const canvas = await render(pdf, pageNumber, clampedWidth, page);
+        return {
+          uri: canvas.toDataURL('image/png'),
+          pageNumber,
+          numPages: pdf.numPages,
+          width: Math.round(vp.width),
+          height: Math.round(vp.height),
+        };
+      })();
+      entry.pages.set(key, job);
+      job.catch(() => entry.pages.delete(key));
+    }
+    return entry.pages.get(key);
+  }
   function pdfLibrary() {
     if (!library) {
       library = import(`${base}pdf.min.mjs`).then(pdfjs => {
@@ -151,7 +226,7 @@
       return { pageNumber, numPages: pdf.numPages, dataUrl: canvas.toDataURL('image/png'), width: canvas.width, height: canvas.height };
     } finally { await task.destroy(); }
   }
-  function viewer(uri: string, name: string, unit = 'page', { onSave }: PdfViewerOptions = {}) {
+  function viewer(uri: string, name: string, unit = 'page', { onSave, initialPage }: PdfViewerOptions = {}) {
     const element = document.createElement('div'); element.className = 'pdf-preview';
     const content = document.createElement('div'); content.className = 'pdf-preview-page';
     const status = document.createElement('span'); status.className = 'pdf-page-status'; status.setAttribute('role', 'status'); status.textContent = 'Loading PDF…';
@@ -184,7 +259,7 @@
     controls.append(pageGroup, divider, zoomGroup);
     element.append(content, controls);
 
-    let pdf, task, number = 1, disposed = false, busy = false, currentCanvas: HTMLCanvasElement | null = null, inflight = null;
+    let pdf, task, number = Math.max(1, Math.round(Number(initialPage) || 1)), disposed = false, busy = false, currentCanvas: HTMLCanvasElement | null = null, inflight = null;
     let currentSheet: HTMLElement | null = null, baseViewport: any = null, renderedWidth = 0;
     let zoomMode: 'fit' | 'manual' = 'fit', manualScale = 1, activeScale = 1, sharpenTimer = 0;
     let reviewPage, resize, stageResize, textLayer;
@@ -371,6 +446,7 @@
         task = await load(uri);
         if (disposed) { await task.destroy(); return; }
         pdf = await task.promise;
+        number = Math.max(1, Math.min(number, pdf.numPages));
         if (!disposed) await draw();
       } catch { if (!disposed) status.textContent = 'Preview unavailable (unreadable or password-protected PDF)'; }
     })();
@@ -632,5 +708,5 @@
   }
 
   window.previewReview = { noteEditor };
-  window.attachmentPdf = { thumbnail, renderPage, viewer };
+  window.attachmentPdf = { thumbnail, renderPage, renderSheetPage, viewer };
 })();

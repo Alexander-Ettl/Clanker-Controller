@@ -129,19 +129,40 @@ try {
       }
     }
 
-    await send({ type: 'detailLevel', level: 3 });
+    await send({ type: 'detailLevel', level: 4 });
     await page.waitForTimeout(100);
 
-    // Capture tightly cropped screenshot covering both billing dividers + continuation
+    // Verify every switch endpoint renders its provider icon before the label name.
+    const iconCheck = await page.evaluate(() => {
+      const endpoints = [...document.querySelectorAll('.billing-switch-divider .model-handoff-model, .model-handoff-divider .model-handoff-model')];
+      return endpoints.map((el) => {
+        const icon = el.querySelector('.model-handoff-icon svg');
+        const label = el.querySelector('.model-handoff-label');
+        const ir = icon?.getBoundingClientRect();
+        const lr = label?.getBoundingClientRect();
+        return {
+          text: label?.textContent || '',
+          hasSvg: Boolean(icon),
+          iconBeforeLabel: Boolean(ir && lr && ir.width >= 12 && ir.right <= lr.left + 1),
+        };
+      });
+    });
+    assert.ok(iconCheck.length >= 6, `${theme}: expected billing + model switch endpoints, got ${JSON.stringify(iconCheck)}`);
+    for (const item of iconCheck) {
+      assert.equal(item.hasSvg, true, `${theme}: missing brand icon for ${item.text}`);
+      assert.equal(item.iconBeforeLabel, true, `${theme}: brand icon must appear before label for ${item.text}`);
+    }
+
+    // Capture tightly cropped screenshot covering both billing dividers + model handoff
     const bounds = await page.evaluate(() => {
-      const topEl = document.querySelector('.chat-notice:not(.is-interrupted)') || document.querySelector('.billing-switch-divider');
+      const topEl = document.querySelector('.model-handoff-divider') || document.querySelector('.billing-switch-divider');
       const botEl = document.querySelector('.turn:last-child');
       if (!topEl || !botEl) return null;
       const t = topEl.getBoundingClientRect();
       const b = botEl.getBoundingClientRect();
       return {
-        y: Math.max(0, Math.floor(t.top - 16)),
-        bottom: Math.min(680, Math.ceil(b.bottom + 16)),
+        y: Math.max(0, Math.floor(t.top - 14)),
+        bottom: Math.min(680, Math.ceil(b.bottom + 14)),
       };
     });
     assert.ok(bounds);

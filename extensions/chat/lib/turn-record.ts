@@ -257,6 +257,50 @@ function attachRunTelemetry(reply, telemetry) {
   return telemetry;
 }
 
+/** Records a non-interrupting mid-turn user message / side question in `chat.messages` at the active reply's text offset. */
+function recordSideExchange(chat, reply, { id, prompt, mode = 'side_question', agent = '', modelLabel = '', at = new Date().toISOString() }: Record<string, any> = {}) {
+  if (!chat || !Array.isArray(chat.messages) || !id) return null;
+  const existing = chat.messages.findLast((entry) => entry?.role === 'side_exchange' && entry.id === id);
+  if (existing) return existing;
+  const entry: Record<string, any> = {
+    role: 'side_exchange',
+    id: String(id),
+    prompt: String(prompt || ''),
+    mode: mode === 'steer' ? 'steer' : 'side_question',
+    status: 'running',
+    at: at || new Date().toISOString(),
+    offset: reply ? String(reply.text || '').length : 0,
+  };
+  if (agent) entry.agent = String(agent);
+  if (modelLabel) entry.modelLabel = String(modelLabel);
+  if (reply?.historyRunId) entry.historyRunId = reply.historyRunId;
+  chat.messages.push(entry);
+  return entry;
+}
+
+/** Updates a persisted `role: 'side_exchange'` entry as it delivers, streams, finishes, or errors. */
+function updateSideExchange(chat, id, patch: Record<string, any> = {}) {
+  if (!chat || !Array.isArray(chat.messages) || !id) return null;
+  const entry = chat.messages.findLast((item) => item?.role === 'side_exchange' && item.id === id);
+  if (!entry) return null;
+  if (typeof patch.status === 'string' && patch.status) entry.status = patch.status;
+  if (typeof patch.modelLabel === 'string' && patch.modelLabel) entry.modelLabel = patch.modelLabel;
+  if (typeof patch.note === 'string' && patch.note) entry.note = patch.note;
+  if (typeof patch.delta === 'string' && patch.delta) entry.answer = `${entry.answer || ''}${patch.delta}`;
+  if (typeof patch.answer === 'string' && patch.answer) entry.answer = patch.answer;
+  if (typeof patch.error === 'string' && patch.error) entry.error = patch.error;
+  return entry;
+}
+
+/** Removes a temporary `role: 'side_exchange'` entry (e.g. when the side model escalates to interrupting the main turn). */
+function removeSideExchange(chat, id) {
+  if (!chat || !Array.isArray(chat.messages) || !id) return false;
+  const idx = chat.messages.findLastIndex((item) => item?.role === 'side_exchange' && item.id === id);
+  if (idx < 0) return false;
+  chat.messages.splice(idx, 1);
+  return true;
+}
+
 module.exports = {
   recordDispatch,
   scheduledTiming,
@@ -268,6 +312,9 @@ module.exports = {
   recordToolEnd,
   recordThought,
   finishThought,
+  recordSideExchange,
+  updateSideExchange,
+  removeSideExchange,
   capThoughtText,
   THOUGHT_MAX_CHARS,
   quotaAvailable,

@@ -114,6 +114,11 @@
         add({ kind: 'markupImage', label: 'Mark up & answer', path: toolFile.dataset.path, labelText: toolFile.dataset.label || '' });
       }
       addFileEntries(toolFile.dataset.path, { isDir: /[\\/]$/.test(toolFile.dataset.path) });
+      if (isImageCard || isMediaCard) {
+        const cleanName = toolFile.dataset.label || String(toolFile.dataset.path).replace(/[\\/]+$/, '').split(/[\\/]/).pop() || toolFile.dataset.path;
+        const preview = (toolFile as any)._preview;
+        add({ kind: 'download', label: 'Download', attachment: { path: preview?.path || toolFile.dataset.path, name: preview?.name || cleanName, uri: preview?.uri || '' } });
+      }
     }
 
     const chip = el.closest('.attachment-chip');

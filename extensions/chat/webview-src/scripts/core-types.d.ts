@@ -303,6 +303,7 @@ interface ClankerQueueRowElement extends HTMLElement {
   _queueSearchHit?: any;
   _queueBaseText?: string;
   queueTextRenderKey?: string;
+  queuePlaceKey?: string;
 }
 
 interface ClankerToolFrameElement extends HTMLDivElement {

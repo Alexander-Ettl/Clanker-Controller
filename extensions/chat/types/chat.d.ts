@@ -18,7 +18,14 @@ export interface ToolEvent {
 }
 
 export interface ChatMessage {
-  role: 'user' | 'assistant' | 'tool' | 'thought' | 'routine' | (string & {});
+  role: 'user' | 'assistant' | 'tool' | 'thought' | 'side_exchange' | 'routine' | (string & {});
+  id?: string;
+  prompt?: string;
+  mode?: 'steer' | 'side_question';
+  status?: 'running' | 'injected' | 'streaming' | 'done' | 'error';
+  note?: string;
+  answer?: string;
+  error?: string;
   runId?: string;
   routineId?: string;
   title?: string;

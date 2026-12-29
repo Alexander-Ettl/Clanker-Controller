@@ -107,7 +107,7 @@ try {
 
       const pdfCard = page.locator('.chat-media-card[data-ext="pdf"]');
       const imgCard = page.locator('.chat-image-card[data-ext="png"] img');
-      await pdfCard.getByText(/PDF · 1 page ·/).waitFor({ timeout: 10000 });
+      await pdfCard.locator('.chat-pdf-sheet-img').waitFor({ timeout: 10000 });
       await imgCard.waitFor({ timeout: 10000 });
       await page.waitForTimeout(250);
 
@@ -128,8 +128,8 @@ try {
       assert.equal(badgeCheck.badges.some((b) => b.text?.includes('Nonexistent_Drawing.pdf')), false, 'missing bare PDF must degrade to plain text');
       assert.match(badgeCheck.bodyText, /Nonexistent_Drawing\.pdf/, 'missing bare PDF text must still appear in message');
 
-      assert.ok(await pdfCard.locator('.chat-media-download').count() >= 1);
-      assert.ok(await pdfCard.locator('.chat-media-popout').count() >= 2);
+      assert.equal(await pdfCard.locator('.chat-pdf-sheet').count(), 1);
+      assert.equal(await pdfCard.locator('.chat-pdf-expand').count(), 1);
 
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
       assert.equal(overflow, false, `no horizontal overflow in ${variant.name}`);

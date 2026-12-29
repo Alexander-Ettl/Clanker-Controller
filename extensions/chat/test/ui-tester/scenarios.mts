@@ -2508,34 +2508,31 @@ export const scenarios = [
     await openSettings('voice')(page);
     await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'voice', voice: {
       supported: true, hotkey: 'F9', hotkeyActive: true, mode: 'toggle', sounds: true, pauseMedia: true, micDevice: '',
-      provider: 'local', groqModel: 'whisper-large-v3-turbo', localModel: 'small.en',
+      provider: 'local', groqModel: 'whisper-large-v3-turbo', localModel: 'parakeet-tdt-0.6b-v3',
       localStt: {
         dir: '/home/user/.cache/clanker-controller/local-stt',
         runtime: { installed: false, path: '', source: '' },
-        selectedModel: 'small.en',
+        selectedModel: 'parakeet-tdt-0.6b-v3',
         ready: false,
         busy: false,
         progress: null,
         error: '',
         models: [
-          { id: 'base.en', label: 'Base · Fast', group: 'english', language: 'en', sizeMb: 60, ramGb: 0.3, description: 'Quick English transcription with low memory use.', installed: false, bytes: 0 },
-          { id: 'small.en', label: 'Small · Balanced', group: 'english', language: 'en', sizeMb: 190, ramGb: 0.5, description: 'Recommended English default: accurate and light on RAM.', installed: false, bytes: 0 },
-          { id: 'medium.en', label: 'Medium · Accurate', group: 'english', language: 'en', sizeMb: 539, ramGb: 1.5, description: 'Higher English accuracy; needs ~1.5 GB free RAM.', installed: false, bytes: 0 },
-          { id: 'parakeet-unified-en-0.6b', label: 'NVIDIA Parakeet Unified', group: 'english', language: 'en', engine: 'sherpa', sizeMb: 663, ramGb: 1.3, description: 'NVIDIA’s English model with punctuation. Your dictionary only helps with Format with LLM.', installed: false, bytes: 0 },
-          { id: 'small', label: 'Small · Fast', group: 'multilingual', language: 'auto', sizeMb: 190, ramGb: 0.5, description: 'Multilingual (auto-detects 90+ languages) with modest RAM use.', installed: false, bytes: 0 },
-          { id: 'large-v3-turbo', label: 'Large v3 Turbo · Best', group: 'multilingual', language: 'auto', sizeMb: 574, ramGb: 1.6, description: 'Best local multilingual quality; needs ~1.6 GB free RAM.', installed: false, bytes: 0 },
-          { id: 'parakeet-tdt-0.6b-v3', label: 'NVIDIA Parakeet TDT v3', group: 'multilingual', language: 'auto', engine: 'sherpa', sizeMb: 672, ramGb: 1.3, description: 'Detects 25 European languages, with punctuation. Your dictionary only helps with Format with LLM.', installed: false, bytes: 0 },
+          { id: 'parakeet-tdt-0.6b-v3', label: 'NVIDIA Parakeet v3', group: 'multilingual', language: 'auto', languages: '25 European', engine: 'sherpa', recommended: true, quality: 5, speed: 5, footprint: 3, sizeMb: 672, ramGb: 1.3, description: 'Recommended default: fast live dictation across 25 European languages with punctuation. Dictionary applies with Format with LLM.', installed: false, bytes: 0 },
+          { id: 'parakeet-unified-en-0.6b', label: 'NVIDIA Parakeet EN', group: 'english', language: 'en', languages: 'English only', engine: 'sherpa', quality: 5, speed: 5, footprint: 3, sizeMb: 663, ramGb: 1.3, description: 'NVIDIA’s English-only model with punctuation and live dictation. Dictionary applies with Format with LLM.', installed: false, bytes: 0 },
+          { id: 'large-v3-turbo', label: 'Whisper Large v3 Turbo', group: 'multilingual', language: 'auto', languages: '99+ global', quality: 4, speed: 3, footprint: 4, sizeMb: 574, ramGb: 1.6, description: 'Broadest language coverage (99+ languages) with custom voice dictionary prompting.', installed: false, bytes: 0 },
+          { id: 'small', label: 'Whisper Small', group: 'multilingual', language: 'auto', languages: '99+ global', quality: 3, speed: 4, footprint: 1, sizeMb: 190, ramGb: 0.5, description: 'Lightweight multilingual fallback for low-RAM machines (~0.5 GB free RAM).', installed: false, bytes: 0 },
         ],
       },
       groq: { source: '', masked: '', today: { calls: 0 }, limits: {} },
     } } })));
     await page.locator('[data-role=voiceLocalPanel]').waitFor({ state: 'visible' });
-    const groups = await page.locator('[data-role=voiceLocalModel] optgroup').evaluateAll(els => els.map(el => el.label));
-    assert.deepEqual(groups, ['English only', 'Multilingual']);
+    const rows = await page.locator('[data-role=voiceLocalModel] .cs-vm-row').evaluateAll(els => els.map(el => el.dataset.modelId));
+    assert.deepEqual(rows, ['parakeet-tdt-0.6b-v3', 'parakeet-unified-en-0.6b', 'large-v3-turbo', 'small']);
     await page.locator('[data-role=voiceLocalInstall]').click();
-    assert.ok(await page.evaluate(() => window.sent.some(m => m.type === 'installLocalStt' && m.model === 'small.en')));
-    await page.locator('[data-role=voiceLocalModel]').selectOption('parakeet-tdt-0.6b-v3');
-    assert.ok(await page.evaluate(() => window.sent.some(m => m.type === 'setVoiceLocalModel' && m.model === 'parakeet-tdt-0.6b-v3')));
+    assert.ok(await page.evaluate(() => window.sent.some(m => m.type === 'installLocalStt' && m.model === 'parakeet-tdt-0.6b-v3')));
+    await page.locator('[data-role=voiceLocalModel] .cs-vm-row[data-model-id="large-v3-turbo"]').click();
+    assert.ok(await page.evaluate(() => window.sent.some(m => m.type === 'setVoiceLocalModel' && m.model === 'large-v3-turbo')));
   } },
   { id: 'mail-and-calendar-links', focus: '.image-context-menu', setup: async page => {
     const text = 'Contact [team@example.org](team@example.org) or open [Team review.ics](<out/Team review.ics>).';

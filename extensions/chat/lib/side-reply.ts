@@ -84,9 +84,40 @@ interface BuildSidePromptInput {
   now?: number;
 }
 
+const INTERRUPT_DIRECTIVE = '[[CLANKER_INTERRUPT]]';
+
+type InterruptStreamDecision = 'pending' | 'interrupt' | 'reply';
+
 /**
- * Builds a concise, read-only prompt for a parallel side-reply turn that can
- * answer questions about an in-flight turn without pausing or touching it.
+ * Classifies an incremental side-reply prefix so the host can intercept an
+ * interrupt-escalation directive before a single character flashes in the UI.
+ */
+function classifyInterruptStream(raw: string): InterruptStreamDecision {
+  const cleaned = String(raw || '').replace(/^\s*(?:```[a-z]*\s*|`)?/i, '');
+  if (!cleaned) return 'pending';
+  const upper = cleaned.toUpperCase();
+  if (upper.startsWith(INTERRUPT_DIRECTIVE)) return 'interrupt';
+  if (INTERRUPT_DIRECTIVE.startsWith(upper)) return 'pending';
+  return 'reply';
+}
+
+/**
+ * Wraps a native provider `side_question` prompt with interrupt-escalation authority
+ * so corrective feedback can take over instead of telling the user to wait.
+ */
+function buildNativeSideQuestionPrompt(question: string): string {
+  return [
+    `If the user's message below is direct feedback, a correction, or a request to change, redo, or stop the current work (rather than a status/info question), reply with ONLY ${INTERRUPT_DIRECTIVE} and nothing else so Clanker immediately interrupts the running turn and executes it.`,
+    'If it is a simple question that can be answered while the current work continues undisturbed, answer concisely without interrupting.',
+    '',
+    `User message:\n${String(question || '').trim()}`,
+  ].join('\n');
+}
+
+/**
+ * Builds a concise prompt for a parallel side-reply turn that answers questions
+ * without interrupting, OR escalates via `[[CLANKER_INTERRUPT]]` when the user
+ * gives direct feedback / wants to change or stop what is currently being built.
  */
 function buildSideQuestionPrompt({
   question,
@@ -96,10 +127,11 @@ function buildSideQuestionPrompt({
   now = Date.now(),
 }: BuildSidePromptInput): string {
   const sections: string[] = [
-    'SIDE QUESTION (READ-ONLY — MAIN TURN IS STILL RUNNING):',
-    'The user is asking a quick side question while another turn in this chat is still actively running.',
-    'Do NOT edit files, do NOT run shell commands or tools, and do NOT repeat the whole task.',
-    'Answer concisely and directly based on the live context below.',
+    'MID-TURN MESSAGE WHILE MAIN TASK IS STILL RUNNING:',
+    'The user sent this message while another turn in this chat is still actively running (using the default non-interrupting send).',
+    'Decide immediately which case applies:',
+    `1. DIRECT FEEDBACK / CHANGE OF DIRECTION / EDIT OR STOP REQUEST: If the user is unhappy with what is being built, wants to change the design/output/approach, asks to edit files or redo work, or tells you to stop/switch tasks—so letting the running turn continue would waste work or produce the wrong result—reply with ONLY the exact token:\n${INTERRUPT_DIRECTIVE}\nOutput nothing else. Clanker will silently stop the running turn and run the user\'s message immediately with full edit/tool access. NEVER say you have to wait for the other agent to finish.`,
+    '2. QUESTION / STATUS CHECK / NON-CONFLICTING COMMENT: If the user is simply asking how it is going, asking a quick question, or checking something that does NOT require stopping or changing the running work, do NOT edit files or run tools—just answer concisely and directly based on the live context below so the main task keeps running undisturbed.',
   ];
 
   const tail = recentMessages
@@ -126,7 +158,7 @@ function buildSideQuestionPrompt({
     sections.push(`Currently running command(s) — still executing uninterrupted:\n${lines.join('\n')}`);
   }
 
-  sections.push(`User's side question:\n${String(question || '').trim()}`);
+  sections.push(`User's message:\n${String(question || '').trim()}`);
   return sections.join('\n\n');
 }
 
@@ -178,8 +210,11 @@ function normalizeCtrlEnterBehavior(value: unknown): CtrlEnterBehavior {
 }
 
 module.exports = {
+  INTERRUPT_DIRECTIVE,
+  classifyInterruptStream,
   looksLikeSideQuestion,
   classifyMidTurnMode,
+  buildNativeSideQuestionPrompt,
   buildSideQuestionPrompt,
   normalizeCtrlEnterBehavior,
   shouldBranch,

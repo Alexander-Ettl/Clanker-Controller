@@ -68,7 +68,8 @@ try {
     ] } });
     const card = page.locator('.chat-media-card[data-ext="pdf"]');
     const image = page.locator('.chat-image-card[data-ext="png"] img');
-    await card.getByText(/PDF · 1 page ·/).waitFor();
+    await card.locator('.chat-pdf-sheet.has-page').waitFor();
+    assert.equal(await card.getAttribute('data-pages'), '1');
     await image.waitFor();
     const before = await image.getAttribute('src');
 
@@ -79,12 +80,12 @@ try {
     const updatedPng = await pngBytes('#367d8b');
     await fs.writeFile(pngPath, updatedPng);
 
-    await card.getByText(/PDF · 2 pages ·/).waitFor();
+    await page.waitForFunction(() => document.querySelector('.chat-media-card[data-ext="pdf"]')?.getAttribute('data-pages') === '2');
     const updatedUri = `data:image/png;base64,${updatedPng.toString('base64')}`;
     assert.notEqual(updatedUri, before);
     await page.locator(`.chat-image-card[data-ext="png"] img[src="${updatedUri}"]`).waitFor();
     assert.equal(servedFiles.size, 2);
-    await card.locator('.chat-pdf-info').click();
+    await card.locator('.chat-pdf-expand').click();
     const preview = page.locator('.image-lightbox.is-open .pdf-preview');
     await preview.getByText('Page 1 of 2').waitFor();
     await preview.getByRole('button', { name: 'Next page' }).click();
@@ -103,8 +104,8 @@ try {
     await preview.waitFor({ state: 'detached' });
     unwatchFile(pdfPath, host.documentPreviewWatches.get(pdfPath));
     await fs.writeFile(pdfPath, await pdfBytes(3));
-    await card.getByText(/PDF · 2 pages ·/).waitFor();
-    await card.locator('.chat-pdf-info').click();
+    assert.equal(await card.getAttribute('data-pages'), '2');
+    await card.locator('.chat-pdf-expand').click();
     await preview.getByText('Page 1 of 3').waitFor();
     assert.deepEqual(problems, []);
   } finally {

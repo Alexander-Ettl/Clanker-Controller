@@ -202,6 +202,81 @@ try {
     assert.equal(await sideCard.evaluate((card: HTMLElement) => card.previousElementSibling?.matches('.work-summary') && card.previousElementSibling.querySelector('summary')?.textContent?.includes('1 step')), true);
     assert.equal(await sideCard.locator('xpath=preceding-sibling::*[1]').isVisible(), true);
 
+    // Switching to another chat and back must restore both mid-turn steer and side-question messages in place,
+    // and live deltas must keep updating a streaming side question after returning.
+    await send({
+      type: 'chatLoaded',
+      chat: {
+        id: `other-chat-${theme}`,
+        modelId: 'claude-opus-4-6-high',
+        messages: [{ role: 'user', text: 'Unrelated chat' }, { role: 'assistant', text: 'All good.', at: '2026-12-28T18:05:00.000Z' }],
+      },
+    });
+    await page.clock.runFor(100);
+    assert.equal(await page.locator('.side-exchange').count(), 0, 'other chat has no side exchanges');
+
+    await send({
+      type: 'chatLoaded',
+      running: { agentId: 'claude', startedAt: Date.now() - 5000 },
+      chat: {
+        id: `bg-steer-${theme}`,
+        modelId: 'claude-opus-4-6-high',
+        messages: [
+          { role: 'user', text: 'Run the full Rust workspace release build and test suite.', at: '2026-12-28T18:00:00.000Z' },
+          { role: 'assistant', text: 'Starting build…\n\nBuild continues.', agent: 'claude', modelLabel: 'Claude Opus 4.6 High', inProgress: true },
+          { role: 'side_exchange', id: 'sx-steer-1', prompt: 'Also check clippy warnings when done', mode: 'steer', status: 'injected', note: 'Delivered to Claude without interrupting', offset: 15, at: '2026-12-28T18:00:10.000Z' },
+          { role: 'side_exchange', id: 'sx-live-2', prompt: 'How long left?', mode: 'side_question', status: 'streaming', answer: 'Roughly ', modelLabel: 'Claude Opus 4.6 High', offset: 15, at: '2026-12-28T18:00:20.000Z' },
+        ],
+      },
+    });
+    await page.clock.runFor(120);
+
+    const restoredSteer = page.locator('.side-exchange[data-exchange-id="sx-steer-1"]');
+    const restoredLive = page.locator('.side-exchange[data-exchange-id="sx-live-2"]');
+    await restoredSteer.waitFor({ state: 'visible' });
+    await restoredLive.waitFor({ state: 'visible' });
+    assert.match(await restoredSteer.textContent() || '', /Also check clippy warnings when done/);
+    assert.match(await restoredSteer.locator('.side-exchange-note').textContent() || '', /Delivered without interrupting/);
+    assert.match(await restoredLive.textContent() || '', /Roughly/);
+
+    // Subsequent live completion updates the restored streaming card without duplicating it.
+    await send({ type: 'sideExchangeUpdate', id: 'sx-live-2', status: 'done', answer: 'Roughly 30 seconds left.', modelLabel: 'Claude Opus 4.6 High' });
+    await page.clock.runFor(100);
+    assert.equal(await page.locator('.side-exchange[data-exchange-id="sx-live-2"]').count(), 1);
+    assert.match(await restoredLive.textContent() || '', /Roughly 30 seconds left\./);
+
+    // Model-driven interrupt escalation removes the temporary side-exchange card cleanly before the real turn renders.
+    await send({
+      type: 'sideExchangeStart',
+      id: 'sx-escalate',
+      prompt: 'Actually make the presentation dark mode instead.',
+      mode: 'side_question',
+      modelLabel: 'Claude Opus 4.6 High',
+    });
+    await page.clock.runFor(60);
+    assert.equal(await page.locator('.side-exchange[data-exchange-id="sx-escalate"]').count(), 1);
+    await send({ type: 'sideExchangeRemove', id: 'sx-escalate' });
+    await send({ type: 'userMessage', clientTurnId: 'sx-escalate', text: 'Actually make the presentation dark mode instead.' });
+    await send({ type: 'routing', agentId: 'claude', modelLabel: 'Claude Opus 4.6 High' });
+    await send({ type: 'delta', text: 'Switching the presentation to dark mode now.' });
+    await page.clock.runFor(100);
+    assert.equal(await page.locator('.side-exchange[data-exchange-id="sx-escalate"]').count(), 0, 'escalated side card is removed');
+    assert.equal(await page.locator('.msg-user', { hasText: 'Actually make the presentation dark mode instead.' }).count(), 1, 'real user turn renders once without duplication');
+
+    if (theme === 'dark') {
+      await page.mouse.move(4, 4);
+      await page.clock.runFor(220);
+      const sBox = await restoredSteer.boundingBox();
+      const lBox = await restoredLive.boundingBox();
+      assert.ok(sBox && lBox);
+      const y = Math.max(0, sBox.y - 12);
+      const h = Math.min(640 - y, (lBox.y + lBox.height) - y + 14);
+      await page.screenshot({
+        path: path.join(outDir, 'restored-after-chat-switch-dark.png'),
+        clip: { x: 14, y, width: 632, height: h },
+      });
+    }
+
     assert.deepEqual(problems, [], `Unexpected console/page errors (${theme}): ${JSON.stringify(problems)}`);
     await page.close();
   }

@@ -283,13 +283,210 @@ test('Linux falls back once to the system default input when a cached PipeWire s
   fs.rmSync(capture.dir, { recursive: true, force: true });
 });
 
-test('macOS: AVFoundation devices are listed and opened by index', async () => {
-  const { parseAvfoundationAudioDevices, VoiceCapture } = require('../lib/voice-capture.ts');
+test('macOS: AVFoundation fallback resolves Homebrew ffmpeg, explains missing ffmpeg, and handles mic permissions cleanly', async () => {
+  const { parseAvfoundationAudioDevices, resolveFfmpegBinary, VoiceCapture } = require('../lib/voice-capture.ts');
+  const { EventEmitter } = require('node:events');
   const output = '[AVFoundation indev @ 0x1] AVFoundation video devices:\n[AVFoundation indev @ 0x1] [0] FaceTime HD Camera\n[AVFoundation indev @ 0x1] AVFoundation audio devices:\n[AVFoundation indev @ 0x1] [0] MacBook Pro Microphone\n[AVFoundation indev @ 0x1] [1] Anker PowerConf\n';
   assert.deepEqual(parseAvfoundationAudioDevices(output), [{ id: '0', label: 'MacBook Pro Microphone' }, { id: '1', label: 'Anker PowerConf' }]);
   const capture = new VoiceCapture({ platform: 'darwin', config: {}, spawnImpl: () => { throw new Error('unused'); } });
   capture.ids = new Map([['Anker PowerConf', '1']]);
   assert.deepEqual(capture.inputArgs('Anker PowerConf'), ['-f', 'avfoundation', '-i', ':1']);
+  assert.equal(resolveFfmpegBinary('ffmpeg', 'darwin', (p) => p === '/opt/homebrew/bin/ffmpeg'), '/opt/homebrew/bin/ffmpeg');
+  assert.equal(resolveFfmpegBinary('ffmpeg', 'darwin', (p) => p === '/usr/local/bin/ffmpeg'), '/usr/local/bin/ffmpeg');
+  assert.equal(resolveFfmpegBinary('/custom/ffmpeg', 'darwin', () => true), '/custom/ffmpeg');
+  assert.equal(resolveFfmpegBinary('ffmpeg', 'linux', () => true), 'ffmpeg');
+
+  // ENOENT produces a clear brew install message instead of raw "spawn ffmpeg ENOENT".
+  const enoentSpawn = () => {
+    const proc = new EventEmitter();
+    proc.stdout = new EventEmitter();
+    proc.stderr = new EventEmitter();
+    proc.stdin = { write() {}, end() {}, on() {} };
+    proc.exitCode = null; proc.signalCode = null; proc.kill = () => {};
+    setTimeout(() => proc.emit('error', Object.assign(new Error('spawn ffmpeg ENOENT'), { code: 'ENOENT' })), 2);
+    return proc;
+  };
+  const missingMac = new VoiceCapture({ platform: 'darwin', config: {}, existsSync: () => false, spawnImpl: enoentSpawn, startupTimeoutMs: 200 });
+  await assert.rejects(() => missingMac.start(), (err) => err?.code === 'AUDIO_CAPTURE_FAILED' && /brew install ffmpeg/i.test(err.message));
+
+  // AVFoundation permission denial surfaces the macOS System Settings guidance cleanly.
+  const usedCmds = [];
+  const deniedSpawn = (cmd, args) => {
+    usedCmds.push(cmd);
+    const proc = new EventEmitter();
+    proc.stdout = new EventEmitter();
+    proc.stderr = new EventEmitter();
+    proc.stdin = { write() {}, end() {}, on() {} };
+    proc.exitCode = null; proc.signalCode = null; proc.kill = () => {};
+    setTimeout(() => {
+      if (args.includes('-list_devices')) {
+        proc.stderr.emit('data', Buffer.from(output));
+        proc.exitCode = 1; proc.emit('close', 1);
+      } else {
+        proc.stderr.emit('data', Buffer.from('[avfoundation @ 0x1] Audio device not authorized (Operation not permitted)\n'));
+        proc.exitCode = 1; proc.emit('exit', 1); proc.emit('close', 1);
+      }
+    }, 2);
+    return proc;
+  };
+  const deniedMac = new VoiceCapture({
+    platform: 'darwin',
+    config: {},
+    existsSync: (p) => p === '/opt/homebrew/bin/ffmpeg',
+    spawnImpl: deniedSpawn,
+    startupTimeoutMs: 200,
+  });
+  await assert.rejects(() => deniedMac.start(), (err) => err?.code === 'AUDIO_CAPTURE_FAILED' && /System Settings > Privacy & Security > Microphone/i.test(err.message));
+  assert.ok(usedCmds.every((cmd) => cmd === '/opt/homebrew/bin/ffmpeg'), 'auto-resolved /opt/homebrew/bin/ffmpeg');
+
+  // macOS timeout guidance also points to System Settings > Privacy & Security > Microphone.
+  const hangSpawn = (cmd, args) => {
+    const proc = new EventEmitter();
+    proc.stdout = new EventEmitter();
+    proc.stderr = new EventEmitter();
+    proc.stdin = { write() {}, end() {}, on() {} };
+    proc.exitCode = null; proc.signalCode = null; proc.kill = () => {};
+    if (args.includes('-list_devices')) {
+      setTimeout(() => { proc.stderr.emit('data', Buffer.from(output)); proc.exitCode = 1; proc.emit('close', 1); }, 2);
+    }
+    return proc;
+  };
+  const timeoutMac = new VoiceCapture({ platform: 'darwin', config: {}, existsSync: () => false, spawnImpl: hangSpawn, startupTimeoutMs: 50, killGraceMs: 10 });
+  await assert.rejects(() => timeoutMac.start(), (err) => err?.code === 'AUDIO_CAPTURE_FAILED' && /System Settings > Privacy & Security > Microphone/i.test(err.message));
+});
+
+test('macOS: native clankerd capture lists devices, follows system default, records, monitors, and handles errors without ffmpeg', async () => {
+  const { VoiceCapture, parseNativeAudioDevices, MONITOR_CHUNK_BYTES, MONITOR_SAMPLE_RATE } = require('../lib/voice-capture.ts');
+  const { EventEmitter } = require('node:events');
+
+  assert.deepEqual(parseNativeAudioDevices('not json'), { defaultId: '', devices: [], permission: '' });
+  assert.deepEqual(
+    parseNativeAudioDevices(JSON.stringify({ defaultId: 'uid-airpods', devices: [{ id: 'uid-mac', label: 'MacBook Air Microphone' }, { id: 'uid-airpods', label: 'AirPods' }], permission: 'authorized' })),
+    { defaultId: 'uid-airpods', devices: [{ id: 'uid-mac', label: 'MacBook Air Microphone' }, { id: 'uid-airpods', label: 'AirPods' }], permission: 'authorized' },
+  );
+
+  const state = {
+    defaultId: 'uid-airpods',
+    devices: [
+      { id: 'uid-mac', label: 'MacBook Air Microphone' },
+      { id: 'uid-airpods', label: 'AirPods' },
+    ],
+    failDevice: null,
+    denyPermission: false,
+  };
+  const spawned = [];
+  const spawnImpl = (cmd, args) => {
+    assert.notEqual(cmd, 'ffmpeg', 'native macOS capture must not invoke ffmpeg');
+    spawned.push({ cmd, args });
+    const proc = new EventEmitter();
+    proc.stdout = new EventEmitter();
+    proc.stderr = new EventEmitter();
+    proc.exitCode = null;
+    proc.signalCode = null;
+    const stopBytes = [];
+    proc.stdin = {
+      write(chunk) { stopBytes.push(String(chunk)); },
+      end() {
+        if (proc.exitCode === null) {
+          setTimeout(() => { proc.exitCode = 0; proc.emit('exit', 0); proc.emit('close', 0); }, 5);
+        }
+      },
+      on() {},
+    };
+    proc.kill = () => { if (proc.exitCode === null) { proc.exitCode = 1; proc.emit('exit', 1); proc.emit('close', 1); } };
+
+    if (args[0] === 'audio-devices') {
+      const payload = JSON.stringify({ defaultId: state.defaultId, devices: state.devices, permission: state.denyPermission ? 'denied' : 'authorized' });
+      setTimeout(() => { proc.stdout.emit('data', Buffer.from(payload)); proc.exitCode = 0; proc.emit('close', 0); }, 2);
+      return proc;
+    }
+
+    if (args[0] === 'audio-capture') {
+      if (state.denyPermission) {
+        setTimeout(() => {
+          proc.stderr.emit('data', Buffer.from('Microphone permission is denied on macOS. Allow Visual Studio Code under System Settings > Privacy & Security > Microphone, then try again.\n'));
+          proc.exitCode = 1;
+          proc.emit('exit', 1);
+          proc.emit('close', 1);
+        }, 2);
+        return proc;
+      }
+      const devIdx = args.indexOf('--device');
+      const devId = devIdx >= 0 ? args[devIdx + 1] : null;
+      if (state.failDevice && devId === state.failDevice) {
+        setTimeout(() => {
+          proc.stderr.emit('data', Buffer.from(`CoreAudio could not select microphone "${devId}"\n`));
+          proc.exitCode = 1;
+          proc.emit('exit', 1);
+          proc.emit('close', 1);
+        }, 2);
+        return proc;
+      }
+      const dirIdx = args.indexOf('--dir');
+      if (dirIdx >= 0) {
+        fs.writeFileSync(path.join(args[dirIdx + 1], 'seg-000.wav'), Buffer.alloc(4096));
+      }
+      const pcm = Buffer.alloc(MONITOR_CHUNK_BYTES * 2);
+      for (let i = 0; i < pcm.length / 2; i++) pcm.writeInt16LE(Math.round(Math.sin(i / 4) * 12000), i * 2);
+      setTimeout(() => proc.stdout.emit('data', pcm), 5);
+      return proc;
+    }
+
+    throw new Error(`Unexpected command: ${cmd} ${args.join(' ')}`);
+  };
+
+  const capture = new VoiceCapture({
+    platform: 'darwin',
+    nativeCaptureBin: () => '/app/bin/darwin-arm64/clankerd',
+    config: {},
+    spawnImpl,
+    startupTimeoutMs: 200,
+    killGraceMs: 20,
+  });
+
+  // Picks up macOS system default (AirPods) and spawns clankerd audio-capture with its CoreAudio UID.
+  assert.equal(await capture.start(), 'AirPods');
+  const firstRec = spawned.find((s) => s.args[0] === 'audio-capture');
+  assert.equal(firstRec.cmd, '/app/bin/darwin-arm64/clankerd');
+  assert.ok(firstRec.args.includes('--dir'));
+  assert.equal(firstRec.args[firstRec.args.indexOf('--device') + 1], 'uid-airpods');
+  const files = await capture.stop();
+  assert.equal(files.length, 1);
+  fs.rmSync(capture.dir, { recursive: true, force: true });
+
+  // Switching macOS default mic is picked up automatically on the next recording.
+  state.defaultId = 'uid-mac';
+  assert.equal(await capture.start(), 'MacBook Air Microphone');
+  await capture.stop();
+  fs.rmSync(capture.dir, { recursive: true, force: true });
+
+  // Live monitor uses --monitor with no --dir and streams 16 kHz s16le PCM.
+  const monChunks = [];
+  assert.equal(await capture.startMonitor({ onChunk: (c) => monChunks.push(c) }), 'MacBook Air Microphone');
+  const monCall = spawned.find((s) => s.args.includes('--monitor'));
+  assert.ok(monCall, 'spawned native monitor');
+  assert.equal(monCall.args.includes('--dir'), false);
+  assert.ok(monChunks.length >= 2 && monChunks[0].sampleRate === MONITOR_SAMPLE_RATE);
+  await capture.stopMonitor();
+
+  // Unplugged specific device falls back once to system default (no --device flag).
+  state.failDevice = 'uid-mac';
+  assert.equal(await capture.start(), 'default');
+  const fallbackCall = spawned.filter((s) => s.args[0] === 'audio-capture' && !s.args.includes('--monitor')).at(-1);
+  assert.equal(fallbackCall.args.includes('--device'), false);
+  await capture.stop();
+  fs.rmSync(capture.dir, { recursive: true, force: true });
+  state.failDevice = null;
+
+  // Permission denial rejects immediately without silently retrying default.
+  state.denyPermission = true;
+  const beforeCount = spawned.length;
+  await assert.rejects(
+    () => capture.start(),
+    (error) => error?.code === 'AUDIO_CAPTURE_FAILED' && /System Settings > Privacy & Security > Microphone/i.test(error.message),
+  );
+  const captureAttempts = spawned.slice(beforeCount).filter((s) => s.args[0] === 'audio-capture');
+  assert.equal(captureAttempts.length, 1, 'permission denial does not retry default');
 });
 
 test('stop() escalates to SIGKILL when ffmpeg is stuck waiting for samples and ignores both "q" and SIGTERM', async () => {

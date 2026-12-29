@@ -197,7 +197,7 @@ async function playableVideo(file, stat, {
   const ext = path.extname(file).toLowerCase();
   const size = Number(stat?.size) || 0;
   const proxyTag = proxy === true ? `p${maxHeight}` : proxy === false ? 'full' : (size >= PROXY_THRESHOLD_BYTES ? `p${maxHeight}` : 'auto');
-  const tag = crypto.createHash('sha1').update(`${file}:${stat.mtimeMs}:${size}:${proxyTag}`).digest('hex').slice(0, 16);
+  const tag = crypto.createHash('sha1').update(`${file}:${stat.ino || 0}:${stat.mtimeMs}:${stat.ctimeMs || 0}:${size}:${proxyTag}`).digest('hex').slice(0, 16);
   const out = path.join(cacheDir, `${tag}.mp4`);
   try {
     if (fs.statSync(out).size > 0) {

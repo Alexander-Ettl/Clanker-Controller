@@ -736,6 +736,8 @@ const CodexAccounts = lazyCtor(getProviderAccountsMod, 'CodexAccounts');
 const CopilotAccounts = lazyCtor(getProviderAccountsMod, 'CopilotAccounts');
 const GrokAccounts = lazyCtor(getProviderAccountsMod, 'GrokAccounts');
 const setAccountManager = lazyFn(getProviderAccountsMod, 'setAccountManager');
+const getColabAccountsMod = lazyMod(() => require('./lib/colab-accounts.ts'));
+const ColabAccounts = lazyCtor(getColabAccountsMod, 'ColabAccounts');
 const getAccountUsageMod = lazyMod(() => require('./lib/account-usage.ts'));
 const accountUsage = lazyFn(getAccountUsageMod, 'accountUsage');
 const getCopilotUsageMod = lazyMod(() => require('./lib/copilot-usage.ts'));
@@ -863,6 +865,9 @@ const recordProviderNotice = lazyFn(getTurnRecordMod, 'recordProviderNotice');
 const recordToolEnd = lazyFn(getTurnRecordMod, 'recordToolEnd');
 const recordThought = lazyFn(getTurnRecordMod, 'recordThought');
 const finishThought = lazyFn(getTurnRecordMod, 'finishThought');
+const recordSideExchange = lazyFn(getTurnRecordMod, 'recordSideExchange');
+const updateSideExchange = lazyFn(getTurnRecordMod, 'updateSideExchange');
+const removeSideExchange = lazyFn(getTurnRecordMod, 'removeSideExchange');
 const quotaAvailable = lazyFn(getTurnRecordMod, 'quotaAvailable');
 const noteConcurrentAccountRuns = lazyFn(getTurnRecordMod, 'noteConcurrentAccountRuns');
 const countConcurrentAccountRuns = lazyFn(getTurnRecordMod, 'countConcurrentAccountRuns');
@@ -1200,7 +1205,10 @@ const statusWording = () => {
   return normalizeStatusWordingMode(raw);
 };
 const sideReplyMod = () => require('./lib/side-reply.ts') as {
+  INTERRUPT_DIRECTIVE: string;
+  classifyInterruptStream: (raw: string) => 'pending' | 'interrupt' | 'reply';
   classifyMidTurnMode: (input: { agent?: string | null; prompt: string; hasRunningTool?: boolean }) => 'side_question' | 'steer';
+  buildNativeSideQuestionPrompt: (question: string) => string;
   buildSideQuestionPrompt: (input: { question: string; recentMessages?: Array<{ role: string; text?: string }>; runningTools?: Array<{ toolId?: string; name?: string; command?: string; startedAt?: number; outputTail?: string }>; activePrompt?: string; now?: number }) => string;
   normalizeCtrlEnterBehavior: (value: unknown) => 'steer' | 'interrupt';
   shouldBranch: (running: { agent?: string | null; model?: string | null } | null, requested: { agent?: string | null; model?: string | null } | null) => boolean;
@@ -2340,6 +2348,7 @@ class ChatRun {
   activeThought?: ExtensionChatMessage | null;
   activeToolName?: string | null;
   activeCtlToken?: string | null;
+  movingPlace?: boolean;
   activeCtlTokenSource?: 'clankerd' | 'local' | null;
   activeCtlTokenClient?: AnyRecord | null;
   earlierLocalCtlTokens?: string[];
@@ -2386,7 +2395,7 @@ class ChatRun {
   turnEmoteTracker: any;
   _turnHasTools?: boolean;
   runningTools: Map<string, { toolId: string; name: string; command: string; startedAt: number; outputTail: string }>;
-  pendingSideExchanges: Map<string, { id: string; question: string; fallback: () => Promise<void> }>;
+  pendingSideExchanges: Map<string, { id: string; question: string; wireQuestion?: string; escalate?: () => Promise<void>; fallback: () => Promise<void>; clearTimer?: () => void }>;
   sideEngines: Set<any>;
   lastTurnSteering: any;
   streamEngine: any;
@@ -3985,6 +3994,49 @@ class ChatRun {
     }
     return changed;
   }
+  /** Gives several queued prompts a new target computer/cloud in one step (right-click > Run on…, and its undo). */
+  setQueuedPlaces(changes) {
+    let changed = 0;
+    for (const change of Array.isArray(changes) ? changes : []) {
+      const turn = this.queue.find((next) => next.queued && next.id === change?.id);
+      if (!turn || turn.editing) continue;
+      const rawId = typeof change?.placeId === 'string' ? change.placeId.trim() : '';
+      if (!rawId) {
+        if (turn.placeId || turn.placeLabel || turn.placePlatform) {
+          delete turn.placeId;
+          delete turn.placeLabel;
+          delete turn.placePlatform;
+          changed++;
+        }
+        continue;
+      }
+      let nextLabel = typeof change?.placeLabel === 'string' ? change.placeLabel.trim() : '';
+      let nextPlatform = typeof change?.placePlatform === 'string' ? change.placePlatform.trim() : '';
+      if (rawId === 'here') {
+        nextLabel = 'This computer';
+        nextPlatform = 'here';
+      } else if (rawId === 'cloud') {
+        nextLabel = 'Cloud';
+        nextPlatform = 'cloud';
+      } else {
+        const node = this.deps.remoteNodes?.get?.(rawId);
+        if (this.deps.remoteNodes && !node) continue;
+        nextLabel = node?.label || nextLabel || rawId;
+        nextPlatform = node?.platform || nextPlatform || '';
+      }
+      if (turn.placeId === rawId && turn.placeLabel === nextLabel && turn.placePlatform === nextPlatform) continue;
+      turn.placeId = rawId;
+      turn.placeLabel = nextLabel;
+      if (nextPlatform) turn.placePlatform = nextPlatform;
+      else delete turn.placePlatform;
+      changed++;
+    }
+    if (changed) {
+      this.queueChanged();
+      void this.drain();
+    }
+    return changed;
+  }
   reorderQueuedTurns(ids) {
     const turns = this.queue.filter((next) => next.queued);
     const ordered = [...new Set(Array.isArray(ids) ? ids : [])].map((id) => turns.find((next) => next.id === id)).filter(Boolean);
@@ -4353,6 +4405,23 @@ class ChatRun {
       if (next.restartRecovery) return this.waitForUsage({ retryAt: Date.parse(waiting.notBefore), waitingOn: [next.modelId] }, true);
       return this.scheduleQueuedUntilReset(waiting.model, '', { notBefore: waiting.notBefore });
     }
+    const wantPlace = next.placeId ? (next.placeId === 'here' ? null : String(next.placeId)) : null;
+    if (wantPlace !== null) {
+      if (this.movingPlace) return;
+      const manager = this.deps.chatWindowManager;
+      if (manager?.setChatPlace) {
+        this.movingPlace = true;
+        void manager.setChatPlace(this.chat.id, wantPlace)
+          .then((nextRun) => { if (nextRun && !nextRun.disposed) void nextRun.drain(); })
+          .catch((error) => {
+            this.movingPlace = false;
+            if (this.disposed) return;
+            this.pauseQueue(true);
+            this.post({ type: 'notice', text: `Could not switch to ${next.placeLabel || wantPlace}: ${String(error?.message || error).split('\n')[0]} The queue is paused.` });
+          });
+        return;
+      }
+    }
     return this.startTurn({ ...next, steer: true }, { queued: next })
       .then((started) => { if (started === false) setImmediate(() => this.drain()); })
       .catch((error) => {
@@ -4399,7 +4468,7 @@ class ChatRun {
     const text = String(message?.text || '').trim();
     if (!text) return false;
     if (!this.turn) {
-      return this.startTurn({ ...message, text, steer: true });
+      return this.startTurn({ ...message, clientTurnId: message.clientTurnId || message.exchangeId, text, steer: true });
     }
     const branchTarget = this.branchTargetFor(message);
     if (branchTarget) return this.branchTurn(message, text, branchTarget);
@@ -4429,6 +4498,16 @@ class ChatRun {
     });
     const exchangeId = String(message.exchangeId || crypto.randomUUID());
     const activeLabel = this.activeAssistantMessage?.modelLabel || providers.get(this.turnAgent)?.name || 'Assistant';
+    const sideAt = new Date().toISOString();
+    recordSideExchange(this.chat, this.activeAssistantMessage, {
+      id: exchangeId,
+      prompt: text,
+      mode,
+      agent: this.turnAgent || '',
+      modelLabel: activeLabel,
+      at: sideAt,
+    });
+    this.saveSoon();
     this.post({
       type: 'sideExchangeStart',
       id: exchangeId,
@@ -4436,24 +4515,36 @@ class ChatRun {
       mode,
       agent: this.turnAgent || '',
       modelLabel: activeLabel,
+      at: sideAt,
     });
 
-    const runFallback = () => this.runSideQuestionFallback(exchangeId, text, message.modelId || this.turnModelId || this.chat.modelId);
+    const runFallback = () => this.runSideQuestionFallback(exchangeId, text, message.modelId || this.turnModelId || this.chat.modelId, message, attachments);
+    const escalate = () => this.escalateSideExchangeToInterrupt(exchangeId, message, text);
 
     if (typeof this.streamEngine?.steerTurn === 'function') {
-      const native = await this.streamEngine.steerTurn(text, { attachments, mode });
+      const wirePrompt = mode === 'side_question' ? sr.buildNativeSideQuestionPrompt(text) : text;
+      const native = await this.streamEngine.steerTurn(wirePrompt, { attachments, mode });
       if (native?.ok) {
         if (mode === 'steer') {
           if (this.activeAssistantMessage?.historyMetrics) this.activeAssistantMessage.historyMetrics.steers++;
+          const note = `Delivered to ${providers.get(this.turnAgent)?.name || 'running turn'} without interrupting`;
+          updateSideExchange(this.chat, exchangeId, { status: 'injected', note });
+          this.saveSoon();
           this.post({
             type: 'sideExchangeUpdate',
             id: exchangeId,
             status: 'injected',
-            note: `Delivered to ${providers.get(this.turnAgent)?.name || 'running turn'} without interrupting`,
+            note,
           });
           return true;
         }
         if (native.answer) {
+          if (sr.classifyInterruptStream(native.answer) === 'interrupt') {
+            await escalate();
+            return true;
+          }
+          updateSideExchange(this.chat, exchangeId, { status: 'done', answer: native.answer });
+          this.saveSoon();
           this.post({ type: 'sideExchangeUpdate', id: exchangeId, status: 'done', answer: native.answer });
           return true;
         }
@@ -4467,6 +4558,12 @@ class ChatRun {
         this.pendingSideExchanges.set(exchangeId, {
           id: exchangeId,
           question: text,
+          wireQuestion: wirePrompt,
+          clearTimer: () => clearTimeout(fallbackTimer),
+          escalate: async () => {
+            clearTimeout(fallbackTimer);
+            await escalate();
+          },
           fallback: async () => {
             clearTimeout(fallbackTimer);
             await runFallback();
@@ -4561,7 +4658,20 @@ class ChatRun {
     else this.deps.chatStore.save(parentChat);
   }
 
-  async runSideQuestionFallback(exchangeId: string, question: string, requestedModelId?: string) {
+  /**
+   * Called when the side-reply model decides a non-interrupting message is actually direct
+   * feedback / a change of direction and outputs `[[CLANKER_INTERRUPT]]`. Removes the temporary
+   * side-exchange bubble and seamlessly interrupts the running turn to execute the prompt.
+   */
+  async escalateSideExchangeToInterrupt(exchangeId: string, originalMessage: AnyRecord | null, text: string) {
+    removeSideExchange(this.chat, exchangeId);
+    this.saveSoon();
+    this.post({ type: 'sideExchangeRemove', id: exchangeId });
+    const { type: _type, exchangeId: _exchangeId, mode: _mode, ...rest } = originalMessage || {};
+    await this.startTurn({ ...rest, clientTurnId: originalMessage?.clientTurnId || exchangeId, text, steer: true });
+  }
+
+  async runSideQuestionFallback(exchangeId: string, question: string, requestedModelId?: string, originalMessage: AnyRecord | null = null, attachments: string[] = []) {
     const sr = sideReplyMod();
     const recentMessages = (this.chat.messages || []).slice(-6).map((m) => ({
       role: String(m.role || ''),
@@ -4611,17 +4721,42 @@ class ChatRun {
     this.sideEngines.add(sideEngine);
 
     let answer = '';
+    let buffered = '';
+    let prefixDecided = false;
     let settled = false;
-    const finish = (err?: string) => {
-      if (settled) return;
-      settled = true;
+    const disposeSide = () => {
       clearTimeout(timeout);
       this.sideEngines.delete(sideEngine);
       try { sideEngine.dispose?.(); } catch {}
+    };
+    const triggerEscalation = () => {
+      if (settled) return;
+      settled = true;
+      disposeSide();
+      void this.escalateSideExchangeToInterrupt(exchangeId, originalMessage, question);
+    };
+    const finish = (err?: string) => {
+      if (settled) return;
+      if (!prefixDecided && buffered && sr.classifyInterruptStream(buffered) === 'interrupt') {
+        triggerEscalation();
+        return;
+      }
+      settled = true;
+      disposeSide();
+      if (!prefixDecided && buffered) {
+        prefixDecided = true;
+        answer += buffered;
+        buffered = '';
+      }
       if (err && !answer.trim()) {
+        updateSideExchange(this.chat, exchangeId, { status: 'error', error: err, modelLabel: label });
+        this.saveSoon();
         this.post({ type: 'sideExchangeUpdate', id: exchangeId, status: 'error', error: err, modelLabel: label });
       } else {
-        this.post({ type: 'sideExchangeUpdate', id: exchangeId, status: 'done', answer: answer.trim() || 'No reply received.', modelLabel: label });
+        const finalAnswer = answer.trim() || 'No reply received.';
+        updateSideExchange(this.chat, exchangeId, { status: 'done', answer: finalAnswer, modelLabel: label });
+        this.saveSoon();
+        this.post({ type: 'sideExchangeUpdate', id: exchangeId, status: 'done', answer: finalAnswer, modelLabel: label });
       }
     };
     const timeout = setTimeout(() => finish('Side question timed out while the main turn kept running.'), 90_000);
@@ -4629,7 +4764,24 @@ class ChatRun {
     sideEngine.on('event', (ev: AnyRecord) => {
       if (settled) return;
       if (ev.type === 'delta' && typeof ev.text === 'string' && ev.text) {
+        if (!prefixDecided) {
+          buffered += ev.text;
+          const decision = sr.classifyInterruptStream(buffered);
+          if (decision === 'pending') return;
+          if (decision === 'interrupt') {
+            triggerEscalation();
+            return;
+          }
+          prefixDecided = true;
+          const flush = buffered;
+          buffered = '';
+          answer += flush;
+          updateSideExchange(this.chat, exchangeId, { status: 'streaming', delta: flush, modelLabel: label });
+          this.post({ type: 'sideExchangeUpdate', id: exchangeId, status: 'streaming', delta: flush, modelLabel: label });
+          return;
+        }
         answer += ev.text;
+        updateSideExchange(this.chat, exchangeId, { status: 'streaming', delta: ev.text, modelLabel: label });
         this.post({ type: 'sideExchangeUpdate', id: exchangeId, status: 'streaming', delta: ev.text, modelLabel: label });
       } else if (ev.type === 'upstream_error' && ev.detail) {
         finish(String(ev.detail));
@@ -4642,7 +4794,7 @@ class ChatRun {
       sideEngine.start({
         agent,
         prompt,
-        attachments: [],
+        attachments,
         model: model || null,
         effort: sideEffort,
         planMode: true,
@@ -5321,7 +5473,7 @@ class ChatRun {
     if (event.type === 'notice' && event.kind === 'side_answer') {
       const pendingKey = [...this.pendingSideExchanges.keys()].find((k) => {
         const item = this.pendingSideExchanges.get(k);
-        return item && (!event.question || item.question === String(event.question));
+        return item && (!event.question || item.question === String(event.question) || item.wireQuestion === String(event.question));
       }) || this.pendingSideExchanges.keys().next().value;
       if (pendingKey) {
         const entry = this.pendingSideExchanges.get(pendingKey);
@@ -5329,6 +5481,13 @@ class ChatRun {
         if (entry) {
           const answer = String(event.answer || event.text || '').trim();
           if (event.ok !== false && answer) {
+            if (sideReplyMod().classifyInterruptStream(answer) === 'interrupt' && typeof entry.escalate === 'function') {
+              void entry.escalate();
+              return;
+            }
+            entry.clearTimer?.();
+            updateSideExchange(this.chat, entry.id, { status: 'done', answer });
+            this.saveSoon();
             this.post({ type: 'sideExchangeUpdate', id: entry.id, status: 'done', answer });
           } else {
             void entry.fallback();
@@ -6618,6 +6777,7 @@ class ChatWindowHost {
   _blenderRenders?: Map<string, any>;
   _lastActiveFileKey?: string;
   _previewedFiles?: Set<string>;
+  _previewHashCache?: Map<string, string>;
   _typingAssistWarned?: Set<string>;
   atlas?: any;
   chatShareRequest?: any;
@@ -7886,6 +8046,7 @@ class ChatWindowHost {
         break;
       }
       case 'setQueuedModels': this.deps.chatWindowManager.runFor(message.chatId)?.setQueuedModels(message.changes); break;
+      case 'setQueuedPlaces': this.deps.chatWindowManager.runFor(message.chatId)?.setQueuedPlaces(message.changes); break;
       case 'reorderQueuedTurns': this.deps.chatWindowManager.runFor(message.chatId)?.reorderQueuedTurns(message.ids); break;
       case 'setQueueOrder': this.deps.chatWindowManager.runFor(message.chatId)?.setQueueOrder(message.order); break;
       case 'importTurnQueue': {
@@ -7930,7 +8091,7 @@ class ChatWindowHost {
       case 'openClankerKeybindings': await vscode.commands.executeCommand('workbench.action.openGlobalKeybindings', 'Clanker'); break;
       case 'openFile': await this.openFile(message.path, message.line, { edit: message.edit === true, fallbackPaths: message.fallbackPaths, withinRootOnly: message.bare === true }); break;
       case 'revealFile': await this.revealFile(message.path, message.fallbackPaths); break;
-      case 'previewFile': await this.previewFile(message.path, message.requestId, message.officeLayout === true, message.transcodeAudio === true, message.fallbackPaths, message.imageSize === true, message.bare === true); break;
+      case 'previewFile': await this.previewFile(message.path, message.requestId, message.officeLayout === true, message.transcodeAudio === true, message.fallbackPaths, message.imageSize === true, message.bare === true, typeof message.knownRevision === 'string' ? message.knownRevision : ''); break;
       case 'blenderRender': await this.handleBlenderRender(message); break;
       case 'openInSlicer': await this.handleOpenInSlicer(message); break;
       case 'cancelBlenderRender': this.cancelBlenderRender(message.requestId); break;
@@ -8521,7 +8682,7 @@ class ChatWindowHost {
       }
       // The Chat Settings popup (fleet, Telegram, tunnel, site setup, ...): the launcher's handler answers, into this window.
       // Which computer this chat runs on, and what to do with the work done there.
-      case 'placeMenu': case 'setPlace': case 'placeAction': case 'decideSuggestion':
+      case 'placeMenu': case 'queuePlaceMenu': case 'setPlace': case 'placeAction': case 'decideSuggestion':
         if (this.deps.remotePanel) void getRemotePlaceActionsMod().handlePlaceMessage(this, message, this.placeTools());
         break;
       default: this.settingsPane?.handleMessage(message); break;
@@ -10835,7 +10996,7 @@ class ChatWindowHost {
       await vscode.commands.executeCommand('vscode.open', uri, vscode.ViewColumn.One); // images and other binaries
     }
   }
-  async previewUri(file, stat, versioned = false) {
+  async previewUri(file, stat, versioned = true) {
     const webview = this.panel?.webview;
     if (this.panelDisposed || typeof webview?.asWebviewUri !== 'function') return null;
     const realFile = await fs.promises.realpath(file);
@@ -10849,7 +11010,8 @@ class ChatWindowHost {
     if (isUnder(sessionDir) || isUnder(blenderCacheDir)) {
       const uri = vscode.Uri.file(realFile);
       const version = `preview=${stat.ino}-${stat.mtimeMs}-${stat.ctimeMs}-${stat.size}`;
-      return webview.asWebviewUri(versioned ? uri.with({ query: version }) : uri).toString();
+      const targetUri = versioned && typeof uri?.with === 'function' ? uri.with({ query: version }) : uri;
+      return webview.asWebviewUri(targetUri).toString();
     }
     if (this.panelDisposed) return null;
     // Adding a resource root to an open VS Code webview reloads its contents.
@@ -10878,7 +11040,7 @@ class ChatWindowHost {
     const watches = this.documentPreviewWatches ||= new Map();
     if (watches.has(file)) return;
     const onChange = (stat, previous) => {
-      if (this.panelDisposed || !stat.isFile()) return;
+      if (this.panelDisposed || !stat.isFile() || stat.size === 0) return;
       if (stat.size === previous.size && stat.mtimeMs === previous.mtimeMs && stat.ctimeMs === previous.ctimeMs && stat.ino === previous.ino) return;
       this.panel?.webview.postMessage({ type: 'documentPreviewChanged', path: file });
     };
@@ -10976,7 +11138,7 @@ class ChatWindowHost {
   }
 
   /** A picture, audio/video clip, PDF, or CSV/TSV table named in chat or a tool card: resolves and serves a preview URI. */
-  async previewFile(file, requestId, officeLayout = false, transcodeAudio = false, fallbackPaths = null, imageSize = false, withinRootOnly = false) {
+  async previewFile(file, requestId, officeLayout = false, transcodeAudio = false, fallbackPaths = null, imageSize = false, withinRootOnly = false, knownRevision = '') {
     let resolvedRelativePath = '';
     const reply = (data) => this.panel?.webview.postMessage({
       type: 'filePreview',
@@ -11020,7 +11182,7 @@ class ChatWindowHost {
       }
       if (officeLayout) {
         const pdf = await officePdf(resolved, PREVIEW_MAX_BYTES, mime === 'text/plain' && TEXT_PREVIEW_EXT.test(ext));
-        const revision = `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+        const revision = `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
         this.reviewLayout = { file: resolved, revision, pdf };
         return reply({ uri: 'data:application/pdf;base64,' + pdf.toString('base64'), revision });
       }
@@ -11031,8 +11193,12 @@ class ChatWindowHost {
           reply(data);
         });
       }
+      const revision = `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+      this.watchDocumentPreview(resolved);
+      if (knownRevision && knownRevision === revision && !transcodeAudio) {
+        return reply({ unchanged: true, path: resolved, revision });
+      }
       if (mime.startsWith('image/') && !CAD_PREVIEW_EXTS.has(ext)) {
-        this.watchDocumentPreview(resolved);
         if (stat.size > PREVIEW_MAX_BYTES) return reply({ error: `Too large to preview (${Math.round(stat.size / 1048576)} MB)`, path: resolved });
         const dimensions = imageSize
           ? await readPreviewImageSize(resolved, ext).catch(() => null)
@@ -11040,7 +11206,7 @@ class ChatWindowHost {
         if (dimensions) this.panel?.webview.postMessage({ type: 'filePreviewSize', requestId, ...dimensions });
         const bytes = await fs.promises.readFile(resolved);
         const hash = crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 16);
-        return reply({ uri: `data:${mime};base64,${bytes.toString('base64')}`, mime, kind: 'image', name, size: stat.size, path: resolved, hash, ...dimensions });
+        return reply({ uri: `data:${mime};base64,${bytes.toString('base64')}`, mime, kind: 'image', name, size: stat.size, path: resolved, hash, revision, ...dimensions });
       }
       if (mime.startsWith('text/') && !CAD_PREVIEW_EXTS.has(ext)) { // G-code is text, but shown as the print it describes
         const fh = await fs.promises.open(resolved, 'r');
@@ -11052,7 +11218,7 @@ class ChatWindowHost {
         } finally { await fh.close(); }
         const uri = `data:${mime};base64,${bytes.toString('base64')}`;
         const previewTruncated = stat.size > bytes.length;
-        const preview = { uri, mime, name, size: stat.size, path: resolved, previewTruncated };
+        const preview = { uri, mime, name, size: stat.size, path: resolved, revision, previewTruncated };
         if (mime === 'text/plain') return reply(preview);
         const text = bytes.subarray(0, TABLE_SNIPPET_BYTES).toString('utf8');
         const hash = crypto.createHash('sha256').update(`${stat.size}:${text}`).digest('hex').slice(0, 16);
@@ -11061,7 +11227,7 @@ class ChatWindowHost {
       if (ext === '.otio') {
         try {
           const otio = summarizeOtioFile(resolved);
-          return reply({ kind: 'otio', mime, name, size: stat.size, path: resolved, otio });
+          return reply({ kind: 'otio', mime, name, size: stat.size, path: resolved, revision, otio });
         } catch (err) {
           return reply({ error: err?.message || 'Could not parse .otio timeline.', path: resolved });
         }
@@ -11070,7 +11236,6 @@ class ChatWindowHost {
       const tooLarge = () => reply({ error: `Too large to preview (${Math.round(stat.size / 1048576)} MB)`, path: resolved });
       const previewLimit = ext === '.obj' ? LARGE_OBJ_LIMIT_MIB * 1048576 : CAD_PREVIEW_EXTS.has(ext) ? getAttachmentsMod().MAX_ATTACHMENT_BYTES : PREVIEW_MAX_BYTES;
       if ((getOfficePreviewMod().formats.has(ext) || CAD_PREVIEW_EXTS.has(ext)) && stat.size > previewLimit) return tooLarge();
-      if (kind === 'pdf') this.watchDocumentPreview(resolved);
       let servePath = resolved;
       let serveMime = mime;
       let convertedFormat = '';
@@ -11080,7 +11245,7 @@ class ChatWindowHost {
         try {
           const cacheDir = path.join(os.tmpdir(), 'clanker-audio-cache');
           fs.mkdirSync(cacheDir, { recursive: true });
-          const tag = crypto.createHash('sha1').update(`${resolved}:${stat.mtimeMs}:${stat.size}`).digest('hex').slice(0, 14);
+          const tag = crypto.createHash('sha1').update(`${resolved}:${stat.ino}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}`).digest('hex').slice(0, 14);
           const wavOut = path.join(cacheDir, `${tag}.wav`);
           if (!fs.existsSync(wavOut) || fs.statSync(wavOut).size <= 44) {
             await new Promise<void>((resolve) => {
@@ -11133,7 +11298,7 @@ class ChatWindowHost {
         try {
           const cacheDir = path.join(os.tmpdir(), 'clanker-cad-cache');
           fs.mkdirSync(cacheDir, { recursive: true });
-          const tag = crypto.createHash('sha1').update(`${resolved}:${stat.mtimeMs}:${stat.size}`).digest('hex').slice(0, 14);
+          const tag = crypto.createHash('sha1').update(`${resolved}:${stat.ino}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}`).digest('hex').slice(0, 14);
           const dxfOut = path.join(cacheDir, `${tag}.dxf`);
           if (!fs.existsSync(dxfOut)) {
             await new Promise<void>((resolve) => {
@@ -11151,27 +11316,36 @@ class ChatWindowHost {
       }
       let hash = '';
       if (kind !== 'cad' && stat.size <= PREVIEW_MAX_BYTES) {
-        try {
-          const h = crypto.createHash('sha256');
-          await new Promise<void>((resolve) => {
-            const rs = fs.createReadStream(resolved);
-            rs.on('data', (chunk) => h.update(chunk));
-            rs.on('end', () => { hash = h.digest('hex').slice(0, 16); resolve(); });
-            rs.on('error', () => resolve());
-          });
-        } catch {}
+        const hashCache = this._previewHashCache || (this._previewHashCache = new Map());
+        const hashKey = `${resolved}:${revision}`;
+        if (hashCache.has(hashKey)) {
+          hash = hashCache.get(hashKey);
+        } else {
+          try {
+            const h = crypto.createHash('sha256');
+            await new Promise<void>((resolve) => {
+              const rs = fs.createReadStream(resolved);
+              rs.on('data', (chunk) => h.update(chunk));
+              rs.on('end', () => { hash = h.digest('hex').slice(0, 16); resolve(); });
+              rs.on('error', () => resolve());
+            });
+            if (hash) {
+              hashCache.set(hashKey, hash);
+              if (hashCache.size > 128) hashCache.delete(hashCache.keys().next().value);
+            }
+          } catch {}
+        }
       }
       const serveStat = servePath === resolved ? stat : await fs.promises.stat(servePath).catch(() => stat);
-      const uri = await this.previewUri(servePath, serveStat, kind === 'pdf');
-      const revision = kind === 'pdf' ? { revision: `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}` } : {};
+      const uri = await this.previewUri(servePath, serveStat, true);
       if (uri) {
-        return reply({ uri, mime: serveMime, kind, name, size: stat.size, path: resolved, ...revision, ...(videoMeta || {}), ...(hash ? { hash } : {}), ...(convertedFormat ? { convertedFormat } : {}), ...(needsFfmpeg ? { needsFfmpeg } : {}) });
+        return reply({ uri, mime: serveMime, kind, name, size: stat.size, path: resolved, revision, ...(videoMeta || {}), ...(hash ? { hash } : {}), ...(convertedFormat ? { convertedFormat } : {}), ...(needsFfmpeg ? { needsFfmpeg } : {}) });
       }
       if (this.panelDisposed) return;
       if (serveStat.size > PREVIEW_MAX_BYTES) return tooLarge();
       const bytes = await fs.promises.readFile(servePath);
       if (!hash) hash = crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 16);
-      return reply({ uri: `data:${serveMime};base64,${bytes.toString('base64')}`, mime: serveMime, kind, name, size: stat.size, path: resolved, hash, ...revision, ...(videoMeta || {}), ...(convertedFormat ? { convertedFormat } : {}), ...(needsFfmpeg ? { needsFfmpeg } : {}) });
+      return reply({ uri: `data:${serveMime};base64,${bytes.toString('base64')}`, mime: serveMime, kind, name, size: stat.size, path: resolved, hash, revision, ...(videoMeta || {}), ...(convertedFormat ? { convertedFormat } : {}), ...(needsFfmpeg ? { needsFfmpeg } : {}) });
     } catch (error) { reply({ error: error.message || 'Could not read the file' }); }
   }
   /** Right-click "Reveal in Dolphin / Explorer / Finder": highlights the file in the OS file manager for drag-and-drop. */
@@ -15454,8 +15628,24 @@ class LauncherViewProvider {
       case 'requestCliAvailability': this.view?.webview.postMessage(this.deps.cliAccounts.snapshot()); break;
       case 'requestCliConnections':
         this.view?.webview.postMessage(this.deps.cliAccounts.snapshot());
+        if (this.deps.colabAccounts) this.view?.webview.postMessage({ type: 'colab', colab: this.deps.colabAccounts.snapshot() });
         void this.deps.cliAccounts.check();
         break;
+      case 'requestColabAccounts':
+        if (this.deps.colabAccounts) this.view?.webview.postMessage({ type: 'colab', colab: this.deps.colabAccounts.snapshot() });
+        break;
+      case 'colabSignIn':
+        void this.deps.colabAccounts?.signIn({
+          name: typeof message.name === 'string' ? message.name : '',
+          openUrl: (url: string) => { void openSignInPage(url); },
+        });
+        break;
+      case 'colabCancelSignIn': this.deps.colabAccounts?.cancelSignIn(); break;
+      case 'colabOpenAuthUrl': { const url = this.deps.colabAccounts?.authUrl; if (url) void openSignInPage(url); break; }
+      case 'colabCopyAuthUrl': { const url = this.deps.colabAccounts?.authUrl; if (url) void vscode.env.clipboard.writeText(url); break; }
+      case 'colabInstallCli': void this.deps.colabAccounts?.installCli(); break;
+      case 'colabCheckUsage': void this.deps.colabAccounts?.checkUsage(); break;
+      case 'colabRemoveAccount': this.deps.colabAccounts?.removeAccount(String(message.name || '')); break;
       case 'connectCli': void this.deps.cliAccounts.connect(message.agent); break;
       case 'submitLoginCode': if (providers.has(message.agent)) this.deps.cliAccounts.submitLoginCode(message.agent, message.code); break;
       case 'cancelLogin': if (providers.has(message.agent)) this.deps.cliAccounts.cancelLogin(message.agent); break;
@@ -18064,7 +18254,9 @@ function activate(context: import('vscode').ExtensionContext) {
       if (state.focused && cliAccounts.terminals.size) void cliAccounts.check();
     }),
   );
-  const voiceCapture = new VoiceCapture();
+  const voiceCapture = new VoiceCapture({
+    nativeCaptureBin: () => getClankerdClientMod().resolveDaemonBinary({ allowDevTarget: true }),
+  });
   const voiceConfig = () => vscode.workspace.getConfiguration('aiChatPanel');
   const chooseMic = () => { voiceCapture.setPreferred(voiceConfig().get('voiceMicDevice', '')); void voiceCapture.warm(); }; // probe early in parallel with activate(), not on the first F9/click
   chooseMic();
@@ -19690,6 +19882,13 @@ function activate(context: import('vscode').ExtensionContext) {
     loadEnv: loadVoiceRouterEnv,
     onChange: () => { broadcastVoice(); routing.notifyChange(); },
   });
+  const broadcastColab = () => {
+    const payload = { type: 'colab', colab: colabAccounts.snapshot() };
+    void launcher?.view?.webview?.postMessage(payload);
+    for (const host of chatWindowManager.hosts) void host.panel.webview.postMessage(payload);
+  };
+  const colabAccounts = new ColabAccounts({ onChange: broadcastColab });
+  context.subscriptions.push({ dispose: () => colabAccounts.cancelSignIn() });
   routing.attachGroqAccount(groqAccount);
   void groqAccount.init().then(() => routing.notifyChange());
   voiceHotkey.start(voiceConfig().get('voiceHotkey', ''));
@@ -19864,7 +20063,7 @@ function activate(context: import('vscode').ExtensionContext) {
     },
   });
   const launcherDeps = {
-    settingsFile, groqAccount, saveCustomProvider, clearCustomProviderKey, resetCredits, broadcastResets, localStt, localDecision, getVoice: voiceState, checkHotkeyConflicts, startHotkeyProbe, stopHotkeyProbe, setupLinuxPortal, listMicDevices: () => voiceCapture.probe(), startMicTest, stopMicTest, routing, cloudWarmup,
+    settingsFile, groqAccount, colabAccounts, saveCustomProvider, clearCustomProviderKey, resetCredits, broadcastResets, localStt, localDecision, getVoice: voiceState, checkHotkeyConflicts, startHotkeyProbe, stopHotkeyProbe, setupLinuxPortal, listMicDevices: () => voiceCapture.probe(), startMicTest, stopMicTest, routing, cloudWarmup,
     cliHub, cliAccounts, geminiAccounts, geminiApiKeys, knowledge, providerAccounts, chatStore, projects, chatWindowManager, schedulerQueue, getModels, getPermissionMode, watchdog, notifySchedulerQueue, renameChat,
     getServices, getSessionWarmup: () => sessionWarmup.snapshot(), configureTelegram, disconnectTelegram, startTunnel: () => tunnel.start(), stopTunnel: () => tunnel.stop(), remoteGateway,
     getTelegramBridge: () => telegram, sessionManager, getCostMeter: () => costMeter, authGate,

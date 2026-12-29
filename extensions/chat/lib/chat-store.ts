@@ -174,6 +174,15 @@ function recoverInterruptedChat(chat: Chat): boolean {
       message.interrupted = true;
       if (message.role === 'thought') message.done = true;
     }
+    if (message.role === 'side_exchange' && (message.status === 'running' || message.status === 'streaming')) {
+      if (typeof message.answer === 'string' && message.answer.trim()) {
+        message.status = 'done';
+      } else {
+        message.status = 'error';
+        message.error = 'Interrupted before answering.';
+      }
+      recovered = true;
+    }
     if (message.role === 'assistant') interruptedTurn = message.interruptionReason === 'host_shutdown';
     if (!unfinishedReply(message)) continue;
     delete message.inProgress;

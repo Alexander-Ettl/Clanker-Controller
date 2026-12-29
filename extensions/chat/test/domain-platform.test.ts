@@ -1188,6 +1188,41 @@ test('with no overlap the ring pieces are the boxes themselves', () => {
   assert.deepEqual(disjointBoxes(boxes), boxes);
 });
 
+test('squircle lens, path and rim boxes align with CSS corner-shape: squircle', () => {
+  const { squirclePath } = require('../webview-src/scripts/liquid-glass.ts');
+  const full = squirclePath(0, 0, 300, 80, 20, 20, false);
+  const flat = squirclePath(0, 0, 200, 90, 20, 20, true);
+  assert.equal((full.match(/C/g) || []).length, 4, 'four cubic squircle corners');
+  assert.equal((flat.match(/C/g) || []).length, 2, 'two cubic squircle corners when bottom is flat');
+  assert.match(islandMask(380, 200, [{ ...pill, squircle: true }]), /<path d="M/);
+
+  const w = 120, h = 80, r = 20, bz = 20;
+  const round = buildLens(w, h, r, bz, { spec: 0 }).map;
+  const sq = buildLens(w, h, r, bz, { spec: 0, squircle: true }).map;
+  // At (4, 4) — between the squircle diagonal vertex (~3.18px) and circular vertex (~5.86px) —
+  // the circular corner is outside (strength 1) while the squircle corner is already inside the rim (strength < 1).
+  const idx = (4 * w + 4) * 4;
+  assert.ok(Math.hypot(sq[idx] - 128, sq[idx + 1] - 128) < Math.hypot(round[idx] - 128, round[idx + 1] - 128));
+
+  // Rim boxes still cover 100% of bent pixels on squircle shapes.
+  for (const shape of [{ w: 300, h: 80, rx: 20 }, { w: 860, h: 80, rx: 20 }]) {
+    const boxes = rimBoxes({ x: 0, y: 0, ...shape });
+    const { map } = buildLens(shape.w, shape.h, shape.rx, Math.min(BEZEL, Math.min(shape.w, shape.h) / 2), { spec: 0, squircle: true });
+    const missed = [];
+    for (let y = 0; y < shape.h; y++) for (let x = 0; x < shape.w; x++) {
+      const i = (y * shape.w + x) * 4;
+      if (Math.hypot(map[i] - 128, map[i + 1] - 128) * 3.2 - 8 > 0 && !inside(boxes, x, y)) missed.push([x, y]);
+    }
+    assert.deepEqual(missed.slice(0, 5), [], `${missed.length} squircle bent pixels fell outside rimBoxes`);
+  }
+
+  // Tile cache separates circular and squircle tiles of the same size.
+  const cache = new Map();
+  lensTile(600, 80, 20, 20, cache, false);
+  lensTile(600, 80, 20, 20, cache, true);
+  assert.equal(cache.size, 2);
+});
+
 })();
 
 // === Consolidated from live-preview.test.js ===
@@ -2174,7 +2209,7 @@ test('recommendations preserve explicit choices and apply only missing settings'
   const result = await applyRecommendedSettings(config, 'global');
   assert.deepEqual(result.skipped, ['oomGuard', 'chatNames']);
   assert.equal('syncWorkspaceFolders' in writes, false, 'opening every project as a workspace folder is not recommended');
-  assert.deepEqual(writes, { enableEditorShortcuts: true, openChatOnStartup: true, autoUpdateClis: true, sessionWarmup: true });
+  assert.deepEqual(writes, { enableEditorShortcuts: true, openChatOnStartup: true, autoUpdateClis: true, sessionWarmup: true, detailLevel: 2 });
   assert.deepEqual((await applyRecommendedSettings(config, 'global')).applied, []);
 });
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

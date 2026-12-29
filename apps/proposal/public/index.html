@@ -256,26 +256,9 @@
       transform: translateY(5px); transition: opacity 0.12s ease, transform 0.14s ease;
     }
     .hover-card.is-open { opacity: 1; visibility: visible; transform: translateY(0); }
-    .hc-head { display: flex; align-items: center; gap: 11px; margin-bottom: 10px; }
-    .hc-logo {
-      width: 30px; height: 30px; background: #1a1a20; border: 1px solid rgba(255,255,255,0.16);
-      display: grid; place-items: center; padding: 4px; flex: none; overflow: hidden;
-    }
-    .hc-logo.full-bleed { padding: 0; }
-    .hc-logo img { width: 100%; height: 100%; object-fit: contain; display: block; }
-    .hc-logo.full-bleed img { object-fit: cover; }
     .hc-kicker { font: 600 9.5px var(--mono); color: var(--red); text-transform: uppercase; letter-spacing: 0.09em; }
     .hc-title { font-size: 16px; font-weight: 700; color: #fff; line-height: 1.2; margin-top: 2px; }
-    .hc-domain { margin-left: auto; font: 500 10px var(--mono); color: var(--light-soft); white-space: nowrap; }
-    .hc-body { margin: 0; font-size: 12.8px; line-height: 1.5; color: #cbc7be; }
-    .hc-grid {
-      display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 7px 10px;
-      margin: 10px 0 0; padding-top: 10px; border-top: 1px solid rgba(242, 240, 232, 0.14);
-      font-size: 12px; line-height: 1.42;
-    }
-    .hc-grid dt { margin: 0; font: 600 9.5px var(--mono); color: #8c8982; text-transform: uppercase; padding-top: 2px; }
-    .hc-grid dd { margin: 0; color: #d7d4cc; }
-    .hc-grid dd strong { color: #fff; }
+    .hc-body { margin: 7px 0 0; font-size: 12.8px; line-height: 1.5; color: #cbc7be; }
     .hc-foot {
       margin-top: 11px; padding-top: 9px; border-top: 1px solid rgba(242, 240, 232, 0.14);
       font: 600 10px var(--mono); color: var(--red); text-transform: uppercase; letter-spacing: 0.06em;
@@ -399,46 +382,28 @@
     /* ============================================================
        SLIDE 03 · ICON-ONLY 2x2 MATRICES
        ============================================================ */
-    .cp-wrap { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
-    .cp-wrap .mat-grid { height: auto; }
-    .cp-band { flex: none; display: flex; align-items: center; gap: 18px; padding: 10px 18px; background: var(--red); color: #fff; cursor: default; }
-    .cp-band b { flex: none; font-size: clamp(15px, 1.5vw, 22px); font-weight: 900; letter-spacing: -0.03em; }
-    .cp-band span { font-size: clamp(11.5px, 0.98vw, 14.5px); line-height: 1.35; }
-    .mat-grid { flex: 1 1 auto; min-height: 0; height: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 2.8%; }
-    .mat-col { display: flex; flex-direction: column; min-height: 0; padding-top: 4px; }
-    .mat-col-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; flex: none; }
-    .mat-col-head b { font-size: clamp(14px, 1.25vw, 18px); font-weight: 700; letter-spacing: -0.02em; }
-    .mat-col-head span { font: 600 10px var(--mono); color: var(--light-soft); text-transform: uppercase; letter-spacing: 0.08em; }
-    .mat-col.goal .mat-col-head span { color: var(--red); }
-    .mat-stage-wrap { flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; }
-    .mat-stage { position: relative; width: 100%; max-height: 100%; aspect-ratio: 560 / 390; }
-    .mat-stage svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
-    .mat-icons { position: absolute; inset: 0; }
-    .comp-node {
-      position: absolute; left: var(--x); top: var(--y); transform: translate(-50%, -50%);
-      width: clamp(28px, 2.5vw, 36px); height: clamp(28px, 2.5vw, 36px);
-      background: #17171c; border: 1px solid rgba(242, 240, 232, 0.28);
-      display: grid; place-items: center; padding: 5px; text-decoration: none; z-index: 2;
-      transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.14s, background 0.14s, box-shadow 0.14s;
-    }
-    .comp-node.full-bleed { padding: 0; overflow: hidden; }
-    .comp-node img { width: 100%; height: 100%; object-fit: contain; display: block; pointer-events: none; }
-    .comp-node.full-bleed img { object-fit: cover; }
-    .comp-node:hover, .comp-node:focus-visible, .comp-node.is-linked {
-      transform: translate(-50%, -50%) scale(1.34); border-color: #fff; background: #26262e;
-      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.8), 0 0 0 2px #fff; z-index: 12; outline: none;
-    }
-    .comp-node.is-clanker {
-      width: clamp(34px, 2.9vw, 42px); height: clamp(34px, 2.9vw, 42px);
-      background: var(--red); border: 2px solid #fff; padding: 7px; z-index: 4;
-    }
-    .comp-node.is-ghost {
-      width: clamp(22px, 1.85vw, 26px); height: clamp(22px, 1.85vw, 26px);
-      border: 1px dashed var(--red); background: rgba(230, 57, 23, 0.14); opacity: 0.72; padding: 4px;
-    }
-    .comp-node .badge-tag {
-      position: absolute; bottom: -15px; left: 50%; transform: translateX(-50%);
-      font: 700 8.5px var(--mono); color: #fff; letter-spacing: 0.06em; white-space: nowrap; pointer-events: none;
+    .market { display: grid; height: 100%; grid-template-rows: auto repeat(var(--tasks),minmax(0,1fr)); }
+    .market-row { display: grid; grid-template-columns: 19% 34% 31% 16%; align-items: center; border-bottom: 1px solid var(--light-rule); }
+    .market-row:last-child { border: 0; }
+    .market-row > * { padding-right: 1.4vw; }
+    .market-row h3 { margin: 0; font-size: min(1.48vw, 2.75vh); line-height: 1.15; letter-spacing: -.03em; }
+    .market-row p { margin: 0; font-size: min(1.08vw, 2.04vh); line-height: 1.35; }
+    .market-row div p { color: #bfbeb8; }
+    .market-row a { color: var(--light); text-decoration: underline; text-decoration-color: #72706b; text-underline-offset: .23em; }
+    .market-row a:hover, .market-row a:focus-visible { color: #ff805e; }
+    .market-row nav { font-size: min(1.06vw,2vh); display:flex; flex-wrap:wrap; gap:.3em .85em; font-weight:650; margin-bottom:.32em; }
+    .market-header, .market-row strong { text-transform: uppercase; font: 600 min(.9vw,1.68vh) var(--mono); letter-spacing: .06em; }
+    .market-header { color: var(--light-soft); padding-bottom: .85em; }
+    .market-row strong { color: #c9c6bf; }
+    .market-row strong[data-fit="Promising"] { color: #85d9b4; }
+    .market-row strong[data-fit="Gap"] { color: #ff7959; }
+    .market-row strong[data-fit="Trade-off"] { color: #f0bf79; }
+    .market-row > :last-child { text-align:right; padding-right:0; }
+    .market-foot a { color:var(--light); }
+    @media (max-width: 720px) {
+      [data-title="Landscape"] .f-meta, .market-foot span { display:none; }
+      [data-title="Landscape"] .f-title { font-size:4vw; }
+      .market-foot { font-size:1.55vw; }
     }
 
     /* ============================================================
@@ -1185,8 +1150,8 @@
             <button type="button" class="s01-stat" data-jump="14" data-tip-k="First Milestone" data-tip-t="v0.3 Working UI on Current Stack" data-tip-b="First priority: get the new flat UI, magnifying dock, and navigation working right inside our current version—even if rough under the hood—then rebuild the core cleanly." data-tip-f="Click for Timeline (Slide 14) →">
               <b>v0.3</b><span>UI First</span>
             </button>
-            <button type="button" class="s01-stat" data-jump="10" data-tip-k="Target Footprint" data-tip-t="~15 MB Rust Static Core" data-tip-b="Single Tokio + rusqlite binary with zero Node runtime. ~90× lighter than T3 Code's measured 1,370 MB idle Electron footprint." data-tip-f="Click for Footprint (Slide 10) →">
-              <b>~15 MB</b><span>Rust Core</span>
+            <button type="button" class="s01-stat" data-jump="10" data-tip-k="Target Footprint" data-tip-t="~15 MB Rust Static Core" data-tip-b="Target for the daemon alone. The editor, interface and external agents use additional memory." data-tip-f="Click for Footprint (Slide 10) →">
+              <b>~15 MB</b><span>Daemon target</span>
             </button>
             <button type="button" class="s01-stat" data-jump="8" data-tip-k="Multi-Client Reach" data-tip-t="1 Core → 4 Clients (Incl. GPUI Desktop)" data-tip-b="VS Code, Android Studio (Kotlin + JCEF), Native GPUI Standalone Desktop, and a slim iOS/Android Remote Control talking directly to clankerd." data-tip-f="Click for Architecture (Slide 08) →">
               <b>4 Clients</b><span>Desk + Phone</span>
@@ -1342,69 +1307,20 @@
           <div class="f-head">
             <div>
               <div class="kicker">04 &middot; Landscape</div>
-              <h2 class="f-title">Today vs. v1.0<span class="dot-red">.</span></h2>
+              <h2 class="f-title">Where Clanker earns its place<span class="dot-red">.</span></h2>
             </div>
-            <span class="f-meta">9 competitors &middot; we aim to beat them all</span>
+            <span class="f-meta" id="marketDate"></span>
           </div>
-
           <div class="f-body">
-            <div class="cp-wrap">
-            <div class="mat-grid">
-              <div class="mat-col">
-                <div class="mat-col-head"><b>Now &middot; v0.2</b><span>Among 9 competitors</span></div>
-                <div class="mat-stage-wrap">
-                  <div class="mat-stage">
-                    <svg viewBox="0 0 560 390" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-                      <rect x="48" y="16" width="492" height="324" fill="#0f0f13" stroke="rgba(242,240,232,0.18)"/>
-                      <rect x="294" y="16" width="246" height="162" fill="rgba(230,57,23,0.05)"/>
-                      <line x1="294" y1="16" x2="294" y2="340" stroke="rgba(242,240,232,0.18)" stroke-dasharray="3 4"/>
-                      <line x1="48" y1="178" x2="540" y2="178" stroke="rgba(242,240,232,0.18)" stroke-dasharray="3 4"/>
-                      <text x="60" y="33" fill="#6f6d67" font-family="JetBrains Mono, monospace" font-size="8.5">POLISHED, BUT LOCKED IN</text>
-            <text x="60" y="332" fill="#6f6d67" font-family="JetBrains Mono, monospace" font-size="8.5">ROUGH &amp; LOCKED IN</text>
-            <text x="528" y="332" text-anchor="end" fill="#6f6d67" font-family="JetBrains Mono, monospace" font-size="8.5">FREE, BUT ROUGH</text>
-                      <text x="528" y="33" text-anchor="end" fill="#a86d5f" font-family="JetBrains Mono, monospace" font-size="8.5">FREE &amp; POLISHED</text>
-                      <text x="294" y="362" text-anchor="middle" fill="#e9e6dc" font-family="JetBrains Mono, monospace" font-size="10" font-weight="700">FREEDOM &rarr;</text>
-            <text x="294" y="378" text-anchor="middle" fill="#a09d95" font-family="JetBrains Mono, monospace" font-size="8">your own subscriptions &#183; any editor &#183; any device &#183; no lock-in</text>
-                      <text x="14" y="178" text-anchor="middle" fill="#e9e6dc" font-family="JetBrains Mono, monospace" font-size="10" font-weight="700" transform="rotate(-90 14 178)">EXPERIENCE &rarr;</text>
-            <text x="28" y="178" text-anchor="middle" fill="#a09d95" font-family="JetBrains Mono, monospace" font-size="8" transform="rotate(-90 28 178)">polish &#183; speed &#183; stays out of your way</text>
-                    </svg>
-                    <div class="mat-icons" id="matrixNow"></div>
-                  </div>
-                </div>
+            <div class="market" id="market">
+              <div class="market-row market-header">
+                <span>Customer task</span><span>What others offer</span><span>Clanker today</span><span>Our assessment</span>
               </div>
-
-              <div class="mat-col goal">
-                <div class="mat-col-head"><b>Target &middot; v1.0</b><span>Past every one of them</span></div>
-                <div class="mat-stage-wrap">
-                  <div class="mat-stage">
-                    <svg viewBox="0 0 560 390" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-                      <rect x="48" y="16" width="492" height="324" fill="#0f0f13" stroke="rgba(230,57,23,0.45)"/>
-                      <rect x="294" y="16" width="246" height="162" fill="rgba(230,57,23,0.1)"/>
-                      <line x1="294" y1="16" x2="294" y2="340" stroke="rgba(242,240,232,0.18)" stroke-dasharray="3 4"/>
-                      <line x1="48" y1="178" x2="540" y2="178" stroke="rgba(242,240,232,0.18)" stroke-dasharray="3 4"/>
-                      <text x="60" y="33" fill="#6f6d67" font-family="JetBrains Mono, monospace" font-size="8.5">POLISHED, BUT LOCKED IN</text>
-            <text x="60" y="332" fill="#6f6d67" font-family="JetBrains Mono, monospace" font-size="8.5">ROUGH &amp; LOCKED IN</text>
-            <text x="528" y="332" text-anchor="end" fill="#6f6d67" font-family="JetBrains Mono, monospace" font-size="8.5">FREE, BUT ROUGH</text>
-                      <text x="528" y="33" text-anchor="end" fill="#e63917" font-family="JetBrains Mono, monospace" font-size="8.5">V1.0: BEAT THEM HERE</text>
-                      <text x="294" y="362" text-anchor="middle" fill="#e9e6dc" font-family="JetBrains Mono, monospace" font-size="10" font-weight="700">FREEDOM &rarr;</text>
-            <text x="294" y="378" text-anchor="middle" fill="#a09d95" font-family="JetBrains Mono, monospace" font-size="8">your own subscriptions &#183; any editor &#183; any device &#183; no lock-in</text>
-                      <text x="14" y="178" text-anchor="middle" fill="#e9e6dc" font-family="JetBrains Mono, monospace" font-size="10" font-weight="700" transform="rotate(-90 14 178)">EXPERIENCE &rarr;</text>
-            <text x="28" y="178" text-anchor="middle" fill="#a09d95" font-family="JetBrains Mono, monospace" font-size="8" transform="rotate(-90 28 178)">polish &#183; speed &#183; stays out of your way</text>
-                      <path d="M342 150 Q 412 104 468 68" stroke="#e63917" stroke-width="2.2" stroke-dasharray="5 4"/>
-                      <polygon points="471,66 460,68 467,76" fill="#e63917"/>
-                    </svg>
-                    <div class="mat-icons" id="matrixGoal"></div>
-                  </div>
-                </div>
-              </div>
-            </div>
-            <div class="cp-band" tabindex="0" data-tip-k="Competition" data-tip-t="We have competitors, and we mean to beat them" data-tip-b="Cursor, Claude Code, Codex, Antigravity, Zed, Conductor, T3 Code, GitHub Copilot and OpenCode all solve part of this. None of them is both free of lock-in and polished to the point of being calm to use. That is the empty top-right corner v1.0 aims for. Positions are our own judgment, not a benchmark."><b>The field is crowded.</b><span>Nine tools already do parts of this. Today we sit in the middle of them. v1.0 aims past every one on both axes: free of lock-in, and the calmest to use.</span></div>
             </div>
           </div>
-
-          <div class="f-foot">
-            <span>9 late-2026 competitors mapped, positions are our own judgment &middot; Conductor acquired by Meta Nov 2026</span>
-            <span>Hover an icon for its profile &middot; click to visit</span>
+          <div class="f-foot market-foot">
+            <span>Focus on precise corrections and recovery at a usage limit. Test both against T3 Code.</span>
+            <a href="https://clanker-dev-dashboard.ettl-alexander.workers.dev/atlas/#compare" target="_blank" rel="noopener">Evidence in Atlas &#8599;</a>
           </div>
         </div>
       </section>
@@ -1793,10 +1709,10 @@
         <div class="frame">
           <div class="f-head">
             <div>
-              <div class="kicker">10 &middot; Measured Baselines</div>
-              <h2 class="f-title">90&times; lighter than Electron<span class="dot-red">.</span></h2>
+              <div class="kicker">10 &middot; Engineering targets</div>
+              <h2 class="f-title">Desktop baseline and daemon target<span class="dot-red">.</span></h2>
             </div>
-            <span class="f-meta">Real Kubuntu ps Snapshot vs. v1.0 Target</span>
+            <span class="f-meta">Different scopes · comparison pending</span>
           </div>
 
           <div class="f-body">
@@ -1807,17 +1723,17 @@
               <div class="s08-callouts">
                 <div class="s08-big" tabindex="0" data-tip-k="Measured Live · Kubuntu" data-tip-t="T3 Code v0.1.12 Idle: 1,370.1 MB RSS" data-tip-b="Fresh launch across 10 Electron/Node processes: main 341 MB + Node server 376 MB + renderer 185 MB + process-launcher 103 MB + helpers." data-tip-f="Real machine ps measurement">
                   <b>1,370 MB</b>
-                  <span>T3 Code &middot; Electron Idle (10 Procs)</span>
+                  <span>T3 Code v0.1.12 &middot; 10 idle processes</span>
                 </div>
-                <div class="s08-big right" tabindex="0" data-tip-k="v1.0 Target · Rust Static" data-tip-t="clankerd: ~15 MB RSS" data-tip-b="External CLIs still dominate total laptop RAM—our job is making the wrapper itself vanish (~90× lighter than Electron)." data-tip-f="Tokio + embedded SQLite WAL">
+                <div class="s08-big right" tabindex="0" data-tip-k="v1.0 Target · Rust Static" data-tip-t="clankerd: ~15 MB RSS" data-tip-b="The daemon target excludes the editor, user interface and agent processes. Compare complete installations under the same workload before claiming savings." data-tip-f="Tokio + embedded SQLite WAL">
                   <b>~15 MB</b>
-                  <span>Clanker v1.0 &middot; Rust Static Core</span>
+                  <span>Clanker target &middot; daemon only</span>
                 </div>
               </div>
 
               <div class="s08-strip">
-                <div class="s08-m" tabindex="0" data-tip-k="Footprint Ratio" data-tip-t="~90× Lighter Wrapper" data-tip-b="Drops Electron & Node overhead completely compared to T3 Code (1,370 MB) and cuts v0.2's ~90 MB VS Code host footprint by ~6×.">
-                  <b><em>90&times;</em></b><span>Lighter than Electron</span>
+                <div class="s08-m" tabindex="0" data-tip-k="Measurement scope" data-tip-t="Different process sets" data-tip-b="The T3 Code snapshot covers ten desktop processes. Clanker’s target covers only its daemon. No comparative result is available.">
+                  <b><em>Pending</em></b><span>Full desktop comparison</span>
                 </div>
                 <div class="s08-m" tabindex="0" data-tip-k="Static Safety" data-tip-t="2 / 148 JS → 100% Typed" data-tip-b="Replaces 199 untyped ad-hoc IPC shapes with compile-time Rust serde + ts-rs contracts across TS and Kotlin.">
                   <b>1.4 &rarr; <em>100%</em></b><span>Compile-Time Typed</span>
@@ -1826,7 +1742,7 @@
                   <b><em>&minus;58%</em></b><span>UI Code Surface</span>
                 </div>
                 <div class="s08-m" tabindex="0" data-tip-k="Overnight Reliability" data-tip-t="0% → 100% Crash Survival" data-tip-b="Running clankerd in its own cgroup ensures VS Code updates, reloads, or OOMs never kill active overnight turns.">
-                  <b><em>100%</em></b><span>Crash Survival</span>
+                  <b><em>100%</em></b><span>Crash recovery goal</span>
                 </div>
               </div>
             </div>
@@ -2616,83 +2532,56 @@
   </button>
   <button class="sync-btn" id="syncBtn" type="button" aria-pressed="true" data-state="connecting" title="Synced: slide changes follow everyone in this room. Click to browse on your own."><i></i><span>Synced</span></button>
   <script>
-    const COMPETITORS = [
-      { id: 'cursor', name: 'Cursor', logo: '/img/logos/cursor.svg', url: 'https://cursor.com', domain: 'cursor.com', x: 22.8, y: 20.5, company: 'Anysphere — AI dev-tools company building AI-native software creation environments.', tool: 'Forked VS Code IDE with predictive Tab edits, inline diffs, and multi-file Composer agents.', why: 'Reimagine the code editor from first principles around AI instead of bolting chat onto a legacy IDE.', creator: 'Michael Truell, Sualeh Asif, Aman Sanger & Arvid Lunnemark (MIT, 2022).' },
-      { id: 'claude', name: 'Claude Code', logo: '/img/logos/claude.svg', url: 'https://claude.com/product/claude-code', domain: 'claude.com', x: 30.2, y: 29.5, company: 'Anthropic — Frontier AI safety & research lab behind the Claude model family.', tool: 'First-party agentic coding CLI, IDE extension, and desktop app powered exclusively by Claude.', why: 'Give developers a deeply tuned, direct agent harness for Claude without third-party middleware.', creator: 'Anthropic (Dario & Daniela Amodei; Claude Code led by Boris Cherny).' },
-      { id: 'codex', name: 'Codex', logo: '/img/logos/codex.svg', url: 'https://openai.com/codex', domain: 'openai.com/codex', x: 26.2, y: 41.2, company: 'OpenAI — Frontier AI research lab behind ChatGPT and the GPT / reasoning model line.', tool: 'Official coding CLI, app-server, and desktop agent environment tied to ChatGPT plans.', why: 'Turn ChatGPT subscriptions into sandboxed local & cloud coding agents for multi-step repo tasks.', creator: 'OpenAI (Sam Altman, Greg Brockman & team).' },
-      { id: 'antigravity', name: 'Antigravity IDE', logo: '/img/logos/antigravity.svg', url: 'https://antigravity.google', domain: 'antigravity.google', x: 44.2, y: 36.8, company: 'Google DeepMind — Google’s unified frontier AI research and product lab.', tool: 'Agent-first IDE and CLI built around Gemini models, browser actuation, and autonomous subagents.', why: 'Shift engineering from line-by-line editing to supervising asynchronous agent missions end-to-end.', creator: 'Google DeepMind (project led by Varun Mohan, former co-founder & CEO of Windsurf).' },
-      { id: 'zed', name: 'Zed (ACP)', logo: '/img/logos/zed.svg', url: 'https://zed.dev', domain: 'zed.dev', x: 48.8, y: 16.2, company: 'Zed Industries — Independent company crafting ultra-fast collaborative tools in Rust.', tool: 'GPU-accelerated open-source Rust code editor with native Agent Client Protocol (ACP) support.', why: 'Eliminate Electron sluggishness with a native Rust editor fast enough for multiplayer & AI coding.', creator: 'Nathan Sobo, Antonio Scandurra & Max Brunsfeld (creators of Atom & Tree-sitter).' },
-      { id: 'conductor', name: 'Conductor', logo: '/img/logos/conductor.png', fullBleed: true, url: 'https://www.conductor.build', domain: 'conductor.build', x: 63.2, y: 26.5, company: 'Melty Labs (YC S24) — Acquired by Meta on Nov 4, 2026; standalone service winding down.', tool: 'macOS desktop orchestrator for running parallel Claude Code & Codex agents in git worktrees.', why: 'Let engineers supervise multiple parallel coding agents side-by-side without terminal chaos.', creator: 'Charlie Holtz & Jackson de Campos.' },
-      { id: 't3code', name: 'T3 Code', logo: '/img/logos/t3code.png', fullBleed: true, url: 'https://github.com/pingdotgg/t3code', domain: 'github.com/pingdotgg', x: 77.8, y: 45.6, company: 'Ping Labs (Ping.gg) — Dev-tools & media studio behind UploadThing, T3 Chat & T3 Stack.', tool: 'Open-source Electron desktop GUI wrapping Claude Code & Codex over a local Node server.', why: 'Provide a clean, opinionated standalone desktop UI for CLI coding agents without API markups.', creator: 'Theo Browne & the Ping.gg team (Julius Marminge, Mark & contributors).' },
-      { id: 'copilot', name: 'GitHub Copilot', logo: '/img/logos/copilot.svg', url: 'https://github.com/features/copilot', domain: 'github.com/copilot', x: 52.5, y: 54.0, company: 'GitHub (Microsoft) — World’s largest code-hosting and software collaboration platform.', tool: 'Multi-IDE AI autocomplete, chat, CLI, and coding-agent suite across VS Code, JetBrains & GitHub.', why: 'Embed AI assistance natively into enterprise repositories, PR reviews, and Microsoft seats.', creator: 'GitHub (originally built with OpenAI; evolved by GitHub Next & Microsoft).' },
-      { id: 'opencode', name: 'OpenCode', logo: '/img/logos/opencode.svg', fullBleed: true, url: 'https://opencode.ai', domain: 'opencode.ai', x: 68.0, y: 61.2, company: 'Anomaly / SST — Open-source developer infrastructure team behind Serverless Stack (SST).', tool: 'Open-source, terminal-first AI coding agent supporting 75+ frontier and local model providers.', why: 'Deliver a fast, hackable, vendor-neutral open-source alternative to closed first-party CLIs.', creator: 'Dax Raad, Frank Wang & Jay V (creators of SST).' }
-    ];
-
-    const CLANKER_NOW = {
-      id: 'clanker', name: 'Clanker Controller v0.2', logo: '/img/logos/clanker.svg', url: '/v1-ui', domain: 'Current Build',
-      x: 57.8, y: 40.8,
-      company: 'Independent Open-Source Project — Local-first, zero-telemetry, zero VC lock-in.',
-      tool: 'Multi-vendor VS Code agent controller with F9 dictation, usage rings, and overnight auto-continue.',
-      why: 'Unify your BYOS coding CLIs inside one calm cockpit—today coupled to VS Code’s process lifetime.',
-      creator: 'Alex Ettl & Jonas.'
-    };
-    const CLANKER_GOAL = {
-      id: 'clanker', name: 'Clanker Controller v1.0', logo: '/img/logos/clanker.svg', url: '/v1-ui', domain: '/v1-ui Demo',
-      x: 86.8, y: 15.0,
-      company: 'Independent Open-Source Project — Local-first, zero-telemetry, zero VC lock-in.',
-      tool: 'Shared ~15 MB Rust daemon (clankerd) powering VS Code, Android Studio, Tauri v2 & slim Phone Remote.',
-      why: 'Combine multi-vendor reach, voice-first craft, inline visuals, and crash-proof autonomy in the top-right.',
-      creator: 'Alex Ettl & Jonas.'
-    };
-
-    function createCompNode(item, opts = {}) {
-      const a = document.createElement('a');
-      a.className = 'comp-node' + (item.fullBleed ? ' full-bleed' : '') + (opts.isClanker ? ' is-clanker' : '') + (opts.isGhost ? ' is-ghost' : '');
-      a.href = item.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
-      a.style.setProperty('--x', item.x + '%'); a.style.setProperty('--y', item.y + '%');
-      a.dataset.compId = item.id;
-      a.setAttribute('aria-label', `${item.name} — ${item.domain}`);
-      a.innerHTML = `<img src="${item.logo}" alt="${item.name}" />${opts.tag ? `<span class="badge-tag">${opts.tag}</span>` : ''}`;
-      const show = () => { highlightLinkedComp(item.id, true); openHoverCard(a, { type: 'competitor', item }); };
-      const hide = () => { highlightLinkedComp(item.id, false); closeHoverCard(); };
-      a.addEventListener('mouseenter', show); a.addEventListener('mouseleave', hide);
-      a.addEventListener('focus', show); a.addEventListener('blur', hide);
-      return a;
-    }
-    function highlightLinkedComp(id, on) {
-      document.querySelectorAll(`.comp-node[data-comp-id="${id}"]`).forEach((el) => el.classList.toggle('is-linked', on));
-    }
-
-    const matrixNow = document.getElementById('matrixNow');
-    const matrixGoal = document.getElementById('matrixGoal');
-    COMPETITORS.forEach((c) => { matrixNow.appendChild(createCompNode(c)); matrixGoal.appendChild(createCompNode(c)); });
-    matrixNow.appendChild(createCompNode(CLANKER_NOW, { isClanker: true, tag: 'v0.2' }));
-    matrixGoal.appendChild(createCompNode(CLANKER_NOW, { isGhost: true, tag: 'v0.2' }));
-    matrixGoal.appendChild(createCompNode(CLANKER_GOAL, { isClanker: true, tag: 'v1.0' }));
-
     const hoverCard = document.getElementById('hoverCard');
+    async function renderLandscape() {
+      const response = await fetch('/landscape.json');
+      if (!response.ok) throw Error('Landscape unavailable');
+      const { reviewed, rows } = await response.json();
+      document.getElementById('market').style.setProperty('--tasks', rows.length);
+      const names = new Set(rows.flatMap(row => row.peers.map(peer => peer[0])));
+      document.getElementById('marketDate').textContent = names.size + ' products · ' + reviewed;
+      for (const row of rows) {
+        const line = document.createElement('div');
+        line.className = 'market-row';
+        const job = document.createElement('h3');
+        job.textContent = row.job;
+        const others = document.createElement('div');
+        const sources = document.createElement('nav');
+        sources.setAttribute('aria-label', row.job + ' sources');
+        for (const [name, kind, url, evidence] of row.peers) {
+          const link = document.createElement('a');
+          link.href = url;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          link.textContent = name;
+          const show = () => openHoverCard(link, {kicker: kind, title: name, body: evidence, foot: 'View documentation ↗'});
+          link.addEventListener('mouseenter', show);
+          link.addEventListener('focus', show);
+          link.addEventListener('mouseleave', closeHoverCard);
+          link.addEventListener('blur', closeHoverCard);
+          sources.append(link);
+        }
+        const summary = document.createElement('p');
+        summary.textContent = row.summary;
+        others.append(sources, summary);
+        const ours = document.createElement('p');
+        ours.textContent = row.clanker;
+        const fit = document.createElement('strong');
+        fit.dataset.fit = fit.textContent = row.verdict;
+        line.append(job, others, ours, fit);
+        document.getElementById('market').append(line);
+      }
+    }
+    renderLandscape().catch(() => { document.getElementById('market').textContent = 'Comparison unavailable. Reload or open the evidence in Atlas.'; });
+
     function openHoverCard(el, payload) {
-      if (payload.type === 'competitor') {
-        const it = payload.item;
-        hoverCard.innerHTML = `
-          <div class="hc-head">
-            <div class="hc-logo${it.fullBleed ? ' full-bleed' : ''}"><img src="${it.logo}" alt="" /></div>
-            <div><div class="hc-kicker">${it.id === 'clanker' ? 'Clanker Controller' : 'Competitor'}</div><div class="hc-title">${it.name}</div></div>
-            <span class="hc-domain">${it.domain} &nearr;</span>
-          </div>
-          <dl class="hc-grid">
-            <dt>Company</dt><dd>${it.company}</dd>
-            <dt>Tool</dt><dd>${it.tool}</dd>
-            <dt>Why</dt><dd>${it.why}</dd>
-            <dt>Creators</dt><dd><strong>${it.creator}</strong></dd>
-          </dl>
-          <div class="hc-foot">Click icon to open ${it.domain} &nearr;</div>`;
-      } else {
-        hoverCard.innerHTML = `
-          <div class="hc-kicker">${payload.kicker || ''}</div>
-          <div class="hc-title" style="margin-bottom:7px">${payload.title || ''}</div>
-          <p class="hc-body">${payload.body || ''}</p>
-          ${payload.foot ? `<div class="hc-foot">${payload.foot}</div>` : ''}`;
+      hoverCard.replaceChildren();
+      for (const key of ['kicker', 'title', 'body', 'foot']) {
+        if (!payload[key]) continue;
+        const field = document.createElement('div');
+        field.className = 'hc-' + key;
+        field.textContent = payload[key];
+        hoverCard.append(field);
       }
       hoverCard.classList.add('is-open');
       hoverCard.setAttribute('aria-hidden', 'false');

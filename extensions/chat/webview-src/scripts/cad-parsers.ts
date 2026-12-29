@@ -573,6 +573,339 @@
     };
   }
 
+  // ---------- Smart Subject Focus Framing ----------
+  // Separates studio floors, cycloramas, sky domes, and distant context neighborhoods
+  // from the hero subject so previews open framed on what matters while keeping context visible.
+  const FOCUS_BG_NAME_RE = /(?:^|[\s._-])(floor|ground|terrain|site|cyclorama|backdrop|sweep|shadow[_ -]?catcher|sky[_ -]?dome|skydome|skybox|horizon|world|environment|env(?:ironment)?|stage|grid|infinite|landscape|surround(?:ings)?|neighborhood|neighbourhood|context|street|road|pavement|sidewalk|water|ocean|sea|grass|lawn)(?:$|[\s._-\d])/i;
+  const FOCUS_GENERIC_PLANE_RE = /^plane(?:\.\d+)?$/i;
+
+  function focusBoundsOfParts(parts, indices) {
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    let count = 0;
+    for (const idx of indices) {
+      const b = parts[idx]?.bounds;
+      if (!b?.min || !b?.max) continue;
+      count++;
+      for (let a = 0; a < 3; a++) {
+        if (b.min[a] < lo[a]) lo[a] = b.min[a];
+        if (b.max[a] > hi[a]) hi[a] = b.max[a];
+      }
+    }
+    if (!count || !Number.isFinite(lo[0])) return null;
+    const size = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+    const center = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2];
+    const radius = Math.max(1e-4, Math.hypot(size[0], size[1], size[2]) / 2);
+    return { min: lo, max: hi, size, center, radius };
+  }
+
+  function focusAxesForUp(upAxis) {
+    const w = upAxis === 'x' ? 0 : upAxis === 'y' ? 1 : 2;
+    return { u: (w + 1) % 3, v: (w + 2) % 3, w };
+  }
+
+  function focusYawPitchFromForward(forward, upAxis) {
+    const len = Math.hypot(forward[0], forward[1], forward[2]);
+    if (!(len > 1e-8)) return null;
+    const f = [forward[0] / len, forward[1] / len, forward[2] / len];
+    const { u, v, w } = focusAxesForUp(upAxis);
+    // Viewer orbit dir points FROM target TOWARD eye (-forward).
+    const d0 = -f[u], d1 = -f[v], d2 = -f[w];
+    const yaw = Math.atan2(d0, -d1);
+    const pitch = Math.max(-Math.PI / 2 + 0.05, Math.min(Math.PI / 2 - 0.05, Math.asin(Math.max(-1, Math.min(1, d2)))));
+    return { yaw, pitch };
+  }
+
+  function focusIsBlenderDefaultCamera(cam) {
+    if (cam.isDefault) return true;
+    if (cam.target || cam.focusDistance) return false;
+    const e = cam.eye;
+    if (!Array.isArray(e) || e.length !== 3) return false;
+    const dist = Math.hypot(e[0] - 7.358891, e[1] - (-6.925791), e[2] - 4.958309);
+    return dist < 0.06;
+  }
+
+  function weightedMedian(pairs) {
+    if (!pairs.length) return 0;
+    pairs.sort((a, b) => a[0] - b[0]);
+    let total = 0;
+    for (const [, wt] of pairs) total += wt;
+    const half = total * 0.5;
+    let acc = 0;
+    for (const [val, wt] of pairs) {
+      acc += wt;
+      if (acc >= half) return val;
+    }
+    return pairs[pairs.length - 1][0];
+  }
+
+  function resolveSceneFocus(scene, { upAxis = 'z', focusHint = '' } = {}) {
+    if (!scene || scene.mode !== '3d' || scene.toolpath || scene.cloud || !Array.isArray(scene.parts) || !scene.parts.length || !scene.bounds) {
+      return null;
+    }
+    const parts = scene.parts;
+    const allIndices = [];
+    for (let i = 0; i < parts.length; i++) {
+      if (parts[i]?.bounds && !parts[i].hidden) allIndices.push(i);
+    }
+    if (!allIndices.length) return null;
+
+    // Stage 1: Explicit caller focus hint (e.g. part/collection name) or Blender `clanker_focus` tag.
+    const hint = String(focusHint || '').trim().toLowerCase();
+    if (hint) {
+      const tokens = hint.split(',').map((t) => t.trim()).filter(Boolean);
+      const matched = allIndices.filter((i) => {
+        const nm = String(parts[i].name || '').toLowerCase();
+        return tokens.some((tok) => nm.includes(tok));
+      });
+      if (matched.length && matched.length < allIndices.length) {
+        const bounds = focusBoundsOfParts(parts, matched);
+        if (bounds) {
+          const focusParts = new Set(matched);
+          const excludedParts = new Set(allIndices.filter((i) => !focusParts.has(i)));
+          return { center: bounds.center, radius: bounds.radius, bounds, focusParts, excludedParts, source: 'focus-hint', reason: `Focused on "${focusHint}"` };
+        }
+      }
+    }
+    const tagged = allIndices.filter((i) => parts[i].focus === true);
+    if (tagged.length && tagged.length < allIndices.length) {
+      const bounds = focusBoundsOfParts(parts, tagged);
+      if (bounds) {
+        const focusParts = new Set(tagged);
+        const excludedParts = new Set(allIndices.filter((i) => !focusParts.has(i)));
+        return { center: bounds.center, radius: bounds.radius, bounds, focusParts, excludedParts, source: 'explicit-focus', reason: 'Focused on tagged subject' };
+      }
+    }
+
+    // Stage 2: Structural background / studio floor / cyclorama / sky-dome exclusion.
+    const { u, v, w } = focusAxesForUp(upAxis);
+    let active = allIndices.slice();
+    const excludedParts = new Set<number>();
+    if (active.length >= 2) {
+      const maxPasses = Math.min(8, active.length - 1);
+      for (let pass = 0; pass < maxPasses && active.length >= 2; pass++) {
+        let totalActiveTris = 0;
+        for (const i of active) totalActiveTris += Math.max(1, Number(parts[i].triCount) || 0);
+        const byRadius = active.slice().sort((a, b) => (parts[b].bounds.radius || 0) - (parts[a].bounds.radius || 0));
+        let removed = -1;
+        for (const cand of byRadius.slice(0, 4)) {
+          const rest = active.filter((i) => i !== cand);
+          const restBounds = focusBoundsOfParts(parts, rest);
+          if (!restBounds) continue;
+          const b = parts[cand].bounds;
+          const hu = Math.max(1e-6, b.size[u]);
+          const hv = Math.max(1e-6, b.size[v]);
+          const hw = Math.max(0, b.size[w]);
+          const spanH = Math.max(hu, hv);
+          const areaH = Math.max(1e-12, hu * hv);
+          const restSpanH = Math.max(1e-6, restBounds.size[u], restBounds.size[v]);
+          const restAreaH = Math.max(1e-12, Math.max(1e-6, restBounds.size[u]) * Math.max(1e-6, restBounds.size[v]));
+          const spanRatio = spanH / restSpanH;
+          const diagRatio = b.radius / Math.max(1e-6, restBounds.radius);
+          const flatRatio = hw / spanH;
+          const candTris = Math.max(1, Number(parts[cand].triCount) || 0);
+          const restTris = Math.max(1, totalActiveTris - candTris);
+          const triShare = candTris / Math.max(1, totalActiveTris);
+          const densityRatio = (candTris / areaH) / Math.max(1e-12, restTris / restAreaH);
+          const name = String(parts[cand].name || '');
+          const isNamedBg = FOCUS_BG_NAME_RE.test(name);
+          const isGenericPlane = FOCUS_GENERIC_PLANE_RE.test(name.trim());
+          const slack = b.radius * 0.04;
+          const encloses = b.min[0] <= restBounds.min[0] + slack && b.max[0] >= restBounds.max[0] - slack
+            && b.min[1] <= restBounds.min[1] + slack && b.max[1] >= restBounds.max[1] - slack
+            && b.min[2] <= restBounds.min[2] + slack && b.max[2] >= restBounds.max[2] - slack;
+
+          const isGiantFlatFloor = flatRatio < 0.08 && spanRatio >= 3.5 && (triShare < 0.15 || densityRatio < 0.04 || isNamedBg || isGenericPlane);
+          const isNamedGroundPlane = isNamedBg && flatRatio < 0.05 && spanRatio >= 1.05 && triShare < 0.12 && densityRatio < 0.05;
+          const isCycloramaSweep = flatRatio < 0.65 && isNamedBg && spanRatio >= 3.0 && densityRatio < 0.05;
+          const isEnclosingShell = encloses && diagRatio >= 3.5 && (triShare < 0.15 || densityRatio < 0.03 || isNamedBg);
+          const isNamedBackdrop = isNamedBg && diagRatio >= 2.2 && densityRatio < 0.08;
+
+          if (isGiantFlatFloor || isNamedGroundPlane || isCycloramaSweep || isEnclosingShell || isNamedBackdrop) {
+            removed = cand;
+            break;
+          }
+        }
+        if (removed < 0) break;
+        excludedParts.add(removed);
+        active = active.filter((i) => i !== removed);
+      }
+    }
+
+    // Stage 3: Spatial detail-density hero cluster (hero building inside low-poly neighborhood context).
+    let clusterTriggered = false;
+    if (active.length >= 4) {
+      const fgBounds = focusBoundsOfParts(parts, active);
+      if (fgBounds && fgBounds.radius > 1e-4) {
+        const med = [0, 1, 2].map((axis) => weightedMedian(active.map((i) => [parts[i].bounds.center[axis], Math.max(1, Number(parts[i].triCount) || 1)])));
+        let totalTris = 0;
+        for (const i of active) totalTris += Math.max(1, Number(parts[i].triCount) || 1);
+        const byDist = active.slice().sort((a, b) => {
+          const ca = parts[a].bounds.center, cb = parts[b].bounds.center;
+          const da = Math.hypot(ca[0] - med[0], ca[1] - med[1], ca[2] - med[2]);
+          const db = Math.hypot(cb[0] - med[0], cb[1] - med[1], cb[2] - med[2]);
+          return da - db;
+        });
+        const core = [];
+        let accTris = 0;
+        for (const i of byDist) {
+          core.push(i);
+          accTris += Math.max(1, Number(parts[i].triCount) || 1);
+          if (core.length >= 3 && accTris >= totalTris * 0.85) break;
+        }
+        if (core.length >= 3 && core.length < active.length) {
+          let coreBounds = focusBoundsOfParts(parts, core);
+          if (coreBounds) {
+            // Pull in any touching/adjacent trim parts belonging to the hero cluster.
+            const pad = coreBounds.radius * 0.15;
+            const coreSet = new Set(core);
+            for (const i of byDist) {
+              if (coreSet.has(i)) continue;
+              const b = parts[i].bounds;
+              const touches = b.max[0] >= coreBounds.min[0] - pad && b.min[0] <= coreBounds.max[0] + pad
+                && b.max[1] >= coreBounds.min[1] - pad && b.min[1] <= coreBounds.max[1] + pad
+                && b.max[2] >= coreBounds.min[2] - pad && b.min[2] <= coreBounds.max[2] + pad;
+              if (touches && b.radius <= coreBounds.radius * 1.2) coreSet.add(i);
+            }
+            const expandedCore = [...coreSet];
+            coreBounds = focusBoundsOfParts(parts, expandedCore);
+            const outer = active.filter((i) => !coreSet.has(i));
+            if (coreBounds && outer.length >= 2 && coreBounds.radius < fgBounds.radius * 0.35) {
+              const coreShareParts = expandedCore.length / active.length;
+              const outerTris = outer.reduce((s, i) => s + Math.max(1, Number(parts[i].triCount) || 1), 0);
+              const coreTris = Math.max(1, totalTris - outerTris);
+              const outerVol = Math.max(1e-6, fgBounds.radius * fgBounds.radius * fgBounds.radius);
+              const coreVol = Math.max(1e-6, coreBounds.radius * coreBounds.radius * coreBounds.radius);
+              const outerDensity = outerTris / outerVol;
+              const coreDensity = coreTris / coreVol;
+              const outerContextNamed = outer.some((i) => FOCUS_BG_NAME_RE.test(String(parts[i].name || '')));
+              if (coreShareParts >= 0.4 || outerDensity < coreDensity * 0.08 || outerContextNamed) {
+                for (const i of outer) excludedParts.add(i);
+                active = expandedCore;
+                clusterTriggered = true;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    const fgBounds = focusBoundsOfParts(parts, active) || scene.bounds;
+    const fgSet = new Set(active);
+
+    // Stage 4: Authored non-default scene camera (e.g. Blender hero/detail camera aimed at a specific part of a neighborhood).
+    if (Array.isArray(scene.cameras) && scene.cameras.length) {
+      const cam = scene.cameras.find((c) => c && c.active !== false && !focusIsBlenderDefaultCamera(c))
+        || (!focusIsBlenderDefaultCamera(scene.cameras[0]) ? scene.cameras[0] : null);
+      if (cam && Array.isArray(cam.eye) && Array.isArray(cam.forward)) {
+        const fLen = Math.hypot(cam.forward[0], cam.forward[1], cam.forward[2]);
+        const angles = fLen > 1e-8 ? focusYawPitchFromForward(cam.forward, upAxis) : null;
+        if (angles && !cam.ymag) {
+          const fwd = [cam.forward[0] / fLen, cam.forward[1] / fLen, cam.forward[2] / fLen];
+          const fov = Number.isFinite(cam.yfov) && cam.yfov > 0.05 && cam.yfov < 2.8 ? cam.yfov : (34 * Math.PI) / 180;
+          const tanHalf = Math.tan(fov * 0.5);
+          const tanCone = Math.tan(fov * 0.62);
+          const sceneMaxDist = Math.max(1, scene.bounds.radius * 50);
+
+          // 4a. Camera with explicit Blender target (TRACK_TO / DAMPED_TRACK / DOF focus_object).
+          if (Array.isArray(cam.target) && cam.target.length === 3) {
+            const toT = [cam.target[0] - cam.eye[0], cam.target[1] - cam.eye[1], cam.target[2] - cam.eye[2]];
+            const dist = toT[0] * fwd[0] + toT[1] * fwd[1] + toT[2] * fwd[2];
+            if (dist > 1e-4 && dist < sceneMaxDist) {
+              const viewHalf = dist * tanHalf;
+              const nearParts = active.filter((i) => {
+                const c = parts[i].bounds.center;
+                const r = parts[i].bounds.radius;
+                const d = Math.hypot(c[0] - cam.target[0], c[1] - cam.target[1], c[2] - cam.target[2]);
+                return r <= viewHalf * 6 && d <= viewHalf * 1.8 + r;
+              });
+              const targetBounds = (nearParts.length ? focusBoundsOfParts(parts, nearParts) : null) || fgBounds;
+              const radius = Math.max(1e-4, Math.min(targetBounds.radius, viewHalf * 1.4));
+              const focusParts = nearParts.length ? new Set(nearParts) : fgSet;
+              const camExcluded = new Set(allIndices.filter((i) => !focusParts.has(i)));
+              return {
+                center: [cam.target[0], cam.target[1], cam.target[2]],
+                radius,
+                customDist: dist,
+                bounds: targetBounds,
+                focusParts,
+                excludedParts: camExcluded,
+                yaw: angles.yaw,
+                pitch: angles.pitch,
+                source: 'scene-camera',
+                reason: `Framed from camera "${cam.name || 'Camera'}"`,
+              };
+            }
+          }
+
+          // 4b. Authored camera without constraint: find foreground parts inside its viewing cone.
+          const inCone = [];
+          for (const i of active) {
+            const b = parts[i].bounds;
+            const dx = b.center[0] - cam.eye[0], dy = b.center[1] - cam.eye[1], dz = b.center[2] - cam.eye[2];
+            const t = dx * fwd[0] + dy * fwd[1] + dz * fwd[2];
+            if (t <= 1e-4 || t > sceneMaxDist) continue;
+            const px = dx - fwd[0] * t, py = dy - fwd[1] * t, pz = dz - fwd[2] * t;
+            const perp = Math.hypot(px, py, pz);
+            if (perp <= t * tanCone + b.radius) {
+              const angleRatio = perp / Math.max(1e-4, t * tanHalf + b.radius);
+              const dofMatch = cam.focusDistance ? 1 / (1 + Math.abs(t - cam.focusDistance) / Math.max(0.25, cam.focusDistance * 0.5)) : 1;
+              const weight = Math.max(1, Number(parts[i].triCount) || 1) * dofMatch / (0.25 + angleRatio * angleRatio);
+              inCone.push({ idx: i, t, perp, weight });
+            }
+          }
+          if (inCone.length) {
+            const pivotT = cam.focusDistance && cam.focusDistance > 1e-4
+              ? cam.focusDistance
+              : weightedMedian(inCone.map((item) => [item.t, item.weight]));
+            const viewHalf = pivotT * tanHalf;
+            const depthBand = Math.max(viewHalf * 2.2, fgBounds.radius * 0.5);
+            const focused = inCone
+              .filter((item) => Math.abs(item.t - pivotT) <= depthBand && item.perp <= viewHalf * 1.45 + parts[item.idx].bounds.radius)
+              .map((item) => item.idx);
+            const picked = focused.length ? focused : inCone.map((item) => item.idx);
+            const pickedBounds = focusBoundsOfParts(parts, picked) || fgBounds;
+            const rayPivot = [cam.eye[0] + fwd[0] * pivotT, cam.eye[1] + fwd[1] * pivotT, cam.eye[2] + fwd[2] * pivotT];
+            // If the focused cluster center sits close to the camera axis, pivot right on it for natural orbiting.
+            const offset = Math.hypot(pickedBounds.center[0] - rayPivot[0], pickedBounds.center[1] - rayPivot[1], pickedBounds.center[2] - rayPivot[2]);
+            const center = offset <= viewHalf * 0.65 ? pickedBounds.center : rayPivot;
+            const dist = Math.max(1e-4, (center[0] - cam.eye[0]) * fwd[0] + (center[1] - cam.eye[1]) * fwd[1] + (center[2] - cam.eye[2]) * fwd[2]);
+            const radius = Math.max(1e-4, Math.min(pickedBounds.radius, Math.max(dist * tanHalf * 0.9, pickedBounds.radius * 0.5)));
+            const focusParts = new Set(picked);
+            const camExcluded = new Set(allIndices.filter((i) => !focusParts.has(i)));
+            return {
+              center,
+              radius,
+              customDist: dist,
+              bounds: pickedBounds,
+              focusParts,
+              excludedParts: camExcluded,
+              yaw: angles.yaw,
+              pitch: angles.pitch,
+              source: 'scene-camera',
+              reason: `Framed from camera "${cam.name || 'Camera'}"`,
+            };
+          }
+        }
+      }
+    }
+
+    // Stage 5: Use geometric foreground / detail-cluster focus whenever background or distant context was separated.
+    if (excludedParts.size > 0 && fgBounds && fgBounds.radius < scene.bounds.radius * 0.75) {
+      return {
+        center: fgBounds.center,
+        radius: fgBounds.radius,
+        bounds: fgBounds,
+        focusParts: fgSet,
+        excludedParts,
+        source: clusterTriggered ? 'detail-cluster' : 'foreground-filter',
+        reason: clusterTriggered
+          ? `Focused on primary subject (${active.length}/${allIndices.length} parts)`
+          : `Ignored ${excludedParts.size} background ${excludedParts.size === 1 ? 'part' : 'parts'}`,
+      };
+    }
+    return null;
+  }
+
   function extractStepProgramHints(input) {
     const head = input instanceof Uint8Array
       ? new TextDecoder().decode(input.subarray(0, Math.min(8192, input.byteLength)))
@@ -1037,6 +1370,7 @@
           fillCount: p.fillCount,
           count: entityCount,
           ...(p.hidden ? { hidden: true } : {}),
+          ...(p.focus ? { focus: true } : {}),
           ...(p.role ? { role: p.role } : {}),
           ...(p.plate ? { plate: p.plate } : {}),
           ...(p.filament ? { filament: p.filament } : {}),
@@ -3828,7 +4162,8 @@
         const cf = mat?.pbrMetallicRoughness?.baseColorFactor;
         const col = Array.isArray(cf) && cf.length >= 3 ? rgbHex(cf[0] * 255, cf[1] * 255, cf[2] * 255) : '';
         const pIdx = parts.length;
-        parts.push({ id: `gltf-${pIdx + 1}`, name: mesh.name || label || `Mesh ${pIdx + 1}`, color: col, protoKey: `gltf:${meshIdx}:${pi}` });
+        const nodeFocus = Boolean(json.nodes?.[nodeIdx]?.extras?.clankerFocus || mesh.extras?.clankerFocus);
+        parts.push({ id: `gltf-${pIdx + 1}`, name: mesh.name || label || `Mesh ${pIdx + 1}`, color: col, protoKey: `gltf:${meshIdx}:${pi}`, ...(nodeFocus ? { focus: true } : {}) });
         const id = idx?.data;
         const nRefs = idx ? idx.count : pos.count;
         const nTris = strip || fan ? Math.max(0, nRefs - 2) : Math.floor(nRefs / 3);
@@ -4017,7 +4352,26 @@
         const rot = Float64Array.from(world); rot[12] = rot[13] = rot[14] = 0;
         putPoint(forward, 0, rot, 0, 0, -1);
         putPoint(up, 0, rot, 0, 1, 0);
-        cameras.push({ name: node.name || cam.name || `Camera ${cameras.length + 1}`, eye, forward, up, ...(cam.type === 'orthographic' ? { ymag: cam.orthographic?.ymag || 1 } : { yfov: cam.perspective?.yfov || 0.7 }) });
+        const fLen = Math.hypot(forward[0], forward[1], forward[2]) || 1;
+        forward[0] /= fLen; forward[1] /= fLen; forward[2] /= fLen;
+        const uLen = Math.hypot(up[0], up[1], up[2]) || 1;
+        up[0] /= uLen; up[1] /= uLen; up[2] /= uLen;
+        const ex = node.extras || {};
+        let target = null;
+        if (Array.isArray(ex.clankerTarget) && ex.clankerTarget.length === 3) {
+          target = [0, 0, 0];
+          putPoint(target, 0, ident, Number(ex.clankerTarget[0]) || 0, Number(ex.clankerTarget[1]) || 0, Number(ex.clankerTarget[2]) || 0);
+        }
+        cameras.push({
+          name: node.name || cam.name || `Camera ${cameras.length + 1}`,
+          eye, forward, up,
+          ...(cam.type === 'orthographic' ? { ymag: cam.orthographic?.ymag || 1 } : { yfov: cam.perspective?.yfov || 0.7 }),
+          ...(ex.clankerActive != null ? { active: Boolean(ex.clankerActive) } : {}),
+          ...(ex.clankerDefaultCamera ? { isDefault: true } : {}),
+          ...(target ? { target } : {}),
+          ...(typeof ex.clankerTargetName === 'string' && ex.clankerTargetName ? { targetName: ex.clankerTargetName } : {}),
+          ...(Number.isFinite(ex.clankerFocusDistance) && Number(ex.clankerFocusDistance) > 0 ? { focusDistance: Number(ex.clankerFocusDistance) } : {}),
+        });
       }
       const ownParts = [];
       for (let idx = before; idx < parts.length; idx++) ownParts.push({ kind: 'part', part: idx });
@@ -7219,7 +7573,7 @@
   const api = {
     CAD_3D_EXTS, CAD_2D_EXTS, CAD_EXTS, GERBER_EXTS, EXCELLON_EXTS, CPL_EXTS,
     SOURCE_PROGRAM_RULES, listCadProgramDefaults, detectSourceProgram, extractStepProgramHints, extractIgesProgramHints,
-    detectAutoOrientation, resolveSceneOrientation,
+    detectAutoOrientation, resolveSceneOrientation, resolveSceneFocus,
     isCadExt, formatLabel, inflateRaw,
     parseSTL, parseOBJ, parseOBJStream, parseSTEP, parseIGES, parse3MF, parsePLY, parseSplat, parseSPZ, parseGLTF, poseRig, parseOFF, parseAMF, parseDXF, parseDWG, parseGerber, parseExcellon, parsePickAndPlace, parseCad, finalizeScene, partColor, encodeScene, decodeScene, buildMeshData, buildMeshDataPackedStep,
   };

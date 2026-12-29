@@ -4,19 +4,25 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const {
+  INTERRUPT_DIRECTIVE,
+  classifyInterruptStream,
   looksLikeSideQuestion,
   classifyMidTurnMode,
+  buildNativeSideQuestionPrompt,
   buildSideQuestionPrompt,
   normalizeCtrlEnterBehavior,
   shouldBranch,
   buildBranchPrefix,
   branchExcerpt,
 } = require('../lib/side-reply.ts') as {
+  INTERRUPT_DIRECTIVE: string;
+  classifyInterruptStream: (raw: string) => 'pending' | 'interrupt' | 'reply';
   shouldBranch: (running: { agent?: string | null; model?: string | null } | null, requested: { agent?: string | null; model?: string | null } | null) => boolean;
   buildBranchPrefix: (parentLabel: string) => string;
   branchExcerpt: (text: string, maxChars?: number) => string;
   looksLikeSideQuestion: (prompt: string) => boolean;
   classifyMidTurnMode: (input: { agent?: string | null; prompt: string; hasRunningTool?: boolean }) => 'side_question' | 'steer';
+  buildNativeSideQuestionPrompt: (question: string) => string;
   buildSideQuestionPrompt: (input: {
     question: string;
     recentMessages?: Array<{ role: string; text?: string }>;
@@ -58,7 +64,7 @@ test('classifyMidTurnMode picks side_question for blocked tool questions and ste
   );
 });
 
-test('buildSideQuestionPrompt includes live running command, elapsed time, output tail, and read-only guard', () => {
+test('buildSideQuestionPrompt includes live running command, elapsed time, output tail, and interrupt escalation authority', () => {
   const now = 1_700_000_600_000;
   const prompt = buildSideQuestionPrompt({
     question: 'Hey, is it fine that this has been running for 10 minutes?',
@@ -77,12 +83,34 @@ test('buildSideQuestionPrompt includes live running command, elapsed time, outpu
     ],
     now,
   });
-  assert.match(prompt, /READ-ONLY — MAIN TURN IS STILL RUNNING/);
-  assert.match(prompt, /Do NOT edit files, do NOT run shell commands/);
+  assert.match(prompt, /MID-TURN MESSAGE WHILE MAIN TASK IS STILL RUNNING/);
+  assert.match(prompt, /\[\[CLANKER_INTERRUPT\]\]/);
+  assert.match(prompt, /NEVER say you have to wait for the other agent/);
+  assert.match(prompt, /do NOT edit files or run tools/);
   assert.match(prompt, /cargo build --release --workspace/);
   assert.match(prompt, /running for 10m/);
   assert.match(prompt, /Compiling clankerd v0\.6\.2/);
   assert.match(prompt, /Hey, is it fine that this has been running for 10 minutes\?/);
+});
+
+test('buildNativeSideQuestionPrompt grants interrupt escalation authority while keeping questions undisturbed', () => {
+  const wrapped = buildNativeSideQuestionPrompt('Change the slide colors to dark navy.');
+  assert.match(wrapped, /\[\[CLANKER_INTERRUPT\]\]/);
+  assert.match(wrapped, /without interrupting/);
+  assert.match(wrapped, /Change the slide colors to dark navy\./);
+});
+
+test('classifyInterruptStream buffers partial prefixes, detects exact directive, and releases normal replies immediately', () => {
+  assert.equal(classifyInterruptStream(''), 'pending');
+  assert.equal(classifyInterruptStream('   '), 'pending');
+  assert.equal(classifyInterruptStream('['), 'pending');
+  assert.equal(classifyInterruptStream('[[CLANKER_'), 'pending');
+  assert.equal(classifyInterruptStream('  `[[CLANKER_INT'), 'pending');
+  assert.equal(classifyInterruptStream(INTERRUPT_DIRECTIVE), 'interrupt');
+  assert.equal(classifyInterruptStream('  [[clanker_interrupt]]\n'), 'interrupt');
+  assert.equal(classifyInterruptStream('```text\n[[CLANKER_INTERRUPT]]\n```'), 'interrupt');
+  assert.equal(classifyInterruptStream('Yes, it is still compiling.'), 'reply');
+  assert.equal(classifyInterruptStream('[' + 'note]'), 'reply');
 });
 
 test('normalizeCtrlEnterBehavior defaults to steer and accepts interrupt', () => {

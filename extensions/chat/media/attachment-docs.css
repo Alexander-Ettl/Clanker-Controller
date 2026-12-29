@@ -20,7 +20,14 @@
 .msg-attachments .attachment-doc { --tile-size: 40px; border-radius: calc(var(--bubble-radius) - var(--bubble-pad-y) - var(--chip-pad)); corner-shape: squircle; padding: 6px 6px 10px; }
 .attachment-chip.is-marked img { box-shadow: 0 0 0 1.5px var(--accent); }
 
-.image-lightbox.is-doc .image-lightbox-frame { width: min(960px, 100%); height: auto; max-height: calc(100% - 28px); }
+.image-lightbox.is-doc .image-lightbox-shell { width: 100%; }
+.image-lightbox.is-doc .image-lightbox-frame { width: min(1520px, calc(100vw - 116px)); height: auto; max-height: calc(100dvh - 32px); }
+.image-lightbox.is-doc:not(.is-gallery) .image-lightbox-frame { width: min(1560px, calc(100vw - 40px)); }
+.image-lightbox.is-doc:has(.office-preview, .doc-slides) .image-lightbox-shell { height: 100%; }
+.image-lightbox.is-doc:has(.office-preview, .doc-slides) .image-lightbox-frame { width: min(1600px, calc(100vw - 116px)); height: calc(100dvh - 36px); max-height: calc(100dvh - 36px); }
+.image-lightbox.is-doc:not(.is-gallery):has(.office-preview, .doc-slides) .image-lightbox-frame { width: min(1640px, calc(100vw - 40px)); }
+.image-lightbox.is-doc:not(:has(.is-cad-body)) .doc-preview > .doc-preview-head:not(:has(button)) { display: none; }
+.image-lightbox.is-doc:not(:has(.is-cad-body)) .doc-preview > .doc-preview-head { padding: 7px 14px; background: transparent; }
 .image-lightbox-open, :is(.image-lightbox-markup, .preview-point-tool) { flex-shrink: 0; height: 30px; min-width: 30px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0; border: 1px solid rgb(var(--ink) / 0.16); border-radius: 999px; background: rgba(20, 20, 24, 0.58); -webkit-backdrop-filter: blur(16px) saturate(180%); backdrop-filter: blur(16px) saturate(180%); box-shadow: 0 4px 14px rgb(0 0 0 / calc(0.28 * var(--shadow-k))), inset 0 1px 0 rgb(var(--sheen) / 0.12); color: #f4f4f5; font: 500 12px/1 var(--vscode-font-family, var(--font-text)); cursor: pointer; transition: background 0.18s var(--eo-ease), transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1); }
 :is(.image-lightbox-markup, .preview-point-tool) { padding: 0 12px 0 10px; }
 .image-lightbox-open svg, :is(.image-lightbox-markup, .preview-point-tool) svg { width: 14px; height: 14px; }
@@ -62,12 +69,12 @@
 .doc-docx-img { display: block; max-width: 100%; max-height: 420px; width: auto; height: auto; margin: 0.65em auto; border-radius: 8px; corner-shape: squircle; box-shadow: 0 4px 16px rgb(0 0 0 / calc(0.22 * var(--shadow-k))); }
 
 .doc-slides { display: flex; flex-direction: column; min-height: 360px; height: 100%; }
-.doc-slide-stage { flex: 1 1 auto; display: grid; place-items: center; padding: 20px 24px; background: rgb(var(--ink) / 0.03); overflow: auto; }
+.doc-slide-stage { flex: 1 1 auto; display: grid; place-items: center; padding: 14px 18px; background: rgb(var(--ink) / 0.03); overflow: auto; }
 .doc-slide-card {
-  width: min(100%, 760px);
+  width: min(100%, calc((100dvh - 180px) * var(--slide-ar, 1.777)), 1420px);
   aspect-ratio: var(--slide-ar, 1.777);
   min-height: 260px;
-  max-height: 540px;
+  max-height: calc(100dvh - 180px);
   display: flex;
   flex-direction: column;
   overflow: auto;
@@ -102,13 +109,13 @@ body.vscode-light:not(.vscode-high-contrast-light) .doc-slide-card {
 .doc-slides.is-pptx-deck { min-height: 420px; }
 .pptx-workspace { flex: 1 1 auto; min-height: 0; display: flex; overflow: hidden; }
 .pptx-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
-.pptx-stage { flex: 1 1 auto; min-height: 290px; padding: 20px 22px; overflow: auto; container-type: inline-size; }
+.pptx-stage { flex: 1 1 auto; min-height: 290px; padding: 14px 18px; overflow: auto; container-type: inline-size; }
 .pptx-slide-card {
   position: relative;
-  width: min(100%, 660px);
+  width: min(100%, calc((100dvh - 190px) * var(--slide-ar, 1.777)), 1380px);
   aspect-ratio: var(--slide-ar, 1.777);
   min-height: 230px;
-  max-height: 440px;
+  max-height: calc(100dvh - 190px);
   overflow: hidden;
   border-radius: 10px;
   corner-shape: squircle;
@@ -636,7 +643,7 @@ body:not(.vscode-light) .pptx-row-covered { color: #fbbf24; }
 .doc-sheet-tab:hover { color: var(--text-primary); }
 .doc-sheet-tab[aria-selected="true"] { color: var(--text-primary); border-bottom-color: var(--accent); }
 .doc-sheet-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.doc-video { display: block; width: 100%; max-height: calc(100vh - 220px); background: #000; outline: none; }
+.doc-video { display: block; width: 100%; max-height: calc(100dvh - 124px); background: #000; outline: none; }
 .doc-audio { display: grid; justify-items: center; gap: 22px; padding: 34px 20px 30px; }
 .doc-audio-bars { display: flex; align-items: center; gap: 6px; height: 64px; }
 .doc-audio-bars i { width: 7px; height: calc(var(--h) * 64px); border-radius: 4px; corner-shape: squircle; background: var(--accent); opacity: 0.55; transition: opacity 0.3s var(--eo-ease); }
@@ -691,6 +698,59 @@ body:not(.vscode-light) .markup-bar .markup-swatch:not(.is-light)[aria-pressed="
 .image-color-bar { align-self: center; max-width: 100%; padding: 4px 6px; gap: 2px; }
 .image-color-group { gap: 6px; padding-left: 4px; }
 .image-color-label { color: var(--text-secondary); font: 500 11.5px/1 var(--vscode-font-family, var(--font-text)); white-space: nowrap; user-select: none; cursor: pointer; }
+.image-color-bar .image-bg-swatch-btn {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  margin: 0 3px 0 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  corner-shape: squircle;
+  background: transparent;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 0.16s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.14s var(--eo-ease);
+}
+.image-color-bar .image-bg-swatch-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  corner-shape: inherit;
+  background: repeating-conic-gradient(#eef1f5 0% 25%, #c5cdd9 0% 50%) 0 0 / 8px 8px;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.22);
+  pointer-events: none;
+  transition: background 0.15s var(--eo-ease);
+}
+body:not(.vscode-light) .image-color-bar .image-bg-swatch-fill {
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.24);
+}
+.image-color-bar .image-bg-swatch-btn.has-custom .image-bg-swatch-fill {
+  background: var(--custom-color);
+}
+.image-color-bar .image-bg-swatch-btn::after {
+  content: '';
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, #ff3b30, #ff9500, #ffd60a, #30d158, #00c7be, #0a84ff, #af52de, #ff2d55, #ff3b30);
+  box-shadow: inset 0 0 0 0.75px rgb(0 0 0 / 0.18), 0 0 0 1.5px rgb(var(--panel));
+  pointer-events: none;
+}
+.image-color-bar .image-bg-swatch-btn:hover { transform: scale(1.1); }
+.image-color-bar .image-bg-swatch-btn:active { transform: scale(0.95); }
+.image-color-bar .image-bg-swatch-btn[aria-expanded="true"] {
+  transform: scale(1.06);
+  box-shadow: 0 0 0 2px rgb(var(--panel)), 0 0 0 3.75px var(--accent);
+}
+.image-color-bar .image-bg-swatch-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .image-color-bar .markup-wheel-hex { flex: none; width: 78px; padding: 0 8px; }
 .image-color-bar .markup-wheel-hex::placeholder { color: var(--text-tertiary); font-weight: 500; }
 .image-color-bar .markup-cancel { height: 28px; padding: 0 10px; }
@@ -731,11 +791,14 @@ body:not(.vscode-light) .markup-bar .markup-swatch:not(.is-light)[aria-pressed="
 
 .markup-wheel-foot { width: 100%; display: flex; align-items: center; gap: 8px; }
 .markup-wheel-preview { width: 28px; height: 28px; border-radius: 9px; corner-shape: squircle; flex: none; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.18), 0 1px 3px rgb(0 0 0 / 0.12); }
+.markup-wheel-preview.is-checker { background: repeating-conic-gradient(#eef1f5 0% 25%, #c5cdd9 0% 50%) 0 0 / 8px 8px; }
 .markup-wheel-hex { flex: 1 1 auto; min-width: 0; height: 28px; padding: 0 9px; border-radius: 9px; corner-shape: squircle; border: 1px solid rgb(var(--ink) / 0.14); background: rgb(var(--ink) / 0.05); color: var(--text-primary); font: 600 12px/1 var(--font-mono); letter-spacing: 0.03em; outline: none; transition: border-color 0.15s var(--eo-ease), box-shadow 0.15s var(--eo-ease); }
 .markup-wheel-hex:focus { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent); }
 
 .markup-wheel-presets { width: 100%; display: flex; align-items: center; justify-content: space-between; padding-top: 2px; }
 .markup-wheel-preset { width: 22px; height: 22px; border-radius: 50%; border: 0; padding: 0; background: var(--swatch); cursor: pointer; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.16); transition: transform 0.16s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.14s var(--eo-ease); }
+.markup-wheel-preset.is-checker { background: repeating-conic-gradient(#eef1f5 0% 25%, #c5cdd9 0% 50%) 0 0 / 8px 8px; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.22); }
+.markup-wheel-preset[hidden] { display: none; }
 .markup-wheel-preset.is-light { box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.24); }
 body:not(.vscode-light) .markup-wheel-preset:not(.is-light) { box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.22); }
 .markup-wheel-preset:hover { transform: scale(1.14); }
@@ -940,7 +1003,13 @@ body .markup-editor .markup-stage.is-live-extending { box-shadow: none; }
 .cad-profile-item:hover { background: rgb(var(--ink) / 0.09); }
 .cad-profile-item[aria-checked="true"] { background: color-mix(in srgb, var(--accent) 20%, transparent); }
 .cad-profile-pill:focus-visible, .cad-profile-item:focus-visible, .cad-bom-row:focus-visible, .cad-drawer-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.cad-viewport.is-compact .cad-profile-pill { width: 24px; padding: 0; justify-content: center; }
+.cad-viewport.is-compact .cad-profile {
+  top: calc(10px + var(--cad-top, 0px));
+  right: 10px;
+  bottom: auto;
+  flex-direction: column-reverse;
+}
+.cad-viewport.is-compact .cad-profile-pill { width: 28px; height: 28px; padding: 0; border-radius: 14px; justify-content: center; }
 .cad-viewport.is-compact .cad-profile-pill span { display: none; }
 .cad-viewport.is-compact .cad-hud [data-action="snapshots"] { display: none; }
 .cad-kv-list { display: grid; gap: 3px; }
@@ -1016,23 +1085,24 @@ body .markup-editor .markup-stage.is-live-extending { box-shadow: none; }
   transform: translateX(-50%);
   max-width: calc(100% - 148px);
   flex-wrap: nowrap;
-  overflow-x: auto;
-  scrollbar-width: none;
-  padding: 2px;
+  gap: 3px;
+  overflow: hidden;
+  padding: 3px;
   border-radius: 999px;
-  background: rgb(24 24 26 / 0.90);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14);
+  background: rgb(24 24 26 / 0.88);
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  backdrop-filter: blur(14px) saturate(160%);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.28), inset 0 0 0 1px rgb(255 255 255 / 0.14);
 }
-.cad-viewport.is-compact .cad-hud > .cad-hud-group:last-child::-webkit-scrollbar { display: none; }
 .cad-viewport.is-compact .cad-hud > .cad-hud-group:last-child .cad-hud-seg {
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  padding: 0;
+  display: contents;
 }
-.cad-viewport.is-compact .cad-hud > .cad-hud-group:last-child .cad-hud-btn {
+.cad-viewport.is-compact .cad-hud > .cad-hud-group:last-child .cad-hud-btn,
+.cad-viewport.is-compact .cad-hud > .cad-hud-group:last-child .cad-hud-btn.is-icon {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  padding: 0;
   border: 0;
   background: transparent;
   box-shadow: none;
@@ -1040,6 +1110,9 @@ body .markup-editor .markup-stage.is-live-extending { box-shadow: none; }
   -webkit-backdrop-filter: none;
   border-radius: 50%;
   color: #ffffff;
+}
+.cad-viewport.is-compact .cad-hud > .cad-hud-group:last-child .cad-compact-hidden {
+  display: none !important;
 }
 .cad-viewport.is-compact .cad-hud > .cad-hud-group:last-child .cad-hud-btn:hover {
   background: rgb(255 255 255 / 0.16);
@@ -1080,7 +1153,7 @@ body .markup-editor .markup-stage.is-live-extending { box-shadow: none; }
 .cad-assembly-count { padding: 1.5px 5.5px; border-radius: 8px; corner-shape: squircle; background: rgb(var(--ink) / 0.09); color: var(--text-secondary); font: 600 10px/1.2 var(--font-mono); font-variant-numeric: tabular-nums; }
 .cad-assembly-btn.has-selection .cad-assembly-count { background: color-mix(in srgb, var(--accent) 26%, transparent); color: var(--text-primary); }
 .cad-assembly-menu { position: absolute; left: 10px; top: calc(44px + var(--cad-top, 0px)); z-index: 4; width: min(296px, calc(100% - 20px)); max-height: min(340px, calc(100% - 58px - var(--cad-top, 0px))); display: flex; flex-direction: column; overflow: hidden; border: 1px solid rgb(var(--ink) / 0.16); border-radius: 13px; corner-shape: squircle; background: rgb(var(--popup-rgb) / 0.96); -webkit-backdrop-filter: blur(18px) saturate(175%); backdrop-filter: blur(18px) saturate(175%); box-shadow: 0 12px 30px rgb(0 0 0 / calc(0.36 * var(--shadow-k))), inset 0 1px 0 rgb(255 255 255 / 0.09); }
-.cad-viewport.is-compact .cad-assembly-menu { width: min(256px, calc(100% - 20px)); max-height: calc(100% - 54px); }
+.cad-viewport.is-compact .cad-assembly-menu { width: min(232px, calc(100% - 20px)); max-height: calc(100% - 92px); }
 .cad-assembly-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px 6px; border-bottom: 1px solid rgb(var(--ink) / 0.09); }
 .cad-assembly-head-right { display: inline-flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
 .cad-assembly-head .cad-assembly-title { flex: none; white-space: nowrap; }
@@ -1165,6 +1238,7 @@ body .markup-editor .markup-stage.is-live-extending { box-shadow: none; }
 @container (max-width: 270px) { .cad-tl-speed { display: none; } }
 .cad-stage.is-flying .cad-canvas { cursor: move; }
 .cad-stage.has-timeline .cad-profile { bottom: calc(36px + var(--cad-tl, 0px)); }
+.cad-viewport.is-compact .cad-stage.has-timeline .cad-profile { top: calc(10px + var(--cad-top, 0px)); bottom: auto; }
 .cad-stage.has-timeline :is(.cad-note-badge, .cad-sel-actions, .cad-blender-bar) { bottom: calc(10px + var(--cad-tl, 0px)); }
 .cad-stage.has-timeline .cad-tool-drawer { max-height: calc(100% - 58px - var(--cad-top, 0px) - var(--cad-tl, 0px)); }
 .cad-drawer-pills.is-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -1182,6 +1256,7 @@ body .markup-editor .markup-stage.is-live-extending { box-shadow: none; }
 :is(.cad-stage-canvas, .image-lightbox .is-cad-body) > .cad-viewport { flex: 1 1 auto; min-height: 0; }
 :is(.cad-stage-canvas, .image-lightbox .is-cad-body) > .cad-viewport > .cad-stage { flex: 1 1 auto; height: auto; min-height: 0; max-height: none; }
 .image-lightbox:has(.is-cad-body) { padding: clamp(8px, 1.6vw, 16px); }
+.image-lightbox.is-doc:has(.is-cad-body) .image-lightbox-shell { width: 100%; height: 100%; }
 .image-lightbox.is-doc:has(.is-cad-body) .image-lightbox-frame { width: 100%; height: 100%; max-height: none; }
 /* The preview's own header already names the file; the caption stays for screen readers only. */
 .image-lightbox:has(.is-cad-body) .image-lightbox-caption { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -1190,7 +1265,7 @@ body .markup-editor .markup-stage.is-live-extending { box-shadow: none; }
 
 .image-zoom-viewport, .markup-stage-wrap { position: relative; overflow: clip; }
 .image-zoom-viewport { display: grid; place-items: center; max-width: 100%; min-height: 0; border-radius: var(--radius-md); corner-shape: squircle; touch-action: none; }
-.image-lightbox .image-zoom-viewport img { cursor: zoom-in; user-select: none; transition: none; max-height: calc(100dvh - 185px); }
+.image-lightbox .image-zoom-viewport img { cursor: zoom-in; user-select: none; transition: none; max-height: calc(100dvh - 124px); }
 .image-lightbox .image-zoom-viewport.is-zoomed img { cursor: grab; }
 .image-zoom-viewport.is-panning, .markup-stage-wrap.is-panning { cursor: grabbing; }
 .image-zoom-control { position: absolute; top: 6px; right: 6px; z-index: 3; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 1px solid #ffffff42; border-radius: 50%; background: #16181ce0; color: white; cursor: pointer; opacity: 0; }
@@ -1199,10 +1274,10 @@ body .markup-editor .markup-stage.is-live-extending { box-shadow: none; }
 .is-zoomed > .image-zoom-control .zoom-plus { display: none; }
 @media (hover: none) { .image-zoom-control { opacity: 1; } }
 
-.office-preview > .doc-preview-body { display: flex; flex-direction: column; }
-.office-preview > .doc-preview-body > .doc-preview { border: 0; }
+.office-preview > .doc-preview-body { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.office-preview > .doc-preview-body > .doc-preview { border: 0; flex: 1 1 auto; min-height: 0; }
 .office-preview > .doc-preview-body > .doc-preview > .doc-preview-head { display: none; }
-.office-preview .pdf-preview { height: min(65vh, 680px); flex: none; }
+.office-preview .pdf-preview { flex: 1 1 auto; min-height: 0; height: auto; }
 .office-preview > .doc-preview-head > button { flex: none; }
 .chat-media-card.is-office .chat-pdf-badge { color: var(--accent); background: rgb(var(--ink) / .08); }
 .office-preview.is-slides .pdf-preview-page canvas { height: 100%; object-fit: contain; }
@@ -1442,6 +1517,7 @@ button.preview-review-pin:focus-visible::before { box-shadow: 0 0 0 1px rgb(24 1
   }
   .cad-viewport .cad-stage.has-timeline > .cad-tool-drawer { max-height: 150px; margin-bottom: calc(6px + var(--cad-tl, 0px)); }
   .cad-stage.has-timeline:has(.cad-tool-drawer:not([hidden])) .cad-profile { bottom: 8px; }
+  .cad-viewport.is-compact .cad-stage.has-timeline:has(.cad-tool-drawer:not([hidden])) .cad-profile { top: calc(10px + var(--cad-top, 0px)); bottom: auto; }
 }
 /* The whole toolbar stays reachable in a narrow panel. */
 @container (max-width: 400px) {
