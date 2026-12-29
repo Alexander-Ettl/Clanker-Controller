@@ -33,7 +33,7 @@ use crate::node_info::{hub_info, ToolCache};
 use crate::node_setup;
 use crate::nodes::{NodeBroker, NodeRecord};
 use crate::personal::{self, METHOD_HUB_PERSONAL};
-use crate::shelf_sync::{self, SettingsSyncParams, ShelfParams};
+use crate::shelf_sync::{self, SettingsSyncParams, ShelfParams, WipParams};
 
 pub const METHOD_NODES_LIST: &str = "clanker/nodes.list";
 pub const METHOD_NODES_SAVE: &str = "clanker/nodes.save";
@@ -54,6 +54,8 @@ pub const METHOD_NODES_SEND_FILE: &str = "clanker/nodes.sendFile";
 pub const METHOD_NODES_SHELF: &str = "clanker/nodes.shelf";
 /// Near-real-time delta settings sync across computers sharing a hub.
 pub const METHOD_NODES_SETTINGS: &str = "clanker/nodes.settings";
+/// Seamless hub-backed WIP code handoff (clean-tree auto-apply, undo, worktree).
+pub const METHOD_NODES_WIP: &str = "clanker/nodes.wip";
 pub const METHOD_HUB_INFO: &str = "clanker/hub.info";
 pub const METHOD_HUB_CHATS: &str = "clanker/hub.chats";
 pub const METHOD_HUB_CHAT: &str = "clanker/hub.chat";
@@ -257,6 +259,7 @@ impl RemoteServices {
                         | METHOD_NODES_INSTALL
                         | METHOD_NODES_PERSONAL
                         | METHOD_NODES_SHELF
+                        | METHOD_NODES_WIP
                         | METHOD_HUB_SHELF
                 );
             if moves {
@@ -455,6 +458,10 @@ impl RemoteServices {
             METHOD_NODES_SETTINGS => {
                 let p: SettingsSyncParams = parse(params)?;
                 shelf_sync::handle_settings(&p, |work| broker.with_link(&p.node_id, work))
+            }
+            METHOD_NODES_WIP => {
+                let p: WipParams = parse(params)?;
+                shelf_sync::handle_wip(&p, |work| broker.with_link(&p.node_id, work))
             }
             METHOD_NODES_PROJECTS => Ok(code_sync::project_keys(&parse(params)?)),
             METHOD_NODES_SEND_CODE => {

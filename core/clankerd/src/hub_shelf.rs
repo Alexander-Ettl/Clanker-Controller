@@ -40,7 +40,11 @@ pub const ERR_SHELF: &str = "SHELF";
 /// How much one question or answer may carry; a frame holds several times that.
 pub const BATCH: usize = 4 * 1024 * 1024;
 /// Capabilities advertised in `welcome.hub.shelfCaps` for negotiated fast paths.
-pub const SHELF_CAPS: &[&str] = &["delta", "peek", "tail", "batch", "z", "settings"];
+pub const SHELF_CAPS: &[&str] = &["delta", "peek", "tail", "batch", "z", "settings", "wip"];
+/// Maximum raw Git bundle size accepted for ephemeral WIP handoff snapshots (6 MiB raw, ~8 MiB base64).
+pub const MAX_WIP_BUNDLE: usize = 6 * 1024 * 1024;
+const WIP_MAX_AGE: Duration = Duration::from_secs(14 * 24 * 60 * 60);
+const MAX_WIP_FILES: usize = 32;
 const MAX_KEY: usize = 200;
 const MAX_SETTING_KEY: usize = 128;
 const MAX_SETTING_BYTES: usize = 64 * 1024;
@@ -438,6 +442,27 @@ struct GetItem {
     tail: Option<usize>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WipMeta {
+    pub commit: String,
+    pub base: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub device: String,
+    #[serde(default)]
+    pub computer: String,
+    #[serde(default)]
+    pub files: Vec<String>,
+    #[serde(default)]
+    pub skipped: Vec<Value>,
+    #[serde(default)]
+    pub bytes: u64,
+    #[serde(default)]
+    pub at: u64,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 enum Ask {
@@ -517,11 +542,35 @@ enum Ask {
         #[serde(default)]
         changes: BTreeMap<String, SettingUpdate>,
     },
+    /// Store the latest secret-filtered WIP Git bundle for a chat so another computer can seamlessly continue.
+    PutWip {
+        id: String,
+        base: String,
+        commit: String,
+        #[serde(default)]
+        branch: Option<String>,
+        #[serde(default)]
+        device: String,
+        #[serde(default)]
+        computer: String,
+        #[serde(default)]
+        files: Vec<String>,
+        #[serde(default)]
+        skipped: Vec<Value>,
+        bundle: String,
+        #[serde(default)]
+        at: u64,
+    },
+    /// Fetch the stored WIP Git bundle and metadata for a chat.
+    GetWip { id: String },
+    /// Remove any stored WIP bundle for a chat (for example once the repo is clean).
+    ClearWip { id: String },
 }
 
 pub struct HubShelf {
     dir: PathBuf,
     settings_file: PathBuf,
+    wip_dir: PathBuf,
     state: Mutex<Option<ShelfState>>,
 }
 
@@ -635,6 +684,7 @@ impl HubShelf {
         Self {
             dir: home.shelf().join("chats"),
             settings_file: home.shelf().join("settings.json"),
+            wip_dir: home.shelf().join("wip"),
             state: Mutex::new(None),
         }
     }
@@ -645,6 +695,19 @@ impl HubShelf {
 
     fn settings_file(&self) -> &Path {
         &self.settings_file
+    }
+
+    fn wip_meta_file(&self, id: &str) -> PathBuf {
+        self.wip_dir.join(format!("{id}.meta.json"))
+    }
+
+    fn wip_bundle_file(&self, id: &str) -> PathBuf {
+        self.wip_dir.join(format!("{id}.bundle"))
+    }
+
+    fn remove_wip(&self, id: &str) {
+        let _ = fs::remove_file(self.wip_meta_file(id));
+        let _ = fs::remove_file(self.wip_bundle_file(id));
     }
 
     fn load_settings(&self) -> SettingsStore {
@@ -862,6 +925,9 @@ impl HubShelf {
             | Ask::Peek { id, .. }
             | Ask::Add { id, .. }
             | Ask::Delete { id, .. }
+            | Ask::PutWip { id, .. }
+            | Ask::GetWip { id }
+            | Ask::ClearWip { id }
                 if !is_chat_id(id) =>
             {
                 return Err(wrong("invalid chat id"));
@@ -1146,6 +1212,7 @@ impl HubShelf {
                 let (bytes, lens) = lines_with_lens(std::slice::from_ref(&end))?;
                 write_atomic(&self.file(&id), &bytes).map_err(failed)?;
                 let _ = fs::remove_file(self.file(&id).with_extension(DAMAGED));
+                self.remove_wip(&id);
                 chat.offsets.clear();
                 chat.hear(&end, 0, lens[0]);
                 chat.sum = sum_of(&chat.known);
@@ -1263,6 +1330,81 @@ impl HubShelf {
                     }))
                 })
             }
+            Ask::PutWip {
+                id,
+                base,
+                commit,
+                branch,
+                device,
+                computer,
+                mut files,
+                skipped,
+                bundle,
+                at,
+            } => {
+                room()?;
+                if !clanker_core::code_transfer::is_commit_id(&base)
+                    || !clanker_core::code_transfer::is_commit_id(&commit)
+                {
+                    return Err(wrong("invalid wip commit id"));
+                }
+                if bundle.len() > (MAX_WIP_BUNDLE * 4 / 3) + 64 {
+                    return Err(wrong("wip bundle exceeds size limit"));
+                }
+                let raw = b64_decode(&bundle).ok_or_else(|| wrong("invalid wip bundle encoding"))?;
+                if raw.is_empty() || raw.len() > MAX_WIP_BUNDLE {
+                    return Err(wrong("wip bundle exceeds size limit"));
+                }
+                files.truncate(MAX_WIP_FILES);
+                let meta = WipMeta {
+                    commit,
+                    base,
+                    branch,
+                    device,
+                    computer,
+                    files,
+                    skipped,
+                    bytes: raw.len() as u64,
+                    at: if at > 0 {
+                        at
+                    } else {
+                        crate::state::now_unix_ms()
+                    },
+                };
+                self.with(|_| {
+                    fs::create_dir_all(&self.wip_dir).map_err(failed)?;
+                    write_atomic(&self.wip_bundle_file(&id), &raw).map_err(failed)?;
+                    let meta_bytes = serde_json::to_vec(&meta).map_err(failed)?;
+                    write_atomic(&self.wip_meta_file(&id), &meta_bytes).map_err(failed)?;
+                    Ok(json!({
+                        "stored": true,
+                        "bytes": meta.bytes,
+                        "commit": meta.commit,
+                        "base": meta.base,
+                    }))
+                })
+            }
+            Ask::GetWip { id } => self.with(|_| {
+                let Ok(meta_bytes) = fs::read(self.wip_meta_file(&id)) else {
+                    return Ok(json!({ "found": false }));
+                };
+                let Ok(bundle_bytes) = fs::read(self.wip_bundle_file(&id)) else {
+                    return Ok(json!({ "found": false }));
+                };
+                let meta: WipMeta = match serde_json::from_slice(&meta_bytes) {
+                    Ok(meta) => meta,
+                    Err(_) => return Ok(json!({ "found": false })),
+                };
+                Ok(json!({
+                    "found": true,
+                    "meta": meta,
+                    "bundle": b64_encode(&bundle_bytes),
+                }))
+            }),
+            Ask::ClearWip { id } => self.with(|_| {
+                self.remove_wip(&id);
+                Ok(json!({ "cleared": true }))
+            }),
         }
     }
 
@@ -1338,6 +1480,18 @@ impl HubShelf {
                 let _ = fs::remove_file(file);
             }
         }
+        if let Ok(entries) = fs::read_dir(&self.wip_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let age = fs::metadata(&path)
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|at| at.elapsed().ok());
+                if age.is_some_and(|age| age > WIP_MAX_AGE) {
+                    let _ = fs::remove_file(path);
+                }
+            }
+        }
     }
 }
 
@@ -1352,6 +1506,7 @@ mod tests {
         (dir, move || HubShelf {
             dir: at.join("chats"),
             settings_file: at.join("settings.json"),
+            wip_dir: at.join("wip"),
             state: Mutex::new(None),
         })
     }
@@ -1675,6 +1830,65 @@ mod tests {
         assert!(state_push["changes"].get("clankerState.knowledge").is_some());
         assert!(state_push["changes"].get("aiChatPanel.acpAgents").is_none());
         assert!(state_push["changes"].get("clankerState.unknownSecret").is_none());
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn wip_handoff_put_get_clear_and_delete_work() {
+        let (dir, open) = world("wip");
+        let shelf = open();
+        let base = "a".repeat(40);
+        let commit = "b".repeat(40);
+        let bundle = b64_encode(b"# v2 git bundle\nfake-pack-bytes");
+
+        assert_eq!(ask(&shelf, json!({ "op": "getWip", "id": "c1" }))["found"], false);
+
+        let put = ask(
+            &shelf,
+            json!({
+                "op": "putWip",
+                "id": "c1",
+                "base": base,
+                "commit": commit,
+                "branch": "main",
+                "device": "Zenbook",
+                "computer": "laptop",
+                "files": ["src/app.ts"],
+                "skipped": [{ "path": ".env", "reason": "secret" }],
+                "bundle": bundle,
+                "at": 12345
+            }),
+        );
+        assert_eq!(put["stored"], true);
+        assert_eq!(put["commit"], commit);
+
+        let got = ask(&shelf, json!({ "op": "getWip", "id": "c1" }));
+        assert_eq!(got["found"], true);
+        assert_eq!(got["meta"]["base"], base);
+        assert_eq!(got["meta"]["device"], "Zenbook");
+        assert_eq!(got["meta"]["files"], json!(["src/app.ts"]));
+        assert_eq!(got["bundle"], bundle);
+
+        // Clear removes the WIP snapshot cleanly.
+        assert_eq!(ask(&shelf, json!({ "op": "clearWip", "id": "c1" }))["cleared"], true);
+        assert_eq!(ask(&shelf, json!({ "op": "getWip", "id": "c1" }))["found"], false);
+
+        // Deleting a chat also removes its stored WIP snapshot.
+        let _ = ask(&shelf, json!({ "op": "add", "id": "c2", "entries": [say("a", "hi")] }));
+        let _ = ask(
+            &shelf,
+            json!({
+                "op": "putWip",
+                "id": "c2",
+                "base": base,
+                "commit": commit,
+                "bundle": bundle
+            }),
+        );
+        assert_eq!(ask(&shelf, json!({ "op": "getWip", "id": "c2" }))["found"], true);
+        assert_eq!(ask(&shelf, json!({ "op": "delete", "id": "c2", "n": 1 }))["gone"], true);
+        assert_eq!(ask(&shelf, json!({ "op": "getWip", "id": "c2" }))["found"], false);
 
         fs::remove_dir_all(&dir).unwrap();
     }

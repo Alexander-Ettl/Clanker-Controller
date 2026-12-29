@@ -26360,6 +26360,122 @@
     if (kind === 'memory' && !sticky) scheduleMemorySettle(note);
     if (!target) scrollTranscriptToEnd();
   }
+  const HANDOFF_CHECK_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M5.4 8.2 7.2 10l3.6-3.9"/></svg>';
+  const HANDOFF_SYNC_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.2 8a5.2 5.2 0 0 1-9.4 3.1"/><path d="M2.8 8a5.2 5.2 0 0 1 9.4-3.1"/><path d="M12.2 2.9v2.2H10"/><path d="M3.8 13.1v-2.2H6"/></svg>';
+  const HANDOFF_DISMISS_SVG = '<svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3.5 3.5 10.5 10.5M10.5 3.5 3.5 10.5"/></svg>';
+  function clearHandoffBanner() {
+    transcriptEl.querySelectorAll('.chat-notice.is-handoff').forEach((el) => el.remove());
+  }
+  function renderHandoffBanner(banner: any, chatId = currentChatId) {
+    if (!banner || typeof banner !== 'object') {
+      clearHandoffBanner();
+      return;
+    }
+    const existing = transcriptEl.querySelector('.chat-notice.is-handoff') as HTMLElement | null;
+    const state = String(banner.state || 'info');
+    const note = existing || document.createElement('div');
+    note.className = `chat-notice is-handoff is-handoff-${state}`;
+    note.setAttribute('role', state === 'conflicts' ? 'alert' : 'status');
+    note.innerHTML = '';
+
+    const iconWrap = document.createElement('span');
+    iconWrap.className = 'handoff-notice-icon';
+    iconWrap.innerHTML = state === 'applied' || state === 'worktree'
+      ? HANDOFF_CHECK_SVG
+      : state === 'syncing'
+        ? HANDOFF_SYNC_SVG
+        : state === 'conflicts'
+          ? RECOVERY_ICONS.warning
+          : NOTICE_INFO_SVG;
+    note.append(iconWrap);
+
+    const body = document.createElement('div');
+    body.className = 'handoff-notice-body';
+
+    const head = document.createElement('div');
+    head.className = 'handoff-notice-head';
+    const title = document.createElement('span');
+    title.className = 'handoff-notice-title';
+    title.textContent = String(banner.title || '');
+    head.append(title);
+
+    const sendAction = (action: string, trigger?: HTMLButtonElement) => {
+      if (trigger) trigger.disabled = true;
+      vscode.postMessage({ type: 'handoffAction', chatId: chatId || currentChatId, action });
+    };
+
+    if (banner.canDismiss) {
+      const dismiss = document.createElement('button');
+      dismiss.type = 'button';
+      dismiss.className = 'handoff-dismiss-btn';
+      dismiss.title = 'Dismiss';
+      dismiss.setAttribute('aria-label', 'Dismiss handoff notice');
+      dismiss.innerHTML = HANDOFF_DISMISS_SVG;
+      dismiss.addEventListener('click', () => sendAction('dismiss', dismiss));
+      head.append(dismiss);
+    }
+    body.append(head);
+
+    if (banner.detail) {
+      const detail = document.createElement('div');
+      detail.className = 'handoff-notice-detail';
+      detail.textContent = String(banner.detail);
+      body.append(detail);
+    }
+
+    const files = Array.isArray(banner.files) ? banner.files.map(String).filter(Boolean) : [];
+    const totalFiles = Math.max(files.length, Number(banner.totalFiles || 0));
+    if (files.length) {
+      const fileRow = document.createElement('div');
+      fileRow.className = 'handoff-notice-files';
+      const shown = files.slice(0, 4);
+      for (const file of shown) {
+        const chip = document.createElement('code');
+        chip.className = 'handoff-file-chip';
+        chip.title = file;
+        const parts = file.replace(/\\/g, '/').split('/');
+        chip.textContent = parts.length > 2 ? `${parts[parts.length - 2]}/${parts[parts.length - 1]}` : file;
+        fileRow.append(chip);
+      }
+      const extra = totalFiles - shown.length;
+      if (extra > 0) {
+        const more = document.createElement('span');
+        more.className = 'handoff-file-more';
+        more.title = files.join('\n');
+        more.textContent = `+${extra} more`;
+        fileRow.append(more);
+      }
+      body.append(fileRow);
+    }
+
+    const actions: Array<{ label: string; action: string; primary?: boolean }> = [];
+    if (banner.canUndo) actions.push({ label: 'Undo', action: 'undo' });
+    if (banner.canApply) actions.push({ label: state === 'undone' ? 'Re-apply' : 'Apply here', action: 'apply', primary: state === 'ready' });
+    if (banner.canWorktree) actions.push({ label: 'Open in worktree', action: 'worktree', primary: state === 'conflicts' });
+    if (banner.canApplyMarks) actions.push({ label: 'Apply with conflict markers', action: 'applyMarks' });
+
+    if (actions.length) {
+      const actionRow = document.createElement('div');
+      actionRow.className = 'handoff-notice-actions';
+      for (const item of actions) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `handoff-action-btn${item.primary ? ' is-primary' : ''}`;
+        btn.textContent = item.label;
+        btn.addEventListener('click', () => sendAction(item.action, btn));
+        actionRow.append(btn);
+      }
+      body.append(actionRow);
+    }
+
+    note.append(body);
+    if (!existing) {
+      const host = turnHost();
+      const pending = host.lastElementChild?.classList.contains('msg-pending') ? host.lastElementChild : null;
+      host.insertBefore(note, pending);
+      scrollTranscriptToEnd();
+    }
+  }
   function clearDaemonStalledNotice() {
     transcriptEl.querySelectorAll('.chat-notice.is-daemon-stalled').forEach((el) => el.remove());
   }
@@ -29800,6 +29916,10 @@
       }
       case 'notice': {
         if (message.text) appendNotice(message.text, null, message.kind === 'memory' ? { kind: 'memory', detail: message.detail, sticky: message.sticky } : undefined);
+        break;
+      }
+      case 'handoffBanner': {
+        if (!message.chatId || message.chatId === currentChatId) renderHandoffBanner(message.banner, message.chatId || currentChatId);
         break;
       }
       case 'daemonStalled': {

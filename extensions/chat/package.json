@@ -622,6 +622,12 @@
                     "scope": "machine",
                     "markdownDescription": "Keep Clanker settings (detail level, appearance, models, voice, CAD, etc.) synchronized in near-real-time across computers sharing a hub via `syncChatsThrough`. Machine-local and security settings stay local."
                 },
+                "aiChatPanel.autoSyncCleanWip": {
+                    "type": "boolean",
+                    "default": true,
+                    "scope": "application",
+                    "markdownDescription": "Automatically apply synced uncommitted edits from another computer when switching to a chat if this folder is clean and on the matching commit (with one-click Undo). When dirty or on another commit, shows one-click Apply and Open in worktree actions instead."
+                },
                 "aiChatPanel.boundedHandoff": {
                     "type": "boolean",
                     "default": false,

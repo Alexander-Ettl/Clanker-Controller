@@ -48,9 +48,44 @@ interface CameFrom {
   device?: string;
   project?: string | null;
   projectMissing?: boolean;
-  code?: { branch?: string | null; commit?: string | null; changed?: number; } | null;
+  code?: {
+    branch?: string | null;
+    commit?: string | null;
+    changed?: number;
+    trackedChanged?: number;
+    untrackedChanged?: number;
+    files?: string[];
+    wip?: { commit?: string; base?: string; bytes?: number; skipped?: Array<{ path?: string; reason?: string }> } | null;
+    wipSkipped?: Array<{ path?: string; reason?: string }>;
+  } | null;
   here?: { hasCommit?: boolean; head?: string | null } | null;
   told?: boolean;
+  /** Latest WIP snapshot commit that was already auto-applied, undone, opened in a worktree, or dismissed. */
+  wipHandled?: string;
+  wipState?: 'syncing' | 'applied' | 'ready' | 'conflicts' | 'undone' | 'worktree';
+  wipReason?: string;
+  wipFiles?: string[];
+  wipConflicts?: string[];
+  wipWorktreeBranch?: string;
+  wipHasUndo?: boolean;
+}
+
+interface HandoffBanner {
+  kind: 'handoff';
+  state: 'syncing' | 'applied' | 'ready' | 'conflicts' | 'undone' | 'worktree' | 'info';
+  device: string;
+  title: string;
+  detail?: string;
+  files: string[];
+  totalFiles: number;
+  skippedSecrets?: number;
+  hasWip: boolean;
+  canApply?: boolean;
+  canWorktree?: boolean;
+  canUndo?: boolean;
+  canApplyMarks?: boolean;
+  canDismiss?: boolean;
+  wipCommit?: string;
 }
 
 /** For the person, or '' when there is nothing they would trip over. */
@@ -63,6 +98,163 @@ function arrivalNotice(from: CameFrom | null | undefined): string {
   if (missing.length) return `Continued from ${from.device}. The chat is complete, but the code is not: ${missing.join(' and ')} ${missing.length > 1 || (from.code?.changed || 0) > 1 ? 'are' : 'is'} only on ${from.device}.`;
   if (from.here?.head && from.code?.commit && from.here.head !== from.code.commit) return `Continued from ${from.device}. The project was on another commit there than it is here.`;
   return '';
+}
+
+/** Structured handoff banner with exact filenames and one-click Apply / Worktree / Undo / Dismiss actions. */
+function arrivalBanner(from: CameFrom | null | undefined): HandoffBanner | null {
+  if (!from?.device || from.told) return null;
+  const device = from.device;
+  const files = Array.isArray(from.wipFiles) && from.wipFiles.length
+    ? from.wipFiles
+    : (Array.isArray(from.code?.files) ? from.code.files : []);
+  const totalFiles = Math.max(files.length, Number(from.code?.changed || 0));
+  const wipCommit = from.code?.wip?.commit || '';
+  const hasWip = Boolean(wipCommit);
+  const skippedList = from.code?.wip?.skipped || from.code?.wipSkipped || [];
+  const skippedSecrets = skippedList.filter((item) => item?.reason === 'secret').length;
+
+  if (from.projectMissing) {
+    return {
+      kind: 'handoff',
+      state: 'info',
+      device,
+      title: `Continued from ${device}`,
+      detail: `Its project${from.project ? ` “${from.project}”` : ''} is not in the list on this computer, so choose the folder before the agent changes files.`,
+      files: [],
+      totalFiles: 0,
+      hasWip: false,
+      canDismiss: true,
+    };
+  }
+
+  if (from.wipState === 'syncing') {
+    return {
+      kind: 'handoff',
+      state: 'syncing',
+      device,
+      title: `Syncing ${count(totalFiles || 1, 'uncommitted file', 'uncommitted files')} from ${device}…`,
+      files,
+      totalFiles,
+      hasWip,
+      wipCommit,
+    };
+  }
+
+  if (from.wipState === 'applied') {
+    const detail = skippedSecrets
+      ? `${count(skippedSecrets, 'local secret file', 'local secret files')} stayed on ${device}.`
+      : undefined;
+    return {
+      kind: 'handoff',
+      state: 'applied',
+      device,
+      title: `Synced ${count(totalFiles || 1, 'uncommitted file', 'uncommitted files')} from ${device}`,
+      detail,
+      files,
+      totalFiles,
+      skippedSecrets,
+      hasWip,
+      canUndo: from.wipHasUndo !== false,
+      canDismiss: true,
+      wipCommit,
+    };
+  }
+
+  if (from.wipState === 'undone') {
+    return {
+      kind: 'handoff',
+      state: 'undone',
+      device,
+      title: `Undid handoff from ${device}`,
+      detail: 'Your folder is back to how it was before applying.',
+      files,
+      totalFiles,
+      hasWip,
+      canApply: hasWip,
+      canWorktree: hasWip,
+      canDismiss: true,
+      wipCommit,
+    };
+  }
+
+  if (from.wipState === 'worktree') {
+    return {
+      kind: 'handoff',
+      state: 'worktree',
+      device,
+      title: `Opened handoff from ${device} in worktree${from.wipWorktreeBranch ? ` ${from.wipWorktreeBranch}` : ''}`,
+      detail: 'Your main folder was left untouched.',
+      files,
+      totalFiles,
+      hasWip,
+      canDismiss: true,
+      wipCommit,
+    };
+  }
+
+  if (from.wipState === 'conflicts') {
+    const conflicts = Array.isArray(from.wipConflicts) ? from.wipConflicts : [];
+    return {
+      kind: 'handoff',
+      state: 'conflicts',
+      device,
+      title: `Handoff from ${device} overlaps ${count(conflicts.length || 1, 'local file', 'local files')}`,
+      detail: 'Nothing was overwritten. Open it in an isolated worktree or apply with conflict markers.',
+      files: conflicts.length ? conflicts : files,
+      totalFiles: conflicts.length || totalFiles,
+      hasWip,
+      canWorktree: hasWip,
+      canApplyMarks: hasWip,
+      canDismiss: true,
+      wipCommit,
+    };
+  }
+
+  if (hasWip && (from.wipState === 'ready' || from.code?.changed)) {
+    let detail = '';
+    if (from.wipReason === 'dirty') detail = 'Your folder here has local edits, so nothing was overwritten.';
+    else if (from.wipReason === 'different_commit') detail = `This folder is on another commit${from.here?.head ? ` (${from.here.head.slice(0, 7)})` : ''}.`;
+    else if (from.wipReason === 'missing_base') detail = 'Its base commit is not pulled on this computer yet.';
+    else if (from.wipReason === 'auto_off') detail = 'Auto-sync for uncommitted edits is off.';
+    const baseReady = from.wipReason !== 'missing_base' && !(from.here && from.here.hasCommit === false);
+    return {
+      kind: 'handoff',
+      state: 'ready',
+      device,
+      title: `Continued from ${device} · ${count(totalFiles || 1, 'uncommitted file', 'uncommitted files')} ready`,
+      detail: detail || undefined,
+      files,
+      totalFiles,
+      skippedSecrets,
+      hasWip: true,
+      canApply: baseReady,
+      canWorktree: baseReady,
+      canDismiss: true,
+      wipCommit,
+    };
+  }
+
+  const fallback = arrivalNotice(from);
+  if (!fallback) return null;
+  const onlyMissingCommit = !totalFiles && from.here && !from.here.hasCommit;
+  const title = totalFiles
+    ? `Continued from ${device} · ${count(totalFiles, 'uncommitted file', 'uncommitted files')} only there`
+    : (onlyMissingCommit ? `Continued from ${device} · latest commit is not pulled here` : fallback);
+  const detail = totalFiles && from.here && !from.here.hasCommit
+    ? 'Its latest commit is also only there.'
+    : (skippedSecrets ? `${count(skippedSecrets, 'local secret file', 'local secret files')} stayed on ${device}.` : undefined);
+  return {
+    kind: 'handoff',
+    state: 'info',
+    device,
+    title,
+    detail,
+    files,
+    totalFiles,
+    skippedSecrets,
+    hasWip: false,
+    canDismiss: true,
+  };
 }
 
 /** Prompts and answers in `after` that were not in `before`: the person has not read them. */
@@ -136,7 +328,9 @@ function arrivalBrief(from: CameFrom | null | undefined): string {
   const { code, here } = from;
   if (code) {
     lines.push(`The project there: ${[code.branch ? `branch ${code.branch}` : '', code.commit ? `commit ${code.commit.slice(0, 12)}` : ''].filter(Boolean).join(', ') || 'no commit'}, ${count(code.changed || 0, 'uncommitted file', 'uncommitted files')}.`);
-    if (code.changed) lines.push('Uncommitted changes from there are not here.');
+    if (from.wipState === 'applied') lines.push('Those uncommitted changes were synced into this folder automatically.');
+    else if (from.wipState === 'worktree') lines.push(`Those uncommitted changes were checked out into this chat's worktree${from.wipWorktreeBranch ? ` (${from.wipWorktreeBranch})` : ''}.`);
+    else if (code.changed) lines.push('Uncommitted changes from there are not here.');
     if (here && !here.hasCommit) lines.push('That commit is not known here.');
     else if (here?.head && code.commit && here.head !== code.commit) lines.push(`This folder is on another commit (${here.head.slice(0, 12)}).`);
   }
@@ -463,4 +657,4 @@ class ChatSync {
   }
 }
 
-module.exports = { ChatSync, arrivalNotice, arrivalBrief, insertWords, newWords, wentOn };
+module.exports = { ChatSync, arrivalNotice, arrivalBanner, arrivalBrief, insertWords, newWords, wentOn };

@@ -169,6 +169,62 @@ export const scenarios = [
     assert.equal(await retry.innerText(), 'Reconnecting · Attempt 3 of 5');
     assert.equal(await retry.evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)');
   } },
+  { id: 'wip-handoff-banner', focus: '.chat-notice.is-handoff', setup: async page => {
+    const send = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
+    const chat = {
+      id: 'wip-handoff-fixture',
+      messages: [
+        { role: 'user', text: 'Finish wiring the live sync changes.' },
+        { role: 'assistant', agent: 'gemini', modelLabel: 'Gemini Neon High', text: 'Updated the hub shelf and host sync modules.' },
+      ],
+    };
+    await send({ type: 'chatLoaded', chat });
+    await send({
+      type: 'handoffBanner',
+      chatId: chat.id,
+      banner: {
+        kind: 'handoff',
+        state: 'applied',
+        device: 'alexander-zenbook',
+        title: 'Synced 2 uncommitted files from alexander-zenbook',
+        detail: '1 local secret file stayed on alexander-zenbook.',
+        files: ['extensions/chat/lib/wip-handoff.ts', 'core/clankerd/src/hub_shelf.rs'],
+        totalFiles: 2,
+        skippedSecrets: 1,
+        hasWip: true,
+        canUndo: true,
+        canDismiss: true,
+      },
+    });
+    const banner = page.locator('.chat-notice.is-handoff');
+    assert.equal(await banner.isVisible(), true);
+    assert.match(await banner.locator('.handoff-notice-title').innerText(), /Synced 2 uncommitted files/);
+    assert.equal(await banner.locator('.handoff-file-chip').count(), 2);
+    await banner.getByRole('button', { name: 'Undo' }).click();
+    assert.deepEqual(await page.evaluate(() => window.sent.findLast(m => m.type === 'handoffAction')), { type: 'handoffAction', chatId: chat.id, action: 'undo' });
+
+    // Transition in-place to dirty-tree fallback with 1-click Apply & Open in worktree.
+    await send({
+      type: 'handoffBanner',
+      chatId: chat.id,
+      banner: {
+        kind: 'handoff',
+        state: 'ready',
+        device: 'alexander-zenbook',
+        title: 'Continued from alexander-zenbook · 2 uncommitted files ready',
+        detail: 'Your folder here has local edits, so nothing was overwritten.',
+        files: ['extensions/chat/lib/wip-handoff.ts', 'core/clankerd/src/hub_shelf.rs'],
+        totalFiles: 2,
+        hasWip: true,
+        canApply: true,
+        canWorktree: true,
+        canDismiss: true,
+      },
+    });
+    assert.equal(await page.locator('.chat-notice.is-handoff').count(), 1, 'updates in-place without duplicating notices');
+    assert.equal(await banner.getByRole('button', { name: 'Apply here' }).isVisible(), true);
+    assert.equal(await banner.getByRole('button', { name: 'Open in worktree' }).isVisible(), true);
+  } },
   ...['dark', 'light'].map(theme => ({ id: `sidebar-settings-${theme}`, sidebar: true, height: 900, scope: '#settingsModal, .rail', setup: async page => {
     if (theme === 'light') await applyIdePalette(page, IDE_PALETTES.light);
     const send = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);

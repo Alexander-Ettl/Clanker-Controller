@@ -6370,7 +6370,23 @@ class ChatRun {
     // The next queued message follows a finished turn; a Stop pauses the queue until the next one arrives.
     if (event.type === 'turn_complete' && !event.interrupted && !autoCompact && !this.afterCompact && !spilledToApi && !this.pendingCapDecision) setImmediate(() => this.drain());
     if (event.type === 'turn_complete' && event.interruptionReason === 'engine_stopped') this.resumeAfterEngineStop();
-    if (event.type === 'turn_complete') this.deps.chatSync?.said();
+    if (event.type === 'turn_complete') {
+      this.deps.chatSync?.said();
+      const through = String(vscode.workspace.getConfiguration('aiChatPanel').get('syncChatsThrough', '') || '');
+      const dir = this.chat.worktree?.path || this.deps.workspaceDir;
+      if (through && dir && this.deps.remoteNodes && !this.chat.place) {
+        const proj = this.deps.projects?.get?.(this.chat.projectId);
+        if (!proj?.private && !proj?.isPrivate) {
+          void require('./lib/wip-handoff.ts').wipUpload({
+            nodes: this.deps.remoteNodes,
+            nodeId: through,
+            chatId: this.chat.id,
+            dir,
+            device: this.deps.chatSync?.device || '',
+          }).catch(() => {});
+        }
+      }
+    }
     this.syncAwake();
     if (this.routineObservers?.size) {
       for (const observer of [...this.routineObservers]) {
@@ -8509,6 +8525,7 @@ class ChatWindowHost {
       case 'routineCommand': void this.routineCommand(message.args); break;
       case 'routineAction': void this.handleRoutineAction(message); break;
       case 'worktreeCommand': void this.worktreeCommand(message.args); break;
+      case 'handoffAction': void this.handleHandoffAction(message); break;
       case 'requestWorktree': this.pushWorktreeState(); break;
       case 'worktreeMenu': void this.worktreeMenu(); break;
       case 'requestToolOutput': {
@@ -9141,8 +9158,12 @@ class ChatWindowHost {
     if (run.chat.capHold) this.panel.webview.postMessage({ type: 'apiCapHold', chatId: run.chat.id, ...run.chat.capHold });
     this.postProject();
     this.panel.webview.postMessage(run.placeMessage());
-    const arrived = run.chat.cameFrom && !run.turn ? require('./lib/chat-sync.ts').arrivalNotice({ ...run.chat.cameFrom, projectMissing: run.chat.cameFrom.projectMissing && !run.chat.projectId }) : '';
-    if (arrived) this.panel.webview.postMessage({ type: 'notice', text: arrived });
+    if (run.chat.cameFrom && !run.turn) {
+      this.postHandoffBanner(run);
+      void this.maybeAutoSyncWip(run);
+    } else {
+      this.panel.webview.postMessage({ type: 'handoffBanner', chatId: run.chat.id, banner: null });
+    }
     this.postTurnQueue();
     this.postRoutineSnapshots();
     this.postActiveEditorFile({ force: true });
@@ -9160,6 +9181,228 @@ class ChatWindowHost {
       this.panel.webview.postMessage(target
         ? { type: 'micState', ...mic, cue: false, target: true }
         : { type: 'micState', state: 'idle', target: false, elsewhere: mic.state === 'processing' ? 'processing' : 'recording' });
+    }
+  }
+
+  /** Sends the structured handoff banner (auto-synced / 1-click Apply & Worktree / Undo / Dismiss) to this window. */
+  postHandoffBanner(run = this.run) {
+    const from = run.chat.cameFrom;
+    const banner = from && !run.turn
+      ? require('./lib/chat-sync.ts').arrivalBanner({ ...from, projectMissing: from.projectMissing && !run.chat.projectId })
+      : null;
+    if (!this.panelDisposed) {
+      this.panel.webview.postMessage({ type: 'handoffBanner', chatId: run.chat.id, banner });
+    }
+  }
+
+  /** Auto-applies a hub WIP snapshot when the local working tree is clean on the matching base commit; otherwise prepares 1-click Apply/Worktree. */
+  async maybeAutoSyncWip(run = this.run) {
+    const from = run.chat.cameFrom;
+    if (!from || from.told || run.turn || run.chat.worktree || run.chat.place) return;
+    const wipKey = from.code?.wip?.commit || (from.code?.changed && from.code?.commit ? `${from.code.commit}:${from.code.changed}` : '');
+    if (!wipKey || from.wipHandled === wipKey) return;
+    const nodeId = String(vscode.workspace.getConfiguration('aiChatPanel').get('syncChatsThrough', '') || '');
+    const dir = run.deps?.workspaceDir || this.deps.projects?.context?.(run.chat.projectId)?.project?.root || '';
+    if (!nodeId || !dir || !this.deps.remoteNodes) return;
+    const flightKey = `${run.chat.id}:${wipKey}`;
+    const inFlight: Set<string> = (this.deps.chatWindowManager._wipAutoInFlight ||= new Set<string>());
+    if (inFlight.has(flightKey)) return;
+    inFlight.add(flightKey);
+    const broadcast = () => {
+      for (const host of run.hosts) host.postHandoffBanner(run);
+    };
+    try {
+      const autoSync = vscode.workspace.getConfiguration('aiChatPanel').get('autoSyncCleanWip', true);
+      if (!autoSync) {
+        if (from.code?.wip?.commit) {
+          from.wipState = 'ready';
+          from.wipReason = 'auto_off';
+          from.wipHandled = wipKey;
+          run.save();
+          broadcast();
+        }
+        return;
+      }
+      if (from.code?.wip?.commit) {
+        from.wipState = 'syncing';
+        broadcast();
+      }
+      const res = await gitTree.withRepoLock(dir, () => require('./lib/wip-handoff.ts').wipApply({
+        nodes: this.deps.remoteNodes,
+        nodeId,
+        chatId: run.chat.id,
+        dir,
+        auto: true,
+        marks: false,
+      }));
+      if (run.chat.cameFrom !== from || from.told) return;
+      from.wipHandled = wipKey;
+      if (res?.meta?.commit) {
+        from.code ||= {};
+        from.code.wip = { commit: res.meta.commit, base: res.meta.base, bytes: res.meta.bytes, skipped: res.meta.skipped || [] };
+        if (Array.isArray(res.meta.files) && res.meta.files.length) from.code.files = res.meta.files;
+      }
+      if (res?.status === 'applied') {
+        const changedPaths = Array.isArray(res.changed) ? res.changed.map((item: AnyRecord) => String(item.path || '')).filter(Boolean) : [];
+        if (!changedPaths.length && !res.hasUndo) {
+          // Local folder already matches the remote WIP snapshot byte-for-byte.
+          from.told = true;
+          delete from.wipState;
+        } else {
+          from.wipState = 'applied';
+          from.wipHasUndo = Boolean(res.hasUndo);
+          if (changedPaths.length) from.wipFiles = changedPaths;
+        }
+      } else if (res?.status === 'skipped') {
+        from.wipState = 'ready';
+        from.wipReason = String(res.reason || 'dirty');
+        if (res.head) {
+          from.here ||= {};
+          from.here.head = String(res.head);
+        }
+      } else if (res?.status === 'conflicts') {
+        from.wipState = 'conflicts';
+        from.wipConflicts = Array.isArray(res.conflicts) ? res.conflicts.map(String) : [];
+      } else {
+        delete from.wipState;
+      }
+      run.save();
+      broadcast();
+    } catch (error) {
+      if (run.chat.cameFrom === from && !from.told) {
+        from.wipHandled = wipKey;
+        if (from.wipState === 'syncing') {
+          from.wipState = from.code?.wip?.commit ? 'ready' : undefined;
+        }
+        run.save();
+        broadcast();
+      }
+      this.deps.log?.warn?.('WIP handoff auto-sync failed:', String((error as Error)?.message || error));
+    } finally {
+      inFlight.delete(flightKey);
+    }
+  }
+
+  /** Handles one-click Apply, Apply with conflict markers, Open in worktree, Undo, and Dismiss from the handoff banner. */
+  async handleHandoffAction(message: AnyRecord) {
+    const run = this.run;
+    const chat = run.chat;
+    const from = chat.cameFrom;
+    if (!from || (message.chatId && message.chatId !== chat.id)) return;
+    const action = String(message.action || '');
+    const wipKey = from.code?.wip?.commit || (from.code?.changed && from.code?.commit ? `${from.code.commit}:${from.code.changed}` : '');
+    const broadcast = () => {
+      for (const host of run.hosts) host.postHandoffBanner(run);
+    };
+    if (action === 'dismiss') {
+      from.told = true;
+      if (wipKey) from.wipHandled = wipKey;
+      run.save();
+      broadcast();
+      return;
+    }
+    const busy = Boolean(run.turn || run.starting || run.externalCodexTurn || run.waitingQuestion);
+    if (busy) {
+      run.post({ type: 'notice', text: 'Wait for the current turn to finish before applying or undoing a handoff.' });
+      return;
+    }
+    const nodeId = String(vscode.workspace.getConfiguration('aiChatPanel').get('syncChatsThrough', '') || '');
+    const dir = run.deps?.workspaceDir || this.deps.projects?.context?.(chat.projectId)?.project?.root || '';
+    if (!nodeId || !dir || !this.deps.remoteNodes) {
+      run.post({ type: 'notice', text: 'Choose a local project folder and connect chat sync before applying this handoff.' });
+      return;
+    }
+    const wip = require('./lib/wip-handoff.ts');
+    try {
+      if (action === 'apply' || action === 'applyMarks') {
+        from.wipState = 'syncing';
+        broadcast();
+        const res = await gitTree.withRepoLock(dir, () => wip.wipApply({
+          nodes: this.deps.remoteNodes,
+          nodeId,
+          chatId: chat.id,
+          dir,
+          auto: false,
+          marks: action === 'applyMarks',
+        }));
+        from.wipHandled = wipKey || res?.commit || from.wipHandled;
+        if (res?.status === 'applied') {
+          from.wipState = 'applied';
+          from.wipHasUndo = Boolean(res.hasUndo);
+          const changedPaths = Array.isArray(res.changed) ? res.changed.map((item: AnyRecord) => String(item.path || '')).filter(Boolean) : [];
+          if (changedPaths.length) from.wipFiles = changedPaths;
+          delete from.wipConflicts;
+        } else if (res?.status === 'conflicts') {
+          from.wipState = 'conflicts';
+          from.wipConflicts = Array.isArray(res.conflicts) ? res.conflicts.map(String) : [];
+        } else if (res?.status === 'skipped') {
+          from.wipState = 'ready';
+          from.wipReason = String(res.reason || 'missing_base');
+        } else {
+          delete from.wipState;
+          run.post({ type: 'notice', text: 'The WIP snapshot is no longer on the hub.' });
+        }
+        run.save();
+        broadcast();
+        return;
+      }
+      if (action === 'undo') {
+        const res = await gitTree.withRepoLock(dir, () => wip.wipUndo({
+          nodes: this.deps.remoteNodes,
+          nodeId,
+          chatId: chat.id,
+          dir,
+        }));
+        if (res?.applied) {
+          from.wipState = 'undone';
+          from.wipHasUndo = false;
+          if (wipKey) from.wipHandled = wipKey;
+          run.save();
+          broadcast();
+        } else {
+          const conflicts = Array.isArray(res?.conflicts) && res.conflicts.length ? `: ${res.conflicts.join(', ')}` : '';
+          run.post({ type: 'notice', text: `Could not undo cleanly because files were edited since applying${conflicts}.` });
+        }
+        return;
+      }
+      if (action === 'worktree') {
+        if (chat.worktree) {
+          run.post({ type: 'notice', text: 'This chat already works in its own worktree.' });
+          return;
+        }
+        from.wipState = 'syncing';
+        broadcast();
+        const res = await gitTree.withRepoLock(dir, () => wip.wipWorktree({
+          nodes: this.deps.remoteNodes,
+          nodeId,
+          chatId: chat.id,
+          dir,
+          title: chat.title || deriveFallbackTitle(chat.messages) || 'handoff',
+        }));
+        if (res?.status === 'worktree' && res.worktree) {
+          chat.worktree = { ...res.worktree, createdAt: new Date().toISOString() };
+          from.wipState = 'worktree';
+          from.wipWorktreeBranch = res.worktree.branch;
+          if (wipKey) from.wipHandled = wipKey;
+          run.save();
+          const replacement = this.deps.chatWindowManager.runFor(chat.id) || run;
+          replacement.hosts.forEach((host) => { host.postProject(); host.postHandoffBanner(replacement); });
+          this.postHistory();
+        } else {
+          from.wipState = 'ready';
+          if (res?.reason) from.wipReason = String(res.reason);
+          run.save();
+          broadcast();
+          run.post({ type: 'notice', text: res?.reason === 'missing_base' ? 'Pull the base commit on this computer first to open the handoff in a worktree.' : 'Could not open a worktree for this handoff.' });
+        }
+      }
+    } catch (error) {
+      if (from.wipState === 'syncing') {
+        from.wipState = from.code?.wip?.commit ? 'ready' : undefined;
+        run.save();
+        broadcast();
+      }
+      run.post({ type: 'notice', text: `Handoff failed: ${String((error as Error)?.message || error).split('\n')[0]}` });
     }
   }
 

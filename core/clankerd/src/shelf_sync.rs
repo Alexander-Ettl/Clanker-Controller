@@ -36,12 +36,14 @@ use serde::de::{self, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
+use crate::agent_bridge_events::{b64_decode, b64_encode};
 use crate::code_sync::{project_keys, FoldersParams};
 use crate::hub_care::ERR_FULL;
 use crate::hub_rules::ERR_RULES;
 use crate::hub_shelf::{
     compress_json, decompress_json, hash_of, is_chat_id, is_syncable_setting_key, short_hash,
-    sum_of, Card, Entry, Known, SettingEntry, SettingUpdate, BATCH, ERR_SHELF, METHOD_HUB_SHELF,
+    sum_of, Card, Entry, Known, SettingEntry, SettingUpdate, WipMeta, BATCH, ERR_SHELF,
+    MAX_WIP_BUNDLE, METHOD_HUB_SHELF,
 };
 use crate::nodes::NodeLink;
 
@@ -89,6 +91,8 @@ static PROJECT_KEYS_CACHE: Mutex<Option<ProjectKeysCache>> = Mutex::new(None);
 /// In-memory cursor cache for settings delta sync so 2.5s polls do zero disk I/O when unchanged.
 static SETTINGS_CURSORS: Mutex<Option<HashMap<(String, PathBuf), LocalSettingsCursor>>> =
     Mutex::new(None);
+/// Deduplicates WIP bundle uploads per `(node_id, chat_id) -> snapshot commit` so repeated rounds stay silent.
+static UPLOADED_WIP: Mutex<Option<HashMap<(String, String), String>>> = Mutex::new(None);
 
 #[derive(Clone, Default)]
 struct HubCache {
@@ -106,6 +110,7 @@ struct Caps {
     batch: bool,
     z: bool,
     settings: bool,
+    wip: bool,
 }
 
 impl Caps {
@@ -123,6 +128,7 @@ impl Caps {
             batch: has("batch"),
             z: has("z"),
             settings: has("settings"),
+            wip: has("wip"),
         }
     }
 }
@@ -1942,6 +1948,106 @@ impl Round<'_> {
         state
     }
 
+    /// Snapshots secret-filtered uncommitted edits and uploads a tiny delta bundle to the hub shelf.
+    /// Never fails the chat sync round: any error simply leaves `code["wip"]` absent.
+    fn maybe_upload_wip(&mut self, chat_id: &str, dir: &str, code_state: &mut Value) {
+        if !self.caps.wip || !code_state.is_object() {
+            return;
+        }
+        let changed = code_state["changed"].as_u64().unwrap_or(0);
+        let cache_key = (self.p.node_id.clone(), chat_id.to_owned());
+        if changed == 0 {
+            let had = {
+                let mut guard = crate::hub::lock(&UPLOADED_WIP);
+                guard.as_mut().and_then(|m| m.remove(&cache_key)).is_some()
+            };
+            if had {
+                let _ = self.ask(json!({ "op": "clearWip", "id": chat_id }));
+            }
+            return;
+        }
+        let Ok(root) = code::repo_root(Path::new(dir)) else {
+            return;
+        };
+        let Ok(snap) = code::snapshot_to_send(&root, "Clanker: WIP handoff") else {
+            return;
+        };
+        let Some(head) = snap.head.as_deref().filter(|h| code::is_commit_id(h)) else {
+            return;
+        };
+        if snap.commit == head {
+            if !snap.skipped.is_empty() {
+                code_state["wipSkipped"] = json!(snap.skipped);
+            }
+            return;
+        }
+        let already = {
+            let guard = crate::hub::lock(&UPLOADED_WIP);
+            guard
+                .as_ref()
+                .and_then(|m| m.get(&cache_key))
+                .is_some_and(|c| c == &snap.commit)
+        };
+        if already {
+            code_state["wip"] = json!({
+                "commit": snap.commit,
+                "base": head,
+                "skipped": snap.skipped,
+            });
+            return;
+        }
+        let Ok(Some(bundle_path)) =
+            code::create_bundle(&root, &[snap.commit.as_str()], &[head.to_owned()])
+        else {
+            return;
+        };
+        let raw = fs::read(&bundle_path);
+        let _ = fs::remove_file(&bundle_path);
+        let Ok(raw) = raw else {
+            return;
+        };
+        if raw.is_empty() || raw.len() > MAX_WIP_BUNDLE {
+            return;
+        }
+        let files: Vec<String> = code_state["files"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let req = json!({
+            "op": "putWip",
+            "id": chat_id,
+            "base": head,
+            "commit": snap.commit,
+            "branch": snap.branch,
+            "device": self.p.device,
+            "computer": self.computer,
+            "files": files,
+            "skipped": snap.skipped,
+            "bundle": b64_encode(&raw),
+            "at": crate::state::now_unix_ms(),
+        });
+        if self.ask(req).is_ok() {
+            {
+                let mut guard = crate::hub::lock(&UPLOADED_WIP);
+                let map = guard.get_or_insert_with(HashMap::new);
+                if map.len() >= 256 {
+                    map.clear();
+                }
+                map.insert(cache_key, snap.commit.clone());
+            }
+            code_state["wip"] = json!({
+                "commit": snap.commit,
+                "base": head,
+                "bytes": raw.len() as u64,
+                "skipped": snap.skipped,
+            });
+        }
+    }
+
     fn head_commit_cached(&mut self, dir: &str) -> Option<String> {
         if let Some(known) = self.heads.get(dir) {
             return known.clone();
@@ -2236,7 +2342,9 @@ impl Round<'_> {
         let root = chat.project_root.clone();
         if let Some(entry) = send.iter_mut().find(|e| Some(e.key.as_str()) == last) {
             if !root.is_empty() && entry.from["computer"] == json!(self.computer) {
-                entry.from["code"] = self.folder(&root).unwrap_or_default();
+                let mut state = self.folder(&root).unwrap_or_default();
+                self.maybe_upload_wip(id, &root, &mut state);
+                entry.from["code"] = state;
             }
         }
 
@@ -2976,6 +3084,277 @@ pub fn handle_settings(
         }))
     };
     with_link(&mut run)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WipParams {
+    pub op: String,
+    #[serde(default)]
+    pub node_id: String,
+    pub chat_id: String,
+    pub dir: PathBuf,
+    #[serde(default)]
+    pub device: String,
+    #[serde(default)]
+    pub session_dir: Option<PathBuf>,
+    #[serde(default)]
+    pub auto: bool,
+    #[serde(default)]
+    pub marks: bool,
+    #[serde(default)]
+    pub worktree_dir: Option<PathBuf>,
+    #[serde(default)]
+    pub branch: Option<String>,
+}
+
+fn wip_snapshot_ref(chat_id: &str) -> String {
+    format!("refs/clanker/wip/{chat_id}/snapshot")
+}
+
+fn wip_undo_ref(chat_id: &str) -> String {
+    format!("refs/clanker/wip/{chat_id}/undo")
+}
+
+/// Manages hub-backed WIP code handoff snapshots (`status`, `upload`, `apply`, `undo`, `worktree`).
+pub fn handle_wip(
+    params: &WipParams,
+    with_link: impl FnOnce(
+        &mut dyn FnMut(&mut NodeLink) -> Result<Value, RpcError>,
+    ) -> Result<Value, RpcError>,
+) -> Result<Value, RpcError> {
+    if !is_chat_id(&params.chat_id) || !params.dir.is_absolute() {
+        return Err(failed("invalid wip parameters"));
+    }
+    let root = code::repo_root(&params.dir).map_err(failed)?;
+    let undo_ref = wip_undo_ref(&params.chat_id);
+    let snap_ref = wip_snapshot_ref(&params.chat_id);
+
+    match params.op.as_str() {
+        "status" => {
+            let state = code::folder_state(&root).unwrap_or_default();
+            let undo = code::resolve_ref(&root, &undo_ref).ok();
+            let changed = state["changed"].as_u64().unwrap_or(0);
+            Ok(json!({
+                "root": root,
+                "branch": state["branch"],
+                "commit": state["commit"],
+                "clean": changed == 0,
+                "changed": changed,
+                "files": state["files"],
+                "hasUndo": undo.is_some(),
+                "undoCommit": undo,
+            }))
+        }
+        "undo" => {
+            let applied = code::resolve_ref(&root, &undo_ref)
+                .map_err(|_| failed("There is no WIP handoff to undo."))?;
+            let outcome = code::undo_apply_in_root(&root, &applied).map_err(failed)?;
+            if outcome.applied {
+                let _ = code::delete_ref(&root, &undo_ref);
+            }
+            Ok(json!({
+                "applied": outcome.applied,
+                "changed": outcome.changed,
+                "conflicts": outcome.conflicts,
+            }))
+        }
+        "upload" => {
+            let computer = params
+                .session_dir
+                .as_deref()
+                .and_then(|dir| computer_id(dir).ok())
+                .unwrap_or_else(|| params.device.clone());
+            let state = code::folder_state(&root).unwrap_or_default();
+            let changed = state["changed"].as_u64().unwrap_or(0);
+            if changed == 0 {
+                let mut run = |link: &mut NodeLink| {
+                    let _ = link.call(
+                        METHOD_HUB_SHELF,
+                        json!({ "op": "clearWip", "id": params.chat_id }),
+                    );
+                    Ok(json!({ "stored": false, "clean": true }))
+                };
+                return with_link(&mut run);
+            }
+            let snap = code::snapshot_to_send(&root, "Clanker: WIP handoff").map_err(failed)?;
+            let Some(head) = snap.head.as_deref().filter(|h| code::is_commit_id(h)) else {
+                return Ok(json!({ "stored": false, "reason": "no_head" }));
+            };
+            if snap.commit == head {
+                return Ok(json!({ "stored": false, "skipped": snap.skipped }));
+            }
+            let Some(bundle_path) =
+                code::create_bundle(&root, &[snap.commit.as_str()], &[head.to_owned()])
+                    .map_err(failed)?
+            else {
+                return Ok(json!({ "stored": false }));
+            };
+            let raw = fs::read(&bundle_path).map_err(failed)?;
+            let _ = fs::remove_file(&bundle_path);
+            if raw.len() > MAX_WIP_BUNDLE {
+                return Ok(json!({
+                    "stored": false,
+                    "reason": "too_large",
+                    "bytes": raw.len() as u64,
+                }));
+            }
+            let files: Vec<String> = state["files"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut run = |link: &mut NodeLink| {
+                let caps = Caps::from_welcome(&link.welcome);
+                if !caps.wip {
+                    return Ok(json!({ "stored": false, "unsupported": true }));
+                }
+                let res = link.call(
+                    METHOD_HUB_SHELF,
+                    json!({
+                        "op": "putWip",
+                        "id": params.chat_id,
+                        "base": head,
+                        "commit": snap.commit,
+                        "branch": snap.branch,
+                        "device": params.device,
+                        "computer": computer,
+                        "files": files,
+                        "skipped": snap.skipped,
+                        "bundle": b64_encode(&raw),
+                        "at": crate::state::now_unix_ms(),
+                    }),
+                )?;
+                Ok(json!({
+                    "stored": res["stored"] == true,
+                    "commit": snap.commit,
+                    "base": head,
+                    "bytes": raw.len() as u64,
+                    "files": files,
+                    "skipped": snap.skipped,
+                }))
+            };
+            with_link(&mut run)
+        }
+        "apply" | "worktree" => {
+            let is_worktree = params.op == "worktree";
+            let mut run = |link: &mut NodeLink| {
+                let caps = Caps::from_welcome(&link.welcome);
+                if !caps.wip {
+                    return Ok(json!({ "status": "unsupported" }));
+                }
+                let fetched = link.call(
+                    METHOD_HUB_SHELF,
+                    json!({ "op": "getWip", "id": params.chat_id }),
+                )?;
+                if fetched["found"] != true {
+                    return Ok(json!({ "status": "missing" }));
+                }
+                let meta: WipMeta =
+                    serde_json::from_value(fetched["meta"].clone()).map_err(failed)?;
+                let raw = fetched["bundle"]
+                    .as_str()
+                    .and_then(b64_decode)
+                    .filter(|b| !b.is_empty() && b.len() <= MAX_WIP_BUNDLE)
+                    .ok_or_else(|| failed("invalid wip bundle from hub"))?;
+
+                let state = code::folder_state(&root).unwrap_or_default();
+                let local_head = state["commit"].as_str().map(str::to_owned);
+                let local_changed = state["changed"].as_u64().unwrap_or(0);
+                if !code::has_commit(&root, &meta.base) {
+                    return Ok(json!({
+                        "status": "skipped",
+                        "reason": "missing_base",
+                        "meta": meta,
+                        "head": local_head,
+                    }));
+                }
+                if !is_worktree && params.auto {
+                    if local_changed > 0 {
+                        return Ok(json!({
+                            "status": "skipped",
+                            "reason": "dirty",
+                            "meta": meta,
+                            "head": local_head,
+                            "localChanged": local_changed,
+                        }));
+                    }
+                    if local_head.as_deref() != Some(meta.base.as_str()) {
+                        return Ok(json!({
+                            "status": "skipped",
+                            "reason": "different_commit",
+                            "meta": meta,
+                            "head": local_head,
+                        }));
+                    }
+                }
+
+                let bundle_file = code::temp_file("wip-handoff");
+                if let Err(e) = fs::write(&bundle_file, &raw) {
+                    let _ = fs::remove_file(&bundle_file);
+                    return Err(failed(e));
+                }
+                let import_res =
+                    code::import_bundle(&root, Some(&bundle_file), &meta.commit, &snap_ref);
+                let _ = fs::remove_file(&bundle_file);
+                import_res.map_err(failed)?;
+
+                if is_worktree {
+                    let wt_dir = params
+                        .worktree_dir
+                        .as_ref()
+                        .filter(|p| p.is_absolute())
+                        .ok_or_else(|| failed("worktreeDir must be absolute"))?;
+                    let branch = params
+                        .branch
+                        .as_deref()
+                        .filter(|b| !b.is_empty())
+                        .unwrap_or("clanker/handoff");
+                    let created = code::prepare_worktree(
+                        &root,
+                        wt_dir,
+                        branch,
+                        &meta.commit,
+                        Some(&meta.base),
+                    )
+                    .map_err(failed)?;
+                    return Ok(json!({
+                        "status": "worktree",
+                        "created": created,
+                        "path": wt_dir,
+                        "branch": branch,
+                        "base": meta.base,
+                        "commit": meta.commit,
+                        "meta": meta,
+                    }));
+                }
+
+                let outcome = code::apply_result_in_root(
+                    &root,
+                    &meta.base,
+                    &meta.commit,
+                    &undo_ref,
+                    params.marks,
+                )
+                .map_err(failed)?;
+                Ok(json!({
+                    "status": if outcome.applied { "applied" } else { "conflicts" },
+                    "applied": outcome.applied,
+                    "changed": outcome.changed,
+                    "conflicts": outcome.conflicts,
+                    "hasUndo": outcome.undo.is_some(),
+                    "commit": meta.commit,
+                    "base": meta.base,
+                    "meta": meta,
+                }))
+            };
+            with_link(&mut run)
+        }
+        _ => Err(failed("unknown wip op")),
+    }
 }
 
 pub fn handle(
