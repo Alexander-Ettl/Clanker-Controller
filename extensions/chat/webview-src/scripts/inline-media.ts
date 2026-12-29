@@ -194,6 +194,8 @@
     onFullscreen?: (payload: any) => void;
     onAnswerRange?: (payload: any) => void;
     onTranscode?: (filePath: string) => Promise<any> | any;
+    onLoadVideo?: (filePath: string) => Promise<any> | any;
+    onLoadCad?: (filePath: string) => Promise<any> | any;
     onMarkupVideo?: (payload: any) => void;
     onImportOtio?: (reply: any) => void;
     onMarkupPdf?: (payload: any) => void;
@@ -205,10 +207,55 @@
   }
 
   const activePlayers = new Set<HTMLMediaElement>();
+  const activeVideoCards = new Set<any>();
+  const activeCadCards = new Set<any>();
+  const MAX_LIVE_INLINE_CAD = 2;
+
   function pauseOthers(activeEl: HTMLMediaElement | null) {
     for (const media of activePlayers) {
       if (!media.isConnected) { activePlayers.delete(media); continue; }
       if (media !== activeEl && !media.paused) media.pause();
+    }
+  }
+
+  function unloadOtherVideos(keepCard: any) {
+    for (const other of [...activeVideoCards]) {
+      if (other === keepCard) continue;
+      activeVideoCards.delete(other);
+      if (!other.isConnected) {
+        cleanupCardMedia(other);
+        continue;
+      }
+      if (typeof other._unloadVideoToPoster === 'function') other._unloadVideoToPoster();
+      else cleanupCardMedia(other);
+    }
+  }
+
+  const offscreenVideoObserver = typeof IntersectionObserver === 'function'
+    ? new IntersectionObserver((entries) => {
+      for (const { target, isIntersecting } of entries) {
+        if (isIntersecting) continue;
+        const card = target as any;
+        const v = card._videoEl;
+        if (v && v.paused && typeof card._unloadVideoToPoster === 'function') {
+          offscreenVideoObserver.unobserve(card);
+          activeVideoCards.delete(card);
+          card._unloadVideoToPoster();
+        }
+      }
+    }, { rootMargin: '1400px 0px' })
+    : null;
+
+  function enforceCadCap(keepCard: any) {
+    for (const c of [...activeCadCards]) {
+      if (!c.isConnected) activeCadCards.delete(c);
+    }
+    while (activeCadCards.size >= MAX_LIVE_INLINE_CAD) {
+      const oldest = activeCadCards.values().next().value;
+      if (!oldest || oldest === keepCard) break;
+      activeCadCards.delete(oldest);
+      if (typeof oldest._unloadCadToDeferred === 'function') oldest._unloadCadToDeferred();
+      else oldest._cadDispose?.();
     }
   }
 
@@ -929,18 +976,122 @@
     });
   }
 
-  function renderVideo(card, reply, { openFile, onExpand, onFullscreen, onAnswerRange }: InlineMediaHooks) {
+  function renderVideoPoster(card, reply, hooks: InlineMediaHooks) {
+    const { openFile, onExpand, onFullscreen, onLoadVideo } = hooks;
+    const name = card.dataset.label || reply.name || 'Video';
+    const filePath = reply.path || card.dataset.path;
+    const dur = Number(reply.probe?.duration) || 0;
+    const w = Number(reply.probe?.width) || 0;
+    const h = Number(reply.probe?.height) || 0;
+    if (w > 0 && h > 0) card.dataset.previewRatio = (w / h).toFixed(3);
+
+    card.classList.remove('is-playing', 'has-started', 'is-error');
+    card._unloadVideoToPoster = null;
+
+    const stage = el('div', 'chat-video-stage is-poster');
+    if (reply.posterUri) {
+      const img = document.createElement('img');
+      img.className = 'chat-video-poster';
+      img.src = reply.posterUri;
+      img.alt = name;
+      img.decoding = 'async';
+      img.loading = 'lazy';
+      img.draggable = false;
+      stage.append(img);
+    }
+    const overlay = iconBtn('chat-video-overlay', `Play ${name}`, ICONS.play);
+    stage.append(overlay);
+
+    const badgeParts = [dur > 0 ? formatTime(dur) : '', formatBytes(reply.size)].filter(Boolean);
+    if (badgeParts.length) {
+      const badge = el('span', 'chat-video-dur-badge', badgeParts.join(' · '));
+      stage.append(badge);
+    }
+
+    const actions = el('div', 'chat-video-poster-actions');
+    if (onExpand) {
+      actions.append(iconBtn('media-icon-btn media-expand', `Expand ${name}`, ICONS.expand, () => onExpand()));
+    }
+    if (onFullscreen) {
+      actions.append(iconBtn('media-icon-btn media-fullscreen', `Fullscreen ${name}`, ICONS.fullscreen, () => {
+        onFullscreen({ kind: 'video', path: filePath, name, uri: reply.uri || '', fps: Number(reply.fps || reply.probe?.fps) || 30 });
+      }));
+    }
+    if (actions.childElementCount) stage.append(actions);
+
+    let loading = false;
+    const activate = async () => {
+      if (loading || !card.isConnected) return;
+      unloadOtherVideos(card);
+      if (reply.uri) {
+        renderVideoPlayer(card, reply, hooks, { autoPlay: true });
+        return;
+      }
+      if (!onLoadVideo || !filePath) {
+        openFile?.(filePath);
+        return;
+      }
+      loading = true;
+      overlay.classList.add('is-loading');
+      overlay.setAttribute('aria-busy', 'true');
+      try {
+        const full = await onLoadVideo(filePath);
+        if (!card.isConnected) return;
+        if (full && !full.error && full.uri) {
+          const merged = { ...reply, ...full, deferredVideo: false, posterUri: reply.posterUri || full.posterUri };
+          card._preview = merged;
+          renderVideoPlayer(card, merged, hooks, { autoPlay: true });
+          return;
+        }
+        card.classList.add('is-error');
+      } finally {
+        loading = false;
+        overlay.classList.remove('is-loading');
+        overlay.removeAttribute('aria-busy');
+      }
+    };
+    stage.addEventListener('click', (event) => {
+      if ((event.target as Element | null)?.closest?.('.chat-video-poster-actions')) return;
+      event.stopPropagation();
+      void activate();
+    });
+    stage.addEventListener('dblclick', (event) => {
+      event.stopPropagation();
+      if (onExpand) onExpand();
+      else openFile?.(filePath);
+    });
+
+    card.replaceChildren(stage);
+  }
+
+  function renderVideo(card, reply, hooks: InlineMediaHooks) {
+    if (reply.deferredVideo || !reply.uri) {
+      renderVideoPoster(card, reply, hooks);
+      return;
+    }
+    if (reply.posterUri) {
+      renderVideoPoster(card, reply, hooks);
+      return;
+    }
+    renderVideoPlayer(card, reply, hooks, { autoPlay: false });
+  }
+
+  function renderVideoPlayer(card, reply, hooks: InlineMediaHooks, { autoPlay = false } = {}) {
+    const { openFile, onExpand, onFullscreen, onAnswerRange } = hooks;
     const name = card.dataset.label || reply.name || 'Video';
     const filePath = reply.path || card.dataset.path;
     const fps = Number(reply.fps || reply.probe?.fps) > 0 ? Number(reply.fps || reply.probe?.fps) : 30;
     const frameStep = 1 / fps;
 
+    unloadOtherVideos(card);
+    activeVideoCards.add(card);
     card.classList.remove('is-playing', 'has-started');
     const stage = el('div', 'chat-video-stage');
     const video = document.createElement('video');
-    video.preload = 'metadata';
+    video.preload = autoPlay ? 'auto' : 'metadata';
     video.playsInline = true;
     video.crossOrigin = 'anonymous';
+    if (reply.posterUri) video.poster = reply.posterUri;
     video.src = reply.uri;
     const overlay = iconBtn('chat-video-overlay', `Play ${name}`, ICONS.play);
     stage.append(video, overlay);
@@ -1196,6 +1347,15 @@
       timeEl.textContent = reply.needsFfmpeg ? 'Needs ffmpeg' : 'Unavailable';
       if (reply.needsFfmpeg) timeEl.title = 'Install ffmpeg so Clanker can convert this video into a format VS Code can play.';
     });
+    card._unloadVideoToPoster = () => {
+      cleanupCardMedia(card);
+      renderVideoPoster(card, reply, hooks);
+    };
+    offscreenVideoObserver?.observe(card);
+    if (autoPlay) {
+      pauseOthers(video);
+      void video.play().catch(() => {});
+    }
   }
 
   function renderOtio(card, reply, { openFile, onImportOtio }: InlineMediaHooks) {
@@ -1541,8 +1701,65 @@
     return true;
   }
 
-  function renderCad(card, reply, { openFile, onDownload, onExpand, onMarkupCad, onAttachCad, onAnswerCad, onBlenderRender, onOpenSlicer }: InlineMediaHooks) {
+  function renderDeferredCad(card, reply, hooks: InlineMediaHooks) {
+    const { openFile, onExpand, onLoadCad } = hooks;
+    const ext = String(reply.ext || card.dataset.ext || '').replace(/^\./, '');
+    const format = window.cadParsers?.formatLabel ? window.cadParsers.formatLabel(ext) : (ext.toUpperCase() || '3D');
+    const rawLabel = card.dataset.label || '';
+    const name = (reply.name && (!rawLabel || rawLabel.toUpperCase() === format)) ? reply.name : (rawLabel || reply.name || 'Model');
+    const filePath = reply.path || card.dataset.path;
+
+    card._cadDispose?.();
+    card._unloadCadToDeferred = null;
+
+    const head = el('div', 'chat-media-head');
+    const badge = el('span', 'cad-format-badge', format);
+    const title = el('span', 'chat-media-name', name);
+    title.title = name;
+    const meta = el('span', 'chat-media-meta', formatBytes(reply.size));
+    const actions = el('div', 'media-actions');
+    const loadBtn = el('button', 'media-pill is-primary', 'Load 3D view');
+    loadBtn.type = 'button';
+    loadBtn.title = 'Load interactive 3D viewport on demand';
+    let loading = false;
+    loadBtn.addEventListener('click', async (event) => {
+      event.stopPropagation();
+      if (loading || !card.isConnected || !onLoadCad || !filePath) return;
+      loading = true;
+      loadBtn.disabled = true;
+      loadBtn.textContent = 'Loading…';
+      try {
+        const full = await onLoadCad(filePath);
+        if (!card.isConnected) return;
+        if (full && !full.error && full.uri) {
+          hydrateCard(card, { ...reply, ...full, deferredCad: false }, hooks);
+          return;
+        }
+        loadBtn.textContent = 'Unavailable';
+      } finally {
+        loading = false;
+        if (loadBtn.isConnected && loadBtn.textContent === 'Loading…') {
+          loadBtn.disabled = false;
+          loadBtn.textContent = 'Load 3D view';
+        }
+      }
+    });
+    actions.append(loadBtn);
+    if (onExpand) {
+      actions.append(iconBtn('chat-media-popout chat-media-expand', `Expand ${name}`, ICONS.expand, () => onExpand()));
+    }
+    actions.append(iconBtn('chat-media-popout', `Open ${name} in VS Code`, ICONS.popout, () => openFile?.(filePath)));
+    head.append(badge, title, meta, actions);
+    card.classList.add('is-cad-deferred');
+    card.replaceChildren(head);
+    return true;
+  }
+
+  function renderCad(card, reply, hooks: InlineMediaHooks) {
+    const { openFile, onDownload, onExpand, onMarkupCad, onAttachCad, onAnswerCad, onBlenderRender, onOpenSlicer } = hooks;
     if (!window.cadViewer?.createViewport) return false;
+    enforceCadCap(card);
+    card.classList.remove('is-cad-deferred');
     const ext = card.dataset.ext || '';
     const format = window.cadParsers?.formatLabel ? window.cadParsers.formatLabel(ext) : ext.toUpperCase();
     const rawLabel = card.dataset.label || '';
@@ -1591,9 +1808,15 @@
 
     card._cadDispose?.();
     card._cadViewport = viewport;
+    activeCadCards.add(card);
     card._cadDispose = () => {
+      activeCadCards.delete(card);
       if (card._cadViewport === viewport) card._cadViewport = null;
       viewport.dispose();
+    };
+    card._unloadCadToDeferred = () => {
+      card._cadDispose?.();
+      renderDeferredCad(card, { ...reply, deferredCad: true }, hooks);
     };
     card.replaceChildren(head, viewport.element);
 
@@ -1611,7 +1834,10 @@
 
   function cleanupCardMedia(card) {
     if (!card) return;
+    offscreenVideoObserver?.unobserve(card);
+    activeVideoCards.delete(card);
     for (const el of card.querySelectorAll('video, audio')) {
+      activePlayers.delete(el);
       try { el.pause(); el.removeAttribute('src'); el.load(); } catch {}
     }
     if (card._videoEl) card._videoEl = null;
@@ -1622,9 +1848,10 @@
     cleanupCardMedia(card);
     const kind = reply.kind || card.dataset.mediaKind || kindForExt(card.dataset.ext);
     if (kind === 'audio' && reply.uri) renderAudio(card, reply, hooks);
-    else if (kind === 'video' && reply.uri) renderVideo(card, reply, hooks);
+    else if (kind === 'video' && (reply.uri || reply.deferredVideo)) renderVideo(card, reply, hooks);
     else if (kind === 'otio' && reply.otio) { if (renderOtio(card, reply, hooks) === false) return false; }
     else if ((kind === 'pdf' || kind === 'office') && reply.uri) renderDocument(card, reply, hooks);
+    else if (kind === 'cad' && reply.deferredCad) { renderDeferredCad(card, reply, hooks); }
     else if (kind === 'cad' && reply.uri) {
       if (!window.cadViewer?.createViewport && window.clankerLazy?.ensureCadViewer) {
         void window.clankerLazy.ensureCadViewer().then(() => {
@@ -1647,7 +1874,18 @@
     return true;
   }
 
-  const api = { kindForExt, formatTime, formatTimePrecise, formatBytes, computePeaks, parseTableSnippet, pauseOthers, buildCard, hydrateCard };
+  function disposeAll() {
+    for (const card of [...activeVideoCards]) {
+      activeVideoCards.delete(card);
+      cleanupCardMedia(card);
+    }
+    for (const card of [...activeCadCards]) {
+      activeCadCards.delete(card);
+      try { card._cadDispose?.(); } catch {}
+    }
+  }
+
+  const api = { kindForExt, formatTime, formatTimePrecise, formatBytes, computePeaks, parseTableSnippet, pauseOthers, buildCard, hydrateCard, disposeAll };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else window.inlineMedia = api;
 })();

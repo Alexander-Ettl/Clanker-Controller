@@ -72,7 +72,7 @@ fn main() {
         .unwrap();
     }
     let mut code = format!("pub const PAGE_BUILT: bool = {};\n", built.is_ok());
-    code.push_str("const ASSETS: &[(&str, &str, &str, &[u8])] = &[\n");
+    code.push_str("const ASSETS: &[(&str, &str, &str, &[u8], Option<&[u8]>)] = &[\n");
     for (name, mime) in FILES {
         let path = page.join(name);
         let Ok(bytes) = fs::read(&path) else { continue };
@@ -81,8 +81,14 @@ fn main() {
             .take(8)
             .map(|b| format!("{b:02x}"))
             .collect();
+        let gz_path = page.join(format!("{name}.gz"));
+        let gz_expr = if gz_path.is_file() {
+            format!("Some(include_bytes!({:?}))", gz_path.display().to_string())
+        } else {
+            "None".to_owned()
+        };
         code.push_str(&format!(
-            "    ({:?}, {mime:?}, {tag:?}, include_bytes!({:?})),\n",
+            "    ({:?}, {mime:?}, {tag:?}, include_bytes!({:?}), {gz_expr}),\n",
             format!("/{name}"),
             path.display().to_string()
         ));

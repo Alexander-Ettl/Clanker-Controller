@@ -159,10 +159,18 @@ function findColabBinary(env: NodeJS.ProcessEnv = process.env): string {
   }
   const home = os.homedir();
   const realHome = process.platform === 'linux' && env.USER && fs.existsSync(`/home/${env.USER}`) ? `/home/${env.USER}` : home;
+  if (env.UV_TOOL_DIR) {
+    candidates.push(path.join(env.UV_TOOL_DIR, 'google-colab-cli', process.platform === 'win32' ? 'Scripts' : 'bin', exe));
+  }
+  if (process.platform === 'win32') {
+    for (const appDir of [env.APPDATA, env.LOCALAPPDATA].filter(Boolean) as string[]) {
+      candidates.push(path.join(appDir, 'uv', 'tools', 'google-colab-cli', 'Scripts', exe));
+    }
+  }
   for (const base of new Set([home, realHome])) {
     candidates.push(
       path.join(base, '.local', 'bin', exe),
-      path.join(base, '.local', 'share', 'uv', 'tools', 'google-colab-cli', 'bin', exe),
+      path.join(base, '.local', 'share', 'uv', 'tools', 'google-colab-cli', process.platform === 'win32' ? 'Scripts' : 'bin', exe),
       path.join(base, '.cargo', 'bin', exe),
     );
   }
@@ -177,13 +185,37 @@ function findColabBinary(env: NodeJS.ProcessEnv = process.env): string {
   return '';
 }
 
+function findUvBinary(env: NodeJS.ProcessEnv = process.env): string {
+  const exe = process.platform === 'win32' ? 'uv.exe' : 'uv';
+  const candidates: string[] = [];
+  for (const dir of (env.PATH || '').split(path.delimiter).filter(Boolean)) {
+    candidates.push(path.join(dir, exe));
+  }
+  const home = os.homedir();
+  candidates.push(path.join(home, '.local', 'bin', exe), path.join(home, '.cargo', 'bin', exe));
+  if (process.platform === 'win32' && env.LOCALAPPDATA) {
+    candidates.push(
+      path.join(env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links', exe),
+      path.join(env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Packages', 'astral-sh.uv_Microsoft.Winget.Source_8wekyb3d8bbwe', exe),
+    );
+  }
+  for (const candidate of candidates) {
+    try {
+      if (fs.statSync(candidate).isFile()) return candidate;
+    } catch { /* next */ }
+  }
+  return 'uv';
+}
+
 const isPythonExe = (p: string): boolean => /^python(?:\d+(?:\.\d+)*)?(?:\.exe)?$/i.test(path.basename(p));
 
-function resolveColabPython(colabBin: string): string {
+function resolveColabPython(colabBin: string, env: NodeJS.ProcessEnv = process.env): string {
   let resolved = colabBin;
   try { resolved = fs.realpathSync(colabBin); } catch { /* keep raw */ }
   try {
-    const lines = fs.readFileSync(resolved, 'utf8').split(/\r?\n/, 4);
+    const raw = fs.readFileSync(resolved);
+    const head = raw.subarray(0, 1024).toString('utf8');
+    const lines = head.split(/\r?\n/, 4);
     const shebang = /^#!\s*(.+?)\s*$/.exec(lines[0] || '');
     if (shebang?.[1]) {
       // Direct Python shebang: #!/path/to/venv/bin/python3
@@ -196,11 +228,40 @@ function resolveColabPython(colabBin: string): string {
       const trampPy = tramp?.[1] || tramp?.[2] || tramp?.[3] || '';
       if (trampPy && isPythonExe(trampPy) && fs.existsSync(trampPy)) return trampPy;
     }
-  } catch { /* binary wrapper on Windows */ }
+    // Windows uv/pip PE launcher .exe embeds the venv shebang (`#!C:\...\Scripts\python.exe` or `#!"C:\...\python.exe"`).
+    if (raw.length <= 2 * 1024 * 1024) {
+      const latin = raw.toString('latin1');
+      const winMatch = /#!\s*(?:"([^"\r\n\0]+python(?:\d+(?:\.\d+)*)?(?:\.exe)?)"|([^\s\r\n\0]+python(?:\d+(?:\.\d+)*)?(?:\.exe)?))/i.exec(latin);
+      const embedded = (winMatch?.[1] || winMatch?.[2] || '').trim();
+      if (embedded && isPythonExe(embedded) && fs.existsSync(embedded)) return embedded;
+    }
+  } catch { /* unreadable launcher */ }
   const dir = path.dirname(resolved);
-  for (const name of process.platform === 'win32' ? ['python.exe', 'python3.exe'] : ['python3', 'python']) {
+  for (const name of process.platform === 'win32' ? ['python.exe', 'python3.exe', 'python3', 'python'] : ['python3', 'python']) {
     const sib = path.join(dir, name);
     if (fs.existsSync(sib)) return sib;
+  }
+  const pyNames = process.platform === 'win32' ? ['python.exe', 'python3.exe'] : ['python3', 'python'];
+  const venvDirs: string[] = [];
+  if (env.UV_TOOL_DIR) {
+    venvDirs.push(path.join(env.UV_TOOL_DIR, 'google-colab-cli', process.platform === 'win32' ? 'Scripts' : 'bin'));
+  }
+  if (process.platform === 'win32') {
+    for (const appDir of [env.APPDATA, env.LOCALAPPDATA].filter(Boolean) as string[]) {
+      venvDirs.push(path.join(appDir, 'uv', 'tools', 'google-colab-cli', 'Scripts'));
+    }
+    venvDirs.push(path.join(os.homedir(), 'pipx', 'venvs', 'google-colab-cli', 'Scripts'));
+  }
+  const home = os.homedir();
+  venvDirs.push(
+    path.join(home, '.local', 'share', 'uv', 'tools', 'google-colab-cli', process.platform === 'win32' ? 'Scripts' : 'bin'),
+    path.join(home, '.local', 'pipx', 'venvs', 'google-colab-cli', process.platform === 'win32' ? 'Scripts' : 'bin'),
+  );
+  for (const venvDir of venvDirs) {
+    for (const name of pyNames) {
+      const candidate = path.join(venvDir, name);
+      if (fs.existsSync(candidate)) return candidate;
+    }
   }
   return process.platform === 'win32' ? 'python' : 'python3';
 }
@@ -376,10 +437,13 @@ class ColabAccounts {
     this.statusMessage = 'Installing google-colab-cli…';
     this.emit();
     try {
+      const uvCmd = findUvBinary(this.env);
       const installers: Array<[string, string[]]> = [
-        ['uv', ['tool', 'install', 'google-colab-cli']],
+        [uvCmd, ['tool', 'install', 'google-colab-cli']],
         ['pipx', ['install', 'google-colab-cli']],
-        [process.platform === 'win32' ? 'python' : 'python3', ['-m', 'pip', 'install', '--user', 'google-colab-cli']],
+        ...(process.platform === 'win32'
+          ? [['py', ['-m', 'pip', 'install', '--user', 'google-colab-cli']] as [string, string[]]]
+          : [['python3', ['-m', 'pip', 'install', '--user', 'google-colab-cli']] as [string, string[]]]),
       ];
       let lastErr = 'Could not find uv, pipx, or python3 to install google-colab-cli.';
       for (const [cmd, args] of installers) {
@@ -432,7 +496,7 @@ class ColabAccounts {
       }
     }
 
-    const py = resolveColabPython(colabBin);
+    const py = resolveColabPython(colabBin, this.env);
     this.signingIn = true;
     this.signingInName = name;
     this.statusMessage = 'Opening Google sign-in in your browser…';

@@ -351,8 +351,9 @@ test('reconcileSkillPins follows a real folder rename (mv) through symlinks and 
     fs.writeFileSync(path.join(source, 'web-frontend-design', 'SKILL.md'), '---\nname: web-frontend-design\ndescription: Old\n---\n', 'utf8');
     fs.mkdirSync(path.join(source, 'ship-check'), { recursive: true });
     fs.writeFileSync(path.join(source, 'ship-check', 'SKILL.md'), '---\nname: ship-check\ndescription: Check\n---\n', 'utf8');
-    fs.symlinkSync(path.join(source, 'web-frontend-design'), path.join(agentsDir, 'web-frontend-design'), 'dir');
-    fs.symlinkSync(path.join(source, 'ship-check'), path.join(agentsDir, 'ship-check'), 'dir');
+    const dirLinkType = process.platform === 'win32' ? 'junction' : 'dir';
+    fs.symlinkSync(path.join(source, 'web-frontend-design'), path.join(agentsDir, 'web-frontend-design'), dirLinkType);
+    fs.symlinkSync(path.join(source, 'ship-check'), path.join(agentsDir, 'ship-check'), dirLinkType);
 
     const initialCatalog = discoverSkills({ home, env: {}, bundledDir: empty });
     const initialLayout = normalizeComposerLayout({ pins: ['model', 'skill:web-frontend-design', 'skill:ship-check'], pinsRight: ['mic'], v: 2 });
@@ -364,7 +365,7 @@ test('reconcileSkillPins follows a real folder rename (mv) through symlinks and 
     // Rename the real folder and update the symlink and frontmatter name.
     fs.renameSync(path.join(source, 'web-frontend-design'), path.join(source, '2d-visual-design'));
     fs.unlinkSync(path.join(agentsDir, 'web-frontend-design'));
-    fs.symlinkSync(path.join(source, '2d-visual-design'), path.join(agentsDir, '2d-visual-design'), 'dir');
+    fs.symlinkSync(path.join(source, '2d-visual-design'), path.join(agentsDir, '2d-visual-design'), dirLinkType);
     fs.writeFileSync(path.join(source, '2d-visual-design', 'SKILL.md'), '---\nname: 2d-visual-design\ndescription: New\n---\n', 'utf8');
 
     const renamedCatalog = discoverSkills({ home, env: {}, bundledDir: empty });
@@ -425,6 +426,28 @@ test('reconcileSkillPins keeps a workspace skill when viewing another workspace 
     fileExists: (p) => p === '/work/a/.agents/skills/proj-a-skill/SKILL.md',
   });
   assert.deepEqual(res.layout.pins, ['model', 'skill:proj-a-skill']);
+});
+
+test('reconcileSkillPins preserves skills pinned on another OS and unsynced remote pins while still dropping locally deleted skills', () => {
+  const layout = normalizeComposerLayout({
+    pins: ['model', 'skill:linux-only-skill', 'skill:pending-remote-skill', 'skill:deleted-win-skill'],
+    pinsRight: ['mic'],
+    v: 2,
+  });
+  const pinMeta = {
+    'linux-only-skill': { file: '/home/dev/.claude/skills/linux-only-skill/SKILL.md', platform: 'linux', origin: 'user' },
+    'deleted-win-skill': { file: 'C:\\Users\\dev\\.claude\\skills\\deleted-win-skill\\SKILL.md', platform: 'win32', origin: 'user' },
+  };
+  const res = reconcileSkillPins({
+    layout,
+    skills: [],
+    pinMeta,
+    platform: 'win32',
+    preserveUnknown: true,
+  });
+  assert.deepEqual(res.layout.pins, ['model', 'skill:linux-only-skill', 'skill:pending-remote-skill']);
+  assert.ok(res.pinMeta['linux-only-skill'], 'linux pin metadata stays intact');
+  assert.equal(res.pinMeta['deleted-win-skill'], undefined, 'locally deleted windows skill is removed');
 });
 
 })();

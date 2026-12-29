@@ -88,6 +88,7 @@
             { "command": "aiChatPanel.shareChat", "title": "Clanker: Share Chat" },
             { "command": "aiChatPanel.importChatShare", "title": "Clanker: Open Shared Chat" },
             { "command": "aiChatPanel.openChatFromComputer", "title": "Clanker: Open Chat from Another Computer…" },
+            { "command": "aiChatPanel.syncApiKeyVault", "title": "Clanker: Sync Encrypted API Key Vault…" },
             { "command": "aiChatPanel.runRoutine", "title": "Clanker: Run Routine…" },
             { "command": "aiChatPanel.focusActiveActivity", "title": "Clanker: Focus Running or Pending Chat" },
             { "command": "aiChatPanel.compactContext", "title": "Clanker: Compact Context Now" },
@@ -614,13 +615,37 @@
                     "type": "string",
                     "default": "",
                     "scope": "machine",
-                    "markdownDescription": "Keeps your messages and the agents' answers the same on all your computers through one of them. Set in Chat Settings > Remote on every computer that takes part. Empty: off."
+                    "markdownDescription": "Keeps your messages and the agents' answers the same on all your computers through one of them. Set in Chat Settings > Sync on every computer that takes part. Empty: off."
                 },
                 "aiChatPanel.syncSettings": {
                     "type": "boolean",
                     "default": true,
                     "scope": "machine",
                     "markdownDescription": "Keep Clanker settings (detail level, appearance, models, voice, CAD, etc.) synchronized in near-real-time across computers sharing a hub via `syncChatsThrough`. Machine-local and security settings stay local."
+                },
+                "aiChatPanel.syncCategories": {
+                    "type": "object",
+                    "default": {
+                        "preferences": true,
+                        "projects": true,
+                        "composer": true,
+                        "voiceAndRefs": true
+                    },
+                    "scope": "machine",
+                    "additionalProperties": false,
+                    "properties": {
+                        "preferences": { "type": "boolean", "default": true, "markdownDescription": "Sync appearance, detail level, sound, sidebar, chat behavior, and 3D orientation settings." },
+                        "projects": { "type": "boolean", "default": true, "markdownDescription": "Sync portable project list, project folders, chat folders, and pinned items." },
+                        "composer": { "type": "boolean", "default": true, "markdownDescription": "Sync favorite models, per-model prompts, pinned skills, and composer layout." },
+                        "voiceAndRefs": { "type": "boolean", "default": true, "markdownDescription": "Sync voice dictionary, auto-routing rules, contacts, and knowledge links." }
+                    },
+                    "markdownDescription": "Per-machine category switches controlling which settings and state groups synchronize when `syncSettings` is enabled."
+                },
+                "aiChatPanel.syncUsageHistory": {
+                    "type": "boolean",
+                    "default": true,
+                    "scope": "machine",
+                    "markdownDescription": "Share compact 7d/30d/all usage history totals (tokens and spend per machine) across computers sharing a hub."
                 },
                 "aiChatPanel.autoSyncCleanWip": {
                     "type": "boolean",

@@ -7,7 +7,7 @@ interface Me { device: { id: string; name: string; role: 'owner' | 'viewer' | 'g
 interface Choice { agent: string; model?: string; modelId?: string; modelLabel?: string; effort?: string }
 interface Start { projects: { project: string; name: string; updatedAt: number }[]; tools: { agent: string; signedIn?: boolean; models: string[] }[]; used: Choice[] }
 interface Live { turnId: string; agent: string; fresh?: boolean; text?: string; append?: string; tools?: [number, Tool][]; thought?: string | null; waiting?: Ask[]; error?: string | null }
-interface Outgoing { id: string; text: string; files: string[]; names: string[]; failed: string }
+interface Outgoing { id: string; text: string; files: string[]; names: string[]; failed: string; waiting?: boolean }
 
 class Failure extends Error {
   code: string;
@@ -43,7 +43,54 @@ let heard = 0;
 let offline = false;
 const folds: Folds = new Set();
 const outgoing = new Map<string, Outgoing[]>();
+const inFlight = new Set<string>();
 const attached = new Map<string, { path: string; name: string }[]>();
+
+function saveOutbox(): void {
+  const rows: Array<{ chatId: string; id: string; text: string; files: string[]; names: string[] }> = [];
+  for (const [cid, list] of outgoing) {
+    for (const o of list) {
+      rows.push({ chatId: cid, id: o.id, text: o.text, files: o.files, names: o.names });
+      if (rows.length >= 50) break;
+    }
+    if (rows.length >= 50) break;
+  }
+  store.set('outbox', rows.length ? JSON.stringify(rows) : '');
+}
+
+function loadOutbox(): void {
+  outgoing.clear();
+  const raw = store.get('outbox');
+  if (!raw) return;
+  try {
+    const parsed = JSON.parse(raw) as Array<{ chatId?: string; id?: string; text?: string; files?: string[]; names?: string[] }>;
+    if (!Array.isArray(parsed)) return;
+    for (const row of parsed) {
+      if (!row?.chatId || !row?.id || typeof row.text !== 'string') continue;
+      const list = outgoing.get(row.chatId) || [];
+      list.push({
+        id: row.id,
+        text: row.text,
+        files: Array.isArray(row.files) ? row.files : [],
+        names: Array.isArray(row.names) ? row.names : [],
+        failed: '',
+        waiting: true,
+      });
+      outgoing.set(row.chatId, list);
+    }
+  } catch { /* ignore corrupted outbox */ }
+}
+
+function drainOutbox(): void {
+  if (offline || navigator.onLine === false) return;
+  for (const [cid, list] of [...outgoing]) {
+    for (const item of [...list]) {
+      if (!item.failed && !inFlight.has(item.id)) {
+        void dispatch(cid, item);
+      }
+    }
+  }
+}
 /** Suggestions the owner is rewriting, by their id. */
 const edits = new Map<string, string>();
 
@@ -85,7 +132,7 @@ function clearAll(): void {
   source?.close();
   source = null;
   store.forget();
-  attached.clear(); edits.clear(); outgoing.clear();
+  attached.clear(); edits.clear(); outgoing.clear(); inFlight.clear();
   doing.clear(); server = null; tools = null; overview = null;
   me = null; cards = null; chat = null; live = null; liveMessage = null; waiting = [];
 }
@@ -138,7 +185,7 @@ function connect(): void {
   on<Live>('live', applyLive);
   on<{ chatId: string }>('gone', () => { chat = null; missing = true; drawChat(); });
   on('signedout', signedOut);
-  at.onopen = () => { heard = Date.now(); setOffline(false); };
+  at.onopen = () => { heard = Date.now(); setOffline(false); drainOutbox(); };
   at.onerror = () => {
     if (source !== at) return;
     window.setTimeout(() => { if (source === at && at.readyState !== EventSource.OPEN) setOffline(true); }, 2500);
@@ -148,8 +195,14 @@ function connect(): void {
 }
 
 /** Phones cut connections of pages in the background without saying so. */
-document.addEventListener('visibilitychange', () => { if (!document.hidden && me && (source?.readyState !== EventSource.OPEN || Date.now() - heard > 45_000)) connect(); });
-window.addEventListener('online', () => { if (me) connect(); });
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && me) {
+    if (source?.readyState !== EventSource.OPEN || Date.now() - heard > 45_000) connect();
+    drainOutbox();
+  }
+});
+window.addEventListener('online', () => { if (me) { setOffline(false); connect(); drainOutbox(); } });
+window.addEventListener('offline', () => { setOffline(true); });
 
 function setOffline(now: boolean): void {
   if (offline === now) return;
@@ -468,7 +521,9 @@ function drawExtra(): void {
   const parts: Node[] = [];
   for (const out of outgoing.get(id) || []) {
     parts.push(h('article', { class: `msg user ${out.failed ? 'failed' : 'sending'}` }, h('div', { class: 'bubble' }, h('p', null, out.text), out.names.length ? h('div', { class: 'files' }, out.names.map((n) => h('span', { class: 'chip' }, icon('clip'), n))) : null),
-      out.failed ? h('p', { class: 'problem' }, out.failed, ' ', button('Try again', () => dispatch(id, out), 'quiet'), button('Discard', () => { drop(id, out.id); drawChat(); }, 'quiet')) : h('p', { class: 'note' }, 'Sending…')));
+      out.failed
+        ? h('p', { class: 'problem' }, out.failed, ' ', button('Try again', () => dispatch(id, out), 'quiet'), button('Discard', () => { drop(id, out.id); drawChat(); }, 'quiet'))
+        : h('p', { class: 'note' }, out.waiting ? 'Queued offline — sends automatically when back online' : 'Sending…')));
   }
   if (queue.length) {
     parts.push(h('section', { class: 'queue' }, h('h2', null, queuePaused ? 'Paused' : 'Next', queuePaused ? button('Continue', () => { call(`chats/${id}/update`, { paused: false }).catch(say); }, 'quiet') : null),
@@ -517,29 +572,72 @@ function drawAsks(): void {
   }));
 }
 
-function drop(id: string, message: string): void { outgoing.set(id, (outgoing.get(id) || []).filter((o) => o.id !== message)); }
+function drop(id: string, message: string): void {
+  const next = (outgoing.get(id) || []).filter((o) => o.id !== message);
+  if (next.length) outgoing.set(id, next); else outgoing.delete(id);
+  inFlight.delete(message);
+  saveOutbox();
+}
 
 /** Takes away what the hub has by now. */
 function settleOutgoing(): void {
   if (!chat) return;
   const there = new Set([...chat.messages.map((m) => m.id), ...(chat.queue || []).map((q) => q.id)]);
-  outgoing.set(chat.id, (outgoing.get(chat.id) || []).filter((o) => !there.has(o.id)));
+  const before = outgoing.get(chat.id) || [];
+  const next = before.filter((o) => !there.has(o.id));
+  if (next.length !== before.length) {
+    if (next.length) outgoing.set(chat.id, next); else outgoing.delete(chat.id);
+    saveOutbox();
+  }
 }
 
-/** Sending the same id twice is harmless, so a lost answer can simply be tried again. */
+/** Sending the same id twice is harmless, so an offline or lost send stays queued in localStorage and retries automatically. */
 async function dispatch(id: string, out: Outgoing): Promise<void> {
   out.failed = '';
-  if (!(outgoing.get(id) || []).includes(out)) outgoing.set(id, [...(outgoing.get(id) || []), out]);
-  drawChat();
-  if (page) page.scroll.scrollTop = page.scroll.scrollHeight;
-  for (let attempt = 0; ; attempt++) {
-    try { await call(`chats/${id}/send`, { id: out.id, text: out.text, files: out.files }); return; } catch (error) {
-      // The second: the hub is just being replaced by a newer one.
-      if (['OFFLINE', 'NODE_UNREACHABLE'].includes((error as Failure).code || '') && attempt < 3) { await new Promise((r) => { setTimeout(r, 1500 * (attempt + 1)); }); continue; }
-      out.failed = (error as Error).message;
-      if (chatId === id) drawChat();
-      return;
+  const list = outgoing.get(id) || [];
+  if (!list.includes(out)) outgoing.set(id, [...list, out]);
+  if (offline || navigator.onLine === false) {
+    out.waiting = true;
+    saveOutbox();
+    if (chatId === id) drawChat();
+    if (page && chatId === id) page.scroll.scrollTop = page.scroll.scrollHeight;
+    return;
+  }
+  if (inFlight.has(out.id)) return;
+  out.waiting = false;
+  inFlight.add(out.id);
+  saveOutbox();
+  if (chatId === id) drawChat();
+  if (page && chatId === id) page.scroll.scrollTop = page.scroll.scrollHeight;
+  try {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await call(`chats/${id}/send`, { id: out.id, text: out.text, files: out.files });
+        // Server accepted it; keep until SSE 'chat' settles it, or drop if user navigated away.
+        if (chatId !== id) drop(id, out.id);
+        return;
+      } catch (error) {
+        const code = (error as Failure).code || '';
+        const transient = code === 'OFFLINE' || code === 'NODE_UNREACHABLE';
+        if (transient && attempt < 2) {
+          await new Promise((r) => { setTimeout(r, 1200 * (attempt + 1)); });
+          continue;
+        }
+        if (transient) {
+          // Stay durably queued offline instead of failing permanently; auto-drains on reconnect.
+          out.waiting = true;
+          saveOutbox();
+          if (chatId === id) drawChat();
+          return;
+        }
+        out.failed = (error as Error).message;
+        saveOutbox();
+        if (chatId === id) drawChat();
+        return;
+      }
     }
+  } finally {
+    inFlight.delete(out.id);
   }
 }
 
@@ -637,7 +735,7 @@ function route(): void {
   drawList();
 }
 
-function begin(): void { app.replaceChildren(); route(); void loadServer(); void loadTools(); }
+function begin(): void { app.replaceChildren(); loadOutbox(); route(); void loadServer(); void loadTools(); drainOutbox(); }
 
 window.addEventListener('hashchange', route);
 window.setInterval(() => { if (!document.hidden) { drawList(); drawOverview(); void loadServer(); } }, 30_000);

@@ -277,27 +277,27 @@ test('SettingsSync live-syncs voiceDictionary, routingConfig, and chat/project f
 
 test('exportPortableProjects and mergePortableProjects translate Linux <-> Windows roots and skip private projects', () => {
   const linuxProjects = [
-    { id: 'p1', name: 'Clanker Controller', root: '/home/alex/dev/Clanker-Controller', icon: '/home/alex/dev/Clanker-Controller/assets/logo.svg' },
-    { id: 'p2', name: 'Stauffia', root: '/home/alex/Nextcloud/Stauffia/Website' },
-    { id: 'p3', name: 'RPLS', root: '' },
-    { id: 'p4', name: 'Secret Client', root: '/home/alex/dev/secret', private: true },
+    { id: 'p1', name: 'Clanker Controller', root: '/home/dev/dev/Clanker-Controller', icon: '/home/dev/dev/Clanker-Controller/assets/logo.svg' },
+    { id: 'p2', name: 'Acme', root: '/home/dev/Nextcloud/Acme/Website' },
+    { id: 'p3', name: 'Planning', root: '' },
+    { id: 'p4', name: 'Secret Client', root: '/home/dev/dev/secret', private: true },
   ];
-  const exported = exportPortableProjects(linuxProjects, [], { platform: 'linux', homeDir: '/home/alex' });
+  const exported = exportPortableProjects(linuxProjects, [], { platform: 'linux', homeDir: '/home/dev' });
   assert.equal(exported.projects.length, 3, 'private project must be excluded');
   assert.equal(exported.projects[0].rootHint, 'dev:Clanker-Controller');
   assert.equal(exported.projects[0].iconRel, 'assets/logo.svg');
-  assert.equal(exported.projects[1].rootHint, 'nextcloud:Stauffia/Website');
+  assert.equal(exported.projects[1].rootHint, 'nextcloud:Acme/Website');
   assert.equal(exported.projects[2].rootHint, '');
 
   const existingWinPaths = new Set([
     'C:\\Dev\\Clanker-Controller',
     'C:\\Dev\\Clanker-Controller\\assets\\logo.svg',
-    'C:\\Users\\ettla\\Nextcloud\\Stauffia\\Website',
+    'C:\\Users\\dev\\Nextcloud\\Acme\\Website',
   ]);
   const merged = mergePortableProjects(
     [{ id: 'p1', name: 'Old Name', root: 'D:\\Custom\\Clanker-Controller' }],
     exported,
-    { platform: 'win32', homeDir: 'C:\\Users\\ettla', existsSync: (p: string) => existingWinPaths.has(p) },
+    { platform: 'win32', homeDir: 'C:\\Users\\dev', existsSync: (p: string) => existingWinPaths.has(p) },
   );
   assert.equal(merged.changed, true);
   assert.equal(merged.next.length, 3);
@@ -305,6 +305,162 @@ test('exportPortableProjects and mergePortableProjects translate Linux <-> Windo
   assert.equal(merged.next[0].root, 'D:\\Custom\\Clanker-Controller');
   assert.equal(merged.next[0].name, 'Clanker Controller');
   // New Nextcloud + planning projects resolve cleanly on Windows.
-  assert.equal(merged.next[1].root, 'C:\\Users\\ettla\\Nextcloud\\Stauffia\\Website');
+  assert.equal(merged.next[1].root, 'C:\\Users\\dev\\Nextcloud\\Acme\\Website');
   assert.equal(merged.next[2].root, '');
+});
+
+test('SettingsSync with pending changes strictly follows exponential backoff on failure and never spins at 250ms', async () => {
+  const store: Record<string, any> = { 'aiChatPanel.detailLevel': 2 };
+  const scheduled: number[] = [];
+  const sync = new SettingsSync({
+    nodes: {
+      call: async () => {
+        // Also simulate an overlapping timer setting `again = true` while failing.
+        sync.again = true;
+        throw Object.assign(new Error('ssh: connect to host hub: Connection refused'), { code: 'NODE_UNREACHABLE' });
+      },
+    },
+    sessionDir: '/tmp/test-session-backoff',
+    schema: SCHEMA,
+    through: () => 'node-hub',
+    activePollMs: 2_500,
+    idlePollMs: 15_000,
+    debouncePushMs: 250,
+    focusCooldownMs: 15_000,
+    getGlobal: (k: string) => store[k],
+    setGlobal: async (k: string, v: any) => { store[k] = v; },
+    log: { warn() {} },
+  });
+  sync.soon = (ms: number) => { scheduled.push(ms); };
+
+  // Queue an unsent local change (previously triggered infinite 250ms retry storm on failure).
+  sync.noteLocalChange(['aiChatPanel.detailLevel']);
+  assert.equal(scheduled.pop(), 250);
+
+  await sync.round();
+  await sync.round();
+  await sync.round();
+  await sync.round();
+
+  assert.equal(sync.pending.has('aiChatPanel.detailLevel'), true, 'pending change remains queued');
+  assert.equal(sync.again, false);
+  assert.deepEqual(scheduled, [2_500, 5_000, 10_000, 20_000], 'must strictly obey exponential backoff, never 250ms');
+
+  // flushPush failure must also obey backoff and never schedule a 250ms pushTimer loop.
+  await sync.flushPush();
+  assert.equal(sync.pushTimer, null, 'failed flushPush must not reschedule 250ms pushTimer');
+  assert.equal(scheduled.at(-1), 40_000);
+
+  sync.dispose();
+});
+
+test('SettingsSync focused() and noteLocalChange() while offline enforce cooldown and preserve backoff', async () => {
+  const store: Record<string, any> = { 'aiChatPanel.detailLevel': 2 };
+  const scheduled: number[] = [];
+  const sync = new SettingsSync({
+    nodes: {
+      call: async () => { throw Object.assign(new Error('offline'), { code: 'NODE_UNREACHABLE' }); },
+    },
+    sessionDir: '/tmp/test-session-focus',
+    schema: SCHEMA,
+    through: () => 'node-hub',
+    activePollMs: 2_500,
+    debouncePushMs: 250,
+    focusCooldownMs: 15_000,
+    getGlobal: (k: string) => store[k],
+    setGlobal: async (k: string, v: any) => { store[k] = v; },
+    log: { warn() {} },
+  });
+  sync.soon = (ms: number) => { scheduled.push(ms); };
+
+  await sync.round();
+  assert.equal(sync.fails, 1);
+  assert.deepEqual(scheduled, [2_500]);
+
+  // Repeated alt-tab focus and local edits during cooldown must not reset fails or bypass backoff.
+  sync.focused();
+  sync.focused();
+  store['aiChatPanel.detailLevel'] = 4;
+  sync.noteLocalChange(['aiChatPanel.detailLevel']);
+  assert.equal(sync.fails, 1, 'focused() while offline must not reset fails');
+  assert.equal(sync.pending.has('aiChatPanel.detailLevel'), true, 'local change is still queued');
+  assert.deepEqual(scheduled, [2_500], 'no immediate retry scheduled during focus cooldown');
+
+  // After cooldown elapses, focused() allows a single probe while keeping fails elevated if still offline.
+  sync.failedAt = Date.now() - 20_000;
+  sync.focused();
+  assert.equal(sync.fails, 1);
+  assert.deepEqual(scheduled, [2_500, 0]);
+
+  await sync.round();
+  assert.equal(sync.fails, 2);
+  assert.equal(scheduled.at(-1), 5_000);
+
+  sync.dispose();
+});
+
+test('SettingsSync respects per-category opt-outs and never syncs syncCategories or syncUsageHistory', async () => {
+  const store: Record<string, any> = { 'aiChatPanel.detailLevel': 3 };
+  let dict: any = { words: ['Clanker'] };
+  let favs: any = ['claude:opus'];
+  let folders: any = [{ id: 'f1', name: 'Work' }];
+  const sent: any[] = [];
+  const cats = { preferences: true, projects: false, composer: true, voiceAndRefs: false };
+  const sync = new SettingsSync({
+    nodes: {
+      call: async (_method: string, payload: any) => {
+        sent.push(payload);
+        return {
+          rev: 5,
+          count: 4,
+          apply: {
+            'aiChatPanel.detailLevel': 4,
+            'clankerState.chatFolders': [{ id: 'f2', name: 'Remote' }],
+            'clankerState.favoriteModels': ['gemini:neon'],
+            'clankerState.voiceDictionary': { words: ['RemoteWord'] },
+          },
+        };
+      },
+    },
+    sessionDir: '/tmp/test-session-categories',
+    schema: {
+      ...SCHEMA,
+      'aiChatPanel.syncCategories': { type: 'object', default: {} },
+      'aiChatPanel.syncUsageHistory': { type: 'boolean', default: true },
+    },
+    stateStores: {
+      'clankerState.chatFolders': { get: () => folders, set: (v: any) => { folders = v; } },
+      'clankerState.favoriteModels': { get: () => favs, set: (v: any) => { favs = v; } },
+      'clankerState.voiceDictionary': { get: () => dict, set: (v: any) => { dict = v; } },
+    },
+    through: () => 'node-hub',
+    categories: () => cats,
+    activePollMs: 60_000,
+    getGlobal: (k: string) => store[k],
+    setGlobal: async (k: string, v: any) => { store[k] = v; },
+    log: { warn() {} },
+  });
+  sync.soon = () => {};
+
+  // Machine-local sync preferences must never be syncable.
+  assert.equal(sync.isKeyAllowed('aiChatPanel.syncCategories'), false);
+  assert.equal(sync.isKeyAllowed('aiChatPanel.syncUsageHistory'), false);
+
+  // Local changes in opted-out categories must not be queued.
+  sync.noteLocalChange(['aiChatPanel.detailLevel', 'clankerState.chatFolders', 'clankerState.favoriteModels', 'clankerState.voiceDictionary']);
+  assert.equal(sync.pending.has('aiChatPanel.detailLevel'), true);
+  assert.equal(sync.pending.has('clankerState.favoriteModels'), true);
+  assert.equal(sync.pending.has('clankerState.chatFolders'), false, 'projects category disabled');
+  assert.equal(sync.pending.has('clankerState.voiceDictionary'), false, 'voiceAndRefs category disabled');
+
+  // Seed & remote apply must also skip disabled categories.
+  await sync.round();
+  assert.equal('clankerState.chatFolders' in (sent[0].seed || {}), false);
+  assert.equal('clankerState.voiceDictionary' in (sent[0].seed || {}), false);
+  assert.equal(store['aiChatPanel.detailLevel'], 4, 'preferences applied');
+  assert.deepEqual(favs, ['gemini:neon'], 'composer applied');
+  assert.deepEqual(folders, [{ id: 'f1', name: 'Work' }], 'projects stayed local');
+  assert.deepEqual(dict, { words: ['Clanker'] }, 'voiceAndRefs stayed local');
+
+  sync.dispose();
 });

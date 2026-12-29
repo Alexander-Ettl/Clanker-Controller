@@ -1,9 +1,31 @@
 'use strict';
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { readJsonStore, writeJsonStore } = require('./json-store.ts');
+
+const RESERVED_WIN_NAMES = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+
+/** Default directory where Clanker creates managed folders for quick "by name" projects. */
+function managedProjectsRoot(homeDir = os.homedir()) {
+  const override = String(process.env.CLANKER_PROJECTS_DIR || '').trim();
+  return override || path.join(homeDir, 'Clanker Projects');
+}
+
+/** Human-readable, cross-platform safe folder name derived from a project display name. */
+function sanitizeProjectFolderName(name) {
+  let clean = String(name || '')
+    .replace(/[\x00-\x1f<>:"/\\|?*]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[. ]+$/g, '')
+    .slice(0, 80)
+    .trim();
+  if (!clean || clean === '.' || clean === '..' || RESERVED_WIN_NAMES.test(clean)) clean = clean ? `${clean}-project` : 'Project';
+  return clean;
+}
 
 const ICON_TYPES = { '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.ico': 'image/x-icon' };
 const ICON_LIMIT = 256 * 1024; // the rail ships the icon inside the 'project' message, so it stays small
@@ -154,6 +176,23 @@ class ProjectRegistry {
     items.push(project); this.write(items);
     return project;
   }
+  /** Creates a dedicated folder inside `Clanker Projects` and registers it immediately — one step, no folder picker needed. */
+  createManaged(name, { baseDir = managedProjectsRoot() } = {}) {
+    const cleanName = String(name || '').trim().slice(0, 120);
+    if (!cleanName) throw new Error('Enter a project name.');
+    fs.mkdirSync(baseDir, { recursive: true });
+    const baseFolder = sanitizeProjectFolderName(cleanName);
+    const items = this.list();
+    let candidate = path.join(baseDir, baseFolder);
+    for (let n = 2; n < 1000; n++) {
+      const takenOnDisk = fs.existsSync(candidate);
+      const takenInRegistry = items.some(item => item.root && key(item.root) === key(path.resolve(candidate)));
+      if (!takenOnDisk && !takenInRegistry) break;
+      candidate = path.join(baseDir, `${baseFolder} ${n}`);
+    }
+    fs.mkdirSync(candidate, { recursive: true });
+    return this.add(cleanName, candidate);
+  }
   update(id, changes) {
     const items = this.list(), project = items.find(item => item.id === id);
     if (!project) throw new Error('Project not found.');
@@ -245,4 +284,4 @@ async function projectFiles(root, limit = 5000) {
   return files.sort();
 }
 
-module.exports = { ProjectRegistry, projectFiles, describe, findIcon, realPath };
+module.exports = { ProjectRegistry, projectFiles, describe, findIcon, realPath, managedProjectsRoot, sanitizeProjectFolderName };

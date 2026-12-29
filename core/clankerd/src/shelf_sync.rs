@@ -42,8 +42,8 @@ use crate::hub_care::ERR_FULL;
 use crate::hub_rules::ERR_RULES;
 use crate::hub_shelf::{
     compress_json, decompress_json, hash_of, is_chat_id, is_syncable_setting_key, short_hash,
-    sum_of, Card, Entry, Known, SettingEntry, SettingUpdate, WipMeta, BATCH, ERR_SHELF,
-    MAX_WIP_BUNDLE, METHOD_HUB_SHELF,
+    sum_of, Card, Entry, Known, SettingEntry, SettingUpdate, VaultEnvelope, WipMeta, BATCH,
+    ERR_SHELF, MAX_WIP_BUNDLE, METHOD_HUB_SHELF,
 };
 use crate::nodes::NodeLink;
 
@@ -110,7 +110,10 @@ struct Caps {
     batch: bool,
     z: bool,
     settings: bool,
+    settings_wait: bool,
     wip: bool,
+    usage: bool,
+    vault: bool,
 }
 
 impl Caps {
@@ -128,7 +131,10 @@ impl Caps {
             batch: has("batch"),
             z: has("z"),
             settings: has("settings"),
+            settings_wait: has("settingsWait"),
             wip: has("wip"),
+            usage: has("usage"),
+            vault: has("vault"),
         }
     }
 }
@@ -2898,6 +2904,9 @@ pub struct SettingsSyncParams {
     /// Explicitly user-set keys on this computer, only used if the hub is completely empty (`rev == 0`) or first join.
     #[serde(default)]
     pub seed: BTreeMap<String, SettingUpdate>,
+    /// Optional server-side long-poll wait in ms for instant cross-machine push when idle.
+    #[serde(default)]
+    pub wait_ms: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -3003,6 +3012,16 @@ pub fn handle_settings(
         if !outgoing.is_empty() {
             req.insert("changes".into(), serde_json::to_value(&outgoing).map_err(failed)?);
         }
+        if caps.z {
+            req.insert("z".into(), json!(true));
+        }
+        if caps.settings_wait
+            && outgoing.is_empty()
+            && !cursor.epoch.is_empty()
+            && params.wait_ms > 0
+        {
+            req.insert("waitMs".into(), json!(params.wait_ms.min(25_000)));
+        }
         let res = link.call(METHOD_HUB_SHELF, Value::Object(req))?;
         let new_epoch = res["epoch"].as_str().unwrap_or_default().to_owned();
         let new_rev = res["rev"].as_u64().unwrap_or(cursor.rev);
@@ -3039,11 +3058,15 @@ pub fn handle_settings(
             }));
         }
 
-        let incoming: BTreeMap<String, SettingEntry> = res
-            .get("changes")
-            .cloned()
-            .and_then(|v| serde_json::from_value(v).ok())
-            .unwrap_or_default();
+        let incoming: BTreeMap<String, SettingEntry> = if let Some(encoded) = res["z"].as_str() {
+            let raw = crate::hub_shelf::decompress_json(encoded)?;
+            serde_json::from_slice(&raw).unwrap_or_default()
+        } else {
+            res.get("changes")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default()
+        };
 
         let mut apply = Map::new();
         for (key, entry) in incoming {
@@ -3355,6 +3378,120 @@ pub fn handle_wip(
         }
         _ => Err(failed("unknown wip op")),
     }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageSyncParams {
+    pub node_id: String,
+    pub session_dir: PathBuf,
+    #[serde(default)]
+    pub device: String,
+    #[serde(default)]
+    pub platform: String,
+    #[serde(default)]
+    pub hash: String,
+    #[serde(default)]
+    pub payload: Option<Value>,
+}
+
+/// Publishes this computer's aggregated usage-history snapshot to the hub and returns all synced machines.
+pub fn handle_usage(
+    params: &UsageSyncParams,
+    with_link: impl FnOnce(
+        &mut dyn FnMut(&mut NodeLink) -> Result<Value, RpcError>,
+    ) -> Result<Value, RpcError>,
+) -> Result<Value, RpcError> {
+    if !params.session_dir.is_absolute() {
+        return Err(failed("invalid folder"));
+    }
+    let computer = computer_id(&params.session_dir)?;
+    let mut run = |link: &mut NodeLink| {
+        let caps = Caps::from_welcome(&link.welcome);
+        if !caps.usage {
+            return Ok(json!({
+                "unsupported": true,
+                "computer": computer,
+                "machines": [],
+            }));
+        }
+        let res = link.call(
+            METHOD_HUB_SHELF,
+            json!({
+                "op": "syncUsage",
+                "computer": computer,
+                "device": params.device,
+                "platform": params.platform,
+                "hash": params.hash,
+                "updatedAt": crate::state::now_unix_ms(),
+                "payload": params.payload,
+            }),
+        )?;
+        Ok(json!({
+            "computer": computer,
+            "machines": res.get("machines").cloned().unwrap_or_else(|| json!([])),
+        }))
+    };
+    with_link(&mut run)
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultSyncParams {
+    pub node_id: String,
+    pub session_dir: PathBuf,
+    #[serde(default)]
+    pub device: String,
+    #[serde(default)]
+    pub since: Option<u64>,
+    #[serde(default)]
+    pub epoch: Option<String>,
+    #[serde(default)]
+    pub base_rev: Option<u64>,
+    #[serde(default)]
+    pub put: Option<VaultEnvelope>,
+}
+
+/// Fetches or atomically updates the zero-knowledge E2EE API key vault on the hub.
+pub fn handle_vault(
+    params: &VaultSyncParams,
+    with_link: impl FnOnce(
+        &mut dyn FnMut(&mut NodeLink) -> Result<Value, RpcError>,
+    ) -> Result<Value, RpcError>,
+) -> Result<Value, RpcError> {
+    if !params.session_dir.is_absolute() {
+        return Err(failed("invalid folder"));
+    }
+    let computer = computer_id(&params.session_dir)?;
+    let mut run = |link: &mut NodeLink| {
+        let caps = Caps::from_welcome(&link.welcome);
+        if !caps.vault {
+            return Ok(json!({ "unsupported": true }));
+        }
+        let mut req = json!({
+            "op": "vault",
+            "computer": computer,
+            "device": params.device,
+        });
+        if let Some(since) = params.since {
+            req["since"] = json!(since);
+        }
+        if let Some(epoch) = &params.epoch {
+            req["epoch"] = json!(epoch);
+        }
+        if let Some(base_rev) = params.base_rev {
+            req["baseRev"] = json!(base_rev);
+        }
+        if let Some(put) = &params.put {
+            req["put"] = serde_json::to_value(put).map_err(failed)?;
+        }
+        let mut res = link.call(METHOD_HUB_SHELF, req)?;
+        if let Some(obj) = res.as_object_mut() {
+            obj.insert("computer".into(), json!(computer));
+        }
+        Ok(res)
+    };
+    with_link(&mut run)
 }
 
 pub fn handle(

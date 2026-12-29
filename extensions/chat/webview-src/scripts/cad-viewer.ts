@@ -4606,7 +4606,11 @@
     let hairGbufProg = null, hairEdgeProg = null, inkEdtXProg = null, inkEdtYProg = null, silhouetteProg = null, fxaaProg = null, hairTried = false;
     let meshSectionProg = null, sectionTried = false;
     const getDecalProg = () => {
-      if (!decalTried) { decalTried = true; try { decalProg = compileProgram(gl, DECAL_VS, DECAL_FS); } catch {} }
+      if (!decalTried) {
+        decalTried = true;
+        try { decalProg = compileProgram(gl, DECAL_VS, DECAL_FS); }
+        catch (err) { console.warn('CAD decal shader unavailable:', err?.message || err); }
+      }
       return decalProg;
     };
     const ensureHairProgs = () => {
@@ -7823,7 +7827,10 @@
       state.cloudColors = out.subarray(0); // a new view tells the renderer to upload again
     };
     const stamp = (stroke, a, b, rgb) => {
-      if (!scene.cloud || a.triIdx < 0) { if (scene.cloud) { tintCloud(a.point, b.point, stroke.radius, rgb); cloudPaintVersion = state.decalVersion + 1; } return; }
+      if (a.triIdx < 0 || b.triIdx < 0) {
+        if (scene.cloud) { tintCloud(a.point, b.point, stroke.radius, rgb); cloudPaintVersion = state.decalVersion + 1; }
+        return;
+      }
       stampBrushSegment(scene, a, b, stroke.radius, rgb, stroke.pos, stroke.norm, stroke.ao, stroke.col, stroke.group);
     };
     const syncCloudPaint = () => {
@@ -9312,6 +9319,7 @@
               e.stopPropagation();
               state.paintColor = sw.hex;
               swRow.querySelectorAll('.cad-swatch').forEach((n) => n.setAttribute('aria-pressed', String(n === b)));
+              schedule();
             });
             swRow.append(b);
           }
@@ -10482,7 +10490,7 @@
       const beforeStrokes = state.brushStrokes.length;
       state.brushStrokes = state.brushStrokes.filter((s) => !s.points.some((pt) => dist3(pt, hit.point) <= rErase));
       let changed = state.brushStrokes.length !== beforeStrokes;
-      if (state.fillPaint) {
+      if (state.fillPaint && hit.triIdx >= 0) {
         const o = hit.triIdx * 12;
         if (state.fillPaint[o + 3] > 0.5) {
           const tris = smartFillTriangles(scene, hit.triIdx, state.fillPaint, { edgeDetection: false });
@@ -10702,7 +10710,7 @@
           }
         } else if (state.tool === 'fill') {
           const hit = pick(lx, ly, rect.width, rect.height);
-          if (hit) {
+          if (hit && hit.triIdx >= 0) {
             const fp = ensureFillPaint();
             pushUndo();
             const tris = fillTriangles(hit.triIdx);

@@ -2191,6 +2191,7 @@
       const axis = el('div', 'cui-dumbbell-axis');
       const from = at(r.before);
       const to = at(r.after);
+      if (Math.abs(to - from) < 16) axis.classList.add('is-crowded');
       const [start, end] = from < to ? [from, to] : [to, from];
       // The track stops at the dots, so it does not fill the gaps of the dashes.
       for (const [side, edge] of [['left', 100 - start], ['right', end]] as const) {
@@ -2213,8 +2214,11 @@
         axis.appendChild(arrow);
       }
       for (const [side, text] of [['before', r.beforeLabel || rowFmt(r.before)], ['after', r.afterLabel || rowFmt(r.after)]] as const) {
-        const dot = el('span', `cui-dumbbell-dot is-${side}`);
-        dot.style.left = `${(side === 'before' ? from : to).toFixed(2)}%`;
+        const pos = side === 'before' ? from : to;
+        const other = side === 'before' ? to : from;
+        const sidePos = pos <= other ? 'is-left-side' : 'is-right-side';
+        const dot = el('span', `cui-dumbbell-dot is-${side} ${sidePos}`);
+        dot.style.left = `${pos.toFixed(2)}%`;
         if (side === 'after') {
           dot.style.background = accent;
           dot.style.color = accent;
@@ -2973,6 +2977,10 @@
       for (const item of [...nodes, ...edges]) {
         item.element.classList.toggle('is-muted', !!selected && !active.has(item));
         item.element.classList.toggle('is-traced', !!selected && active.has(item));
+        if (item.labelEl) {
+          item.labelEl.classList.toggle('is-muted', !!selected && !active.has(item));
+          item.labelEl.classList.toggle('is-traced', !!selected && active.has(item));
+        }
       }
       for (const n of nodes) n.element.setAttribute('aria-pressed', String(n === selected));
     }
@@ -3012,27 +3020,37 @@
         line.append(btn);
       }
     }
+    // Paint all edge paths first, then all edge labels in a separate top layer so arrows never draw over text.
+    const edgeLayer = svgEl('g', { class: 'cui-flow-edge-layer' });
+    const labelLayer = svgEl('g', { class: 'cui-flow-label-layer' });
+    svg.append(edgeLayer, labelLayer);
     for (const e of edges) {
       e.element = svgEl('g');
       e.path = svgEl('path', { fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round' });
       e.tip = svgEl('path', { fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', d: 'M-4.5 -4.5L0 0L4.5 -4.5' });
       e.element.append(e.path, e.tip);
+      edgeLayer.append(e.element);
       if (e.label) {
+        e.labelEl = svgEl('g', { class: 'cui-flow-label' });
+        e.labelBg = svgEl('rect', { class: 'cui-flow-label-bg', rx: 5, ry: 5 });
         e.text = svgEl('text', { 'text-anchor': 'middle', 'dominant-baseline': 'central' });
         e.text.textContent = e.label;
-        e.element.append(e.text);
+        e.labelEl.append(e.labelBg, e.text);
+        labelLayer.append(e.labelEl);
       }
-      svg.append(e.element);
     }
     function draw() {
       if (!board.offsetWidth) return;
       const center = n => n.element.offsetLeft + n.element.offsetWidth / 2;
       const top = n => n.element.offsetTop;
       const bottom = n => top(n) + n.element.offsetHeight;
+      const placedLabels: Array<{ e: any; x: number; y: number; w: number; h: number; minY: number; maxY: number; back: boolean }> = [];
       for (const e of edges) {
         let x = center(e.source), y = bottom(e.source);
         let d = 'M' + x + ' ' + (y + 4);
-        let tx, ty;
+        let tx = x, ty = y;
+        let labelMinY = y + 8;
+        let labelMaxY = top(e.target) - 10;
         if (e.back) {
           const right = board.clientWidth - 12 - returns.indexOf(e) * 18;
           x = center(e.target);
@@ -3040,18 +3058,34 @@
           d += ' v12 H' + right + ' V' + endY + ' H' + x;
           tx = right;
           ty = (y + endY) / 2;
+          labelMinY = Math.min(y, endY);
+          labelMaxY = Math.max(y, endY);
           e.text?.setAttribute('transform', 'rotate(-90 ' + tx + ' ' + ty + ')');
+          e.labelBg?.setAttribute('transform', 'rotate(-90 ' + tx + ' ' + ty + ')');
         } else {
-          for (const step of [...e.points, e.target]) {
+          const steps = [...e.points, e.target];
+          for (const step of steps) {
             const dx = center(step) - x;
             const mid = Math.round((top(step) + y) / 2);
             const bend = Math.sign(dx) * Math.min(7, Math.abs(dx) / 2);
             if (dx) d += ' V' + (mid - 7) + ' q0 7 ' + bend + ' 7 h' + (dx - 2 * bend) + ' q' + bend + ' 0 ' + bend + ' 7';
-            tx = (x + center(step)) / 2;
-            ty = mid;
+            if (e.points.length === 0) {
+              tx = (x + center(step)) / 2;
+              ty = mid;
+              labelMinY = y + 10;
+              labelMaxY = top(step) - 12;
+            }
             x = center(step);
             y = bottom(step);
             if (step !== e.target) d += ' V' + y;
+          }
+          // Multi-rank edges pass through an empty reserved slot: anchor the label cleanly inside that unobstructed vertical drop.
+          if (e.points.length > 0) {
+            const slot = e.points[0];
+            tx = center(slot);
+            ty = Math.round((top(slot) + bottom(slot)) / 2);
+            labelMinY = top(slot) + 8;
+            labelMaxY = bottom(slot) - 8;
           }
         }
         const tipY = top(e.target) - 5;
@@ -3060,7 +3094,78 @@
         if (e.text) {
           e.text.setAttribute('x', tx);
           e.text.setAttribute('y', ty);
+          let bw = String(e.label || '').length * 7.2;
+          let bh = 16;
+          try {
+            const box = e.text.getBBox();
+            if (box && box.width > 0) { bw = box.width; bh = Math.max(14, box.height); }
+          } catch { /* hidden */ }
+          placedLabels.push({ e, x: tx, y: ty, w: bw + 10, h: bh + 4, minY: labelMinY, maxY: labelMaxY, back: Boolean(e.back) });
         }
+      }
+
+      // Clamp labels inside board bounds and separate any colliding sibling labels cleanly.
+      const boardW = board.clientWidth;
+      for (const cur of placedLabels) {
+        if (cur.back) continue;
+        cur.x = Math.max(cur.w / 2 + 4, Math.min(boardW - cur.w / 2 - 4, cur.x));
+      }
+      for (let i = 0; i < placedLabels.length; i++) {
+        const cur = placedLabels[i];
+        if (cur.back) continue;
+        const firstHit = (x: number, y: number) => {
+          for (let j = 0; j < i; j++) {
+            const prev = placedLabels[j];
+            if (prev.back) continue;
+            if (Math.abs(x - prev.x) < (cur.w + prev.w) / 2 + 8 && Math.abs(y - prev.y) < (cur.h + prev.h) / 2 + 2) {
+              return prev;
+            }
+          }
+          return null;
+        };
+        const hit = firstHit(cur.x, cur.y);
+        if (hit) {
+          const minX = cur.w / 2 + 4;
+          const maxX = boardW - cur.w / 2 - 4;
+          const dir = cur.x <= hit.x ? -1 : 1;
+          const horizCandidates = [
+            Math.max(minX, Math.min(maxX, Math.round(hit.x + dir * ((cur.w + hit.w) / 2 + 12)))),
+            Math.max(minX, Math.min(maxX, Math.round(hit.x - dir * ((cur.w + hit.w) / 2 + 12)))),
+          ];
+          let resolved = false;
+          for (const cx of horizCandidates) {
+            if (!firstHit(cx, cur.y)) { cur.x = cx; resolved = true; break; }
+          }
+          if (!resolved) {
+            const vertCandidates = [cur.y + cur.h * 0.72, cur.y - cur.h * 0.72, cur.maxY, cur.minY];
+            for (const cy of vertCandidates) {
+              const clamped = Math.max(cur.minY, Math.min(cur.maxY, Math.round(cy)));
+              if (!firstHit(cur.x, clamped)) { cur.y = clamped; resolved = true; break; }
+            }
+          }
+          if (!resolved) {
+            const step = Math.ceil((cur.h + 2) / 2);
+            const up = Math.max(hit.minY, Math.round(hit.y - step));
+            const down = Math.min(cur.maxY, Math.round(cur.y + step));
+            if (down - up >= Math.min(cur.h, hit.h) - 2) {
+              hit.y = up;
+              cur.y = down;
+            }
+          }
+        }
+      }
+
+      for (const cur of placedLabels) {
+        cur.e.text.setAttribute('x', cur.x);
+        cur.e.text.setAttribute('y', cur.y);
+        if (cur.back) {
+          cur.e.text.setAttribute('transform', 'rotate(-90 ' + cur.x + ' ' + cur.y + ')');
+          cur.e.labelBg.setAttribute('transform', 'rotate(-90 ' + cur.x + ' ' + cur.y + ')');
+        }
+        cur.e.labelBg.setAttribute('x', cur.x - cur.w / 2);
+        cur.e.labelBg.setAttribute('y', cur.y - cur.h / 2);
+        cur.e.labelBg.setAttribute('width', cur.w);
+        cur.e.labelBg.setAttribute('height', cur.h);
       }
     }
     const observer = new ResizeObserver(draw);

@@ -9,14 +9,17 @@ const crypto = require('node:crypto') as typeof import('node:crypto');
 const fs = require('node:fs') as typeof import('node:fs');
 const os = require('node:os') as typeof import('node:os');
 const path = require('node:path') as typeof import('node:path');
+const zlib = require('node:zlib') as typeof import('node:zlib');
 const { PREFIX, validate } = require('./settings-file.ts');
 
 type Json = Record<string, any>;
 
 const ACTIVE_POLL_MS = 2_500;
 const IDLE_POLL_MS = 15_000;
+const LONG_POLL_WAIT_MS = 10_000;
 const DEBOUNCE_PUSH_MS = 250;
 const RETRY_MAX_MS = 60_000;
+const FOCUS_COOLDOWN_MS = 15_000;
 const ANSWER_MS = 15_000;
 const ECHO_TTL_MS = 10_000;
 const UNSUPPORTED_RETRY_MS = 5 * 60_000;
@@ -25,6 +28,8 @@ const UNSUPPORTED_RETRY_MS = 5 * 60_000;
 const NON_SYNCABLE_SETTINGS = new Set([
   'aiChatPanel.syncChatsThrough',
   'aiChatPanel.syncSettings',
+  'aiChatPanel.syncCategories',
+  'aiChatPanel.syncUsageHistory',
   'aiChatPanel.voiceMicDevice',
   'aiChatPanel.acpAgents',
   'aiChatPanel.permissionMode',
@@ -33,6 +38,53 @@ const NON_SYNCABLE_SETTINGS = new Set([
   'aiChatPanel.policyHookEnabled',
   'aiChatPanel.policyHookCommand',
 ]);
+
+type SyncCategory = 'preferences' | 'projects' | 'composer' | 'voiceAndRefs';
+type SyncCategories = Record<SyncCategory, boolean>;
+
+const DEFAULT_SYNC_CATEGORIES: SyncCategories = Object.freeze({
+  preferences: true,
+  projects: true,
+  composer: true,
+  voiceAndRefs: true,
+});
+
+const STATE_KEY_CATEGORIES: Record<string, SyncCategory> = Object.freeze({
+  'clankerState.projects': 'projects',
+  'clankerState.projectFolders': 'projects',
+  'clankerState.pinnedProjectIds': 'projects',
+  'clankerState.chatFolders': 'projects',
+  'clankerState.pinnedChatIds': 'projects',
+  'clankerState.favoriteModels': 'composer',
+  'clankerState.favoriteModelSettings': 'composer',
+  'clankerState.modelPrompts': 'composer',
+  'clankerState.skillPrefs': 'composer',
+  'clankerState.skillPinMeta': 'composer',
+  'clankerState.composerLayout': 'composer',
+  'clankerState.queueHeight': 'composer',
+  'clankerState.scheduleMode': 'composer',
+  'clankerState.voiceDictionary': 'voiceAndRefs',
+  'clankerState.routingConfig': 'voiceAndRefs',
+  'clankerState.contacts': 'voiceAndRefs',
+  'clankerState.knowledge': 'voiceAndRefs',
+  'clankerState.antigravityProjects': 'voiceAndRefs',
+});
+
+function normalizeSyncCategories(raw: unknown): SyncCategories {
+  const src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw as Record<string, unknown> : {};
+  return {
+    preferences: src.preferences !== false,
+    projects: src.projects !== false,
+    composer: src.composer !== false,
+    voiceAndRefs: src.voiceAndRefs !== false,
+  };
+}
+
+function categoryForSyncKey(key: string): SyncCategory | null {
+  if (key in STATE_KEY_CATEGORIES) return STATE_KEY_CATEGORIES[key];
+  if (key.startsWith(PREFIX) && !NON_SYNCABLE_SETTINGS.has(key)) return 'preferences';
+  return null;
+}
 
 /** Portable Clanker state blobs synced alongside aiChatPanel.* settings over the same delta channel. */
 const SYNCABLE_STATE_KEYS = new Set([
@@ -66,14 +118,15 @@ interface PortablePathOpts {
   existsSync?: (p: string) => boolean;
 }
 
-function defaultRoots(opts: PortablePathOpts = {}): { devRoot: string; nextcloudRoot: string; sep: string; icase: boolean } {
+function defaultRoots(opts: PortablePathOpts = {}): { devRoot: string; nextcloudRoot: string; managedRoot: string; sep: string; icase: boolean } {
   const platform = opts.platform || process.platform;
   const home = opts.homeDir || os.homedir();
   const win = platform === 'win32';
   const sep = win ? '\\' : '/';
   const devRoot = opts.devRoot || (win ? 'C:\\Dev' : path.posix.join(home.replace(/\\/g, '/'), 'dev'));
   const nextcloudRoot = opts.nextcloudRoot || (win ? `${home.replace(/[\\/]+$/, '')}\\Nextcloud` : path.posix.join(home.replace(/\\/g, '/'), 'Nextcloud'));
-  return { devRoot, nextcloudRoot, sep, icase: win };
+  const managedRoot = win ? `${home.replace(/[\\/]+$/, '')}\\Clanker Projects` : path.posix.join(home.replace(/\\/g, '/'), 'Clanker Projects');
+  return { devRoot, nextcloudRoot, managedRoot, sep, icase: win };
 }
 
 function relativeUnder(target: string, base: string, icase: boolean): string | null {
@@ -89,21 +142,24 @@ function relativeUnder(target: string, base: string, icase: boolean): string | n
 
 function toPortableRoot(root: string, opts: PortablePathOpts = {}): string {
   if (!root) return '';
-  const { devRoot, nextcloudRoot, icase } = defaultRoots(opts);
+  const { devRoot, nextcloudRoot, managedRoot, icase } = defaultRoots(opts);
   const relDev = relativeUnder(root, devRoot, icase);
   if (relDev !== null && relDev !== '') return `dev:${relDev}`;
   const relNc = relativeUnder(root, nextcloudRoot, icase);
   if (relNc !== null && relNc !== '') return `nextcloud:${relNc}`;
+  const relManaged = relativeUnder(root, managedRoot, icase);
+  if (relManaged !== null && relManaged !== '') return `clanker-projects:${relManaged}`;
   return '';
 }
 
 function fromPortableRoot(hint: string, opts: PortablePathOpts = {}): string | null {
   if (!hint) return '';
-  const { devRoot, nextcloudRoot, sep } = defaultRoots(opts);
+  const { devRoot, nextcloudRoot, managedRoot, sep } = defaultRoots(opts);
   let base = '';
   let rel = '';
   if (hint.startsWith('dev:')) { base = devRoot; rel = hint.slice(4); }
   else if (hint.startsWith('nextcloud:')) { base = nextcloudRoot; rel = hint.slice(10); }
+  else if (hint.startsWith('clanker-projects:')) { base = managedRoot; rel = hint.slice(17); }
   else return null;
   const parts = rel.split('/').filter(Boolean);
   if (!parts.length || parts.some((part) => part === '.' || part === '..' || part.includes('\\'))) return null;
@@ -207,6 +263,7 @@ class SettingsSync {
   stateStores: Record<string, StateStoreAdapter>;
   through: () => string;
   enabled: () => boolean;
+  categories: () => SyncCategories;
   awake: () => boolean;
   getGlobal: (key: string) => unknown;
   setGlobal: (key: string, value: unknown) => Promise<void>;
@@ -215,16 +272,21 @@ class SettingsSync {
   log: { info?(...args: unknown[]): void; warn(...args: unknown[]): void };
   activePollMs: number;
   idlePollMs: number;
+  longPollWaitMs: number;
   debouncePushMs: number;
+  focusCooldownMs: number;
 
   status = { rev: 0, count: 0, at: 0, unsupported: false, problem: '' };
   timer: ReturnType<typeof setTimeout> | null = null;
   due = 0;
   running: Promise<void> | null = null;
+  pushing: Promise<void> | null = null;
+  pushTimer: ReturnType<typeof setTimeout> | null = null;
   again = false;
   closed = false;
   seeded = false;
   fails = 0;
+  failedAt = 0;
   pending = new Map<string, PendingUpdate>();
   echoes = new Map<string, { json: string; until: number }>();
   lastSentJson = new Map<string, string>();
@@ -243,6 +305,7 @@ class SettingsSync {
     this.stateStores = deps.stateStores || {};
     this.through = deps.through;
     this.enabled = deps.enabled || (() => true);
+    this.categories = deps.categories || (() => ({ ...DEFAULT_SYNC_CATEGORIES }));
     this.awake = deps.awake || (() => true);
     this.getGlobal = deps.getGlobal;
     this.setGlobal = deps.setGlobal;
@@ -251,7 +314,11 @@ class SettingsSync {
     this.log = deps.log || { warn() {} };
     this.activePollMs = typeof deps.activePollMs === 'number' ? deps.activePollMs : ACTIVE_POLL_MS;
     this.idlePollMs = typeof deps.idlePollMs === 'number' ? deps.idlePollMs : IDLE_POLL_MS;
+    this.longPollWaitMs = typeof deps.longPollWaitMs === 'number'
+      ? deps.longPollWaitMs
+      : (this.activePollMs >= 1000 ? LONG_POLL_WAIT_MS : 0);
     this.debouncePushMs = typeof deps.debouncePushMs === 'number' ? deps.debouncePushMs : DEBOUNCE_PUSH_MS;
+    this.focusCooldownMs = typeof deps.focusCooldownMs === 'number' ? deps.focusCooldownMs : FOCUS_COOLDOWN_MS;
   }
 
   activeNode(): string {
@@ -266,13 +333,16 @@ class SettingsSync {
   dispose(): void {
     this.closed = true;
     if (this.timer) clearTimeout(this.timer);
+    if (this.pushTimer) clearTimeout(this.pushTimer);
     this.timer = null;
+    this.pushTimer = null;
   }
 
   restart(): void {
     this.status = { rev: 0, count: 0, at: 0, unsupported: false, problem: '' };
     this.seeded = false;
     this.fails = 0;
+    this.failedAt = 0;
     this.pending.clear();
     this.echoes.clear();
     this.lastSentJson.clear();
@@ -281,20 +351,43 @@ class SettingsSync {
     this.directRev = 0;
     this.directApplied.clear();
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    if (this.pushTimer) { clearTimeout(this.pushTimer); this.pushTimer = null; }
     this.onStatus();
     if (this.activeNode()) this.soon(0);
   }
 
   focused(): void {
     if (!this.activeNode()) return;
-    this.fails = 0;
+    if (this.fails > 0) {
+      if (Date.now() - this.failedAt < this.focusCooldownMs) return;
+      // Probe once without clearing fails so backoff stays elevated if the hub is still unreachable.
+      this.soon(0);
+      return;
+    }
     this.soon(0);
+  }
+
+  /** Explicit user-initiated sync: clears failure cooldown and runs a round immediately. */
+  syncNow(): void {
+    if (!this.activeNode()) return;
+    this.fails = 0;
+    this.failedAt = 0;
+    this.soon(0);
+  }
+
+  isKeyAllowed(key: string): boolean {
+    if (!isSyncableKey(key, this.schema, this.stateStores)) return false;
+    const cat = categoryForSyncKey(key);
+    if (!cat) return false;
+    const cats = normalizeSyncCategories(this.categories());
+    return cats[cat] !== false;
   }
 
   view(): Json {
     return {
       through: this.activeNode(),
       enabled: Boolean(this.enabled()),
+      categories: normalizeSyncCategories(this.categories()),
       ...this.status,
     };
   }
@@ -309,7 +402,7 @@ class SettingsSync {
     if (!this.activeNode() || !keys.length) return;
     let queued = false;
     for (const key of keys) {
-      if (!isSyncableKey(key, this.schema, this.stateStores)) continue;
+      if (!this.isKeyAllowed(key)) continue;
       const raw = this.readKey(key);
       if (this.stateStores[key] && raw === undefined) continue;
       const value = raw === undefined ? null : raw;
@@ -329,9 +422,68 @@ class SettingsSync {
       queued = true;
     }
     if (queued) {
-      this.fails = 0;
+      if (this.fails > 0 && now - this.failedAt < this.focusCooldownMs) {
+        // Keep edits queued in `this.pending` and let the active exponential backoff timer carry them.
+        return;
+      }
+      if (this.running && this.longPollWaitMs > 0 && this.fails === 0) {
+        if (this.pushTimer) clearTimeout(this.pushTimer);
+        this.pushTimer = setTimeout(() => {
+          this.pushTimer = null;
+          void this.flushPush();
+        }, this.debouncePushMs);
+        this.pushTimer.unref?.();
+        return;
+      }
       this.soon(this.debouncePushMs);
     }
+  }
+
+  async flushPush(): Promise<void> {
+    if (this.closed || this.pushing || !this.pending.size) return;
+    const nodeId = this.activeNode();
+    if (!nodeId) return;
+    const batch = new Map(this.pending);
+    this.pending.clear();
+    const changes: Record<string, PendingUpdate> = {};
+    for (const [k, v] of batch) changes[k] = v;
+    let pushFailed = false;
+    const run = async (): Promise<void> => {
+      try {
+        const res = await this.call({ nodeId, sessionDir: this.sessionDir, device: this.device, changes });
+        if (this.closed || this.activeNode() !== nodeId) return;
+        this.fails = 0;
+        this.failedAt = 0;
+        const apply = (res?.apply && typeof res.apply === 'object' && !Array.isArray(res.apply)) ? res.apply as Record<string, unknown> : {};
+        const appliedKeys = await this.applyRemote(apply);
+        this.status = {
+          rev: Math.max(this.status.rev, Number(res?.rev || 0)),
+          count: Number(res?.count || this.status.count),
+          at: Date.now(),
+          unsupported: false,
+          problem: '',
+        };
+        this.onStatus();
+        if (appliedKeys.length) this.onApplied(appliedKeys);
+      } catch (error) {
+        pushFailed = true;
+        for (const [k, v] of batch) if (!this.pending.has(k)) this.pending.set(k, v);
+        if (this.closed || this.activeNode() !== nodeId) return;
+        this.failedAt = Date.now();
+        const backoff = Math.min(this.activePollMs * 2 ** Math.min(this.fails++, 5), RETRY_MAX_MS);
+        this.status = { ...this.status, problem: String((error as Error)?.message || error) };
+        this.onStatus();
+        this.soon(backoff);
+      }
+    };
+    this.pushing = run().finally(() => {
+      this.pushing = null;
+      if (!pushFailed && this.pending.size && !this.closed) {
+        this.pushTimer = setTimeout(() => { this.pushTimer = null; void this.flushPush(); }, this.debouncePushMs);
+        this.pushTimer.unref?.();
+      }
+    });
+    return this.pushing;
   }
 
   soon(ms: number): void {
@@ -351,12 +503,12 @@ class SettingsSync {
   collectSeed(now = Date.now()): Record<string, { value: unknown; at: number; seed: true }> {
     const seed: Record<string, { value: unknown; at: number; seed: true }> = {};
     for (const key of Object.keys(this.schema)) {
-      if (!isSyncableKey(key, this.schema, this.stateStores)) continue;
+      if (!this.isKeyAllowed(key)) continue;
       const raw = this.getGlobal(key);
       if (raw !== undefined) seed[key] = { value: raw, at: now, seed: true };
     }
     for (const key of Object.keys(this.stateStores)) {
-      if (!isSyncableKey(key, this.schema, this.stateStores)) continue;
+      if (!this.isKeyAllowed(key)) continue;
       const raw = this.stateStores[key].get();
       if (raw !== undefined && raw !== null) {
         seed[key] = { value: raw, at: now, seed: true };
@@ -378,15 +530,18 @@ class SettingsSync {
     this.pending.clear();
     const changes: Record<string, PendingUpdate> = {};
     for (const [k, v] of batch) changes[k] = v;
+    const wantWait = !Object.keys(changes).length && this.seeded && this.longPollWaitMs > 0 && this.awake();
     const payload: Json = {
       nodeId,
       sessionDir: this.sessionDir,
       device: this.device,
       ...(Object.keys(changes).length ? { changes } : {}),
       ...(!this.seeded ? { seed: this.collectSeed() } : {}),
+      ...(wantWait ? { waitMs: this.longPollWaitMs } : {}),
     };
 
-    let next = this.awake() ? this.activePollMs : this.idlePollMs;
+    let next = wantWait ? 150 : (this.awake() ? this.activePollMs : this.idlePollMs);
+    let failed = false;
     try {
       const res = await this.call(payload);
       if (this.closed || this.activeNode() !== nodeId) return;
@@ -398,6 +553,7 @@ class SettingsSync {
       }
       this.seeded = true;
       this.fails = 0;
+      this.failedAt = 0;
       const apply = (res?.apply && typeof res.apply === 'object' && !Array.isArray(res.apply)) ? res.apply as Record<string, unknown> : {};
       const appliedKeys = await this.applyRemote(apply);
       this.status = {
@@ -411,6 +567,7 @@ class SettingsSync {
       if (appliedKeys.length) this.onApplied(appliedKeys);
       if (this.pending.size) next = this.debouncePushMs;
     } catch (error) {
+      failed = true;
       if (this.closed || this.activeNode() !== nodeId) return;
       // Restore unsent changes unless newer local edits superseded them.
       for (const [k, v] of batch) {
@@ -423,13 +580,15 @@ class SettingsSync {
         next = UNSUPPORTED_RETRY_MS;
         return;
       }
+      this.failedAt = Date.now();
       this.status = { ...this.status, problem: String((error as Error)?.message || error) };
       this.onStatus();
       next = Math.min(this.activePollMs * 2 ** Math.min(this.fails++, 5), RETRY_MAX_MS);
       if (this.fails === 1) this.log.warn('Settings could not be synced:', code, this.status.problem);
     } finally {
-      if (this.again || this.pending.size) {
-        this.again = false;
+      const again = this.again;
+      this.again = false;
+      if (!failed && (again || this.pending.size)) {
         this.soon(this.pending.size ? this.debouncePushMs : 0);
       } else {
         this.soon(next);
@@ -465,8 +624,10 @@ class SettingsSync {
       op: 'settings',
       computer,
       device: this.device,
+      z: true,
       ...(this.directEpoch ? { since: this.directRev, epoch: this.directEpoch } : {}),
       ...(Object.keys(outgoing).length ? { changes: outgoing } : {}),
+      ...(Number(payload.waitMs) > 0 && !Object.keys(outgoing).length && this.directEpoch ? { waitMs: Number(payload.waitMs) } : {}),
     };
     let res: Json;
     try {
@@ -483,10 +644,15 @@ class SettingsSync {
       this.directApplied.set(k, { at: Number(v.at || 0), computer, json: JSON.stringify(v.value) });
     }
     if (res?.unchanged) return { rev: this.directRev, count: Number(res?.count || 0), unchanged: true, apply: {} };
-    const incoming = (res?.changes && typeof res.changes === 'object') ? res.changes as Record<string, any> : {};
+    let incoming: Record<string, any> = {};
+    if (typeof res?.z === 'string' && res.z) {
+      incoming = JSON.parse(zlib.inflateRawSync(Buffer.from(res.z, 'base64')).toString('utf8'));
+    } else if (res?.changes && typeof res.changes === 'object') {
+      incoming = res.changes as Record<string, any>;
+    }
     const apply: Record<string, unknown> = {};
     for (const [k, entry] of Object.entries(incoming)) {
-      if (!isSyncableKey(k, this.schema, this.stateStores)) continue;
+      if (!this.isKeyAllowed(k)) continue;
       const valJson = JSON.stringify(entry?.value);
       const known = this.directApplied.get(k);
       const entryAt = Number(entry?.at || 0);
@@ -514,16 +680,17 @@ class SettingsSync {
         throw error;
       }
     };
+    const waitMs = Number(payload.waitMs || 0);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => reject(new Error('Settings sync timed out.')), ANSWER_MS);
+      timer = setTimeout(() => reject(new Error('Settings sync timed out.')), ANSWER_MS + waitMs);
       timer.unref?.();
     });
     try { return await Promise.race([run(), late]); } finally { clearTimeout(timer); }
   }
 
   async applyRemote(incoming: Record<string, unknown>): Promise<string[]> {
-    const entries = Object.entries(incoming).filter(([k]) => isSyncableKey(k, this.schema, this.stateStores));
+    const entries = Object.entries(incoming).filter(([k]) => this.isKeyAllowed(k));
     if (!entries.length) return [];
     const settingEntries = entries.filter(([k]) => !this.stateStores[k]);
     const stateEntries = entries.filter(([k]) => Boolean(this.stateStores[k]));
@@ -573,4 +740,4 @@ class SettingsSync {
   }
 }
 
-module.exports = { SettingsSync, NON_SYNCABLE_SETTINGS, SYNCABLE_STATE_KEYS, isSyncableKey, toPortableRoot, fromPortableRoot, exportPortableProjects, mergePortableProjects };
+module.exports = { SettingsSync, NON_SYNCABLE_SETTINGS, SYNCABLE_STATE_KEYS, DEFAULT_SYNC_CATEGORIES, normalizeSyncCategories, categoryForSyncKey, isSyncableKey, toPortableRoot, fromPortableRoot, exportPortableProjects, mergePortableProjects };

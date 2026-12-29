@@ -188,20 +188,6 @@ async function scene(theme: 'dark' | 'light', width: number, sidebar: boolean) {
   await shoot(page, `settings-${name}`, [card]);
   await card.locator('[data-tool="codex"] button').click();
   assert.deepEqual(await last('remoteNodeAction'), { type: 'remoteNodeAction', action: 'signIn', nodeId: 'n1', agent: 'codex' });
-  // The same chats on every computer, through one of them.
-  const same = card.locator('[data-role="sameChats"]');
-  assert.match(await same.innerText(), /114 chats are shared through Home server\./);
-  assert.equal(await same.locator('[aria-pressed="true"]').innerText(), 'Home server');
-  await shoot(page, `same-chats-${name}`, [same]);
-  await same.getByRole('button', { name: 'Off', exact: true }).click();
-  assert.deepEqual(await last('remoteNodeAction'), { type: 'remoteNodeAction', action: 'chatsThrough', nodeId: '' });
-  await send({ type: 'remoteNodes', ...computers, chats: { ...computers.chats, problem: 'Clanker on that computer is too old to keep your chats.', code: 'SHELF_OLD_HUB' } });
-  await shoot(page, `same-chats-old-${name}`, [same]);
-  await same.getByRole('button', { name: 'Update Home server' }).click();
-  assert.deepEqual(await last('remoteNodeAction'), { type: 'remoteNodeAction', action: 'update', nodeId: 'n1' });
-  await send({ type: 'remoteNodes', ...computers, chats: { ...computers.chats, through: '', at: 0 } });
-  assert.equal(await same.locator('[role="status"]').count(), 0);
-  await send({ type: 'remoteNodes', ...computers });
   const personal = card.locator('[data-role="personal"]');
   assert.match(await personal.innerText(), /214 files are there[^]*2 files are different there and were left alone, such as \.codex\/AGENTS\.md/);
   await personal.getByRole('switch').click();
@@ -237,6 +223,26 @@ async function scene(theme: 'dark' | 'light', width: number, sidebar: boolean) {
   assert.deepEqual(await last('remoteNodeAction'), { type: 'remoteNodeAction', action: 'phoneRemove', nodeId: 'n1', device: 'd2' });
   const wide = await page.evaluate(() => document.querySelector('[data-role="computersCard"]')!.scrollWidth - document.querySelector('[data-role="computersCard"]')!.clientWidth);
   assert.ok(wide <= 1, `the card fits its width (${wide}px too wide)`);
+
+  // The same chats on every computer, now in Settings > Sync.
+  await send({ type: 'openSettingsTab', tab: 'sync' });
+  await page.clock.runFor(400);
+  const syncCard = page.locator('[data-role="syncHubCard"]');
+  await syncCard.waitFor({ state: 'visible' });
+  await send({ type: 'remoteNodes', ...computers });
+  await page.clock.runFor(100);
+  const same = syncCard.locator('[data-role="sameChats"]');
+  assert.match(await same.innerText(), /114 chats are shared through Home server\./);
+  assert.equal(await same.locator('[aria-pressed="true"]').innerText(), 'Home server');
+  await shoot(page, `same-chats-${name}`, [same]);
+  await same.getByRole('button', { name: 'Off', exact: true }).click();
+  assert.deepEqual(await last('remoteNodeAction'), { type: 'remoteNodeAction', action: 'chatsThrough', nodeId: '' });
+  await send({ type: 'remoteNodes', ...computers, chats: { ...computers.chats, problem: 'Clanker on that computer is too old to keep your chats.', code: 'SHELF_OLD_HUB' } });
+  await shoot(page, `same-chats-old-${name}`, [same]);
+  await same.getByRole('button', { name: 'Update Home server' }).click();
+  assert.deepEqual(await last('remoteNodeAction'), { type: 'remoteNodeAction', action: 'update', nodeId: 'n1' });
+  await send({ type: 'remoteNodes', ...computers, chats: { ...computers.chats, through: '', at: 0 } });
+  assert.equal(await same.locator('[role="status"]').count(), 0);
   assert.deepEqual(problems, []);
   await page.close();
 }

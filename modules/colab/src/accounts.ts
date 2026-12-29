@@ -95,10 +95,18 @@ function findColabBinary(env: NodeJS.ProcessEnv = process.env): string {
   }
   const home = os.homedir();
   const realHome = process.platform === 'linux' && env.USER && fs.existsSync(`/home/${env.USER}`) ? `/home/${env.USER}` : home;
+  if (env.UV_TOOL_DIR) {
+    candidates.push(path.join(env.UV_TOOL_DIR, 'google-colab-cli', process.platform === 'win32' ? 'Scripts' : 'bin', exe));
+  }
+  if (process.platform === 'win32') {
+    for (const appDir of [env.APPDATA, env.LOCALAPPDATA].filter(Boolean) as string[]) {
+      candidates.push(path.join(appDir, 'uv', 'tools', 'google-colab-cli', 'Scripts', exe));
+    }
+  }
   for (const base of new Set([home, realHome])) {
     candidates.push(
       path.join(base, '.local', 'bin', exe),
-      path.join(base, '.local', 'share', 'uv', 'tools', 'google-colab-cli', 'bin', exe),
+      path.join(base, '.local', 'share', 'uv', 'tools', 'google-colab-cli', process.platform === 'win32' ? 'Scripts' : 'bin', exe),
       path.join(base, '.cargo', 'bin', exe),
     );
   }
@@ -116,11 +124,13 @@ function findColabBinary(env: NodeJS.ProcessEnv = process.env): string {
 const isPythonExe = (p: string): boolean => /^python(?:\d+(?:\.\d+)*)?(?:\.exe)?$/i.test(path.basename(p));
 
 /** Resolves the Python interpreter inside google-colab-cli's own environment (for OAuth login). */
-function resolveColabPython(colabBin: string): string {
+function resolveColabPython(colabBin: string, env: NodeJS.ProcessEnv = process.env): string {
   let resolved = colabBin;
   try { resolved = fs.realpathSync(colabBin); } catch { /* keep raw */ }
   try {
-    const lines = fs.readFileSync(resolved, 'utf8').split(/\r?\n/, 4);
+    const raw = fs.readFileSync(resolved);
+    const head = raw.subarray(0, 1024).toString('utf8');
+    const lines = head.split(/\r?\n/, 4);
     const m = /^#!\s*(.+?)\s*$/.exec(lines[0] || '');
     if (m?.[1]) {
       const direct = m[1].split(/\s+/)[0];
@@ -132,11 +142,40 @@ function resolveColabPython(colabBin: string): string {
       const trampPy = tramp?.[1] || tramp?.[2] || tramp?.[3] || '';
       if (trampPy && isPythonExe(trampPy) && fs.existsSync(trampPy)) return trampPy;
     }
-  } catch { /* binary wrapper on Windows */ }
+    // Windows uv/pip PE launcher .exe embeds the venv shebang (`#!C:\...\Scripts\python.exe`).
+    if (raw.length <= 2 * 1024 * 1024) {
+      const latin = raw.toString('latin1');
+      const winMatch = /#!\s*(?:"([^"\r\n\0]+python(?:\d+(?:\.\d+)*)?(?:\.exe)?)"|([^\s\r\n\0]+python(?:\d+(?:\.\d+)*)?(?:\.exe)?))/i.exec(latin);
+      const embedded = (winMatch?.[1] || winMatch?.[2] || '').trim();
+      if (embedded && isPythonExe(embedded) && fs.existsSync(embedded)) return embedded;
+    }
+  } catch { /* unreadable launcher */ }
   const dir = path.dirname(resolved);
-  for (const name of process.platform === 'win32' ? ['python.exe', 'python3.exe'] : ['python3', 'python']) {
+  for (const name of process.platform === 'win32' ? ['python.exe', 'python3.exe', 'python3', 'python'] : ['python3', 'python']) {
     const sib = path.join(dir, name);
     if (fs.existsSync(sib)) return sib;
+  }
+  const pyNames = process.platform === 'win32' ? ['python.exe', 'python3.exe'] : ['python3', 'python'];
+  const venvDirs: string[] = [];
+  if (env.UV_TOOL_DIR) {
+    venvDirs.push(path.join(env.UV_TOOL_DIR, 'google-colab-cli', process.platform === 'win32' ? 'Scripts' : 'bin'));
+  }
+  if (process.platform === 'win32') {
+    for (const appDir of [env.APPDATA, env.LOCALAPPDATA].filter(Boolean) as string[]) {
+      venvDirs.push(path.join(appDir, 'uv', 'tools', 'google-colab-cli', 'Scripts'));
+    }
+    venvDirs.push(path.join(os.homedir(), 'pipx', 'venvs', 'google-colab-cli', 'Scripts'));
+  }
+  const home = os.homedir();
+  venvDirs.push(
+    path.join(home, '.local', 'share', 'uv', 'tools', 'google-colab-cli', process.platform === 'win32' ? 'Scripts' : 'bin'),
+    path.join(home, '.local', 'pipx', 'venvs', 'google-colab-cli', process.platform === 'win32' ? 'Scripts' : 'bin'),
+  );
+  for (const venvDir of venvDirs) {
+    for (const name of pyNames) {
+      const candidate = path.join(venvDir, name);
+      if (fs.existsSync(candidate)) return candidate;
+    }
   }
   return process.platform === 'win32' ? 'python' : 'python3';
 }
@@ -314,7 +353,7 @@ async function probeAccount(account: ColabAccount, opts: { withUsage?: boolean; 
 function loginAccount(name: string, { env = process.env, colabBin }: { env?: NodeJS.ProcessEnv; colabBin?: string } = {}): ColabAccount {
   const acct = accountPaths(name, env);
   const bin = colabBin || findColabBinary(env);
-  const py = resolveColabPython(bin);
+  const py = resolveColabPython(bin, env);
   const helper = path.join(__dirname, 'oauth-login.py');
   if (!fs.existsSync(helper)) throw new Error(`Missing OAuth helper: ${helper}`);
   fs.mkdirSync(acct.dir, { recursive: true, mode: 0o700 });

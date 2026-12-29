@@ -128,7 +128,7 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
      Same floating glass plane in Settings, Manage Chats, All projects and Loops: frosted interior, real Snell rim
      refraction and crisp specular highlight (liquid-glass.js KINDS), floating 10px below the header so scrolling
      content dissolves gently into the top edge and glides visibly underneath the pills. */
-  & :is(.history-tools .history-search, .history-filter-btn, .history-folder-add-btn, .project-gallery-search, .project-gallery-quota, .inv-bar, .cs-route-status) {
+  & :is(.history-tools .history-search, .history-filter-btn, .history-folder-add-btn, .inv-bar, .cs-route-status) {
     border-color: transparent;
     border-radius: 20px;
     corner-shape: squircle;
@@ -137,26 +137,20 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
     backdrop-filter: var(--lg-bd, blur(14px) saturate(165%));
     box-shadow: var(--gc-pill-lift), var(--gc-hair), var(--gc-lit), var(--gc-pill-lip);
   }
-  & :is(.history-filter-btn, .history-folder-add-btn, .project-gallery-quota, .inv-bar, .cs-route-status) {
+  & :is(.history-filter-btn, .history-folder-add-btn, .inv-bar, .cs-route-status) {
     background-image: var(--gc-pill-sheen);
   }
-  & :is(.history-tools .history-search, .project-gallery-search.cs-field) { height: 40px; padding-left: 38px; }
-  & .history-tools .history-search { background-position: 14px 50%; background-size: 16px; }
-  & :is(.history-filter-btn, .project-gallery-quota) { height: 40px; padding: 0 15px 0 13px; color: var(--text-primary); }
+  & .history-tools .history-search { height: 40px; padding-left: 38px; background-position: 14px 50%; background-size: 16px; font-size: 13.5px; }
+  & .history-filter-btn { height: 40px; padding: 0 15px 0 13px; color: var(--text-primary); }
   & .history-folder-add-btn { width: 40px; height: 40px; color: var(--text-primary); }
   & :is(.history-filter-btn, .history-folder-add-btn):hover, & :is(.history-filter-btn, .history-folder-add-btn)[aria-expanded='true'] { background-color: var(--gc-pill-fill-focus); }
   & .history-filter-btn.is-filtered { box-shadow: var(--gc-pill-lift), inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent), var(--gc-lit), var(--gc-pill-lip); }
-  & .project-gallery-quota.is-full { background-color: color-mix(in srgb, var(--fg-cyan) 16%, var(--gc-pill-fill)); box-shadow: var(--gc-pill-lift), inset 0 0 0 1px rgba(100, 210, 255, 0.35), var(--gc-lit), var(--gc-pill-lip); color: var(--fg-cyan); }
-  & :is(.history-tools .history-search:focus, .project-gallery-search:focus) {
+  & .history-tools .history-search:focus {
     background-color: var(--gc-pill-fill-focus);
     box-shadow: var(--gc-pill-lift), 0 0 0 1.5px var(--accent), var(--gc-lit), var(--gc-pill-lip);
   }
-  & :is(.history-tools .history-search, .project-gallery-search.cs-field) { font-size: 13.5px; }
-  & .project-gallery-tools { position: sticky; top: 10px; z-index: 8; margin: 0; padding: 0; }
-  & .project-gallery-searchbox > svg { left: 14px; width: 16px; height: 16px; z-index: 1; }
   & .inv-bar { top: 10px; z-index: 8; padding: 6px 8px 6px 14px; }
   & .cs-route-status { top: 10px; z-index: 8; }
-  & #projectsModal .fs-modal-body { scroll-padding-top: 66px; }
   & #historyModal .history-tools { position: relative; z-index: 8; margin: 10px 14px 0; }
   & #historyModal .history-filter-panel,
   & #historyModal .history-folder-creator {
@@ -185,7 +179,7 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   }
   & .pill-track > :is([aria-selected='true'], [aria-checked='true'], .active) { color: var(--text-primary); }
 
-  & :is(.cs-card, .queue-card, .inv-run-card, .inv-loop-item, .project-gallery-open) {
+  & :is(.cs-card, .queue-card, .inv-run-card, .inv-loop-item) {
     border-color: transparent;
     background: var(--gc-sheen-soft), rgb(var(--panel) / 0.34);
     box-shadow: var(--gc-hair), var(--gc-lit-soft), 0 8px 20px -12px rgb(0 0 0 / calc(0.38 * var(--shadow-k)));
@@ -194,12 +188,9 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
     background: var(--gc-sheen-soft), rgb(255 255 255 / 0.62);
     box-shadow: var(--gc-hair), var(--gc-lit-soft), 0 3px 10px -4px rgb(0 0 0 / 0.08);
   }
-  & :is(.cs-card, .cs-providers, .project-gallery-open) { background: var(--gc-sheen-soft), var(--gc-card); }
+  & :is(.cs-card, .cs-providers) { background: var(--gc-sheen-soft), var(--gc-card); }
   & .cs-providers { border-color: transparent; box-shadow: var(--gc-hair), var(--gc-lit-soft), 0 8px 20px -12px rgb(0 0 0 / calc(0.38 * var(--shadow-k))); }
   & .cs-providers > .cs-provider.cs-card { border-radius: 0; background: transparent; box-shadow: none; }
-  & .project-gallery-open:hover { background: var(--gc-sheen), var(--gc-card); }
-  & .project-gallery-card.is-pinned .project-gallery-open { box-shadow: inset 0 0 0 1px rgba(100, 210, 255, 0.36), var(--gc-lit-soft), 0 8px 20px -12px rgb(0 0 0 / calc(0.38 * var(--shadow-k))); }
-  & .project-gallery-open.is-active { background: var(--gc-sheen), var(--gc-card); box-shadow: inset 0 0 0 1px rgb(var(--ink) / 0.52), var(--gc-lit-soft), 0 8px 20px -12px rgb(0 0 0 / calc(0.38 * var(--shadow-k))); }
   & #settingsModal :is(.cs-card, .cs-providers):not(.cs-providers > .cs-provider) {
     border-color: rgb(var(--ink) / 0.10);
     background: rgb(var(--ink) / 0.035);

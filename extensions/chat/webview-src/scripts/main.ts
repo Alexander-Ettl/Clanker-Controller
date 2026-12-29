@@ -537,7 +537,7 @@
     if (hit && hit.id !== railWorking) { railWorking = hit.id; renderProjectList(); }
   }
   const projectMonogram = (name) => {
-    const words = String(name || '?').split(/[\s\-_.]+/).filter(Boolean);
+    const words = String(name || '?').split(/[\s\-_.()[\]{}/\\:&]+/).filter(Boolean);
     return (words.length > 1 ? words[0][0] + words[1][0] : (words[0] || '?').slice(0, 2)).replace(/^./, (c) => c.toUpperCase());
   };
   const projectHue = (id) => { let hash = 2166136261; for (const char of String(id)) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619); return (hash >>> 0) % 360; };
@@ -804,7 +804,7 @@
     if (!btn) return;
     const action = btn.dataset.action;
     closeProjectAnchorMenu();
-    if (action === 'add') vscode.postMessage({ type: 'addProject' });
+    if (action === 'add') openAddProjectModal();
     else if (action === 'explorer') vscode.postMessage({ type: 'openProjectExplorer', projectId: railActiveProject });
     else if (action === 'all' && projectModal) { renderProjectGallery(); toggleModal(projectModal); }
   });
@@ -2231,13 +2231,21 @@
       if (record.type === 'attributes' && !target?.matches?.('.tool-card')) continue;
       const turn = target?.closest?.('.turn');
       if (turn) {
-        if (detailLevelForRoot(turn) === 3) queueStepSync(turn);
+        const lvl = detailLevelForRoot(turn);
+        if (lvl === 2 || lvl === 3) queueStepSync(turn);
         continue;
       }
       for (const node of record.addedNodes) {
         if (!(node instanceof Element)) continue;
-        if (node.matches('.turn')) { if (detailLevelForRoot(node) === 3) queueStepSync(node); }
-        else node.querySelectorAll('.turn').forEach((t) => { if (detailLevelForRoot(t) === 3) queueStepSync(t); });
+        if (node.matches('.turn')) {
+          const lvl = detailLevelForRoot(node);
+          if (lvl === 2 || lvl === 3) queueStepSync(node);
+        } else {
+          node.querySelectorAll('.turn').forEach((t) => {
+            const lvl = detailLevelForRoot(t);
+            if (lvl === 2 || lvl === 3) queueStepSync(t);
+          });
+        }
       }
     }
   });
@@ -2253,9 +2261,11 @@
   function syncTurnSteps(turn) {
     if (!turn?.isConnected) return;
     const level = detailLevelForRoot(turn);
+    clearLevel2StepBundles(turn);
     syncPriorThoughtFolds(turn);
     if (level === 3) syncStepLines(turn);
     else dropStepStrips(turn);
+    syncLevel2StepBundles(turn, level);
     syncDetailBundles(effectiveDetailLevel());
   }
 
@@ -2281,8 +2291,11 @@
       for (const turn of turns) {
         if (!turn.isConnected) continue;
         tuckOldMemoryNotices(turn);
-        if (detailLevelForRoot(turn) === 3) syncStepLines(turn);
+        const lvl = detailLevelForRoot(turn);
+        if (lvl <= 3) syncPriorThoughtFolds(turn);
+        if (lvl === 3) syncStepLines(turn);
         else dropStepStrips(turn);
+        syncLevel2StepBundles(turn, lvl);
       }
     } finally {
       for (const root of detailRoots()) stepObserver.observe(root, STEP_OBSERVE);
@@ -2291,6 +2304,110 @@
 
   function dropStepStrips(host) {
     for (const strip of host.querySelectorAll(':scope > .step-strip')) strip.remove();
+  }
+
+  // ---------- Detail level 2: bundle consecutive collapsed step rows into one summed row ----------
+  // At level 2, superseded task checklists and thoughts between step groups are hidden, leaving
+  // stacked "19 steps > / 46 steps > / 7 steps >" rows. Bundle those runs non-destructively so
+  // level 2 shows one summed "91 steps >" row while higher detail levels keep each group intact.
+  function stepCountOfSummary(ws: HTMLElement): number {
+    const explicit = Number(ws.dataset.stepCount);
+    if (Number.isFinite(explicit) && explicit > 0) return explicit;
+    const label = ws.dataset.origLabel || ws.querySelector(':scope > summary .work-label')?.textContent || '';
+    const match = label.match(/\b(\d+)\s+steps?\b/i);
+    if (match) return Number(match[1]);
+    return Math.max(1, ws.querySelectorAll(STEP_CARD).length);
+  }
+
+  function clearLevel2StepBundles(host: Element) {
+    if (!host) return;
+    for (const ws of host.querySelectorAll<HTMLDetailsElement & { _l2Followers?: HTMLDetailsElement[] }>(':scope > .work-summary')) {
+      if (ws.dataset.origLabel !== undefined) {
+        const lbl = ws.querySelector(':scope > summary .work-label');
+        if (lbl) lbl.textContent = ws.dataset.origLabel;
+        delete ws.dataset.origLabel;
+      }
+      delete ws.dataset.l2Bundle;
+      delete ws.dataset.l2Bundled;
+      delete ws.dataset.l2Expanded;
+      if (ws.dataset.l2AutoOpen) {
+        ws.open = false;
+        delete ws.dataset.l2AutoOpen;
+      }
+      delete ws._l2Followers;
+    }
+  }
+
+  function isHiddenAtLevel2(el: Element, lastTodo: Element | null, lastThoughtOrCutoffIdx: number, idx: number): boolean {
+    if (el.matches(STEP_TRANSPARENT)) return true;
+    if (el.matches('.compact-divider, .model-handoff-divider, .chat-notice.is-schedule.is-settled')) return true;
+    if (el.matches('.tool-card.tool-todo')) return el !== lastTodo;
+    if (el.matches('.thought-fold')) return idx < lastThoughtOrCutoffIdx;
+    if (el.matches('.tool-card:not(.tool-todo):not(.has-mcp-app):not(.tool-viewed-images):not(.is-error)')) return true;
+    return false;
+  }
+
+  function syncLevel2StepBundles(turn: Element, level = detailLevelForRoot(turn)) {
+    if (!turn?.isConnected) return;
+    if (level !== 2) {
+      clearLevel2StepBundles(turn);
+      return;
+    }
+    const children = [...turn.children];
+    const todos = children.filter((el) => el.matches('.tool-card.tool-todo'));
+    const lastTodo = todos.length ? todos[todos.length - 1] : null;
+    // Matches CSS rule: .turn > .thought-fold:has(~ :is(.thought-fold, .tool-todo, .msg-assistant)) is hidden at level 2.
+    let lastThoughtCutoff = -1;
+    for (let i = 0; i < children.length; i++) {
+      if (children[i].matches('.thought-fold, .tool-card.tool-todo, .msg-assistant')) lastThoughtCutoff = i;
+    }
+
+    // Snapshot previous totals so live increments animate cleanly without losing original labels.
+    const prevTotals = new Map<Element, number>();
+    for (const el of children) {
+      if (el instanceof HTMLElement && el.matches('.work-summary[data-l2-bundle]')) {
+        prevTotals.set(el, Number(el.dataset.l2Bundle) || 0);
+      }
+    }
+    clearLevel2StepBundles(turn);
+
+    let run: (HTMLDetailsElement & { _l2Followers?: HTMLDetailsElement[] })[] = [];
+    const flush = () => {
+      if (run.length < 2) { run = []; return; }
+      const [head, ...followers] = run;
+      run = [];
+      const total = [head, ...followers].reduce((sum, ws) => sum + stepCountOfSummary(ws), 0);
+      const lbl = head.querySelector(':scope > summary .work-label');
+      if (lbl) {
+        head.dataset.origLabel = lbl.textContent || '';
+        const nextText = `${total} step${total === 1 ? '' : 's'}`;
+        const prev = prevTotals.get(head);
+        lbl.textContent = nextText;
+        if (prev && total > prev && !head.open) animateSubtleTextUpdate(lbl);
+      }
+      head.dataset.l2Bundle = String(total);
+      head._l2Followers = followers;
+      for (const follower of followers) {
+        follower.dataset.l2Bundled = '1';
+        if (head.open) {
+          follower.dataset.l2Expanded = '1';
+          follower.dataset.l2AutoOpen = '1';
+          follower.open = true;
+        }
+      }
+    };
+
+    for (let i = 0; i < children.length; i++) {
+      const el = children[i];
+      if (el.matches('.work-summary:not(.is-empty)')) {
+        run.push(el as HTMLDetailsElement & { _l2Followers?: HTMLDetailsElement[] });
+      } else if (isHiddenAtLevel2(el, lastTodo, lastThoughtCutoff, i)) {
+        continue;
+      } else {
+        flush();
+      }
+    }
+    flush();
   }
 
   // The unbroken run of tool cards at the end of a turn (the Thinking pill and our own strip do not break it).
@@ -2359,6 +2476,25 @@
   function bindTranscriptInteractions(root, { isMain = false } = {}) {
     if (!root || root._transcriptBound) return;
     root._transcriptBound = true;
+    root.addEventListener('toggle', (event) => {
+      const details = event.target as (HTMLDetailsElement & { _l2Followers?: HTMLDetailsElement[] }) | null;
+      if (!details?.matches?.('.work-summary[data-l2-bundle]') || !Array.isArray(details._l2Followers)) return;
+      const open = details.open;
+      for (const follower of details._l2Followers) {
+        if (!follower.isConnected) continue;
+        if (open) {
+          follower.dataset.l2Expanded = '1';
+          follower.dataset.l2AutoOpen = '1';
+          follower.open = true;
+        } else {
+          delete follower.dataset.l2Expanded;
+          if (follower.dataset.l2AutoOpen) {
+            follower.open = false;
+            delete follower.dataset.l2AutoOpen;
+          }
+        }
+      }
+    }, true);
     root.addEventListener('click', (event) => {
       const strip = event.target.closest?.('.step-strip');
       if (strip) {
@@ -2687,6 +2823,7 @@
     addReplyQuote(`File: ${ref}`, shown, { kind: 'file', path: filePath, bubble });
   }
   const QUOTE_HEADER = /^\[([^\]]+)\](?:\(#(?:reply-(\d+)-(\d+)|queued-(turn|scheduled)-([A-Za-z0-9_-]+))\))?$/;
+  const ALERT_HEADER_RE = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]$/i;
   function replyAddress(bubble) {
     const turn = bubble?.closest('.turn');
     const index = turn?.querySelector('.msg-group-user')?.dataset.userIndex;
@@ -3081,7 +3218,7 @@
       const start = i;
       const block = [];
       while (i < lines.length && /^\s*>/.test(lines[i])) block.push(lines[i++].replace(/^\s*>\s?/, ''));
-      const srcMatch = block.length > 1 ? block[0].trim().match(QUOTE_HEADER) : null;
+      const srcMatch = block.length > 1 && !ALERT_HEADER_RE.test(block[0].trim()) ? block[0].trim().match(QUOTE_HEADER) : null;
       const source = srcMatch ? srcMatch[1].trim() : '';
       const queueRef = srcMatch?.[4] && srcMatch?.[5] ? `${srcMatch[4]}:${srcMatch[5]}` : '';
       const content = (srcMatch ? block.slice(1) : block).join('\n').trim();
@@ -3228,17 +3365,259 @@
     if (lastFocus && document.contains(lastFocus)) lastFocus.focus();
     else if (el.id === 'projectsModal') document.getElementById('allProjectsBtn')?.focus();
   }
-  projectModal = createModal('projectsModal', 'All projects');
-  projectModal.body.innerHTML = `<div class="project-gallery-tools"><label class="project-gallery-searchbox">${SEARCH_SVG}<input class="project-gallery-search cs-field" type="search" aria-label="Search projects" placeholder="Find a project…"></label><button type="button" class="cs-btn is-quiet project-folder-add-btn" data-action="newFolder">${PROJECT_FOLDER_SVG}<span>New folder</span></button><span class="project-gallery-quota" title="Pinned favorites">${PIN_SVG}<span></span></span></div><div class="project-folder-creator" hidden></div><p class="project-gallery-note">Pin favorites or group projects into folders. Clicking a project in the rail opens its chats dropdown.</p><div class="project-gallery-folders"></div><div class="project-gallery"></div><div class="project-gallery-actions"><button type="button" class="cs-btn" data-action="add">${PLUS_SVG}Add project</button><button type="button" class="cs-btn is-quiet" data-action="manage">Manage projects</button></div>`;
+  const PD_GRID_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/></svg>';
+  const PD_SYNC_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7.5V7a2.5 2.5 0 0 1 2.5-2.5H13M10.5 2 13 4.5 10.5 7M13 8.5V9a2.5 2.5 0 0 1-2.5 2.5H3M5.5 9 3 11.5 5.5 14"/></svg>';
+  const PD_LOCK_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/></svg>';
+  const PD_NOTE_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="2.5" width="10" height="11" rx="1.8"/><path d="M5.5 6h5M5.5 9h5M5.5 12h3"/></svg>';
+  const PD_MORE_SVG = '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="4" cy="8" r="1.15"/><circle cx="8" cy="8" r="1.15"/><circle cx="12" cy="8" r="1.15"/></svg>';
+  const shortenProjectRoot = (root) => {
+    const raw = String(root || '').trim().replace(/\\/g, '/').replace(/\/+$/, '');
+    if (!raw) return '';
+    const m = raw.match(/^(?:[A-Za-z]:\/Users\/[^/]+|\/Users\/[^/]+|\/home\/[^/]+)\/(.+)$/i);
+    if (m) return m[1];
+    const parts = raw.split('/').filter(Boolean);
+    return parts.length > 3 ? parts.slice(-3).join('/') : raw;
+  };
+  projectModal = createModal('projectsModal', 'Projects');
+  projectModal.el.classList.add('pd-modal');
+  projectModal.el.querySelector('.fs-modal-sheet')?.classList.remove('glass');
+  projectModal.body.innerHTML = `
+    <div class="pd-shell">
+      <aside class="pd-rail" aria-label="Project views">
+        <div class="pd-rail-head">
+          <h2>Projects</h2>
+          <span class="pd-rail-total" data-role="pdTotalCount">0</span>
+        </div>
+        <div class="pd-nav-group">
+          <button type="button" class="pd-nav-item is-active" data-scope="all">${PD_GRID_SVG}<span>All projects</span><span class="pd-nav-count" data-role="pdCountAll">0</span></button>
+          <button type="button" class="pd-nav-item" data-scope="running"><span class="pd-nav-dot" aria-hidden="true"></span><span>Running now</span><span class="pd-nav-count" data-role="pdCountRunning">0</span></button>
+          <button type="button" class="pd-nav-item" data-scope="pinned">${PIN_SVG}<span>Pinned</span><span class="pd-nav-count project-gallery-quota" data-role="pdCountPinned" title="Pinned favorites"><span>0 / 2</span></span></button>
+        </div>
+        <div class="pd-nav-group">
+          <div class="pd-nav-label"><span>Folders</span><button type="button" class="pd-nav-add project-folder-add-btn" data-action="newFolder" title="New folder" aria-label="New folder">${PLUS_SVG}</button></div>
+          <div class="pd-rail-folders" data-role="pdRailFolders"></div>
+        </div>
+        <div class="pd-nav-group">
+          <div class="pd-nav-label"><span>Scope</span></div>
+          <button type="button" class="pd-nav-item" data-scope="synced">${PD_SYNC_SVG}<span>Local &amp; Synced</span><span class="pd-nav-count" data-role="pdCountSynced">0</span></button>
+          <button type="button" class="pd-nav-item" data-scope="planning" hidden>${PD_NOTE_SVG}<span>Planning</span><span class="pd-nav-count" data-role="pdCountPlanning">0</span></button>
+          <button type="button" class="pd-nav-item" data-scope="private" hidden>${PD_LOCK_SVG}<span>Private</span><span class="pd-nav-count" data-role="pdCountPrivate">0</span></button>
+        </div>
+        <div class="pd-rail-foot">
+          <span class="pd-foot-label">Default folder</span>
+          <strong class="pd-foot-path" data-role="pdManagedRoot">~/Clanker Projects</strong>
+          <button type="button" class="pd-foot-link" data-action="manage">Manage in VS Code</button>
+        </div>
+      </aside>
+      <div class="pd-main">
+        <header class="pd-topbar">
+          <label class="project-gallery-searchbox">${SEARCH_SVG}<input class="project-gallery-search cs-field" type="search" aria-label="Search projects" placeholder="Filter projects, folders, or paths…"></label>
+          <button type="button" class="pd-btn" data-action="chooseFolder">${PROJECT_FOLDER_SVG}<span>Choose folder</span></button>
+          <button type="button" class="pd-btn is-primary" data-action="toggleQuickCreate">${PLUS_SVG}<span>New project</span></button>
+          <button type="button" class="pd-close" data-action="closeProjects" aria-label="Close">${CLOSE_SVG}</button>
+        </header>
+        <div class="pd-narrow-bar" role="tablist" aria-label="Filter projects">
+          <button type="button" class="pd-narrow-chip is-active" data-scope="all">All</button>
+          <button type="button" class="pd-narrow-chip" data-scope="running">Running</button>
+          <button type="button" class="pd-narrow-chip" data-scope="pinned">Pinned</button>
+          <button type="button" class="pd-narrow-chip is-action" data-action="newFolder">${PROJECT_FOLDER_SVG}<span>New folder</span></button>
+        </div>
+        <form class="pd-quick-create" data-role="pdQuickCreate" hidden>
+          <div class="pd-qc-fields">
+            <input class="pd-qc-input" data-role="pdCreateInput" type="text" maxlength="120" autocomplete="off" spellcheck="false" placeholder="New project name (e.g. Robotics Workbench)…" aria-label="New project name">
+            <small class="pd-qc-path" data-role="pdCreatePath"></small>
+          </div>
+          <div class="pd-qc-actions">
+            <button type="button" class="pd-qc-btn" data-action="chooseFolder">Pick folder…</button>
+            <button type="submit" class="pd-qc-btn is-primary" data-role="pdCreateSubmit" disabled>Create &amp; open ↵</button>
+          </div>
+          <p class="pd-qc-status" data-role="pdCreateStatus" role="status" hidden></p>
+        </form>
+        <div class="project-folder-creator" hidden></div>
+        <div class="pd-list-head" aria-hidden="true">
+          <span>Project</span>
+          <span class="pd-col-folder">Folder</span>
+          <span class="pd-col-scope">Scope</span>
+          <span class="pd-col-activity">Activity</span>
+          <span class="pd-col-actions">Actions</span>
+        </div>
+        <div class="pd-scroll">
+          <div class="project-gallery-folders"></div>
+          <div class="project-gallery"></div>
+        </div>
+      </div>
+    </div>
+  `;
   const projectSearch = projectModal.body.querySelector('.project-gallery-search');
   const projectFolderCreator = projectModal.body.querySelector('.project-folder-creator');
+  const pdQuickCreate = projectModal.body.querySelector('[data-role="pdQuickCreate"]') as HTMLFormElement | null;
+  const pdCreateInput = projectModal.body.querySelector('[data-role="pdCreateInput"]') as HTMLInputElement | null;
+  const pdCreatePath = projectModal.body.querySelector('[data-role="pdCreatePath"]') as HTMLElement | null;
+  const pdCreateSubmit = projectModal.body.querySelector('[data-role="pdCreateSubmit"]') as HTMLButtonElement | null;
+  const pdCreateStatus = projectModal.body.querySelector('[data-role="pdCreateStatus"]') as HTMLElement | null;
+  const pdRailFolders = projectModal.body.querySelector('[data-role="pdRailFolders"]') as HTMLElement | null;
+  const pdManagedRootEl = projectModal.body.querySelector('[data-role="pdManagedRoot"]') as HTMLElement | null;
+  let projectGalleryScope: string = 'all';
+  let projectQuickCreateOpen = false;
   let projectGalleryEditFolderId = null;
   let projectGalleryDragId = null;
+  function updatePdQuickCreateHint() {
+    const raw = String(pdCreateInput?.value || '').trim();
+    if (pdCreateSubmit) pdCreateSubmit.disabled = !raw;
+    const clean = raw.replace(/[\x00-\x1f<>:"/\\|?*]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const rootLabel = shortenProjectRoot(railManagedRoot) || 'Clanker Projects';
+    const niceRoot = rootLabel.startsWith('~') || rootLabel.includes(':') ? rootLabel : `~/${rootLabel}`;
+    if (pdCreatePath) pdCreatePath.textContent = clean ? `${niceRoot}/${clean} · creates folder & opens chat` : `${niceRoot} · creates folder & opens chat`;
+    if (pdManagedRootEl) pdManagedRootEl.textContent = niceRoot;
+  }
+  function setPdCreateStatus(text: string, isError = false) {
+    if (!pdCreateStatus) return;
+    pdCreateStatus.textContent = text;
+    pdCreateStatus.classList.toggle('is-error', isError);
+    pdCreateStatus.hidden = !text;
+  }
+  function setPdQuickCreateVisible(open: boolean, prefill = '') {
+    projectQuickCreateOpen = open;
+    if (!pdQuickCreate) return;
+    pdQuickCreate.hidden = !open;
+    if (open) {
+      if (prefill && pdCreateInput && !pdCreateInput.value.trim()) pdCreateInput.value = prefill;
+      setPdCreateStatus('');
+      updatePdQuickCreateHint();
+      requestAnimationFrame(() => { pdCreateInput?.focus(); pdCreateInput?.select(); });
+    } else {
+      if (pdCreateInput) pdCreateInput.value = '';
+      setPdCreateStatus('');
+    }
+  }
   projectSearch.addEventListener('input', () => renderProjectGallery());
-  for (const action of ['add', 'manage']) projectModal.body.querySelector(`[data-action="${action}"]`).addEventListener('click', () => {
+  projectSearch.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && projectSearch.value.trim() && !projectModal.body.querySelector('.project-gallery-card')) {
+      event.preventDefault();
+      setPdQuickCreateVisible(true, projectSearch.value.trim());
+    }
+  });
+  pdCreateInput?.addEventListener('input', () => { setPdCreateStatus(''); updatePdQuickCreateHint(); });
+  pdCreateInput?.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setPdQuickCreateVisible(false); projectSearch.focus(); }
+  });
+  pdQuickCreate?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const name = String(pdCreateInput?.value || '').trim();
+    if (!name) return;
+    if (pdCreateSubmit) pdCreateSubmit.disabled = true;
+    setPdCreateStatus('Creating project…');
+    vscode.postMessage({ type: 'createManagedProject', name });
+  });
+  projectModal.body.querySelectorAll('[data-action="chooseFolder"]').forEach((btn) => btn.addEventListener('click', () => {
+    if (editingQueue) finishQueueEdit();
+    setPdCreateStatus('Choose a folder…');
+    vscode.postMessage({ type: 'addProject' });
+  }));
+  projectModal.body.querySelector('[data-action="toggleQuickCreate"]')?.addEventListener('click', () => {
+    setPdQuickCreateVisible(!projectQuickCreateOpen, projectSearch.value.trim());
+  });
+  projectModal.body.querySelector('[data-action="closeProjects"]')?.addEventListener('click', () => closeModal(projectModal.el));
+  projectModal.body.querySelector('[data-action="manage"]')?.addEventListener('click', () => {
     closeModal(projectModal.el);
     if (editingQueue) finishQueueEdit();
-    vscode.postMessage({ type: action === 'add' ? 'addProject' : 'manageProjects' });
+    vscode.postMessage({ type: 'manageProjects' });
+  });
+  projectModal.body.querySelectorAll('[data-scope]').forEach((btn: HTMLElement) => {
+    btn.addEventListener('click', () => {
+      projectGalleryScope = btn.dataset.scope || 'all';
+      renderProjectGallery();
+    });
+  });
+  // Allow dropping a project onto "All projects" in the left rail to remove it from its folder.
+  const pdAllScopeBtn = projectModal.body.querySelector('.pd-rail [data-scope="all"]') as HTMLElement | null;
+  if (pdAllScopeBtn) {
+    pdAllScopeBtn.addEventListener('dragover', (e) => {
+      if (!projectGalleryDragId) return;
+      e.preventDefault();
+      pdAllScopeBtn.classList.add('is-drop-target');
+    });
+    pdAllScopeBtn.addEventListener('dragleave', () => pdAllScopeBtn.classList.remove('is-drop-target'));
+    pdAllScopeBtn.addEventListener('drop', (e) => {
+      if (!projectGalleryDragId) return;
+      e.preventDefault();
+      const pid = projectGalleryDragId;
+      pdAllScopeBtn.classList.remove('is-drop-target');
+      vscode.postMessage({ type: 'setProjectFolder', projectId: pid, folderId: null });
+    });
+  }
+
+  // Compact inline "New project" modal: type a name (creates in Clanker Projects/) or pick an existing folder in 1 click (no rename prompt).
+  let railManagedRoot = 'Clanker Projects';
+  const addProjectModal = createModal('addProjectModal', 'New project');
+  addProjectModal.el.classList.add('ap-modal');
+  addProjectModal.body.innerHTML = `
+    <p class="ap-lead">Name a new project and Clanker creates its folder for you, or attach an existing folder on your computer.</p>
+    <form class="ap-form" data-role="addProjectForm">
+      <label class="ap-field-label" for="ap-name-input">Project name</label>
+      <div class="ap-input-row">
+        <input id="ap-name-input" class="ap-name-input" type="text" maxlength="120" autocomplete="off" spellcheck="false" placeholder="e.g. App mockups, Budget 2027, Side quest…">
+        <button type="submit" class="ap-primary-btn ap-create-btn" disabled>Create</button>
+      </div>
+      <p class="ap-path-hint"></p>
+    </form>
+    <div class="ap-divider"><span>or</span></div>
+    <button type="button" class="ap-folder-btn" data-role="chooseFolder">
+      <span class="ap-folder-ico" aria-hidden="true">${PROJECT_FOLDER_SVG}</span>
+      <span class="ap-folder-copy">
+        <span class="ap-folder-title">Choose existing folder…</span>
+        <span class="ap-folder-desc">Uses the folder’s name — rename anytime later</span>
+      </span>
+    </button>
+    <p class="ap-status" role="status" hidden></p>
+  `;
+  const apForm = addProjectModal.body.querySelector<HTMLFormElement>('[data-role="addProjectForm"]');
+  const apInput = addProjectModal.body.querySelector<HTMLInputElement>('#ap-name-input');
+  const apCreateBtn = addProjectModal.body.querySelector<HTMLButtonElement>('.ap-create-btn');
+  const apPathHint = addProjectModal.body.querySelector<HTMLElement>('.ap-path-hint');
+  const apFolderBtn = addProjectModal.body.querySelector<HTMLButtonElement>('[data-role="chooseFolder"]');
+  const apStatus = addProjectModal.body.querySelector<HTMLElement>('.ap-status');
+  function updateAddProjectHint() {
+    const raw = String(apInput?.value || '').trim();
+    if (apCreateBtn) apCreateBtn.disabled = !raw;
+    if (apPathHint) {
+      const clean = raw.replace(/[\x00-\x1f<>:"/\\|?*]+/g, ' ').replace(/\s+/g, ' ').trim();
+      apPathHint.textContent = clean ? `Creates ${railManagedRoot} / ${clean}` : `Creates a folder inside ${railManagedRoot}`;
+    }
+  }
+  function setAddProjectStatus(text: string, isError = false) {
+    if (!apStatus) return;
+    apStatus.textContent = text;
+    apStatus.classList.toggle('is-error', isError);
+    apStatus.hidden = !text;
+  }
+  function openAddProjectModal() {
+    if (editingQueue) finishQueueEdit();
+    if (apInput) apInput.value = '';
+    if (apFolderBtn) apFolderBtn.disabled = false;
+    setAddProjectStatus('');
+    updateAddProjectHint();
+    openModal(addProjectModal);
+    requestAnimationFrame(() => apInput?.focus());
+  }
+  apInput?.addEventListener('input', () => {
+    setAddProjectStatus('');
+    updateAddProjectHint();
+  });
+  apForm?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const name = String(apInput?.value || '').trim();
+    if (!name) return;
+    if (apCreateBtn) apCreateBtn.disabled = true;
+    if (apFolderBtn) apFolderBtn.disabled = true;
+    setAddProjectStatus('Creating project…');
+    vscode.postMessage({ type: 'createManagedProject', name });
+  });
+  apFolderBtn?.addEventListener('click', () => {
+    if (apCreateBtn) apCreateBtn.disabled = true;
+    if (apFolderBtn) apFolderBtn.disabled = true;
+    setAddProjectStatus('Choose a folder…');
+    vscode.postMessage({ type: 'addProject' });
   });
   function openProjectFolderEditor(folder = null, projectIds = []) {
     const selected = new Set(folder ? folder.projectIds : projectIds);
@@ -3306,11 +3685,11 @@
     nameInput.focus();
     nameInput.select();
   }
-  projectModal.body.querySelector('[data-action="newFolder"]').addEventListener('click', () => {
+  projectModal.body.querySelectorAll('[data-action="newFolder"]').forEach((btn) => btn.addEventListener('click', () => {
     if (!projectFolderCreator.hidden && !projectGalleryEditFolderId) { projectFolderCreator.hidden = true; projectFolderCreator.replaceChildren(); return; }
     projectGalleryEditFolderId = null;
     openProjectFolderEditor(null);
-  });
+  }));
   let galleryEditing = false;
   function renderProjectGallery(focusAfter?: any) {
     if (!projectModal || projectModal.el.hidden || document.hidden) return;
@@ -3325,10 +3704,125 @@
       const targetFolder = railProjectFolders.find((f) => f.id === projectGalleryEditFolderId);
       if (targetFolder && projectFolderCreator.hidden) openProjectFolderEditor(targetFolder);
     }
+    // Validate selected folder scope still exists.
+    if (projectGalleryScope.startsWith('folder:')) {
+      const fid = projectGalleryScope.slice(7);
+      if (!railProjectFolders.some((f) => f.id === fid)) projectGalleryScope = 'all';
+    }
+    updatePdQuickCreateHint();
+
+    const folderOfProject = new Map();
+    const memberProjects = (folder) => (folder.projectIds || []).map((id) => projectById.get(id)).filter(Boolean);
+    const subFoldersOf = (folder) => railProjectFolders.filter((f) => f.parentId === folder.id);
+    const collectDeepIds = (folder, out = new Set()) => {
+      for (const m of memberProjects(folder)) out.add(m.id);
+      for (const sub of subFoldersOf(folder)) collectDeepIds(sub, out);
+      return out;
+    };
+    const countProjectsDeep = (folder) => memberProjects(folder).length + subFoldersOf(folder).reduce((n, sub) => n + countProjectsDeep(sub), 0);
+    for (const folder of railProjectFolders) for (const m of memberProjects(folder)) folderOfProject.set(m.id, folder);
+
+    const projectStateOf = (project) => {
+      const sessions = railSessions.filter((session) => session.projectId === project.id && session.state);
+      return sessions.some((session) => session.state === 'waiting')
+        ? 'Needs input'
+        : sessions.length || (busy && (railWorking || railActiveProject) === project.id) ? 'Running' : '';
+    };
+    const managedNorm = String(railManagedRoot || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+    const scopeLabelOf = (project) => {
+      if (project.private || project.isPrivate) return 'Private';
+      if (!project.root) return 'Planning';
+      const norm = String(project.root).replace(/\\/g, '/').toLowerCase();
+      if (managedNorm && (norm.startsWith(`${managedNorm}/`) || norm.includes('/clanker projects/'))) return 'Managed';
+      return 'Local + Hub';
+    };
+
+    const runningCount = railProjects.filter((p) => Boolean(projectStateOf(p))).length;
+    const syncedCount = railProjects.filter((p) => Boolean(p.root) && !p.private && !p.isPrivate).length;
+    const planningCount = railProjects.filter((p) => !p.root && !p.private && !p.isPrivate).length;
+    const privateCount = railProjects.filter((p) => Boolean(p.private || p.isPrivate)).length;
+
     projectModal.count.textContent = String(railProjects.length);
+    const setText = (role: string, val: string) => { const el = projectModal.body.querySelector(`[data-role="${role}"]`); if (el) el.textContent = val; };
+    setText('pdTotalCount', String(railProjects.length));
+    setText('pdCountAll', String(railProjects.length));
+    setText('pdCountRunning', String(runningCount));
+    setText('pdCountSynced', String(syncedCount));
+    setText('pdCountPlanning', String(planningCount));
+    setText('pdCountPrivate', String(privateCount));
+    const planBtn = projectModal.body.querySelector('.pd-rail [data-scope="planning"]') as HTMLElement | null;
+    const privBtn = projectModal.body.querySelector('.pd-rail [data-scope="private"]') as HTMLElement | null;
+    if (planBtn) planBtn.hidden = planningCount === 0 && projectGalleryScope !== 'planning';
+    if (privBtn) privBtn.hidden = privateCount === 0 && projectGalleryScope !== 'private';
+
     const quota = projectModal.body.querySelector('.project-gallery-quota');
-    quota.lastElementChild.textContent = `${railPinnedProjects.length} / 2`;
-    quota.classList.toggle('is-full', railPinnedProjects.length >= 2);
+    if (quota) {
+      quota.lastElementChild.textContent = `${railPinnedProjects.length} / 2`;
+      quota.classList.toggle('is-full', railPinnedProjects.length >= 2);
+    }
+
+    // Update left rail & narrow strip active states.
+    projectModal.body.querySelectorAll('[data-scope]').forEach((btn: HTMLElement) => {
+      const active = btn.dataset.scope === projectGalleryScope;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-current', active ? 'true' : 'false');
+    });
+
+    // Populate folder tree in the left rail (with drag-and-drop & quick Edit).
+    if (pdRailFolders) {
+      const railFolderNodes: HTMLElement[] = [];
+      const addRailFolder = (folder, depth = 0) => {
+        const row = document.createElement('div');
+        row.className = `pd-rail-folder-row${projectGalleryScope === `folder:${folder.id}` ? ' is-active' : ''}`;
+        row.style.setProperty('--depth', String(depth));
+        row.addEventListener('dragover', (e) => {
+          if (!projectGalleryDragId) return;
+          e.preventDefault();
+          row.classList.add('is-drop-target');
+        });
+        row.addEventListener('dragleave', () => row.classList.remove('is-drop-target'));
+        row.addEventListener('drop', (e) => {
+          if (!projectGalleryDragId) return;
+          e.preventDefault();
+          const pid = projectGalleryDragId;
+          row.classList.remove('is-drop-target');
+          vscode.postMessage({ type: 'setProjectFolder', projectId: pid, folderId: folder.id });
+        });
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `pd-nav-item pd-rail-folder-btn${projectGalleryScope === `folder:${folder.id}` ? ' is-active' : ''}`;
+        btn.innerHTML = `${PROJECT_FOLDER_SVG}<span class="pd-nav-name"></span><span class="pd-nav-count"></span>`;
+        btn.querySelector('.pd-nav-name').textContent = folder.name;
+        btn.querySelector('.pd-nav-count').textContent = String(countProjectsDeep(folder));
+        btn.addEventListener('click', () => {
+          projectGalleryScope = projectGalleryScope === `folder:${folder.id}` ? 'all' : `folder:${folder.id}`;
+          renderProjectGallery();
+        });
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'pd-rail-folder-edit';
+        editBtn.innerHTML = PENCIL_SVG;
+        editBtn.title = `Edit ${folder.name}`;
+        editBtn.setAttribute('aria-label', `Edit ${folder.name}`);
+        editBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          projectGalleryEditFolderId = folder.id;
+          openProjectFolderEditor(folder);
+        });
+        row.append(btn, editBtn);
+        railFolderNodes.push(row);
+        for (const sub of subFoldersOf(folder)) addRailFolder(sub, depth + 1);
+      };
+      for (const top of railProjectFolders.filter((f) => !f.parentId)) addRailFolder(top, 0);
+      if (!railFolderNodes.length) {
+        const hint = document.createElement('p');
+        hint.className = 'pd-rail-empty';
+        hint.textContent = 'No folders yet';
+        pdRailFolders.replaceChildren(hint);
+      } else {
+        pdRailFolders.replaceChildren(...railFolderNodes);
+      }
+    }
 
     const buildProjectCard = (project, inFolder = null) => {
       const card = document.createElement('div'); card.className = 'project-gallery-card'; card.dataset.id = project.id;
@@ -3346,26 +3840,58 @@
       });
       const open = document.createElement('button'); open.type = 'button'; open.className = 'project-gallery-open';
       const active = project.id === railActiveProject;
-      const sessions = railSessions.filter(session => session.projectId === project.id && session.state);
-      const state = sessions.some(session => session.state === 'waiting') ? 'Needs input' : sessions.length || (busy && (railWorking || railActiveProject) === project.id) ? 'Running' : '';
+      const state = projectStateOf(project);
+      card.classList.toggle('is-active', active);
       open.classList.toggle('is-active', active); if (active) open.setAttribute('aria-current', 'true');
       open.title = `${project.name}${project.root ? `\n${project.root}` : '\nPlanning project'}`;
+
+      const projCell = document.createElement('span'); projCell.className = 'pd-proj-cell';
+      const nameRow = document.createElement('span'); nameRow.className = 'pd-name-row';
       const name = document.createElement('span'); name.className = 'project-gallery-name'; name.textContent = project.name;
-      const status = document.createElement('span'); status.className = 'project-gallery-status'; status.classList.toggle('is-running', Boolean(state));
-      status.classList.toggle('is-waiting', state === 'Needs input');
-      const chatCount = railSessions.filter(session => session.projectId === project.id).length;
-      status.textContent = active ? `Current project${state ? ` · ${state}` : ''}` : state || (chatCount ? `${chatCount} chat${chatCount === 1 ? '' : 's'}` : (project.root ? 'Ready' : 'Planning project'));
-      const text = document.createElement('span'); text.className = 'project-gallery-text'; text.append(name, status);
-      open.append(projectMark(project), text);
+      nameRow.append(name);
+      if (state) {
+        const live = document.createElement('span');
+        live.className = `project-gallery-status is-running${state === 'Needs input' ? ' is-waiting' : ''}`;
+        live.textContent = state;
+        nameRow.append(live);
+      } else if (active) {
+        const cur = document.createElement('span');
+        cur.className = 'pd-current-tag';
+        cur.textContent = 'Current';
+        nameRow.append(cur);
+      }
+      const sub = document.createElement('span'); sub.className = 'pd-sub';
+      sub.textContent = project.root ? shortenProjectRoot(project.root) : 'Planning workspace · no local folder';
+      const text = document.createElement('span'); text.className = 'project-gallery-text'; text.append(nameRow, sub);
+      projCell.append(projectMark(project), text);
+
+      const folderCell = document.createElement('span');
+      const assignedFolder = inFolder || folderOfProject.get(project.id) || null;
+      folderCell.className = `pd-cell pd-col-folder${assignedFolder ? '' : ' is-muted'}`;
+      folderCell.textContent = assignedFolder ? assignedFolder.name : '—';
+
+      const scopeText = scopeLabelOf(project);
+      const scopeCell = document.createElement('span');
+      scopeCell.className = `pd-cell pd-col-scope${scopeText === 'Private' || scopeText === 'Planning' ? ' is-muted' : ''}`;
+      scopeCell.textContent = scopeText;
+
+      const chatCount = railSessions.filter((session) => session.projectId === project.id).length;
+      const activityCell = document.createElement('span');
+      activityCell.className = `pd-cell pd-col-activity${chatCount ? '' : ' is-muted'}`;
+      activityCell.textContent = chatCount ? `${chatCount} chat${chatCount === 1 ? '' : 's'}` : 'Ready';
+
+      open.append(projCell, folderCell, scopeCell, activityCell);
       open.addEventListener('click', () => {
         closeModal(projectModal.el);
         railExpandedProjectIds.add(project.id);
         railUserCollapsedProjects.delete(project.id);
-        if (inFolder) expandFolderChain(inFolder.id);
+        if (assignedFolder) expandFolderChain(assignedFolder.id);
         saveRailTreeState();
         renderProjectList({ animate: true });
         if (!active) { if (editingQueue) finishQueueEdit(); vscode.postMessage({ type: 'openProject', projectId: project.id }); }
       });
+
+      const actionsCol = document.createElement('span'); actionsCol.className = 'pd-row-actions';
       const pin = document.createElement('button'); pin.type = 'button'; pin.className = 'project-gallery-pin'; pin.innerHTML = PIN_SVG;
       const pinned = railPinnedProjects.includes(project.id);
       card.classList.toggle('is-pinned', pinned);
@@ -3373,7 +3899,7 @@
       pin.disabled = !pinned && railPinnedProjects.length >= 2;
       pin.title = pin.disabled ? 'Unpin a favorite first' : `${pinned ? 'Unpin' : 'Pin'} ${project.name}`;
       pin.addEventListener('click', () => vscode.postMessage({ type: 'pinProject', projectId: project.id, pinned: !pinned }));
-      // Rename and Remove appear when the row is hovered or focused, left of the pin. The chat's own project cannot be removed.
+
       const more = document.createElement('span'); more.className = 'project-gallery-more';
       const tool = (cls, icon, label) => { const button = document.createElement('button'); button.type = 'button'; button.className = `project-gallery-tool ${cls}`; button.innerHTML = icon; button.title = label; button.setAttribute('aria-label', label); more.append(button); return button; };
       const startGalleryRename = () => {
@@ -3388,7 +3914,7 @@
           renderProjectGallery(refocus ? project.id : undefined);
         };
         input.addEventListener('keydown', (key) => {
-          if (key.key === 'Enter' || key.key === 'Escape') key.preventDefault(); // else Enter would also press the pencil focus returns to
+          if (key.key === 'Enter' || key.key === 'Escape') key.preventDefault();
           if (key.key === 'Enter') finish(true, true); else if (key.key === 'Escape') finish(false, true);
           key.stopPropagation();
         });
@@ -3397,24 +3923,43 @@
       };
       tool('project-gallery-edit', PENCIL_SVG, `Rename ${project.name}`).addEventListener('click', startGalleryRename);
       if (!active) tool('project-gallery-remove is-danger', TRASH_SVG, `Remove ${project.name} from Clanker`).addEventListener('click', () => vscode.postMessage({ type: 'removeProject', projectId: project.id }));
+      const menuBtn = document.createElement('button');
+      menuBtn.type = 'button'; menuBtn.className = 'project-gallery-tool pd-menu-btn'; menuBtn.innerHTML = PD_MORE_SVG;
+      menuBtn.title = `More actions for ${project.name}`; menuBtn.setAttribute('aria-label', `More actions for ${project.name}`);
+      menuBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        const rect = menuBtn.getBoundingClientRect();
+        showContextMenu(rect.right, rect.bottom + 4, `Actions for ${project.name}`, buildProjectContextEntries(project, { active, startRename: startGalleryRename, inFolder: assignedFolder, createFolder: () => { projectGalleryEditFolderId = null; openProjectFolderEditor(null, [project.id]); } }));
+      });
+      actionsCol.append(more, pin, menuBtn);
+
       card.addEventListener('contextmenu', (event) => {
         if ((event.target as HTMLElement | null)?.tagName === 'INPUT') return;
         event.preventDefault();
         event.stopPropagation();
-        showContextMenu(event.clientX, event.clientY, `Actions for ${project.name}`, buildProjectContextEntries(project, { active, startRename: startGalleryRename, inFolder, createFolder: () => { projectGalleryEditFolderId = null; openProjectFolderEditor(null, [project.id]); } }));
+        showContextMenu(event.clientX, event.clientY, `Actions for ${project.name}`, buildProjectContextEntries(project, { active, startRename: startGalleryRename, inFolder: assignedFolder, createFolder: () => { projectGalleryEditFolderId = null; openProjectFolderEditor(null, [project.id]); } }));
       });
-      card.append(open, more, pin);
+      card.append(open, actionsCol);
       return card;
     };
 
-    const folderOfProject = new Map();
-    // Folders nest: a card holds its subfolders' cards, then its own projects. A search keeps the whole path to every match.
-    const memberProjects = (folder) => (folder.projectIds || []).map((id) => projectById.get(id)).filter(Boolean);
-    const subFoldersOf = (folder) => railProjectFolders.filter((f) => f.parentId === folder.id);
-    for (const folder of railProjectFolders) for (const m of memberProjects(folder)) folderOfProject.set(m.id, folder);
-    const projectMatches = (p) => `${p.name} ${p.root || ''}`.toLocaleLowerCase().includes(query);
+    const projectMatches = (p) => {
+      if (query) {
+        const folderName = folderOfProject.get(p.id)?.name || '';
+        if (!`${p.name} ${p.root || ''} ${folderName}`.toLocaleLowerCase().includes(query)) return false;
+      }
+      if (projectGalleryScope === 'running') return Boolean(projectStateOf(p));
+      if (projectGalleryScope === 'pinned') return railPinnedProjects.includes(p.id);
+      if (projectGalleryScope === 'synced') return Boolean(p.root) && !p.private && !p.isPrivate;
+      if (projectGalleryScope === 'planning') return !p.root && !p.private && !p.isPrivate;
+      if (projectGalleryScope === 'private') return Boolean(p.private || p.isPrivate);
+      if (projectGalleryScope.startsWith('folder:')) {
+        const target = railProjectFolders.find((f) => f.id === projectGalleryScope.slice(7));
+        return target ? collectDeepIds(target).has(p.id) : true;
+      }
+      return true;
+    };
     const folderHasMatch = (folder) => !query || folder.name.toLocaleLowerCase().includes(query) || memberProjects(folder).some(projectMatches) || subFoldersOf(folder).some(folderHasMatch);
-    const countProjectsDeep = (folder) => memberProjects(folder).length + subFoldersOf(folder).reduce((n, sub) => n + countProjectsDeep(sub), 0);
     const buildFolderCard = (folder, depth = 0) => {
       const members = memberProjects(folder);
       if (!folderHasMatch(folder)) return null;
@@ -3465,7 +4010,7 @@
       pinBtn.setAttribute('aria-pressed', String(Boolean(folder.pinned)));
       actions.append(
         mkBtn(PENCIL_SVG, `Edit ${folder.name}`, '', () => { projectGalleryEditFolderId = folder.id; openProjectFolderEditor(folder); }),
-        ...(folder.parentId ? [] : [pinBtn]), // only top-level folders pin
+        ...(folder.parentId ? [] : [pinBtn]),
         mkBtn(TRASH_SVG, `Ungroup ${folder.name}`, 'is-danger', () => vscode.postMessage({ type: 'deleteProjectFolder', id: folder.id })),
       );
       head.append(thumb, titleWrap, actions);
@@ -3482,14 +4027,33 @@
       box.append(head, body);
       return box;
     };
-    const folderNodes = railProjectFolders.filter((f) => !f.parentId).map((f) => buildFolderCard(f)).filter(Boolean);
+
+    const showGrouped = projectGalleryScope === 'all' || projectGalleryScope.startsWith('folder:');
+    let folderNodes = [];
+    if (showGrouped) {
+      const roots = projectGalleryScope.startsWith('folder:')
+        ? railProjectFolders.filter((f) => f.id === projectGalleryScope.slice(7))
+        : railProjectFolders.filter((f) => !f.parentId);
+      folderNodes = roots.map((f) => buildFolderCard(f)).filter(Boolean);
+    }
     foldersWrap.replaceChildren(...folderNodes);
     foldersWrap.hidden = !folderNodes.length;
 
-    const standalone = railProjects
-      .filter((project) => !folderOfProject.has(project.id))
-      .filter((project) => `${project.name} ${project.root || ''}`.toLocaleLowerCase().includes(query));
-    grid.replaceChildren(...standalone.map((p) => buildProjectCard(p, null)));
+    const standalone = showGrouped
+      ? (projectGalleryScope === 'all'
+          ? railProjects.filter((project) => !folderOfProject.has(project.id)).filter(projectMatches)
+          : [])
+      : railProjects.filter(projectMatches);
+    // Float running & active projects cleanly to the top of flat lists.
+    const sortedStandalone = [...standalone].sort((a, b) => {
+      const aRun = projectStateOf(a) ? 2 : a.id === railActiveProject ? 1 : 0;
+      const bRun = projectStateOf(b) ? 2 : b.id === railActiveProject ? 1 : 0;
+      if (aRun !== bRun) return bRun - aRun;
+      const aPin = railPinnedProjects.includes(a.id) ? 1 : 0;
+      const bPin = railPinnedProjects.includes(b.id) ? 1 : 0;
+      return bPin - aPin;
+    });
+    grid.replaceChildren(...sortedStandalone.map((p) => buildProjectCard(p, folderOfProject.get(p.id) || null)));
     grid.ondragover = (e) => {
       if (!projectGalleryDragId || !folderOfProject.has(projectGalleryDragId)) return;
       e.preventDefault();
@@ -3503,10 +4067,16 @@
       grid.classList.remove('is-drop-target');
       vscode.postMessage({ type: 'setProjectFolder', projectId: pid, folderId: null });
     };
-    if (!standalone.length && !folderNodes.length) {
-      const empty = document.createElement('p');
-      empty.className = 'project-gallery-note';
-      empty.textContent = query ? 'No matching projects.' : 'Add a project to get started.';
+    if (!sortedStandalone.length && !folderNodes.length) {
+      const empty = document.createElement('div');
+      empty.className = 'pd-empty';
+      if (query) {
+        empty.innerHTML = `<p>No project matches “<strong></strong>”.</p><button type="button" class="pd-btn is-primary" data-action="createFromQuery">${PLUS_SVG}<span>Create project</span></button>`;
+        empty.querySelector('strong').textContent = projectSearch.value.trim();
+        empty.querySelector('[data-action="createFromQuery"]').addEventListener('click', () => setPdQuickCreateVisible(true, projectSearch.value.trim()));
+      } else {
+        empty.innerHTML = `<p>${projectGalleryScope === 'running' ? 'No agents are running right now.' : projectGalleryScope === 'pinned' ? 'No pinned projects yet. Pin up to 2 favorites for quick rail access.' : 'No projects in this view yet.'}</p>`;
+      }
       grid.append(empty);
     }
     if (focusId) [...projectModal.body.querySelectorAll('.project-gallery-card')].find(card => card.dataset.id === focusId)?.querySelector(focusSelector)?.focus();
@@ -5049,6 +5619,7 @@
     let lastUpdate = null, hasUpdate = false;
     let lastAcpAgents = null, hasAcpAgents = false;
     let lastAcpProbe = null;
+    let lastProjectsArgs = null;
     const opts = {
       vscode,
       body: cliSetupModal.body,
@@ -5085,6 +5656,7 @@
       if (hasUpdate) instance.update(lastUpdate);
       if (hasAcpAgents) instance.acpAgents?.(lastAcpAgents);
       if (lastAcpProbe) instance.acpProbeResult?.(lastAcpProbe);
+      if (lastProjectsArgs) instance.projects?.(...lastProjectsArgs);
       return instance;
     };
     const ensure = () => {
@@ -5102,6 +5674,8 @@
       update(msg) { lastUpdate = msg; hasUpdate = true; if (mount()) instance.update(msg); },
       acpAgents(msg) { lastAcpAgents = msg; hasAcpAgents = true; if (mount()) instance.acpAgents?.(msg); },
       acpProbeResult(msg) { lastAcpProbe = msg; if (mount()) instance.acpProbeResult?.(msg); },
+      projects(projects, activeId, managedRoot) { lastProjectsArgs = [projects, activeId, managedRoot]; if (instance) instance.projects?.(projects, activeId, managedRoot); },
+      addProjectResult(msg) { if (instance) instance.addProjectResult?.(msg); },
       show() {
         if (mount()) { instance.show(); return; }
         void ensure().then((cs) => { if (cs && !cliSetupModal.el.hidden) cs.show(); });
@@ -15436,7 +16010,9 @@
     const originFallbacks = parseFallbackPaths(el.dataset.fallbackPaths);
     const msg = el.closest('.msg');
     const initialPage = Number(opts?.pageNumber || (el as any)._pdfPage) || undefined;
-    const origin = { kind: 'chat', file, ext, label: label || el.querySelector('span')?.textContent?.trim() || baseName(file), reply: reply || el._preview, card: el, fallbackPaths: originFallbacks, msg, ...(initialPage ? { initialPage } : {}) };
+    const resolvedReply = reply || el._preview;
+    const usableReply = (resolvedReply?.deferredVideo || resolvedReply?.deferredCad) ? undefined : resolvedReply;
+    const origin = { kind: 'chat', file, ext, label: label || el.querySelector('span')?.textContent?.trim() || baseName(file), reply: usableReply, card: el, fallbackPaths: originFallbacks, msg, ...(initialPage ? { initialPage } : {}) };
     openTranscriptGallery(origin);
   }
   // Chat media, file badges, and external links are handled uniformly via bindTranscriptInteractions().
@@ -15655,7 +16231,37 @@
     return { file, label, ext: extMatch ? extMatch[2].toLowerCase() : '' };
   }
 
+  const ALERT_CALLOUT_META: Record<string, { label: string; icon: string }> = {
+    note: {
+      label: 'Note',
+      icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.2v3.6"/><circle cx="8" cy="4.9" r="0.65" fill="currentColor" stroke="none"/></svg>',
+    },
+    tip: {
+      label: 'Tip',
+      icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.75 11.25c0-1.15-1.5-2.05-1.5-4.15a3.75 3.75 0 1 1 7.5 0c0 2.1-1.5 3-1.5 4.15"/><path d="M6.25 13.5h3.5M6.75 11.25h2.5"/></svg>',
+    },
+    important: {
+      label: 'Important',
+      icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.75A1.75 1.75 0 0 1 4.25 2h7.5A1.75 1.75 0 0 1 13.5 3.75v6.5A1.75 1.75 0 0 1 11.75 12H6.5l-3 2.25V12h-.25A1.75 1.75 0 0 1 2.5 10.25v-6.5Z"/><path d="M8 4.8v3.1"/><circle cx="8" cy="10" r="0.65" fill="currentColor" stroke="none"/></svg>',
+    },
+    warning: {
+      label: 'Warning',
+      icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.15 2.75 1.9 12.1a1 1 0 0 0 .87 1.48h10.46a1 1 0 0 0 .87-1.48L8.85 2.75a.98.98 0 0 0-1.7 0Z"/><path d="M8 6.2v3.1"/><circle cx="8" cy="11.35" r="0.65" fill="currentColor" stroke="none"/></svg>',
+    },
+    caution: {
+      label: 'Caution',
+      icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.4 2h5.2l3.4 3.4v5.2L10.6 14H5.4L2 10.6V5.4L5.4 2Z"/><path d="M8 5.2v3.5"/><circle cx="8" cy="11" r="0.65" fill="currentColor" stroke="none"/></svg>',
+    },
+  };
+
   function renderBlockquote(bodyLines, notes, { separateReplyBody = false } = {}) {
+    const alertMatch = bodyLines.length > 1 ? bodyLines[0].trim().match(ALERT_HEADER_RE) : null;
+    if (alertMatch && !separateReplyBody) {
+      const kind = alertMatch[1].toLowerCase();
+      const meta = ALERT_CALLOUT_META[kind] || ALERT_CALLOUT_META.note;
+      const alertBody = renderBlocks(bodyLines.slice(1).join('\n'), notes);
+      return `<aside class="md-callout is-${kind}" role="note" aria-label="${meta.label}"><div class="md-callout-head"><span class="md-callout-icon" aria-hidden="true">${meta.icon}</span><span class="md-callout-title">${meta.label}</span></div><div class="md-callout-body">${alertBody}</div></aside>`;
+    }
     const srcMatch = bodyLines.length > 1 ? bodyLines[0].trim().match(QUOTE_HEADER) : null;
     const source = srcMatch ? srcMatch[1].trim() : '';
     const contentLines = srcMatch ? bodyLines.slice(1) : bodyLines;
@@ -18588,7 +19194,16 @@
     el.innerHTML = `<div class="empty-mark"></div>
       <h2 class="empty-title">What are we working on?</h2>
       <p class="empty-lead">Claude, Codex and Gemini share this chat. Pick a model below, or leave it on Auto.</p>
+      <div class="empty-project-cta" data-role="emptyProjectCta" hidden>
+        <p class="empty-project-cta-text">Assign a project folder to get started — agents read and save files there.</p>
+        <button type="button" class="ap-primary-btn" data-role="emptyAddProject">Create or choose project</button>
+      </div>
       <ul class="empty-tips"><li><button type="button" data-mascot-action="mention"><kbd>@</kbd>mention a file</button></li><li><button type="button" data-mascot-action="action"><kbd>/</kbd>run an action</button></li><li><button type="button" data-mascot-action="image"><kbd>+</kbd>attach an image</button></li></ul>`;
+    const cta = el.querySelector<HTMLElement>('[data-role="emptyProjectCta"]');
+    if (cta) {
+      cta.hidden = !(railProjectsLoaded && !railActiveProject);
+      cta.querySelector('[data-role="emptyAddProject"]')?.addEventListener('click', () => openAddProjectModal());
+    }
     if (!welcomePresetDone) el.append(buildWelcomePresets());
     emptyMascot = window.createClankerMascot({ root: el, input: promptInput, modelPicker: modelPickerBtn, attach: attachBtn, mic: micBtn, schedule: scheduleBtn, transcript: transcriptEl });
     return el;
@@ -19196,6 +19811,7 @@
       scheduleDroidAudioSuspend(Math.ceil(maxEnd * 1000) + 180);
     } catch { /* no audio device: silence is fine */ }
   }
+  window.playDroid = playDroid;
 
   // Dictation cues (aiChatPanel.voiceSounds), played once the microphone is really recording and when it stops: a rising
   // pair of sine blips for "you are live", a single falling one for "got it".
@@ -19236,6 +19852,7 @@
       scheduleDroidAudioSuspend(Math.ceil(maxEnd * 1000) + 180);
     } catch { /* no audio device: silence is fine */ }
   }
+  window.playMicCue = playMicCue;
 
   // Undo turn: the last reply gets one more action when its turn changed files (lib/turn-undo.js; /undo does the same).
   const UNDO_ICON = '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8a5 5 0 1 0 1.6-3.7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M3 2.75v2.5h2.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -20712,7 +21329,7 @@
   }
   // ---------- Inline chat images (shared lightbox + VS Code pop-out + smart 4-image cap) ----------
   // Observe the turn so Chromium can still skip the layout of its offscreen contents.
-  const PREVIEW_LOOKAHEAD = '1800px 0px';
+  const PREVIEW_LOOKAHEAD = '600px 0px';
   const chatImagePendingBubbles = new WeakMap();
   const chatImageObserver = new IntersectionObserver((entries) => {
     for (const { target, isIntersecting } of entries) {
@@ -22023,6 +22640,8 @@
       onBlenderRender: (opts) => requestBlenderRender(opts),
       onOpenSlicer: requestOpenSlicer,
       onTranscode: (filePath) => loadPreview(filePath, { transcodeAudio: true }),
+      onLoadVideo: (filePath) => loadPreview(filePath, { fresh: true, deferHeavy: false, fallbackPaths: parseFallbackPaths(card.dataset.fallbackPaths), bare: card.dataset.bare === '1' }),
+      onLoadCad: (filePath) => loadPreview(filePath, { fresh: true, deferHeavy: false, fallbackPaths: parseFallbackPaths(card.dataset.fallbackPaths), bare: card.dataset.bare === '1' }),
     };
   }
 
@@ -22044,7 +22663,7 @@
         syncChatMediaMoreButton(shelf);
       }
     };
-    void loadPreview(file, { fallbackPaths: parseFallbackPaths(card.dataset.fallbackPaths), bare: card.dataset.bare === '1' }).then((reply) => {
+    void loadPreview(file, { deferHeavy: true, fallbackPaths: parseFallbackPaths(card.dataset.fallbackPaths), bare: card.dataset.bare === '1' }).then((reply) => {
       if (!card.isConnected) return;
       syncResolvedFileBadges(bubble, file, reply);
       if (reply && !reply.error && reply.uri && claimPreviewDedup(bubble, card, reply)) {
@@ -22776,7 +23395,7 @@
     if (body) body.style.maxHeight = '';
   }
 
-  function unwrapPriorThoughtFolds(root = transcriptEl) {
+  function unwrapPriorThoughtFolds(root: Element | null = transcriptEl) {
     if (!root) return;
     const wraps = root.matches?.('.work-summary.is-prior-steps') ? [root] : [...root.querySelectorAll('.work-summary.is-prior-steps')];
     for (const wrap of wraps) {
@@ -22786,7 +23405,7 @@
     }
   }
 
-  function syncPriorThoughtFolds(root = transcriptEl) {
+  function syncPriorThoughtFolds(root: Element | null = transcriptEl) {
     if (!root || (!root.matches?.('.work-summary.is-prior-steps') && !root.querySelector?.('.thought-fold, .work-summary.is-prior-steps'))) return;
     if (detailLevelForRoot(root) >= 4) {
       unwrapPriorThoughtFolds(root);
@@ -22800,6 +23419,7 @@
     for (const host of hosts) {
       if (!host?.isConnected) continue;
       dropStepStrips(host); // the strip is re-made from the cards afterwards
+      clearLevel2StepBundles(host);
       const children = [...host.children];
       let start = 0;
       while (start < children.length) {
@@ -22881,6 +23501,7 @@
   }
   function foldSteps(host = turnHost()) {
     dropStepStrips(host);
+    clearLevel2StepBundles(host);
     // Your message sent mid-task ends a stretch of steps too: without a row of their own they would vanish at detail level 3.
     for (const sent of host.querySelectorAll(':scope > .side-exchange')) foldStepsBefore(host, sent.previousElementSibling, true);
     foldStepsBefore(host, host.lastElementChild);
@@ -23229,9 +23850,11 @@
     const officeLayout = optObj ? Boolean(optObj.officeLayout) : Boolean(opts);
     const transcodeAudio = optObj ? Boolean(optObj.transcodeAudio) : false;
     const fresh = optObj ? Boolean(optObj.fresh) : false;
+    const deferHeavy = optObj ? Boolean(optObj.deferHeavy) : false;
     const fallbackPaths = optObj && Array.isArray(optObj.fallbackPaths) ? optObj.fallbackPaths.filter((v) => typeof v === 'string' && v) : [];
     const cached = previewCache.get(file) || [...previewCache.values()].find((r) => samePreviewPath(r?.path, file)) || null;
-    const knownRevision = !officeLayout && !transcodeAudio && !fresh && cached?.revision && cached.mime !== 'image/svg+xml' ? cached.revision : '';
+    const isDeferredCache = Boolean(cached?.deferredVideo || cached?.deferredCad);
+    const knownRevision = !officeLayout && !transcodeAudio && !fresh && !(isDeferredCache && !deferHeavy) && cached?.revision && cached.mime !== 'image/svg+xml' ? cached.revision : '';
     return new Promise((resolve) => {
       const chatId = currentChatId;
       const requestId = `peek-${++previewSeq}`;
@@ -23261,7 +23884,7 @@
           resolve(reply);
         },
       });
-      vscode.postMessage({ type: 'previewFile', path: file, requestId, ...(knownRevision ? { knownRevision } : {}), ...(onImageSize || optObj?.imageSize ? { imageSize: true } : {}), ...(fallbackPaths.length ? { fallbackPaths } : {}), ...(optObj?.bare ? { bare: true } : {}), ...(officeLayout ? { officeLayout: true } : {}), ...(transcodeAudio ? { transcodeAudio: true } : {}) });
+      vscode.postMessage({ type: 'previewFile', path: file, requestId, ...(knownRevision ? { knownRevision } : {}), ...(onImageSize || optObj?.imageSize ? { imageSize: true } : {}), ...(fallbackPaths.length ? { fallbackPaths } : {}), ...(optObj?.bare ? { bare: true } : {}), ...(officeLayout ? { officeLayout: true } : {}), ...(transcodeAudio ? { transcodeAudio: true } : {}), ...(deferHeavy ? { deferHeavy: true } : {}) });
     });
   }
   const blenderRenderWaiting = new Map();
@@ -26731,6 +27354,7 @@
     restoreHydrateGen += 1;
     hasHistoryGaps = false;
     stepObserver.disconnect();
+    window.inlineMedia?.disposeAll?.();
     transcriptEl.replaceChildren();
     invalidateTranscriptMetrics();
     currentAssistantBubble = null;
@@ -26795,7 +27419,8 @@
       const prefixRef = pendingRestorePrefix;
       prefixRef.timer = setTimeout(() => flushPendingRestorePrefix({ sync: false }), 24);
     }
-    if (running && currentTurnEl?.isConnected && detailLevelForRoot(currentTurnEl) === 3) queueStepSync(currentTurnEl);
+    if (running && currentTurnEl?.isConnected && (detailLevelForRoot(currentTurnEl) === 2 || detailLevelForRoot(currentTurnEl) === 3)) queueStepSync(currentTurnEl);
+    else if (effectiveDetailLevel() === 2) queueStepSync(null);
     if (bubblesToHydrate.length <= 12) {
       for (const bubble of bubblesToHydrate) finalizeHydratedBubble(bubble);
     } else {
@@ -29211,7 +29836,12 @@
         projectList.removeAttribute('aria-busy');
         projectBar.hidden = false;
         const oldProject = railActiveProject;
+        if (typeof message.managedRoot === 'string' && message.managedRoot) railManagedRoot = message.managedRoot;
         railProjects = message.projects || []; railActiveProject = message.project?.id || null; railChatId = message.chatId || railChatId;
+        if (!addProjectModal.el.hidden) updateAddProjectHint();
+        cliSetup.projects(railProjects, railActiveProject, railManagedRoot);
+        const emptyCta = transcriptEl.querySelector<HTMLElement>('.empty-state [data-role="emptyProjectCta"]');
+        if (emptyCta) emptyCta.hidden = Boolean(railActiveProject);
         if (oldProject !== railActiveProject) typingAssist?.reset();
         if (Array.isArray(message.projectFolders)) railProjectFolders = message.projectFolders;
         railPinnedProjects = (Array.isArray(message.pinnedProjectIds) ? message.pinnedProjectIds : [])
@@ -29228,6 +29858,26 @@
         if (historySessions.length && !historyModal.body.querySelector('input.title-edit')) renderHistory(historySessions, historyFolders); // the chats' project icons follow a rename or a new icon
         projectBtn.title = message.project ? (message.project.root || 'Planning project — attach a folder through Manage projects') : 'Select a project before sending this chat';
         projectBtn.classList.toggle('needs-project', Boolean(message.required));
+        break;
+      }
+      case 'addProjectResult': {
+        cliSetup.addProjectResult(message);
+        if (apFolderBtn) apFolderBtn.disabled = false;
+        updateAddProjectHint();
+        updatePdQuickCreateHint();
+        if (message.ok) {
+          setAddProjectStatus('');
+          setPdCreateStatus('');
+          setPdQuickCreateVisible(false);
+          if (!addProjectModal.el.hidden) closeModal(addProjectModal.el);
+          if (projectModal && !projectModal.el.hidden) closeModal(projectModal.el);
+        } else if (message.cancelled) {
+          setAddProjectStatus('');
+          setPdCreateStatus('');
+        } else if (message.error) {
+          setAddProjectStatus(String(message.error), true);
+          setPdCreateStatus(String(message.error), true);
+        }
         break;
       }
       case 'worktree': {

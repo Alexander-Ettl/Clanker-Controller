@@ -6386,6 +6386,25 @@ class ChatRun {
           }).catch(() => {});
         }
       }
+      if (through && this.deps.remoteNodes && this.deps.chatStore && this.deps.sessionDir) {
+        const lastPub = Number(this.deps.chatWindowManager?._lastUsageSyncAt || 0);
+        if (Date.now() - lastPub > 45_000) {
+          if (this.deps.chatWindowManager) this.deps.chatWindowManager._lastUsageSyncAt = Date.now();
+          const meter = this.deps.getCostMeter?.();
+          const agg = (this.deps.chatWindowManager._bgUsageAgg ||= new UsageHistoryAggregator());
+          void require('./lib/usage-sync.ts').syncMachineUsage({
+            nodes: this.deps.remoteNodes,
+            nodeId: through,
+            sessionDir: this.deps.sessionDir,
+            device: this.deps.chatSync?.device || '',
+            aggregator: agg,
+            chatStore: this.deps.chatStore,
+            projects: this.deps.projects?.list?.() || [],
+            livePrices: meter?.live?.prices || {},
+            liveAt: meter?.live?.fetchedAt || null,
+          }).catch(() => {});
+        }
+      }
     }
     this.syncAwake();
     if (this.routineObservers?.size) {
@@ -6724,10 +6743,11 @@ const LAUNCHER_STRICT_BOOL_SETTINGS = Object.freeze({
   setSystemPromptEnabled: 'systemPromptEnabled', setPureAgentDefaults: 'pureAgentDefaults', setSessionWarmup: 'sessionWarmup', setAutoContinueOnLimit: 'autoContinueOnLimit',
   setWorkspaceSync: 'syncWorkspaceFolders', setEditorShortcuts: 'enableEditorShortcuts', setOpenChatOnStartup: 'openChatOnStartup',
   setOomGuard: 'oomGuard', setAutoUpdateClis: 'autoUpdateClis', setAutoUpdateApps: 'autoUpdateApps',
-  setResetNotifications: 'resetNotifications', setCompletionSound: 'completionSound', setReducedEffects: 'reducedEffects',
+  setResetNotifications: 'resetNotifications', setCompletionSound: 'completionSound', setDroidSounds: 'droidSounds', setReducedEffects: 'reducedEffects',
   setOpenFailedToolCards: 'openFailedToolCards', setSuggestActiveFile: 'suggestActiveFile', setLinkIcons: 'linkIcons', setFormattingLog: 'formattingLog',
   setFlagUnrenderedEvents: 'flagUnrenderedEvents', setWorkContextIcons: 'workContextIcons', setChatFolders: 'chatFolders',
   setRailProjectFolders: 'railProjectFolders', setCadAutoOrient: 'cadAutoOrient',
+  setSyncSettings: 'syncSettings', setAutoSyncCleanWip: 'autoSyncCleanWip', setSyncUsageHistory: 'syncUsageHistory',
 });
 const LAUNCHER_COERCED_BOOL_SETTINGS = Object.freeze({ setStatusBar: 'showStatusBar', setVoiceSounds: 'voiceSounds', setVoicePauseMedia: 'voicePauseMedia' });
 
@@ -6858,10 +6878,12 @@ class ChatWindowHost {
     const webviewBundle = resolveWebviewBundle();
     const devWebviewDir = webviewBundle && !webviewBundle.packaged ? webviewBundle.dir : externalWebviewOutDir();
     const blenderCacheDir = (() => { try { return getBlenderPreviewMod().cacheRoot(); } catch { return ''; } })();
+    const videoProxyDir = (() => { try { return require('./lib/video-compat.ts').defaultProxyCacheDir(); } catch { return ''; } })();
     this._baseResourceRoots = [
       vscode.Uri.joinPath(extensionUri, 'media'),
       vscode.Uri.file(deps.sessionDir),
       ...(blenderCacheDir ? [vscode.Uri.file(blenderCacheDir)] : []),
+      ...(videoProxyDir ? [vscode.Uri.file(videoProxyDir)] : []),
       ...(deps.vendorAssetCache?.cacheRootDir ? [vscode.Uri.file(deps.vendorAssetCache.cacheRootDir)] : []),
       ...(deps.cadSceneCache?.dir ? [vscode.Uri.file(deps.cadSceneCache.dir)] : []),
       ...(devWebviewDir && fs.existsSync(devWebviewDir) ? [vscode.Uri.file(devWebviewDir)] : []),
@@ -7584,7 +7606,36 @@ class ChatWindowHost {
       }
       case 'requestProject': this.postProject(); break;
       case 'chooseProject': await this.chooseProject(); break;
-      case 'addProject': { const project = await this.addProject(); if (project) { this.postProject(); await this.openProject(project); } break; }
+      case 'createManagedProject': {
+        try {
+          const project = this.deps.projects?.createManaged(message.name);
+          if (!project) throw new Error('Could not create project.');
+          if (project.root) this.deps.workspaceSync?.syncToWorkspace();
+          for (const host of this.deps.chatWindowManager.hosts) host.postProject();
+          this.deps.notifyHistory();
+          await this.openProject(project);
+          this.panel.webview.postMessage({ type: 'addProjectResult', ok: true, project: describeProject(project) });
+        } catch (error) {
+          this.panel.webview.postMessage({ type: 'addProjectResult', ok: false, error: (error as Error)?.message || 'Could not create project.' });
+        }
+        break;
+      }
+      case 'addProject': {
+        try {
+          const project = await this.addProject(false);
+          if (project) {
+            for (const host of this.deps.chatWindowManager.hosts) host.postProject();
+            this.deps.notifyHistory();
+            await this.openProject(project);
+            this.panel.webview.postMessage({ type: 'addProjectResult', ok: true, project: describeProject(project) });
+          } else {
+            this.panel.webview.postMessage({ type: 'addProjectResult', ok: false, cancelled: true });
+          }
+        } catch (error) {
+          this.panel.webview.postMessage({ type: 'addProjectResult', ok: false, error: (error as Error)?.message || 'Could not add project.' });
+        }
+        break;
+      }
       case 'removeProject': await this.removeProject(message.projectId); break;
       case 'renameProject': await this.renameProject(message.projectId, message.name); break;
       case 'openProject': { const project = this.deps.projects?.get(message.projectId); if (project && project.id !== this.chat.projectId) await this.openProject(project); break; }
@@ -8107,7 +8158,7 @@ class ChatWindowHost {
       case 'openClankerKeybindings': await vscode.commands.executeCommand('workbench.action.openGlobalKeybindings', 'Clanker'); break;
       case 'openFile': await this.openFile(message.path, message.line, { edit: message.edit === true, fallbackPaths: message.fallbackPaths, withinRootOnly: message.bare === true }); break;
       case 'revealFile': await this.revealFile(message.path, message.fallbackPaths); break;
-      case 'previewFile': await this.previewFile(message.path, message.requestId, message.officeLayout === true, message.transcodeAudio === true, message.fallbackPaths, message.imageSize === true, message.bare === true, typeof message.knownRevision === 'string' ? message.knownRevision : ''); break;
+      case 'previewFile': await this.previewFile(message.path, message.requestId, message.officeLayout === true, message.transcodeAudio === true, message.fallbackPaths, message.imageSize === true, message.bare === true, typeof message.knownRevision === 'string' ? message.knownRevision : '', message.deferHeavy === true); break;
       case 'blenderRender': await this.handleBlenderRender(message); break;
       case 'openInSlicer': await this.handleOpenInSlicer(message); break;
       case 'cancelBlenderRender': this.cancelBlenderRender(message.requestId); break;
@@ -8893,12 +8944,18 @@ class ChatWindowHost {
 
   get chat() { return this.run?.chat; }
   async addProject(planning = false) {
-    const folders = planning ? null : await vscode.window.showOpenDialog({ canSelectFiles: false, canSelectFolders: true, canSelectMany: false, openLabel: 'Use project folder' });
-    if (!planning && !folders?.length) return null;
-    const root = folders?.[0]?.fsPath || null;
-    const name = await vscode.window.showInputBox({ title: 'Name your Clanker project', value: root ? path.basename(root) : 'Planning', prompt: 'This name follows the project wherever its folder lives.' });
-    if (!name?.trim()) return null;
-    const project = this.deps.projects.add(name, root);
+    if (planning) {
+      const name = await vscode.window.showInputBox({ title: 'New project name', placeHolder: 'e.g. App mockups, Research, Side quest…', prompt: 'Creates a folder in Clanker Projects automatically.' });
+      if (!name?.trim()) return null;
+      const project = this.deps.projects.createManaged(name);
+      if (project?.root) this.deps.workspaceSync?.syncToWorkspace();
+      return project;
+    }
+    const folders = await vscode.window.showOpenDialog({ canSelectFiles: false, canSelectFolders: true, canSelectMany: false, openLabel: 'Use project folder' });
+    if (!folders?.length) return null;
+    const root = folders[0].fsPath;
+    // Name the project directly after the chosen folder — never interrupt with a second naming prompt.
+    const project = this.deps.projects.add(path.basename(root) || root, root);
     if (project?.root) this.deps.workspaceSync?.syncToWorkspace();
     return project;
   }
@@ -8908,14 +8965,18 @@ class ChatWindowHost {
     try {
       const picked = await vscode.window.showQuickPick([
         ...registry.list().map(project => ({ label: project.name, description: project.root || 'Planning only', project })),
-        { label: '$(add) Add project…', add: true },
-        { label: '$(lightbulb) New planning project…', planning: true },
+        { label: '$(add) New project by name…', planning: true },
+        { label: '$(folder-opened) Add existing folder…', add: true },
         { label: '$(gear) Manage projects…', manage: true },
       ], { title: this.chat.projectId ? 'Open a project conversation' : 'Choose the project for this chat', placeHolder: 'Conversations stay bound to their own project.' });
       if (!picked) return;
       if (picked.manage) return this.manageProjects();
       const project = picked.project || await this.addProject(Boolean(picked.planning));
-      if (project) await this.openProject(project);
+      if (project) {
+        for (const host of this.deps.chatWindowManager.hosts) host.postProject();
+        this.deps.notifyHistory();
+        await this.openProject(project);
+      }
     } catch (error) { vscode.window.showErrorMessage(`Clanker Controller: ${error.message}`); }
   }
   /** Binds this chat (or opens the project's latest chat) to `project`; the picker and the rail's project list both land here. */
@@ -8980,10 +9041,19 @@ class ChatWindowHost {
     try {
       const picked = await vscode.window.showQuickPick([
         ...registry.list().map(project => ({ label: project.name, description: project.root || 'Planning only', project })),
-        { label: '$(add) Add project…', add: true },
+        { label: '$(add) New project by name…', createManaged: true },
+        { label: '$(folder-opened) Add existing folder…', add: true },
       ], { title: 'Manage Clanker projects' });
       if (!picked) return;
-      if (picked.add) { await this.addProject(); return; }
+      if (picked.createManaged || picked.add) {
+        const project = await this.addProject(Boolean(picked.createManaged));
+        if (project) {
+          for (const host of this.deps.chatWindowManager.hosts) host.postProject();
+          this.deps.notifyHistory();
+          await this.openProject(project);
+        }
+        return;
+      }
       const project = picked.project;
       const action = await vscode.window.showQuickPick(['Rename', 'Locate / attach folder', 'Open in Explorer'], { title: project.name });
       if (action === 'Open in Explorer') return this.openProjectExplorer(project.id);
@@ -9059,7 +9129,8 @@ class ChatWindowHost {
     const project = this.deps.projects.get(this.chat.projectId);
     const projects = this.deps.projects.list().map(describeProject);
     const folders = this.deps.chatWindowManager?.listProjectFolders?.() || [];
-    this.panel.webview.postMessage({ type: 'project', project, projects, projectFolders: folders, pinnedProjectIds: this.projectPins(), chatId: this.chat.id, required: !project });
+    const { managedProjectsRoot } = require('./lib/projects.ts');
+    this.panel.webview.postMessage({ type: 'project', project, projects, projectFolders: folders, pinnedProjectIds: this.projectPins(), chatId: this.chat.id, required: !project, managedRoot: managedProjectsRoot() });
     this.deps.projectFilesView?.projectsChanged();
     this.postPostTurnConfig();
     this.pushWorktreeState();
@@ -11250,7 +11321,8 @@ class ChatWindowHost {
       return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
     };
     const blenderCacheDir = (() => { try { return getBlenderPreviewMod().cacheRoot(); } catch { return ''; } })();
-    if (isUnder(sessionDir) || isUnder(blenderCacheDir)) {
+    const videoProxyDir = (() => { try { return require('./lib/video-compat.ts').defaultProxyCacheDir(); } catch { return ''; } })();
+    if (isUnder(sessionDir) || isUnder(blenderCacheDir) || isUnder(videoProxyDir)) {
       const uri = vscode.Uri.file(realFile);
       const version = `preview=${stat.ino}-${stat.mtimeMs}-${stat.ctimeMs}-${stat.size}`;
       const targetUri = versioned && typeof uri?.with === 'function' ? uri.with({ query: version }) : uri;
@@ -11287,7 +11359,7 @@ class ChatWindowHost {
       if (stat.size === previous.size && stat.mtimeMs === previous.mtimeMs && stat.ctimeMs === previous.ctimeMs && stat.ino === previous.ino) return;
       this.panel?.webview.postMessage({ type: 'documentPreviewChanged', path: file });
     };
-    fs.watchFile(file, { persistent: false, interval: 500 }, onChange);
+    fs.watchFile(file, { persistent: false, interval: 2000 }, onChange);
     watches.set(file, onChange);
   }
 
@@ -11381,7 +11453,7 @@ class ChatWindowHost {
   }
 
   /** A picture, audio/video clip, PDF, or CSV/TSV table named in chat or a tool card: resolves and serves a preview URI. */
-  async previewFile(file, requestId, officeLayout = false, transcodeAudio = false, fallbackPaths = null, imageSize = false, withinRootOnly = false, knownRevision = '') {
+  async previewFile(file, requestId, officeLayout = false, transcodeAudio = false, fallbackPaths = null, imageSize = false, withinRootOnly = false, knownRevision = '', deferHeavy = false) {
     let resolvedRelativePath = '';
     const reply = (data) => this.panel?.webview.postMessage({
       type: 'filePreview',
@@ -11437,7 +11509,9 @@ class ChatWindowHost {
         });
       }
       const revision = `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
-      this.watchDocumentPreview(resolved);
+      if (!mime.startsWith('video/') && !mime.startsWith('audio/')) {
+        this.watchDocumentPreview(resolved);
+      }
       if (knownRevision && knownRevision === revision && !transcodeAudio) {
         return reply({ unchanged: true, path: resolved, revision });
       }
@@ -11510,14 +11584,40 @@ class ChatWindowHost {
       let videoMeta = null;
       if (kind === 'video') {
         const ffmpeg = (() => { try { return this.deps.voiceCapture?.ffmpeg?.() || 'ffmpeg'; } catch { return 'ffmpeg'; } })();
-        const playable = await playableVideo(resolved, stat, { ffmpeg });
-        if (playable.converted) { servePath = playable.path; serveMime = 'video/mp4'; convertedFormat = playable.proxy ? 'proxy-mp4' : 'mp4'; }
-        needsFfmpeg = Boolean(playable.missingFfmpeg);
         const binClip = getMediaBin(this.deps.sessionDir).get(mediaProjectKey(this.run, this.deps.workspaceDir), resolved);
         let transcript = null;
         if (binClip?.transcriptPath && fs.existsSync(binClip.transcriptPath)) {
           try { transcript = JSON.parse(fs.readFileSync(binClip.transcriptPath, 'utf8')); } catch {}
         }
+        if (deferHeavy) {
+          // Inline chat hydration: return a lightweight cached JPEG poster + metadata immediately so opening a
+          // video-heavy chat never spawns parallel ffmpeg transcodes, copies 100 MB files, or opens hardware decoders.
+          const { videoPosterPreview } = require('./lib/video-compat.ts');
+          const fast = await videoPosterPreview(resolved, stat, { ffmpeg });
+          let posterUri = '';
+          if (fast.posterPath) {
+            const pStat = await fs.promises.stat(fast.posterPath).catch(() => null);
+            if (pStat) posterUri = (await this.previewUri(fast.posterPath, pStat, true)) || '';
+          }
+          return reply({
+            kind: 'video',
+            deferredVideo: true,
+            uri: '',
+            ...(posterUri ? { posterUri } : {}),
+            mime: serveMime,
+            name,
+            size: stat.size,
+            path: resolved,
+            revision,
+            ...(fast.probe?.fps ? { fps: fast.probe.fps } : {}),
+            ...(fast.probe ? { probe: fast.probe } : {}),
+            ...(transcript ? { transcript } : {}),
+            ...(fast.missingFfmpeg ? { needsFfmpeg: true } : {}),
+          });
+        }
+        const playable = await playableVideo(resolved, stat, { ffmpeg });
+        if (playable.converted) { servePath = playable.path; serveMime = 'video/mp4'; convertedFormat = playable.proxy ? 'proxy-mp4' : 'mp4'; }
+        needsFfmpeg = Boolean(playable.missingFfmpeg);
         videoMeta = {
           ...(playable.proxy ? { proxy: true } : {}),
           ...(playable.probe?.fps ? { fps: playable.probe.fps } : {}),
@@ -11526,6 +11626,20 @@ class ChatWindowHost {
         };
       }
       if (kind === 'cad') {
+        const INLINE_CAD_AUTO_MAX_BYTES = 10 * 1048576;
+        const needsBlender = ext !== '.obj' && getBlenderPreviewMod().BLENDER_CONVERT_EXTS.has(ext);
+        if (deferHeavy && (needsBlender || stat.size > INLINE_CAD_AUTO_MAX_BYTES)) {
+          return reply({
+            kind: 'cad',
+            deferredCad: true,
+            ext,
+            mime: serveMime,
+            name,
+            size: stat.size,
+            path: resolved,
+            revision,
+          });
+        }
         try {
           const glb = await toPreviewGlb(resolved, { limit: previewLimit });
           if (glb) {
@@ -11558,7 +11672,7 @@ class ChatWindowHost {
         } catch {}
       }
       let hash = '';
-      if (kind !== 'cad' && stat.size <= PREVIEW_MAX_BYTES) {
+      if (kind !== 'cad' && kind !== 'video' && kind !== 'audio' && stat.size <= PREVIEW_MAX_BYTES) {
         const hashCache = this._previewHashCache || (this._previewHashCache = new Map());
         const hashKey = `${resolved}:${revision}`;
         if (hashCache.has(hashKey)) {
@@ -13110,6 +13224,26 @@ class ChatWindowManager {
       queueMicrotask(() => startBridge());
     }
     this.daemonServiceClient = next;
+    if (next && !next._managerDisconnectHooked && typeof next.once === 'function') {
+      next._managerDisconnectHooked = true;
+      next.once('disconnect', () => {
+        if (this.daemonServiceClient === next) this.daemonServiceClient = null;
+        if (next.intentionalShutdown) return;
+        const delays = [500, 1500, 4000];
+        const retry = (attempt = 0) => {
+          if (this.daemonServiceClient && !this.daemonServiceClient.dead && this.daemonServiceClient.isReady) return;
+          void this.connectDaemonServiceClient({ timeoutMs: 2000 }).then((reconnected) => {
+            if (reconnected) return;
+            if (attempt + 1 < delays.length) {
+              const t = setTimeout(() => retry(attempt + 1), delays[attempt + 1]);
+              t.unref?.();
+            }
+          }).catch(() => {});
+        };
+        const t = setTimeout(() => retry(0), delays[0]);
+        t.unref?.();
+      });
+    }
     if (next && typeof next.setCtlForwardHandler === 'function') {
       next.setCtlForwardHandler((op, params, ctx) => this.handleCtlOp(op, params, ctx));
     }
@@ -15934,6 +16068,11 @@ class LauncherViewProvider {
           if (result?.error) this.view?.webview.postMessage({ type: 'geminiApiKeyError', text: result.error });
           if (message?.op === 'refresh') {
             this.view?.webview.postMessage({ type: 'geminiApiKeyRefreshed', ok: Boolean(result?.ok), checkedAt: result?.checkedAt || Date.now() });
+          } else if (result?.ok !== false && !result?.error) {
+            const mutated: string[] = ['geminiPool'];
+            const id = String(result?.id || message?.id || '').trim();
+            if (id && (message?.op === 'add' || message?.op === 'remove')) mutated.push(`geminiApiKey.${id}`);
+            this.deps.vaultSync?.noteLocalChange?.(mutated);
           }
         }).catch(() => {
           if (message?.op === 'refresh') this.view?.webview.postMessage({ type: 'geminiApiKeyRefreshed', ok: false, checkedAt: Date.now() });
@@ -16090,6 +16229,15 @@ class LauncherViewProvider {
         void panel?.act(message);
         break;
       }
+      case 'setSyncCategory': {
+        const key = String(message.category || '');
+        if (!['preferences', 'projects', 'composer', 'voiceAndRefs'].includes(key) || typeof message.enabled !== 'boolean') break;
+        const { normalizeSyncCategories } = require('./lib/settings-sync.ts');
+        const cfg = vscode.workspace.getConfiguration('aiChatPanel');
+        const next = { ...normalizeSyncCategories(cfg.get('syncCategories')), [key]: message.enabled };
+        void cfg.update('syncCategories', next, vscode.ConfigurationTarget.Global);
+        break;
+      }
       case 'startRemoteGateway': {
         const gw = this.deps.remoteGateway;
         if (!gw) break;
@@ -16207,15 +16355,41 @@ class LauncherViewProvider {
           const desc = describeProject(p);
           if (desc.iconUri) iconById.set(String(p.id), desc.iconUri);
         }
+        const reqRange = message.range || '30d';
+        const through = String(vscode.workspace.getConfiguration('aiChatPanel').get('syncChatsThrough', '') || '');
+        const usageSyncAllowed = vscode.workspace.getConfiguration('aiChatPanel').get<boolean>('syncUsageHistory', true) !== false;
+        const nodes = this.deps.remoteNodes || this.deps.chatSync?.nodes || null;
+        const sessionDir = this.deps.sessionDir || SESSION_DIR;
+        const device = this.deps.chatSync?.device || '';
         void this.usageHistory.computeFromStoreAsync({
           chatStore: this.deps.chatStore,
           projects: registeredProjects,
           livePrices: meter?.live?.prices || {},
           liveAt: meter?.live?.fetchedAt || null,
-          range: message.range || '30d',
+          range: reqRange,
           isCancelled: () => seq !== this.usageHistorySeq || !this.view,
-        }).then(async (data) => {
-          if (!data || seq !== this.usageHistorySeq) return;
+        }).then(async (localData) => {
+          if (!localData || seq !== this.usageHistorySeq) return;
+          const usageSync = require('./lib/usage-sync.ts');
+          const synced = await usageSync.syncMachineUsage({
+            nodes,
+            nodeId: usageSyncAllowed ? through : '',
+            sessionDir,
+            device,
+            aggregator: this.usageHistory,
+            chatStore: this.deps.chatStore,
+            projects: registeredProjects,
+            livePrices: meter?.live?.prices || {},
+            liveAt: meter?.live?.fetchedAt || null,
+            localSummaries: { [reqRange]: localData },
+          });
+          if (seq !== this.usageHistorySeq || !this.view) return;
+          const data = getUsageHistoryMod().mergeMachineUsage(localData, synced.machines, {
+            localMachine: { computer: synced.computer, device: synced.device, platform: synced.platform },
+            range: reqRange,
+            projects: registeredProjects,
+            syncEnabled: Boolean(through && synced.synced),
+          });
           const peakPrompt = await getUsageHistoryMod().peakPromptPreview(this.deps.chatStore, data.turnStats?.peak);
           if (seq !== this.usageHistorySeq || !this.view) return;
           const attachIcon = (entry) => {
@@ -16715,8 +16889,11 @@ class LauncherViewProvider {
       case 'requestMicDevices': void Promise.resolve(this.deps.listMicDevices?.()).then((found) => this.view?.webview.postMessage({ type: 'micDevices', devices: [...new Set(found?.devices || [])], automatic: found?.automatic || '' })); break;
       case 'startMicTest': void this.deps.startMicTest?.(this.view, { device: typeof message.device === 'string' ? message.device : undefined }); break;
       case 'stopMicTest': void this.deps.stopMicTest?.({ view: this.view, reason: 'stopped' }); break;
-      case 'saveGroqKey': void this.deps.groqAccount.save(message.key).then((result) => this.view?.webview.postMessage({ type: 'groqResult', action: 'save', ...result })); break;
-      case 'clearGroqKey': void this.deps.groqAccount.clear(); break;
+      case 'saveGroqKey': void this.deps.groqAccount.save(message.key).then((result) => {
+        if (result?.ok) this.deps.vaultSync?.noteLocalChange?.(['groqApiKey']);
+        this.view?.webview.postMessage({ type: 'groqResult', action: 'save', ...result });
+      }); break;
+      case 'clearGroqKey': void this.deps.groqAccount.clear().then(() => this.deps.vaultSync?.noteLocalChange?.(['groqApiKey'])); break;
       case 'saveCustomProvider':
         void this.deps.saveCustomProvider?.(message).then((result) => this.view?.webview.postMessage({ type: 'customProviderResult', action: 'save', ...(result || { ok: false, error: 'Unavailable.' }) }));
         break;
@@ -16795,7 +16972,13 @@ class LauncherViewProvider {
       cliTelemetry: cliTelemetryEnabled(),
       confirmExternalLinks: vscode.workspace.getConfiguration('aiChatPanel').get('confirmExternalLinks', false),
       completionSound: vscode.workspace.getConfiguration('aiChatPanel').get('completionSound', true),
+      droidSounds: vscode.workspace.getConfiguration('aiChatPanel').get('droidSounds', false),
       mediaVolume: mediaVolume(),
+      syncChatsThrough: String(vscode.workspace.getConfiguration('aiChatPanel').get('syncChatsThrough', '') || ''),
+      syncSettings: vscode.workspace.getConfiguration('aiChatPanel').get<boolean>('syncSettings', true) !== false,
+      syncCategories: require('./lib/settings-sync.ts').normalizeSyncCategories(vscode.workspace.getConfiguration('aiChatPanel').get('syncCategories')),
+      autoSyncCleanWip: vscode.workspace.getConfiguration('aiChatPanel').get<boolean>('autoSyncCleanWip', true) !== false,
+      syncUsageHistory: vscode.workspace.getConfiguration('aiChatPanel').get<boolean>('syncUsageHistory', true) !== false,
       resetNotifications: vscode.workspace.getConfiguration('aiChatPanel').get('resetNotifications', true),
       workContextIcons: vscode.workspace.getConfiguration('aiChatPanel').get('workContextIcons', false),
       chatFolders: chatFoldersEnabled(),
@@ -17980,6 +18163,7 @@ class LauncherViewProvider {
       pinMeta,
       skillPrefs: prefs,
       workspaceDir,
+      preserveUnknown: Boolean(this.deps.settingsSync?.activeNode?.()),
     });
     const nextPrefs = reconciled.skillPrefsChanged ? normalizeSkillPrefs(reconciled.skillPrefs) : prefs;
     if (reconciled.skillPrefsChanged) this.deps.skillPrefsStore?.set(nextPrefs);
@@ -18895,31 +19079,50 @@ function activate(context: import('vscode').ExtensionContext) {
       },
       'clankerState.favoriteModels': {
         get: () => context.globalState.get('favoriteModels'),
-        set: async (value: unknown) => { await context.globalState.update('favoriteModels', value); },
+        set: async (value: unknown) => { await context.globalState.update('favoriteModels', value); cliHub?.reloadSyncedStores?.(); },
       },
       'clankerState.favoriteModelSettings': {
         get: () => context.globalState.get('favoriteModelSettings'),
-        set: async (value: unknown) => { await context.globalState.update('favoriteModelSettings', value); },
+        set: async (value: unknown) => { await context.globalState.update('favoriteModelSettings', value); cliHub?.reloadSyncedStores?.(); },
       },
       'clankerState.modelPrompts': {
         get: () => context.globalState.get('modelPrompts'),
-        set: async (value: unknown) => { await context.globalState.update('modelPrompts', value); },
+        set: async (value: unknown) => { await context.globalState.update('modelPrompts', value); cliHub?.reloadSyncedStores?.(); },
       },
       'clankerState.skillPrefs': {
         get: () => context.globalState.get('skillPrefs'),
-        set: async (value: unknown) => { await context.globalState.update('skillPrefs', value); launcher?.broadcastSkills?.(); },
+        set: async (value: unknown) => {
+          await context.globalState.update('skillPrefs', value);
+          const layout = launcher?.getComposerLayout?.();
+          if (layout) for (const host of chatWindowManager?.hosts || []) void host.panel.webview.postMessage({ type: 'composerLayout', layout });
+          launcher?.broadcastSkills?.();
+        },
       },
       'clankerState.skillPinMeta': {
         get: () => context.globalState.get('skillPinMeta'),
-        set: async (value: unknown) => { await context.globalState.update('skillPinMeta', value); launcher?.broadcastSkills?.(); },
+        set: async (value: unknown) => {
+          await context.globalState.update('skillPinMeta', value);
+          const layout = launcher?.getComposerLayout?.();
+          if (layout) for (const host of chatWindowManager?.hosts || []) void host.panel.webview.postMessage({ type: 'composerLayout', layout });
+          launcher?.broadcastSkills?.();
+        },
       },
       'clankerState.composerLayout': {
         get: () => context.globalState.get('composerLayout'),
-        set: async (value: unknown) => { await context.globalState.update('composerLayout', value); },
+        set: async (value: unknown) => {
+          await context.globalState.update('composerLayout', value);
+          const layout = launcher?.getComposerLayout?.();
+          if (layout) for (const host of chatWindowManager?.hosts || []) void host.panel.webview.postMessage({ type: 'composerLayout', layout });
+          launcher?.broadcastSkills?.();
+        },
       },
       'clankerState.queueHeight': {
         get: () => context.globalState.get('queueHeight'),
-        set: async (value: unknown) => { await context.globalState.update('queueHeight', value); },
+        set: async (value: unknown) => {
+          await context.globalState.update('queueHeight', value);
+          const height = launcher?.getQueueHeight?.() ?? null;
+          for (const host of chatWindowManager?.hosts || []) void host.panel.webview.postMessage({ type: 'queueHeight', height });
+        },
       },
       'clankerState.scheduleMode': {
         get: () => context.globalState.get('scheduleMode'),
@@ -18931,7 +19134,7 @@ function activate(context: import('vscode').ExtensionContext) {
       },
       'clankerState.knowledge': {
         get: () => readJsonFileSafe(knowledgeSyncFile),
-        set: (value: unknown) => { writeJsonFileAtomic(knowledgeSyncFile, value); },
+        set: (value: unknown) => { writeJsonFileAtomic(knowledgeSyncFile, value); launcher?.postKnowledge?.(); },
       },
       'clankerState.antigravityProjects': {
         get: () => context.globalState.get('antigravityProjects'),
@@ -18940,6 +19143,7 @@ function activate(context: import('vscode').ExtensionContext) {
     },
     through: () => String(vscode.workspace.getConfiguration('aiChatPanel').get('syncChatsThrough', '') || ''),
     enabled: () => vscode.workspace.getConfiguration('aiChatPanel').get<boolean>('syncSettings', true) !== false,
+    categories: () => require('./lib/settings-sync.ts').normalizeSyncCategories(vscode.workspace.getConfiguration('aiChatPanel').get('syncCategories')),
     awake: () => vscode.window.state.focused || [...(chatWindowManager?.runs.values() || [])].some((run) => run.turn),
     getGlobal: (key: string) => vscode.workspace.getConfiguration('aiChatPanel').inspect(key.slice('aiChatPanel.'.length))?.globalValue,
     setGlobal: (key: string, value: unknown) => Promise.resolve(vscode.workspace.getConfiguration('aiChatPanel').update(key.slice('aiChatPanel.'.length), value, vscode.ConfigurationTarget.Global)),
@@ -18950,19 +19154,54 @@ function activate(context: import('vscode').ExtensionContext) {
     onStatus: () => remotePanel.emit('changed'),
     log,
   });
+  const { VaultSync } = require('./lib/vault-sync.ts');
+  let vaultSyncCustomProviderReload: (() => Promise<void>) | null = null;
+  let vaultSyncBroadcastVoice: (() => void) | null = null;
+  const vaultSync = new VaultSync({
+    nodes: remoteNodes,
+    secrets: context.secrets,
+    sessionDir: SESSION_DIR,
+    through: () => String(vscode.workspace.getConfiguration('aiChatPanel').get('syncChatsThrough', '') || ''),
+    getTimestamps: () => context.globalState.get('clankerVaultTimestamps', {}),
+    setTimestamps: (next: Record<string, number>) => context.globalState.update('clankerVaultTimestamps', next),
+    getGeminiStore: () => context.globalState.get('geminiApiKeys'),
+    setGeminiStore: (next: AnyRecord) => context.globalState.update('geminiApiKeys', next),
+    onApplied: async (changed: string[]) => {
+      if (changed.some((k) => k === 'geminiPool' || k.startsWith('geminiApiKey.'))) {
+        await geminiApiKeys.reloadFromStorage().catch(() => {});
+      }
+      if (changed.includes('groqApiKey')) {
+        await groqAccount?.init?.().catch(() => {});
+        vaultSyncBroadcastVoice?.();
+      }
+      if (changed.includes('routingCloudflareAccount') || changed.includes('routingCloudflareToken') || changed.includes('routingArtificialAnalysisKey') || changed.includes('groqApiKey')) {
+        await routingRuntimeRef?.reloadSecrets?.().catch(() => {});
+        vaultSyncBroadcastVoice?.();
+      }
+      if (changed.includes('customOpenAiApiKey')) {
+        await vaultSyncCustomProviderReload?.().catch(() => {});
+        vaultSyncBroadcastVoice?.();
+      }
+      cliAccounts?.push?.();
+    },
+    onStatus: () => remotePanel?.emit('changed'),
+    log,
+  });
   leaveChatSync = () => chatSync.leave();
-  context.subscriptions.push(chatSync, settingsSync,
+  context.subscriptions.push(chatSync, settingsSync, vaultSync,
     vscode.window.onDidChangeWindowState((state) => {
       if (state.focused) {
         chatSync.focused();
         settingsSync.focused();
+        vaultSync.focused();
       }
     }),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration('aiChatPanel.syncChatsThrough')) {
         chatSync.restart();
         settingsSync.restart();
-      } else if (event.affectsConfiguration('aiChatPanel.syncSettings')) {
+        vaultSync.restart();
+      } else if (event.affectsConfiguration('aiChatPanel.syncSettings') || event.affectsConfiguration('aiChatPanel.syncCategories')) {
         settingsSync.restart();
       } else if (event.affectsConfiguration('aiChatPanel')) {
         const changedKeys = Object.keys(settingsSyncSchema).filter((key) => event.affectsConfiguration(key));
@@ -18973,6 +19212,8 @@ function activate(context: import('vscode').ExtensionContext) {
   settingsSync.start();
   const remotePanel = new RemotePanel({
     chatSync,
+    settingsSync,
+    vaultSync,
     setChatsThrough: (id: string) => vscode.workspace.getConfiguration('aiChatPanel').update('syncChatsThrough', id || undefined, vscode.ConfigurationTarget.Global),
     channelTools: {
       choose: (items: AnyRecord[], title: string, placeHolder: string) => vscode.window.showQuickPick(items as any[], { title, placeHolder, ignoreFocusOut: true }),
@@ -18990,6 +19231,7 @@ function activate(context: import('vscode').ExtensionContext) {
     openTerminal: (name: string, program: string, args: string[]) => vscode.window.createTerminal({ name, shellPath: program, shellArgs: args }).show(),
     confirmRemove: async (label: string) => (await vscode.window.showWarningMessage(`Remove ${label} from the list?`, { modal: true, detail: 'Chats that run there cannot be reached from here any more. Nothing is deleted on that computer.' }, 'Remove')) === 'Remove',
   });
+  vaultSync.start();
   chatWindowManager = new ChatWindowManager(context.extensionUri, {
     secrets: context.secrets,
     remoteNodes, remotePanel, hubCleanup, chatSync, sessionManager, chatStore, projects, postTurnStore, workspaceSync, projectFilesView, scheduledChat: () => watchdog?.chat, defaultProjectId, cliAccounts, geminiApiKeys, knowledge, voiceCapture, voiceDir, workspaceDir, sessionDir: SESSION_DIR, attachmentsDir, vendorAssetCache, cadSceneCache, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, getCostMeter: () => costMeter, codexCommands, codexThreadTitles, codexChatSync, slashCommands, schedulerQueue, notifySchedulerQueue, onQueueResumed: (chatId) => void watchdog?.tick(chatId), renameChat, getEditorTheme: () => editorTheme, getActiveEditorFile: (dir) => activeEditorTracker.forWorkspace(dir), notify, notifyHistory, onActivityChanged: () => { syncActivityIndicators(); projectFilesView.touch(); }, onDaemonDrainChanged: () => onDaemonSynced?.(), onTelegramEvent, keepAwake, livePreview, livePreviewWatch, stageManager, mediaFullscreenManager,
@@ -19336,7 +19578,7 @@ function activate(context: import('vscode').ExtensionContext) {
       void launcher?.pushFleet();
       for (const host of chatWindowManager?.hosts || []) void host.settingsPane?.pushFleet();
     }
-    if (event.affectsConfiguration('aiChatPanel.syncWorkspaceFolders') || event.affectsConfiguration('aiChatPanel.enableEditorShortcuts') || event.affectsConfiguration('aiChatPanel.openChatOnStartup') || event.affectsConfiguration('aiChatPanel.autoContinueOnLimit') || event.affectsConfiguration('aiChatPanel.autoUpdateClis') || event.affectsConfiguration('aiChatPanel.autoUpdateApps') || event.affectsConfiguration('aiChatPanel.cliTelemetry') || event.affectsConfiguration('aiChatPanel.confirmExternalLinks') || event.affectsConfiguration('aiChatPanel.flagUnrenderedEvents') || event.affectsConfiguration('aiChatPanel.formattingLog')) {
+    if (event.affectsConfiguration('aiChatPanel.syncWorkspaceFolders') || event.affectsConfiguration('aiChatPanel.enableEditorShortcuts') || event.affectsConfiguration('aiChatPanel.openChatOnStartup') || event.affectsConfiguration('aiChatPanel.autoContinueOnLimit') || event.affectsConfiguration('aiChatPanel.autoUpdateClis') || event.affectsConfiguration('aiChatPanel.autoUpdateApps') || event.affectsConfiguration('aiChatPanel.cliTelemetry') || event.affectsConfiguration('aiChatPanel.confirmExternalLinks') || event.affectsConfiguration('aiChatPanel.flagUnrenderedEvents') || event.affectsConfiguration('aiChatPanel.formattingLog') || event.affectsConfiguration('aiChatPanel.completionSound') || event.affectsConfiguration('aiChatPanel.droidSounds') || event.affectsConfiguration('aiChatPanel.syncSettings') || event.affectsConfiguration('aiChatPanel.syncCategories') || event.affectsConfiguration('aiChatPanel.autoSyncCleanWip') || event.affectsConfiguration('aiChatPanel.syncUsageHistory')) {
       void launcher?.pushFleet();
       for (const host of chatWindowManager?.hosts || []) void host.settingsPane?.pushFleet();
     }
@@ -19773,6 +20015,7 @@ function activate(context: import('vscode').ExtensionContext) {
     getLocalModel, getGroqModel, localDecision, getDecisionBackend, getLocalDecisionModel,
   });
   chatWindowManager.deps.routing = routing; routingRuntimeRef = routing;
+  routing.setSecretChangeListener?.((keys: string[]) => vaultSync.noteLocalChange(keys));
   // Work-context icons spend Cloudflare Neurons, so they stay off until you confirm the connected account is on the Workers Free plan.
   Object.assign(routing.workContext, {
     enabled: () => vscode.workspace.getConfiguration('aiChatPanel').get<boolean>('workContextIcons', false) === true,
@@ -20142,6 +20385,7 @@ function activate(context: import('vscode').ExtensionContext) {
     }
     if (typeof payload.apiKey === 'string' && payload.apiKey.trim()) {
       await context.secrets.store(CUSTOM_PROVIDER_SECRET_KEY, payload.apiKey.trim());
+      vaultSync.noteLocalChange([CUSTOM_PROVIDER_SECRET_KEY]);
     }
     await syncCustomProviderEnv();
     broadcastVoice();
@@ -20149,9 +20393,12 @@ function activate(context: import('vscode').ExtensionContext) {
   };
   const clearCustomProviderKey = async () => {
     await context.secrets.delete(CUSTOM_PROVIDER_SECRET_KEY);
+    vaultSync.noteLocalChange([CUSTOM_PROVIDER_SECRET_KEY]);
     await syncCustomProviderEnv();
     broadcastVoice();
   };
+  vaultSyncCustomProviderReload = syncCustomProviderEnv;
+  vaultSyncBroadcastVoice = () => broadcastVoice();
   const voiceState = () => {
     const rawProvider = String(voiceConfig().get('voiceProvider', 'groq') || 'groq').toLowerCase();
     const provider = ['groq', 'cloudflare', 'custom', 'local'].includes(rawProvider) ? rawProvider : 'groq';
@@ -20445,7 +20692,7 @@ function activate(context: import('vscode').ExtensionContext) {
     },
   });
   const launcherDeps = {
-    settingsFile, groqAccount, colabAccounts, saveCustomProvider, clearCustomProviderKey, resetCredits, broadcastResets, localStt, localDecision, getVoice: voiceState, checkHotkeyConflicts, startHotkeyProbe, stopHotkeyProbe, setupLinuxPortal, listMicDevices: () => voiceCapture.probe(), startMicTest, stopMicTest, routing, cloudWarmup,
+    settingsFile, settingsSync, vaultSync, groqAccount, colabAccounts, saveCustomProvider, clearCustomProviderKey, resetCredits, broadcastResets, localStt, localDecision, getVoice: voiceState, checkHotkeyConflicts, startHotkeyProbe, stopHotkeyProbe, setupLinuxPortal, listMicDevices: () => voiceCapture.probe(), startMicTest, stopMicTest, routing, cloudWarmup,
     cliHub, cliAccounts, geminiAccounts, geminiApiKeys, knowledge, providerAccounts, chatStore, projects, chatWindowManager, schedulerQueue, getModels, getPermissionMode, watchdog, notifySchedulerQueue, renameChat,
     getServices, getSessionWarmup: () => sessionWarmup.snapshot(), configureTelegram, disconnectTelegram, startTunnel: () => tunnel.start(), stopTunnel: () => tunnel.stop(), remoteGateway,
     getTelegramBridge: () => telegram, sessionManager, getCostMeter: () => costMeter, authGate,
@@ -20821,6 +21068,22 @@ function activate(context: import('vscode').ExtensionContext) {
     // The AI bridge (docs/ai-bridge-interface.md): the commands another extension calls to hand Clanker work,
     // without Clanker knowing who calls. `bridge.info` is how a caller finds out it is there and what it can do.
     vscode.commands.registerCommand('aiChatPanel.bridge.info', () => ({ apiVersion: BRIDGE_API_VERSION, name: 'Clanker Controller', capabilities: BRIDGE_CAPABILITIES })),
+    vscode.commands.registerCommand('aiChatPanel.syncApiKeyVault', async () => {
+      if (!vaultSync.activeNode()) {
+        void vscode.window.showInformationMessage('Select a sync hub computer in Settings → Remote first.');
+        return;
+      }
+      await vaultSync.check();
+      const st = vaultSync.status.state;
+      if (st === 'not_setup') await remotePanel.setupVault();
+      else if (st === 'locked') await remotePanel.unlockVault();
+      else if (st === 'unlocked') {
+        await vaultSync.syncNow({ forcePush: true });
+        void vscode.window.showInformationMessage(`Encrypted API key vault synced (${vaultSync.status.keyCount} keys).`);
+      } else if (st === 'unsupported') {
+        void vscode.window.showWarningMessage('Update Clanker on your hub computer to enable the encrypted API key vault.');
+      }
+    }),
     vscode.commands.registerCommand('aiChatPanel.favoriteModels', async () => {
       await cliHub.ready;
       return getModelCatalog().map(({ id, label, agent }) => ({ id, label, agent }));

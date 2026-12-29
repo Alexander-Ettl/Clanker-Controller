@@ -33,7 +33,9 @@ use crate::node_info::{hub_info, ToolCache};
 use crate::node_setup;
 use crate::nodes::{NodeBroker, NodeRecord};
 use crate::personal::{self, METHOD_HUB_PERSONAL};
-use crate::shelf_sync::{self, SettingsSyncParams, ShelfParams, WipParams};
+use crate::shelf_sync::{
+    self, SettingsSyncParams, ShelfParams, UsageSyncParams, VaultSyncParams, WipParams,
+};
 
 pub const METHOD_NODES_LIST: &str = "clanker/nodes.list";
 pub const METHOD_NODES_SAVE: &str = "clanker/nodes.save";
@@ -56,6 +58,10 @@ pub const METHOD_NODES_SHELF: &str = "clanker/nodes.shelf";
 pub const METHOD_NODES_SETTINGS: &str = "clanker/nodes.settings";
 /// Seamless hub-backed WIP code handoff (clean-tree auto-apply, undo, worktree).
 pub const METHOD_NODES_WIP: &str = "clanker/nodes.wip";
+/// Multi-machine usage history sync across computers sharing a hub.
+pub const METHOD_NODES_USAGE: &str = "clanker/nodes.usage";
+/// Zero-knowledge end-to-end encrypted API key vault sync across computers sharing a hub.
+pub const METHOD_NODES_VAULT: &str = "clanker/nodes.vault";
 pub const METHOD_HUB_INFO: &str = "clanker/hub.info";
 pub const METHOD_HUB_CHATS: &str = "clanker/hub.chats";
 pub const METHOD_HUB_CHAT: &str = "clanker/hub.chat";
@@ -439,6 +445,7 @@ impl RemoteServices {
             METHOD_NODES_OPEN => to_value(&broker.open(&parse::<NodeParams>(params)?.node_id)?),
             METHOD_NODES_CHECK => {
                 let id = parse::<NodeParams>(params)?.node_id;
+                broker.clear_unreachable(&id);
                 broker.with_link(&id, |link| {
                     link.call(METHOD_HUB_INFO, json!({ "refresh": true }))
                 })
@@ -462,6 +469,14 @@ impl RemoteServices {
             METHOD_NODES_WIP => {
                 let p: WipParams = parse(params)?;
                 shelf_sync::handle_wip(&p, |work| broker.with_link(&p.node_id, work))
+            }
+            METHOD_NODES_USAGE => {
+                let p: UsageSyncParams = parse(params)?;
+                shelf_sync::handle_usage(&p, |work| broker.with_link(&p.node_id, work))
+            }
+            METHOD_NODES_VAULT => {
+                let p: VaultSyncParams = parse(params)?;
+                shelf_sync::handle_vault(&p, |work| broker.with_link(&p.node_id, work))
             }
             METHOD_NODES_PROJECTS => Ok(code_sync::project_keys(&parse(params)?)),
             METHOD_NODES_SEND_CODE => {

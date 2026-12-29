@@ -438,6 +438,7 @@ class ChatSync {
   restart(): void {
     this.status = { busy: false, at: 0, left: 0, chats: 0, problem: '' };
     this.fails = 0;
+    this.failedAt = 0;
     this.unsaved.clear();
     this.show();
     this.soon(0);
@@ -460,9 +461,22 @@ class ChatSync {
   }
 
   /** A prompt went out, an answer is finished, or a chat was deleted. */
-  said(): void { this.news = true; this.soon(AFTER_TURN_MS); }
+  said(): void {
+    this.news = true;
+    if (this.fails > 0 && Date.now() - this.failedAt < NOT_WORTH_ASKING_MS) return;
+    this.soon(AFTER_TURN_MS);
+  }
   /** The window came to the front, perhaps after the computer slept. */
-  focused(): void { this.fails = 0; if (Date.now() - this.status.at > 3_000) this.soon(0); }
+  focused(): void {
+    if (this.closed || !this.through()) return;
+    if (this.fails > 0) {
+      // Rate-limit focus retries while offline and keep `fails` intact until a round succeeds.
+      if (Date.now() - this.failedAt < NOT_WORTH_ASKING_MS) return;
+      this.soon(0);
+      return;
+    }
+    if (Date.now() - this.status.at > 3_000) this.soon(0);
+  }
 
   /**
    * Before a message goes out: what was said on the other computer comes first, unless it takes too long to find out.
@@ -513,6 +527,7 @@ class ChatSync {
     this.status.busy = true;
     this.show();
     let next = EVERY_MS;
+    let failed = false;
     this.occupied = false;
     try {
       for (let n = 1; !this.closed && this.through() === nodeId; n++) {
@@ -531,6 +546,7 @@ class ChatSync {
         // Settings speaks of all chats, not of the one that was asked for.
         Object.assign(this.status, { ...(first && done.left ? {} : { at: Date.now(), left: done.left || 0 }), chats: done.chats || 0, problem: done.closed ? closedText(done.closed) : problemText(problems) });
         this.fails = 0;
+        this.failedAt = 0;
         this.show();
         if (parts) { this.first ||= first; continue; } // the rest of a long chat
         // Somebody waits for this one. The others follow at once.
@@ -540,17 +556,18 @@ class ChatSync {
         if (done.left && !done.sent && !placed) { next = 5_000; break; }
       }
     } catch (error) {
+      failed = true;
       if (this.closed || this.through() !== nodeId) return;
       this.news = true;
       const code = codeOf(error);
       const text = code === 'UNKNOWN_METHOD' || (code === 'SHELF_OLD_HUB' && nodeId === 'local') ? 'Reload the window: Clanker’s background service on this computer is from an older version.' : String((error as Error)?.message || error);
       this.status.problem = text;
       this.failedAt = Date.now();
-      next = Math.min(EVERY_MS * 2 ** this.fails++, RETRY_MAX_MS);
+      next = Math.min(EVERY_MS * 2 ** Math.min(this.fails++, 4), RETRY_MAX_MS);
       if (this.fails === 1) this.log.warn('Chats could not be shared:', code, text);
     } finally {
       this.status.busy = false;
-      if (this.again) next = 0;
+      if (!failed && this.again) next = 0;
       this.again = false;
       this.show();
       this.soon(next);

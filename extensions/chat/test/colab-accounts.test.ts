@@ -41,6 +41,33 @@ test('resolveColabPython unwraps uv/pip /bin/sh trampolines instead of returning
   }
 });
 
+test('resolveColabPython unwraps Windows PE uv launcher shebangs and UV_TOOL_DIR venv without system Python', () => {
+  const root = mkTmp();
+  try {
+    const scriptsDir = path.join(root, 'uv-tools', 'google-colab-cli', 'Scripts');
+    const localBin = path.join(root, '.local', 'bin');
+    fs.mkdirSync(scriptsDir, { recursive: true });
+    fs.mkdirSync(localBin, { recursive: true });
+    const pyExe = path.join(scriptsDir, 'python.exe');
+    fs.writeFileSync(pyExe, 'MZ');
+
+    // Case 1: PE launcher .exe embeds #!<path>\python.exe inside binary payload
+    const launcher = path.join(localBin, 'colab.exe');
+    fs.writeFileSync(launcher, Buffer.concat([Buffer.from('MZ\x90\x00\x03\x00'), Buffer.from(`#!${pyExe}\r\nPK\x03\x04`)]));
+    assert.equal(resolveColabPython(launcher, {}), pyExe);
+
+    // Case 2: launcher without embedded path still finds UV_TOOL_DIR venv python
+    const plainLauncher = path.join(localBin, 'colab-plain.exe');
+    fs.writeFileSync(plainLauncher, Buffer.from('MZ\x90\x00'));
+    const expectedUv = path.join(root, 'uv-tools', 'google-colab-cli', process.platform === 'win32' ? 'Scripts' : 'bin', process.platform === 'win32' ? 'python.exe' : 'python3');
+    fs.mkdirSync(path.dirname(expectedUv), { recursive: true });
+    fs.writeFileSync(expectedUv, '');
+    assert.equal(resolveColabPython(plainLauncher, { UV_TOOL_DIR: path.join(root, 'uv-tools') }), expectedUv);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('slugFromEmail derives clean unique account names', () => {
   const existing = new Set(['alex.ettl']);
   assert.equal(slugFromEmail('alex.ettl@gmail.com', new Set()), 'alex.ettl');

@@ -22,6 +22,37 @@ use serde_json::{json, Map, Value};
 
 /// Periodic write-through interval while a turn is streaming with 0 attached clients.
 pub const DETACHED_CHECKPOINT_INTERVAL: Duration = Duration::from_secs(2);
+/// Per-tool output cap inside the live turn snapshot so verbose commands (e.g. `ffmpeg`)
+/// cannot bloat `attach_session` frames past the 16 MiB NDJSON client limit.
+pub const MAX_TOOL_OUTPUT_BYTES: usize = 64 * 1024;
+/// Aggregate tool-output cap across all tools in a single turn snapshot.
+pub const MAX_SNAPSHOT_TOOL_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
+const OLDER_TOOL_TRIM_BYTES: usize = 4 * 1024;
+const TRUNCATED_PREFIX: &str = "[...earlier output truncated...]\n";
+
+fn cap_tail_utf8(text: &mut String, max_bytes: usize) {
+    if text.len() <= max_bytes {
+        return;
+    }
+    let keep = max_bytes.saturating_sub(TRUNCATED_PREFIX.len());
+    let mut start = text.len().saturating_sub(keep);
+    while start < text.len() && !text.is_char_boundary(start) {
+        start += 1;
+    }
+    let tail = text[start..].to_owned();
+    text.clear();
+    if max_bytes > TRUNCATED_PREFIX.len() {
+        text.push_str(TRUNCATED_PREFIX);
+    }
+    text.push_str(&tail);
+}
+
+fn cap_opt_output(output: Option<String>, max_bytes: usize) -> Option<String> {
+    output.map(|mut s| {
+        cap_tail_utf8(&mut s, max_bytes);
+        s
+    })
+}
 
 /// Snapshot of a single tool invocation accumulated during a turn.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -360,6 +391,7 @@ impl TurnAccumulator {
             }
         }
         if let Some(id) = p.tool_id.as_deref() {
+            let mut matched = false;
             if let Some(existing) = self
                 .snapshot
                 .tools
@@ -367,6 +399,7 @@ impl TurnAccumulator {
                 .rev()
                 .find(|t| t.tool_id.as_deref() == Some(id))
             {
+                matched = true;
                 if !p.name.is_empty() {
                     existing.name = p.name.clone();
                 }
@@ -383,7 +416,7 @@ impl TurnAccumulator {
                     existing.diff = p.diff.clone();
                 }
                 if p.output.is_some() {
-                    existing.output = p.output.clone();
+                    existing.output = cap_opt_output(p.output.clone(), MAX_TOOL_OUTPUT_BYTES);
                 }
                 if p.summary.is_some() {
                     existing.summary = p.summary.clone();
@@ -393,6 +426,11 @@ impl TurnAccumulator {
                 }
                 if p.done == Some(true) {
                     existing.done = true;
+                }
+            }
+            if matched {
+                if p.output.is_some() {
+                    self.enforce_tool_output_budget();
                 }
                 return;
             }
@@ -404,7 +442,7 @@ impl TurnAccumulator {
             command: p.command.clone(),
             file: p.file.clone(),
             diff: p.diff.clone(),
-            output: p.output.clone(),
+            output: cap_opt_output(p.output.clone(), MAX_TOOL_OUTPUT_BYTES),
             summary: p.summary.clone(),
             done: p.done.unwrap_or(false),
             error: None,
@@ -412,9 +450,37 @@ impl TurnAccumulator {
             status: p.status,
             offset: Some(self.text_units),
         });
+        self.enforce_tool_output_budget();
+    }
+
+    fn enforce_tool_output_budget(&mut self) {
+        let mut total: usize = self
+            .snapshot
+            .tools
+            .iter()
+            .map(|t| t.output.as_ref().map_or(0, String::len))
+            .sum();
+        if total <= MAX_SNAPSHOT_TOOL_OUTPUT_BYTES {
+            return;
+        }
+        // Trim oldest tools first so the most recent tool output stays detailed.
+        let keep_last = self.snapshot.tools.len().saturating_sub(1);
+        for tool in self.snapshot.tools.iter_mut().take(keep_last) {
+            if total <= MAX_SNAPSHOT_TOOL_OUTPUT_BYTES {
+                break;
+            }
+            if let Some(out) = tool.output.as_mut() {
+                if out.len() > OLDER_TOOL_TRIM_BYTES {
+                    let before = out.len();
+                    cap_tail_utf8(out, OLDER_TOOL_TRIM_BYTES);
+                    total = total.saturating_sub(before.saturating_sub(out.len()));
+                }
+            }
+        }
     }
 
     fn apply_tool_progress(&mut self, p: &ToolProgressPayload) {
+        let mut updated = false;
         if let Some(existing) = self
             .snapshot
             .tools
@@ -430,14 +496,17 @@ impl TurnAccumulator {
             }
             if let Some(chunk) = p.output.as_deref() {
                 if p.append == Some(true) {
-                    existing
-                        .output
-                        .get_or_insert_with(String::new)
-                        .push_str(chunk);
+                    let out = existing.output.get_or_insert_with(String::new);
+                    out.push_str(chunk);
+                    cap_tail_utf8(out, MAX_TOOL_OUTPUT_BYTES);
                 } else {
-                    existing.output = Some(chunk.to_owned());
+                    existing.output = cap_opt_output(Some(chunk.to_owned()), MAX_TOOL_OUTPUT_BYTES);
                 }
+                updated = true;
             }
+        }
+        if updated {
+            self.enforce_tool_output_budget();
         }
     }
 
@@ -472,7 +541,7 @@ impl TurnAccumulator {
                 existing.command = p.command.clone();
             }
             if p.output.is_some() {
-                existing.output = p.output.clone();
+                existing.output = cap_opt_output(p.output.clone(), MAX_TOOL_OUTPUT_BYTES);
             }
             if p.error.is_some() {
                 existing.error = p.error;
@@ -497,7 +566,7 @@ impl TurnAccumulator {
                 command: p.command.clone(),
                 file: p.file.clone(),
                 diff: p.diff.clone(),
-                output: p.output.clone(),
+                output: cap_opt_output(p.output.clone(), MAX_TOOL_OUTPUT_BYTES),
                 summary: None,
                 done: true,
                 error: p.error,
@@ -506,6 +575,7 @@ impl TurnAccumulator {
                 offset: Some(self.text_units),
             });
         }
+        self.enforce_tool_output_budget();
     }
 }
 
@@ -1339,5 +1409,56 @@ mod tests {
             .is_some_and(|s| s.ends_with('Z')));
 
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn tool_output_is_bounded_per_tool_and_across_snapshot() {
+        let mut acc = TurnAccumulator::default();
+        acc.reset(Some("codex"), Some("codex"));
+
+        // 1. Single verbose tool (e.g. ffmpeg) stays capped at MAX_TOOL_OUTPUT_BYTES with valid UTF-8.
+        acc.apply(&StreamEvent::ToolStart(Box::new(ToolStartPayload {
+            tool_id: Some("t-big".into()),
+            name: "bash".into(),
+            command: Some("ffmpeg".into()),
+            agent: Some("codex".into()),
+            ..Default::default()
+        })));
+        let chunk = "é".repeat(10_000); // 20 KB multi-byte UTF-8 per chunk
+        for _ in 0..6 {
+            acc.apply(&StreamEvent::ToolProgress(Box::new(ToolProgressPayload {
+                tool_id: "t-big".into(),
+                output: Some(chunk.clone()),
+                append: Some(true),
+                agent: Some("codex".into()),
+                ..Default::default()
+            })));
+        }
+        let out = acc.snapshot().tools[0].output.clone().unwrap();
+        assert!(out.len() <= MAX_TOOL_OUTPUT_BYTES, "got {} bytes", out.len());
+        assert!(out.starts_with(TRUNCATED_PREFIX));
+
+        // 2. Many verbose tools stay within MAX_SNAPSHOT_TOOL_OUTPUT_BYTES total.
+        let big = "x".repeat(MAX_TOOL_OUTPUT_BYTES);
+        for i in 0..50 {
+            acc.apply(&StreamEvent::ToolEnd(Box::new(ToolEndPayload {
+                tool_id: Some(format!("t-{i}")),
+                name: Some("bash".into()),
+                output: Some(big.clone()),
+                exit_code: Some(0),
+                agent: Some("codex".into()),
+                ..Default::default()
+            })));
+        }
+        let total_out: usize = acc
+            .snapshot()
+            .tools
+            .iter()
+            .map(|t| t.output.as_ref().map_or(0, String::len))
+            .sum();
+        assert!(
+            total_out <= MAX_SNAPSHOT_TOOL_OUTPUT_BYTES,
+            "aggregate snapshot tool output {total_out} exceeded budget {MAX_SNAPSHOT_TOOL_OUTPUT_BYTES}"
+        );
     }
 }

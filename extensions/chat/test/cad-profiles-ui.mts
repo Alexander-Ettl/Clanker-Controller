@@ -165,6 +165,14 @@ try {
   assert.deepEqual([look.profile, look.mode, look.projection], ['lookdev', 'pbr', 'perspective']);
   await call("vp.setLook({ wire: true })");
   await shot('lookdev');
+  // 3D Brush stamps surface decal geometry on triangle meshes (not just point clouds).
+  await page.click('[data-tool="brush"]');
+  await page.click('.cad-swatch[title="red"]');
+  await page.mouse.move(320, 240);
+  await page.mouse.down();
+  await page.mouse.move(440, 240, { steps: 6 });
+  await page.mouse.up();
+  assert.ok(await call('return (vp.state.brushStrokes[0]?.pos?.length || 0) > 0'), 'expected 3D brush decal vertices on mesh');
 
   if (process.env.CLANKER_FEA_GLB) {
     files['result.glb'] = fs.readFileSync(process.env.CLANKER_FEA_GLB);
@@ -188,6 +196,12 @@ try {
   const cloudTools = await tools();
   assert.ok(!cloudTools.includes('section') && !cloudTools.includes('explode'), cloudTools.join());
   await shot('spatial');
+  await page.click('[data-tool="brush"]');
+  await page.mouse.move(320, 240);
+  await page.mouse.down();
+  await page.mouse.move(420, 240, { steps: 4 });
+  await page.mouse.up();
+  assert.ok(await call('return Boolean(vp.state.cloudColors)'), 'expected 3D brush to tint point cloud');
   assert.deepEqual(errors, []);
   await page.close();
 

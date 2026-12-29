@@ -253,10 +253,17 @@ interface ClankerdClientError extends Error {
   cause?: unknown;
 }
 
+interface SidecarCrashMeta {
+  fromDaemonDisconnect?: boolean;
+  ownsDaemon?: boolean;
+  endpoint?: string | null;
+  token?: string | null;
+}
+
 interface ClankerdClientEngineLike {
   _onCoreEvent(event: unknown, turnId?: string): void;
   _updateCoreState(pids: number[], idleWarm?: unknown): void;
-  _onSidecarCrash(detail: string): void;
+  _onSidecarCrash(detail: string, meta?: SidecarCrashMeta): void;
   _handleHostCapability?: (method: string, params: Record<string, unknown>) => Promise<unknown>;
   _handleAgyTrajectoryRead?: (params: Record<string, unknown>) => Promise<unknown>;
   emit(event: string, ...args: unknown[]): boolean;
@@ -1962,8 +1969,14 @@ class ClankerdClient extends EventEmitter {
     this._rejectAllPending(makeClientError(`clankerd disconnected unexpectedly (${detail})`, 'DAEMON_DISCONNECTED'));
     this.emit('disconnect', detail);
 
+    const crashMeta: SidecarCrashMeta = {
+      fromDaemonDisconnect: true,
+      ownsDaemon: this.ownsDaemon,
+      endpoint: this.endpoint,
+      token: this.token,
+    };
     for (const engine of [...this.engines.values()]) {
-      engine._onSidecarCrash(`clankerd ${detail}`);
+      engine._onSidecarCrash(`clankerd ${detail}`, crashMeta);
     }
   }
 }

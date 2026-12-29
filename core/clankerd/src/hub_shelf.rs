@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -40,11 +40,29 @@ pub const ERR_SHELF: &str = "SHELF";
 /// How much one question or answer may carry; a frame holds several times that.
 pub const BATCH: usize = 4 * 1024 * 1024;
 /// Capabilities advertised in `welcome.hub.shelfCaps` for negotiated fast paths.
-pub const SHELF_CAPS: &[&str] = &["delta", "peek", "tail", "batch", "z", "settings", "wip"];
+pub const SHELF_CAPS: &[&str] = &[
+    "delta",
+    "peek",
+    "tail",
+    "batch",
+    "z",
+    "settings",
+    "settingsWait",
+    "wip",
+    "usage",
+    "vault",
+];
+/// Maximum server-side wait for long-poll settings push (`op: "settings"` with `waitMs`).
+const MAX_SETTINGS_WAIT_MS: u64 = 25_000;
 /// Maximum raw Git bundle size accepted for ephemeral WIP handoff snapshots (6 MiB raw, ~8 MiB base64).
 pub const MAX_WIP_BUNDLE: usize = 6 * 1024 * 1024;
 const WIP_MAX_AGE: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 const MAX_WIP_FILES: usize = 32;
+/// Maximum JSON size for one computer's aggregated usage-history snapshot (512 KiB).
+pub const MAX_USAGE_SNAPSHOT_BYTES: usize = 512 * 1024;
+const MAX_USAGE_MACHINES: usize = 32;
+/// Maximum ciphertext length for the zero-knowledge E2EE API key vault (512 KiB).
+pub const MAX_VAULT_BYTES: usize = 512 * 1024;
 const MAX_KEY: usize = 200;
 const MAX_SETTING_KEY: usize = 128;
 const MAX_SETTING_BYTES: usize = 64 * 1024;
@@ -56,6 +74,8 @@ const MAX_SETTINGS_COUNT: usize = 256;
 const NON_SYNCABLE_SETTINGS: &[&str] = &[
     "aiChatPanel.syncChatsThrough",
     "aiChatPanel.syncSettings",
+    "aiChatPanel.syncCategories",
+    "aiChatPanel.syncUsageHistory",
     "aiChatPanel.voiceMicDevice",
     "aiChatPanel.acpAgents",
     "aiChatPanel.permissionMode",
@@ -463,6 +483,25 @@ pub struct WipMeta {
     pub at: u64,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VaultEnvelope {
+    pub rev: u64,
+    pub kdf: String,
+    pub salt: String,
+    pub iv: String,
+    pub tag: String,
+    pub ciphertext: String,
+    #[serde(default)]
+    pub key_count: u32,
+    #[serde(default)]
+    pub updated_at: u64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub device: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub computer: String,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 enum Ask {
@@ -541,6 +580,10 @@ enum Ask {
         device: String,
         #[serde(default)]
         changes: BTreeMap<String, SettingUpdate>,
+        #[serde(default)]
+        z: bool,
+        #[serde(default, rename = "waitMs")]
+        wait_ms: u64,
     },
     /// Store the latest secret-filtered WIP Git bundle for a chat so another computer can seamlessly continue.
     PutWip {
@@ -565,13 +608,46 @@ enum Ask {
     GetWip { id: String },
     /// Remove any stored WIP bundle for a chat (for example once the repo is clean).
     ClearWip { id: String },
+    /// Publish this computer's aggregated usage-history snapshot and return all machines' snapshots.
+    SyncUsage {
+        #[serde(default)]
+        computer: String,
+        #[serde(default)]
+        device: String,
+        #[serde(default)]
+        platform: String,
+        #[serde(default)]
+        hash: String,
+        #[serde(default)]
+        updated_at: u64,
+        #[serde(default)]
+        payload: Option<Value>,
+    },
+    /// Zero-knowledge E2EE API key vault stored as opaque AES-256-GCM ciphertext with optimistic concurrency.
+    Vault {
+        #[serde(default)]
+        since: Option<u64>,
+        #[serde(default)]
+        epoch: Option<String>,
+        #[serde(default)]
+        computer: String,
+        #[serde(default)]
+        device: String,
+        #[serde(default, rename = "baseRev")]
+        base_rev: Option<u64>,
+        #[serde(default)]
+        put: Option<VaultEnvelope>,
+    },
 }
 
 pub struct HubShelf {
     dir: PathBuf,
     settings_file: PathBuf,
+    vault_file: PathBuf,
     wip_dir: PathBuf,
+    usage_dir: PathBuf,
     state: Mutex<Option<ShelfState>>,
+    settings_changed: Condvar,
 }
 
 fn wrong(text: &str) -> RpcError {
@@ -684,8 +760,11 @@ impl HubShelf {
         Self {
             dir: home.shelf().join("chats"),
             settings_file: home.shelf().join("settings.json"),
+            vault_file: home.shelf().join("vault.json"),
             wip_dir: home.shelf().join("wip"),
+            usage_dir: home.shelf().join("usage"),
             state: Mutex::new(None),
+            settings_changed: Condvar::new(),
         }
     }
 
@@ -697,12 +776,21 @@ impl HubShelf {
         &self.settings_file
     }
 
+    fn load_vault(&self) -> Option<VaultEnvelope> {
+        let raw = fs::read(&self.vault_file).ok()?;
+        serde_json::from_slice::<VaultEnvelope>(&raw).ok()
+    }
+
     fn wip_meta_file(&self, id: &str) -> PathBuf {
         self.wip_dir.join(format!("{id}.meta.json"))
     }
 
     fn wip_bundle_file(&self, id: &str) -> PathBuf {
         self.wip_dir.join(format!("{id}.bundle"))
+    }
+
+    fn usage_file(&self, computer: &str) -> PathBuf {
+        self.usage_dir.join(format!("{computer}.json"))
     }
 
     fn remove_wip(&self, id: &str) {
@@ -1226,109 +1314,165 @@ impl HubShelf {
                 computer,
                 device,
                 changes,
+                z,
+                wait_ms,
             } => {
                 if !changes.is_empty() {
                     room()?;
                 }
-                self.with(|state| {
-                    let prev_rev = state.settings.rev;
-                    let mut dirty = false;
-                    let mut written_here = std::collections::HashSet::new();
-                    let mut losers = BTreeMap::new();
-                    for (key, update) in changes {
-                        if !is_syncable_setting_key(&key) {
-                            continue;
-                        }
-                        let limit = max_bytes_for_setting_key(&key);
-                        let encoded_len = serde_json::to_vec(&update.value)
-                            .map(|b| b.len())
-                            .unwrap_or(limit + 1);
-                        if encoded_len > limit {
-                            continue;
-                        }
-                        if !state.settings.keys.contains_key(&key)
-                            && state.settings.keys.len() >= MAX_SETTINGS_COUNT
-                        {
-                            continue;
-                        }
-                        if let Some(existing) = state.settings.keys.get(&key) {
-                            if update.seed {
-                                if existing.value != update.value {
-                                    losers.insert(key, existing.clone());
-                                }
-                                continue;
-                            }
-                            let incoming_newer = (update.at, computer.as_str())
-                                > (existing.at, existing.computer.as_str());
-                            if !incoming_newer {
-                                if existing.value != update.value {
-                                    losers.insert(key, existing.clone());
-                                }
-                                continue;
-                            }
-                            if existing.value == update.value {
-                                continue;
+                let pack_changes = |map: &BTreeMap<String, SettingEntry>, use_z: bool| -> Value {
+                    let val = serde_json::to_value(map).unwrap_or_else(|_| json!({}));
+                    if use_z {
+                        if let Ok(raw) = serde_json::to_vec(&val) {
+                            if let Some(encoded) = compress_json(&raw) {
+                                return json!({ "z": encoded });
                             }
                         }
-                        state.settings.rev += 1;
-                        let entry = SettingEntry {
-                            value: update.value,
-                            at: update.at,
-                            rev: state.settings.rev,
-                            device: device.clone(),
-                            computer: computer.clone(),
-                        };
-                        state.settings.keys.insert(key.clone(), entry);
-                        written_here.insert(key);
-                        dirty = true;
                     }
-                    if dirty {
-                        let bytes = serde_json::to_vec_pretty(&state.settings).map_err(failed)?;
-                        write_atomic(self.settings_file(), &bytes).map_err(failed)?;
+                    json!({ "changes": val })
+                };
+                self.with(|_| Ok(()))?;
+                let mut guard = lock(&self.state);
+                let state = guard.as_mut().unwrap();
+                let prev_rev = state.settings.rev;
+                let mut dirty = false;
+                let mut written_here = std::collections::HashSet::new();
+                let mut losers = BTreeMap::new();
+                for (key, update) in changes {
+                    if !is_syncable_setting_key(&key) {
+                        continue;
                     }
+                    let limit = max_bytes_for_setting_key(&key);
+                    let encoded_len = serde_json::to_vec(&update.value)
+                        .map(|b| b.len())
+                        .unwrap_or(limit + 1);
+                    if encoded_len > limit {
+                        continue;
+                    }
+                    if !state.settings.keys.contains_key(&key)
+                        && state.settings.keys.len() >= MAX_SETTINGS_COUNT
+                    {
+                        continue;
+                    }
+                    if let Some(existing) = state.settings.keys.get(&key) {
+                        if update.seed {
+                            if existing.value != update.value {
+                                losers.insert(key, existing.clone());
+                            }
+                            continue;
+                        }
+                        let incoming_newer = (update.at, computer.as_str())
+                            > (existing.at, existing.computer.as_str());
+                        if !incoming_newer {
+                            if existing.value != update.value {
+                                losers.insert(key, existing.clone());
+                            }
+                            continue;
+                        }
+                        if existing.value == update.value {
+                            continue;
+                        }
+                    }
+                    state.settings.rev += 1;
+                    let entry = SettingEntry {
+                        value: update.value,
+                        at: update.at,
+                        rev: state.settings.rev,
+                        device: device.clone(),
+                        computer: computer.clone(),
+                    };
+                    state.settings.keys.insert(key.clone(), entry);
+                    written_here.insert(key);
+                    dirty = true;
+                }
+                if dirty {
+                    let bytes = serde_json::to_vec_pretty(&state.settings).map_err(failed)?;
+                    write_atomic(self.settings_file(), &bytes).map_err(failed)?;
+                    self.settings_changed.notify_all();
+                }
 
-                    let same_epoch = epoch.as_deref() == Some(state.epoch.as_str());
-                    if same_epoch {
-                        if let Some(since_rev) = since {
-                            if since_rev <= prev_rev {
-                                let mut delta: BTreeMap<String, SettingEntry> = state
-                                    .settings
-                                    .keys
-                                    .iter()
-                                    .filter(|(k, e)| {
-                                        e.rev > since_rev && !written_here.contains(*k)
-                                    })
-                                    .map(|(k, e)| (k.clone(), e.clone()))
-                                    .collect();
-                                for (k, e) in losers {
-                                    delta.entry(k).or_insert(e);
-                                }
-                                if delta.is_empty() {
-                                    return Ok(json!({
-                                        "rev": state.settings.rev,
-                                        "epoch": state.epoch,
-                                        "unchanged": true,
-                                        "count": state.settings.keys.len(),
-                                    }));
-                                }
+                // Long-poll push: when an idle client is already up to date and asks for `waitMs`,
+                // sleep on the Condvar (zero CPU/wire) and wake up the millisecond another machine writes.
+                let capped_wait = wait_ms.min(MAX_SETTINGS_WAIT_MS);
+                if capped_wait > 0
+                    && !dirty
+                    && losers.is_empty()
+                    && epoch.as_deref() == Some(state.epoch.as_str())
+                    && since == Some(state.settings.rev)
+                {
+                    let target_epoch = state.epoch.clone();
+                    let target_rev = state.settings.rev;
+                    let (resumed, _) = self
+                        .settings_changed
+                        .wait_timeout_while(guard, Duration::from_millis(capped_wait), |opt| {
+                            opt.as_ref().is_some_and(|s| {
+                                s.epoch == target_epoch && s.settings.rev == target_rev
+                            })
+                        })
+                        .unwrap_or_else(|e| e.into_inner());
+                    guard = resumed;
+                }
+
+                let state = guard.as_ref().unwrap();
+                let same_epoch = epoch.as_deref() == Some(state.epoch.as_str());
+                if same_epoch {
+                    if let Some(since_rev) = since {
+                        if since_rev <= state.settings.rev {
+                            let mut delta: BTreeMap<String, SettingEntry> = state
+                                .settings
+                                .keys
+                                .iter()
+                                .filter(|(k, e)| {
+                                    e.rev > since_rev && !written_here.contains(*k)
+                                })
+                                .map(|(k, e)| (k.clone(), e.clone()))
+                                .collect();
+                            for (k, e) in losers {
+                                delta.entry(k).or_insert(e);
+                            }
+                            if delta.is_empty() && since_rev <= prev_rev {
                                 return Ok(json!({
                                     "rev": state.settings.rev,
                                     "epoch": state.epoch,
-                                    "delta": true,
-                                    "changes": delta,
+                                    "unchanged": true,
                                     "count": state.settings.keys.len(),
                                 }));
                             }
+                            if !delta.is_empty() {
+                                let mut out = json!({
+                                    "rev": state.settings.rev,
+                                    "epoch": state.epoch,
+                                    "delta": true,
+                                    "count": state.settings.keys.len(),
+                                });
+                                if let Some(obj) = out.as_object_mut() {
+                                    if let Value::Object(packed) = pack_changes(&delta, z) {
+                                        obj.extend(packed);
+                                    }
+                                }
+                                return Ok(out);
+                            }
+                            return Ok(json!({
+                                "rev": state.settings.rev,
+                                "epoch": state.epoch,
+                                "unchanged": true,
+                                "count": state.settings.keys.len(),
+                            }));
                         }
                     }
-                    Ok(json!({
-                        "rev": state.settings.rev,
-                        "epoch": state.epoch,
-                        "full": true,
-                        "changes": state.settings.keys,
-                        "count": state.settings.keys.len(),
-                    }))
-                })
+                }
+                let mut out = json!({
+                    "rev": state.settings.rev,
+                    "epoch": state.epoch,
+                    "full": true,
+                    "count": state.settings.keys.len(),
+                });
+                if let Some(obj) = out.as_object_mut() {
+                    if let Value::Object(packed) = pack_changes(&state.settings.keys, z) {
+                        obj.extend(packed);
+                    }
+                }
+                Ok(out)
             }
             Ask::PutWip {
                 id,
@@ -1405,6 +1549,176 @@ impl HubShelf {
                 self.remove_wip(&id);
                 Ok(json!({ "cleared": true }))
             }),
+            Ask::SyncUsage {
+                computer,
+                device,
+                platform,
+                hash,
+                updated_at,
+                payload,
+            } => {
+                let clean_comp = computer.trim().to_owned();
+                if let Some(body) = payload {
+                    if !is_chat_id(&clean_comp) {
+                        return Err(wrong("invalid computer id"));
+                    }
+                    room()?;
+                    let encoded_len = serde_json::to_vec(&body)
+                        .map(|b| b.len())
+                        .unwrap_or(MAX_USAGE_SNAPSHOT_BYTES + 1);
+                    if encoded_len > MAX_USAGE_SNAPSHOT_BYTES {
+                        return Err(wrong("usage snapshot exceeds size limit"));
+                    }
+                    self.with(|_| {
+                        let target = self.usage_file(&clean_comp);
+                        let same_hash = !hash.is_empty()
+                            && fs::read(&target)
+                                .ok()
+                                .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+                                .and_then(|v| v["hash"].as_str().map(str::to_owned))
+                                .is_some_and(|existing| existing == hash);
+                        if !same_hash {
+                            fs::create_dir_all(&self.usage_dir).map_err(failed)?;
+                            let record = json!({
+                                "computer": clean_comp,
+                                "device": device,
+                                "platform": platform,
+                                "hash": hash,
+                                "updatedAt": if updated_at > 0 { updated_at } else { crate::state::now_unix_ms() },
+                                "payload": body,
+                            });
+                            let bytes = serde_json::to_vec(&record).map_err(failed)?;
+                            write_atomic(&target, &bytes).map_err(failed)?;
+                        }
+                        Ok(())
+                    })?;
+                }
+                self.with(|_| {
+                    let mut machines: Vec<Value> = Vec::new();
+                    if let Ok(entries) = fs::read_dir(&self.usage_dir) {
+                        for entry in entries.flatten() {
+                            if machines.len() >= MAX_USAGE_MACHINES {
+                                break;
+                            }
+                            let path = entry.path();
+                            if path.extension().and_then(|s| s.to_str()) != Some("json") {
+                                continue;
+                            }
+                            if let Ok(raw) = fs::read(&path) {
+                                if let Ok(val) = serde_json::from_slice::<Value>(&raw) {
+                                    if val.is_object() && val["payload"].is_object() {
+                                        machines.push(val);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    machines.sort_by(|a, b| {
+                        let da = a["device"].as_str().unwrap_or("");
+                        let db = b["device"].as_str().unwrap_or("");
+                        da.cmp(db)
+                    });
+                    Ok(json!({ "machines": machines }))
+                })
+            }
+            Ask::Vault {
+                since,
+                epoch,
+                computer,
+                device,
+                base_rev,
+                put,
+            } => {
+                if let Some(mut env) = put {
+                    room()?;
+                    if env.kdf.is_empty()
+                        || env.kdf.len() > 64
+                        || env.salt.is_empty()
+                        || env.salt.len() > 256
+                        || env.iv.is_empty()
+                        || env.iv.len() > 256
+                        || env.tag.is_empty()
+                        || env.tag.len() > 256
+                        || env.ciphertext.is_empty()
+                        || env.ciphertext.len() > MAX_VAULT_BYTES
+                    {
+                        return Err(wrong("invalid vault envelope"));
+                    }
+                    self.with(|state| {
+                        let current = self.load_vault();
+                        let cur_rev = current.as_ref().map_or(0, |v| v.rev);
+                        let expected = base_rev.unwrap_or(0);
+                        if expected != cur_rev {
+                            return Ok(json!({
+                                "exists": current.is_some(),
+                                "conflict": true,
+                                "rev": cur_rev,
+                                "epoch": state.epoch,
+                                "vault": current,
+                            }));
+                        }
+                        env.rev = cur_rev + 1;
+                        env.updated_at = if env.updated_at > 0 {
+                            env.updated_at
+                        } else {
+                            crate::state::now_unix_ms()
+                        };
+                        if !device.is_empty() {
+                            env.device = device.chars().take(120).collect();
+                        }
+                        if !computer.is_empty() {
+                            env.computer = computer.chars().take(120).collect();
+                        }
+                        let bytes = serde_json::to_vec(&env).map_err(failed)?;
+                        if let Some(parent) = self.vault_file.parent() {
+                            fs::create_dir_all(parent).map_err(failed)?;
+                        }
+                        write_atomic(&self.vault_file, &bytes).map_err(failed)?;
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::PermissionsExt;
+                            let _ = fs::set_permissions(
+                                &self.vault_file,
+                                fs::Permissions::from_mode(0o600),
+                            );
+                        }
+                        Ok(json!({
+                            "exists": true,
+                            "conflict": false,
+                            "rev": env.rev,
+                            "epoch": state.epoch,
+                            "vault": env,
+                        }))
+                    })
+                } else {
+                    self.with(|state| {
+                        let current = self.load_vault();
+                        let Some(vault) = current else {
+                            return Ok(json!({
+                                "exists": false,
+                                "rev": 0,
+                                "epoch": state.epoch,
+                            }));
+                        };
+                        if epoch.as_deref() == Some(state.epoch.as_str())
+                            && since == Some(vault.rev)
+                        {
+                            return Ok(json!({
+                                "exists": true,
+                                "rev": vault.rev,
+                                "epoch": state.epoch,
+                                "unchanged": true,
+                            }));
+                        }
+                        Ok(json!({
+                            "exists": true,
+                            "rev": vault.rev,
+                            "epoch": state.epoch,
+                            "vault": vault,
+                        }))
+                    })
+                }
+            }
         }
     }
 
@@ -1506,8 +1820,11 @@ mod tests {
         (dir, move || HubShelf {
             dir: at.join("chats"),
             settings_file: at.join("settings.json"),
+            vault_file: at.join("vault.json"),
             wip_dir: at.join("wip"),
+            usage_dir: at.join("usage"),
             state: Mutex::new(None),
+            settings_changed: Condvar::new(),
         })
     }
 
@@ -1712,7 +2029,7 @@ mod tests {
                 "since": 0,
                 "epoch": epoch,
                 "computer": "laptop",
-                "device": "Zenbook",
+                "device": "Dev-Laptop",
                 "changes": {
                     "aiChatPanel.detailLevel": { "value": 2, "at": 1000 },
                     "aiChatPanel.syncChatsThrough": { "value": "node-1", "at": 1000 },
@@ -1766,7 +2083,7 @@ mod tests {
                 "since": 1,
                 "epoch": epoch,
                 "computer": "win",
-                "device": "Alex-PC",
+                "device": "Dev-Desktop",
                 "changes": { "aiChatPanel.detailLevel": { "value": 4, "at": 2000 } }
             }),
         );
@@ -1815,7 +2132,7 @@ mod tests {
                     "clankerState.favoriteModels": { "value": ["claude-opus-4-6"], "at": 3000 },
                     "clankerState.contacts": { "value": { "version": 1, "contacts": [] }, "at": 3000 },
                     "clankerState.knowledge": { "value": { "repos": [] }, "at": 3000 },
-                    "aiChatPanel.acpAgents": { "value": { "opencode": { "command": "/home/alex/bin/opencode" } }, "at": 3000 },
+                    "aiChatPanel.acpAgents": { "value": { "opencode": { "command": "/home/dev/bin/opencode" } }, "at": 3000 },
                     "clankerState.unknownSecret": { "value": "nope", "at": 3000 }
                 }
             }),
@@ -1852,7 +2169,7 @@ mod tests {
                 "base": base,
                 "commit": commit,
                 "branch": "main",
-                "device": "Zenbook",
+                "device": "Dev-Laptop",
                 "computer": "laptop",
                 "files": ["src/app.ts"],
                 "skipped": [{ "path": ".env", "reason": "secret" }],
@@ -1866,7 +2183,7 @@ mod tests {
         let got = ask(&shelf, json!({ "op": "getWip", "id": "c1" }));
         assert_eq!(got["found"], true);
         assert_eq!(got["meta"]["base"], base);
-        assert_eq!(got["meta"]["device"], "Zenbook");
+        assert_eq!(got["meta"]["device"], "Dev-Laptop");
         assert_eq!(got["meta"]["files"], json!(["src/app.ts"]));
         assert_eq!(got["bundle"], bundle);
 
@@ -1889,6 +2206,200 @@ mod tests {
         assert_eq!(ask(&shelf, json!({ "op": "getWip", "id": "c2" }))["found"], true);
         assert_eq!(ask(&shelf, json!({ "op": "delete", "id": "c2", "n": 1 }))["gone"], true);
         assert_eq!(ask(&shelf, json!({ "op": "getWip", "id": "c2" }))["found"], false);
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn usage_history_sync_stores_merges_and_dedupes_machines() {
+        let (dir, open) = world("usage");
+        let shelf = open();
+
+        let empty = ask(&shelf, json!({ "op": "syncUsage" }));
+        assert_eq!(empty["machines"].as_array().unwrap().len(), 0);
+
+        let r1 = ask(
+            &shelf,
+            json!({
+                "op": "syncUsage",
+                "computer": "laptop-1",
+                "device": "dev-laptop",
+                "platform": "linux",
+                "hash": "h1",
+                "updatedAt": 1000,
+                "payload": { "ranges": { "30d": { "totals": { "total": 120000 } } } }
+            }),
+        );
+        assert_eq!(r1["machines"].as_array().unwrap().len(), 1);
+
+        let r2 = ask(
+            &shelf,
+            json!({
+                "op": "syncUsage",
+                "computer": "desktop-2",
+                "device": "Dev-Desktop",
+                "platform": "win32",
+                "hash": "h2",
+                "updatedAt": 2000,
+                "payload": { "ranges": { "30d": { "totals": { "total": 80000 } } } }
+            }),
+        );
+        let machines = r2["machines"].as_array().unwrap();
+        assert_eq!(machines.len(), 2);
+        assert_eq!(machines[0]["device"], "Dev-Desktop");
+        assert_eq!(machines[1]["device"], "dev-laptop");
+
+        // Reloading shelf from disk keeps all stored machine snapshots.
+        let reloaded = open();
+        let r3 = ask(&reloaded, json!({ "op": "syncUsage" }));
+        assert_eq!(r3["machines"].as_array().unwrap().len(), 2);
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn settings_long_poll_wakes_immediately_and_z_compresses() {
+        let (dir, open) = world("settings-wait-z");
+        let shelf = std::sync::Arc::new(open());
+        let big_dict: Vec<String> = (0..200).map(|i| format!("custom-engineering-term-{i:04}")).collect();
+        let init = ask(
+            &shelf,
+            json!({
+                "op": "settings",
+                "computer": "laptop",
+                "device": "Dev-Laptop",
+                "changes": {
+                    "clankerState.voiceDictionary": { "value": big_dict, "at": 1000 }
+                }
+            }),
+        );
+        let epoch = init["epoch"].as_str().unwrap().to_owned();
+        let rev = init["rev"].as_u64().unwrap();
+
+        // Full fetch with z=true compresses the payload dramatically.
+        let zipped = ask(&shelf, json!({ "op": "settings", "z": true }));
+        let z_str = zipped["z"].as_str().expect("expected compressed z payload");
+        let raw_bytes = decompress_json(z_str).unwrap();
+        assert!(z_str.len() * 3 < raw_bytes.len(), "expected >66% compression");
+
+        // Long-poll wait wakes up immediately (<500ms) when another machine writes a setting.
+        let shelf_bg = std::sync::Arc::clone(&shelf);
+        let ep_bg = epoch.clone();
+        let started = std::time::Instant::now();
+        let waiter = thread::spawn(move || {
+            ask(
+                &shelf_bg,
+                json!({
+                    "op": "settings",
+                    "since": rev,
+                    "epoch": ep_bg,
+                    "computer": "win",
+                    "waitMs": 5000
+                }),
+            )
+        });
+        thread::sleep(Duration::from_millis(60));
+        ask(
+            &shelf,
+            json!({
+                "op": "settings",
+                "computer": "laptop",
+                "changes": {
+                    "aiChatPanel.detailLevel": { "value": "compact", "at": 2000 }
+                }
+            }),
+        );
+        let woke = waiter.join().unwrap();
+        let elapsed = started.elapsed();
+        assert!(elapsed < Duration::from_secs(2), "long-poll took too long: {elapsed:?}");
+        assert_eq!(woke["delta"], true);
+        assert_eq!(woke["changes"]["aiChatPanel.detailLevel"]["value"], "compact");
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn vault_stores_opaque_ciphertext_with_optimistic_concurrency() {
+        let (dir, open) = world("vault");
+        let shelf = open();
+
+        // Empty hub reports exists: false.
+        let empty = ask(&shelf, json!({ "op": "vault" }));
+        assert_eq!(empty["exists"], false);
+        assert_eq!(empty["rev"], 0);
+        let epoch = empty["epoch"].as_str().unwrap().to_owned();
+
+        // First put with baseRev 0 succeeds and bumps rev to 1.
+        let first = ask(
+            &shelf,
+            json!({
+                "op": "vault",
+                "computer": "laptop",
+                "device": "Dev-Laptop",
+                "baseRev": 0,
+                "put": {
+                    "kdf": "scrypt-32768-8-1",
+                    "salt": "c2FsdDE=",
+                    "iv": "aXYx",
+                    "tag": "dGFnMQ==",
+                    "ciphertext": "Y2lwaGVyMQ==",
+                    "keyCount": 3
+                }
+            }),
+        );
+        assert_eq!(first["exists"], true);
+        assert_eq!(first["conflict"], false);
+        assert_eq!(first["rev"], 1);
+        assert_eq!(first["vault"]["keyCount"], 3);
+
+        // Unchanged poll with matching since+epoch returns tiny unchanged response.
+        let unchanged = ask(&shelf, json!({ "op": "vault", "since": 1, "epoch": epoch }));
+        assert_eq!(unchanged["unchanged"], true);
+        assert!(unchanged.get("vault").is_none());
+
+        // Stale baseRev=0 write fails with conflict and returns latest vault without overwriting.
+        let conflict = ask(
+            &shelf,
+            json!({
+                "op": "vault",
+                "computer": "win",
+                "device": "Dev-Desktop",
+                "baseRev": 0,
+                "put": {
+                    "kdf": "scrypt-32768-8-1",
+                    "salt": "c2FsdDE=",
+                    "iv": "aXYy",
+                    "tag": "dGFnMg==",
+                    "ciphertext": "Y2lwaGVyMg==",
+                    "keyCount": 4
+                }
+            }),
+        );
+        assert_eq!(conflict["conflict"], true);
+        assert_eq!(conflict["rev"], 1);
+        assert_eq!(conflict["vault"]["ciphertext"], "Y2lwaGVyMQ==");
+
+        // Retry with baseRev=1 succeeds and bumps rev to 2.
+        let second = ask(
+            &shelf,
+            json!({
+                "op": "vault",
+                "computer": "win",
+                "device": "Dev-Desktop",
+                "baseRev": 1,
+                "put": {
+                    "kdf": "scrypt-32768-8-1",
+                    "salt": "c2FsdDE=",
+                    "iv": "aXYy",
+                    "tag": "dGFnMg==",
+                    "ciphertext": "Y2lwaGVyMg==",
+                    "keyCount": 4
+                }
+            }),
+        );
+        assert_eq!(second["conflict"], false);
+        assert_eq!(second["rev"], 2);
+        assert_eq!(second["vault"]["ciphertext"], "Y2lwaGVyMg==");
 
         fs::remove_dir_all(&dir).unwrap();
     }

@@ -75,17 +75,31 @@ function readSkillIdentity(skill, { workspaceDir = '' } = {}) {
     realDir,
     dirId,
     fileId,
+    platform: process.platform,
     authorUrl: String(skill?.authorUrl || '').trim(),
     origin: String(skill?.origin || '').trim(),
     workspaceDir: skill?.origin === 'workspace' ? String(workspaceDir || '').trim() : '',
   };
 }
 
+/** True when a pin's saved filesystem identity clearly came from a different OS (e.g. synced from Linux to Windows). */
+function isOtherPlatformSkill(prev, platform = process.platform, checkPathHeuristic = false) {
+  if (!prev || typeof prev !== 'object') return false;
+  if (prev.platform && prev.platform !== platform) return true;
+  if (!checkPathHeuristic) return false;
+  const sample = String(prev.file || prev.realFile || prev.realDir || '').trim();
+  if (!sample) return false;
+  const looksWindows = /^[a-zA-Z]:[\\/]|^\\\\/.test(sample);
+  const looksPosix = sample.startsWith('/') && !sample.startsWith('//');
+  return platform === 'win32' ? looksPosix : looksWindows;
+}
+
 /**
  * Reconciles pinned skills in `layout` against the live discovered `skills` catalog:
  * - Renamed skills (case change, explicit frontmatter `replaces`/`aliases`, same path/folder, same inode, or unique matching `authorUrl`)
  *   are replaced in-place with the new name (and carry over any custom icon in `skillPrefs`).
- * - Deleted or unknown skills are removed from the layout, except workspace-scoped skills that still exist in a different workspace.
+ * - Deleted or unknown skills are removed from the layout, except workspace-scoped skills that still exist in a different workspace
+ *   and skills pinned on another OS/computer synced via the hub.
  */
 function reconcileSkillPins({
   layout,
@@ -93,6 +107,8 @@ function reconcileSkillPins({
   pinMeta = {},
   skillPrefs = null,
   workspaceDir = '',
+  platform = process.platform,
+  preserveUnknown = false,
   fileExists = fs.existsSync,
   readIdentity = readSkillIdentity,
 }: Record<string, any> = {}) {
@@ -201,6 +217,18 @@ function reconcileSkillPins({
         nextPinMeta[target.name] = identityOf(target);
         // If the user already manually pinned the new skill, drop the stale pin and keep their new pin's slot.
         if (!survivingExact.has(target.name)) out.push(`skill:${target.name}`);
+        continue;
+      }
+      if (isOtherPlatformSkill(prev, platform, preserveUnknown)) {
+        // Keep skills pinned on another OS so syncing from a machine without that skill never wipes pins on the source OS.
+        out.push(id);
+        nextPinMeta[oldName] = prev;
+        continue;
+      }
+      if (!prev && preserveUnknown) {
+        // When hub sync is active, keep newly synced pins whose skill metadata/files have not arrived on this machine yet.
+        out.push(id);
+        continue;
       }
       // Otherwise: deleted or unknown skill -> drop from the layout.
     }

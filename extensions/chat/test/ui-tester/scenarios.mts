@@ -185,9 +185,9 @@ export const scenarios = [
       banner: {
         kind: 'handoff',
         state: 'applied',
-        device: 'alexander-zenbook',
-        title: 'Synced 2 uncommitted files from alexander-zenbook',
-        detail: '1 local secret file stayed on alexander-zenbook.',
+        device: 'dev-laptop',
+        title: 'Synced 2 uncommitted files from dev-laptop',
+        detail: '1 local secret file stayed on dev-laptop.',
         files: ['extensions/chat/lib/wip-handoff.ts', 'core/clankerd/src/hub_shelf.rs'],
         totalFiles: 2,
         skippedSecrets: 1,
@@ -210,8 +210,8 @@ export const scenarios = [
       banner: {
         kind: 'handoff',
         state: 'ready',
-        device: 'alexander-zenbook',
-        title: 'Continued from alexander-zenbook · 2 uncommitted files ready',
+        device: 'dev-laptop',
+        title: 'Continued from dev-laptop · 2 uncommitted files ready',
         detail: 'Your folder here has local edits, so nothing was overwritten.',
         files: ['extensions/chat/lib/wip-handoff.ts', 'core/clankerd/src/hub_shelf.rs'],
         totalFiles: 2,
@@ -224,6 +224,25 @@ export const scenarios = [
     assert.equal(await page.locator('.chat-notice.is-handoff').count(), 1, 'updates in-place without duplicating notices');
     assert.equal(await banner.getByRole('button', { name: 'Apply here' }).isVisible(), true);
     assert.equal(await banner.getByRole('button', { name: 'Open in worktree' }).isVisible(), true);
+  } },
+  { id: 'markdown-callouts', focus: '.msg-assistant', setup: async page => {
+    const send = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
+    const md = [
+      '> [!NOTE]',
+      '> `cargo` is not installed on this Windows PC, so Rust tests and the static Linux `clankerd` rebuild still need to run once on `dev-laptop`.',
+      '',
+      '> [!TIP]',
+      '> Run **Ctrl+Shift+P → `Developer: Reload Window`** after rebuilding `extensions/chat/out`.',
+      '',
+      '> [!WARNING]',
+      '> Two chats editing the same repository folder can overwrite each other unless you run `/worktree new`.',
+    ].join('\n');
+    await send({ type: 'chatLoaded', chat: { id: 'callout-fixture', messages: [{ role: 'user', text: 'Summarize next steps.' }, { role: 'assistant', agent: 'gemini', modelLabel: 'Gemini Neon High', text: md }] } });
+    assert.equal(await page.locator('.md-callout').count(), 3, 'all three GFM alerts render as callouts');
+    assert.equal(await page.locator('.quote-card.is-reply').count(), 0, 'GFM alerts must not be misread as reply quote cards');
+    assert.equal(await page.locator('.md-callout.is-note .md-callout-title').innerText(), 'Note');
+    assert.equal(await page.locator('.md-callout.is-tip .md-callout-title').innerText(), 'Tip');
+    assert.equal(await page.locator('.md-callout.is-warning .md-callout-title').innerText(), 'Warning');
   } },
   ...['dark', 'light'].map(theme => ({ id: `sidebar-settings-${theme}`, sidebar: true, height: 900, scope: '#settingsModal, .rail', setup: async page => {
     if (theme === 'light') await applyIdePalette(page, IDE_PALETTES.light);
@@ -2664,7 +2683,7 @@ export const scenarios = [
     await pill('agent').evaluate(el => el.closest('.cs-row').scrollIntoView({ block: 'center' }));
   } },
   { id: 'settings-completion-sound', height: 1400, scope: '[data-role=completionSound]', focus: MODAL, setup: async page => {
-    await openSettings('chats')(page);
+    await openSettings('sound')(page);
     const sw = page.locator('[data-role=completionSound]');
     const fleet = services => page.evaluate(services => window.dispatchEvent(new MessageEvent('message', { data: { type: 'fleet', models: [], clis: {}, services } })), services);
     await fleet({});

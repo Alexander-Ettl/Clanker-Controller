@@ -50,8 +50,14 @@ class GroqAccount {
   /** Puts the saved key where the voice router reads it. */
   async init() {
     const key = await this.secrets.get(KEY_NAME);
+    const hadSecret = this.fromSecret;
     this.fromSecret = Boolean(key);
-    if (key) this.env.GROQ_API_KEY = key;
+    if (key) {
+      this.env.GROQ_API_KEY = key;
+    } else if (hadSecret) {
+      delete this.env.GROQ_API_KEY;
+      this.loadEnv();
+    }
   }
 
   /** Returns the single Groq API key from SecretStorage, falling back to voice-router/.env or process.env. */

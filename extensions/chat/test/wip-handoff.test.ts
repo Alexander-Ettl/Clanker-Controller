@@ -116,7 +116,7 @@ test('auto-sync applies cleanly on clean matching tree, excludes secrets, and su
   fs.writeFileSync(path.join(laptop, 'notes.txt'), 'untracked wip note\n');
   fs.writeFileSync(path.join(laptop, '.env'), 'API_KEY=super-secret\n');
 
-  const up = await wipUpload({ nodes, nodeId: 'hub', chatId: 'chat-1', dir: laptop, device: 'Zenbook' });
+  const up = await wipUpload({ nodes, nodeId: 'hub', chatId: 'chat-1', dir: laptop, device: 'Dev-Laptop' });
   assert.equal(up.stored, true);
   assert.equal(up.skipped.length, 1);
   assert.equal(up.skipped[0].path, '.env');
@@ -143,7 +143,7 @@ test('dirty tree skips auto-sync, supports 1-click merge, flags conflicts, and i
   const nodes = makeMockNodes();
 
   fs.writeFileSync(path.join(laptop, 'app.ts'), 'export const version = 2;\nexport const mode = "laptop";\n');
-  await wipUpload({ nodes, nodeId: 'hub', chatId: 'chat-2', dir: laptop, device: 'Zenbook' });
+  await wipUpload({ nodes, nodeId: 'hub', chatId: 'chat-2', dir: laptop, device: 'Dev-Laptop' });
 
   // Desktop has a local edit in another file -> auto-sync skips without modifying anything.
   fs.writeFileSync(path.join(desktop, 'other.ts'), 'export const untouched = false;\n');
@@ -179,7 +179,7 @@ test('different commit skips auto-sync safely', async (t) => {
   const nodes = makeMockNodes();
 
   fs.writeFileSync(path.join(laptop, 'app.ts'), 'export const version = 2;\nexport const mode = "laptop";\n');
-  await wipUpload({ nodes, nodeId: 'hub', chatId: 'chat-3', dir: laptop, device: 'Zenbook' });
+  await wipUpload({ nodes, nodeId: 'hub', chatId: 'chat-3', dir: laptop, device: 'Dev-Laptop' });
 
   fs.writeFileSync(path.join(desktop, 'other.ts'), 'export const untouched = false;\n');
   git(desktop, ['add', 'other.ts']);
@@ -192,7 +192,7 @@ test('different commit skips auto-sync safely', async (t) => {
 
 test('arrivalBanner and arrivalBrief reflect auto-applied, dirty-ready, conflicts, and undone states', () => {
   const baseFrom = {
-    device: 'alexander-zenbook',
+    device: 'dev-laptop',
     code: {
       branch: 'wip/windows-handoff',
       commit: '4bf279039deb35e2bae062ed55f7281fc1bfed14',
@@ -207,7 +207,7 @@ test('arrivalBanner and arrivalBrief reflect auto-applied, dirty-ready, conflict
   assert.equal(applied.state, 'applied');
   assert.equal(applied.canUndo, true);
   assert.equal(applied.skippedSecrets, 1);
-  assert.match(applied.title, /Synced 2 uncommitted files from alexander-zenbook/);
+  assert.match(applied.title, /Synced 2 uncommitted files from dev-laptop/);
   assert.match(arrivalBrief({ ...baseFrom, wipState: 'applied' }), /synced into this folder automatically/);
 
   const ready = arrivalBanner({ ...baseFrom, wipState: 'ready', wipReason: 'dirty' });
