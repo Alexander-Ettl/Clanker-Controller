@@ -174,6 +174,7 @@ async function recordFormatting(sessionDir, entry) {
   }
 }
 const flagUnrenderedEventsEnabled = () => vscode.workspace.getConfiguration('aiChatPanel').get('flagUnrenderedEvents', false);
+const experimentalFreeformUiEnabled = () => vscode.workspace.getConfiguration('aiChatPanel').get('experimentalFreeformUi', false);
 
 // Claude's real usage after a restart or a quiet spell: `claude -p /usage` is a local command
 // (0 tokens), so it's asked whenever the last real reading is 15+ minutes old or a window rolled over.
@@ -198,10 +199,35 @@ const getVoiceCaptureMod = lazyMod(() => require('./lib/voice-capture.ts'));
 const VoiceCapture = lazyCtor(getVoiceCaptureMod, 'VoiceCapture');
 const getLocalSttMod = lazyMod(() => require('./lib/local-stt.ts'));
 
-/** With a local model that stays loaded, text appears live unless somebody chose otherwise. Whisper loads anew for every phrase and would lag behind. */
+/** True when a custom transcription endpoint points to a fast LAN/Tailscale/self-hosted Parakeet server. */
+function isFastSelfHostedVoiceServer(cfg: { get: <T>(key: string, fallback?: T) => T }): boolean {
+  const model = String(cfg.get<string>('customProviderWhisperModel', '') || '').trim().toLowerCase();
+  if (model.startsWith('parakeet')) return true;
+  const rawUrl = String(cfg.get<string>('customProviderBaseUrl', '') || '').trim();
+  if (!rawUrl) return false;
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    return host === 'localhost'
+      || host === '127.0.0.1'
+      || host === '::1'
+      || host.endsWith('.local')
+      || host.endsWith('.ts.net')
+      || /^10\./.test(host)
+      || /^192\.168\./.test(host)
+      || /^172\.(?:1[6-9]|2\d|3[01])\./.test(host)
+      || /^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host);
+  } catch {
+    return false;
+  }
+}
+
+/** With a local or self-hosted Parakeet model that stays loaded, text appears live unless somebody chose otherwise. */
 function automaticTranscriptionMode(): 'live' | 'formatted' {
   const cfg = vscode.workspace.getConfiguration('aiChatPanel');
-  return cfg.get<string>('voiceProvider', 'groq') === 'local' && getLocalSttMod().staysLoaded(cfg.get('voiceLocalModel', '')) ? 'live' : 'formatted';
+  const provider = String(cfg.get<string>('voiceProvider', 'groq') || 'groq').toLowerCase();
+  if (provider === 'local' && getLocalSttMod().staysLoaded(cfg.get('voiceLocalModel', ''))) return 'live';
+  if (provider === 'custom' && String(cfg.get<string>('customProviderWhisperModel', '') || '').trim().toLowerCase().startsWith('parakeet')) return 'live';
+  return 'formatted';
 }
 function voiceTranscriptionMode(): 'live' | 'formatted' {
   const chosen = vscode.workspace.getConfiguration('aiChatPanel').get<string>('voiceTranscriptionMode', 'auto');
@@ -243,6 +269,8 @@ let typingAssist;
 let typingPreferenceWrite = Promise.resolve();
 const typingPrefs = () => typingPreferences(vscode.workspace.getConfiguration('aiChatPanel').get('typingAssist'));
 const voiceDictionary = lazyProxy(() => require('./lib/voice-dictionary.ts'));
+const getVoiceDictionaryCorrectMod = lazyMod(() => require('./lib/voice-dictionary-correct.ts'));
+const getVoiceLiveFormatMod = lazyMod(() => require('./lib/voice-live-format.ts'));
 const scanProjects = (...args) => require('./lib/voice-scan-projects.ts').scanProjects(...args);
 const chatFamilies = lazyProxy(() => require('./lib/chat-families.ts'));
 const getSessionDirMod = lazyMod(() => require('./lib/session-dir.ts'));
@@ -825,6 +853,7 @@ const getCapabilitiesHintMod = lazyMod(() => require('./lib/capabilities-hint.ts
 const getPromptInjectionsMod = lazyMod(() => require('./lib/prompt-injections.ts'));
 const capabilitiesHint = lazyFn(getCapabilitiesHintMod, 'capabilitiesHint');
 const visualShapesHint = lazyFn(getCapabilitiesHintMod, 'visualShapesHint');
+const freeformUiLabHint = lazyFn(getCapabilitiesHintMod, 'freeformUiLabHint');
 const getSkillsLinkMod = lazyMod(() => require('./lib/skills-link.ts'));
 const linkBundledSkills = lazyFn(getSkillsLinkMod, 'linkBundledSkills');
 const linkModuleSkills = lazyFn(getSkillsLinkMod, 'linkModuleSkills');
@@ -901,6 +930,7 @@ const showAuthPrompt = lazyFn(getAuthPromptMod, 'showAuthPrompt');
 const getSchedulerQueueMod = lazyMod(() => require('./lib/scheduler-queue.ts'));
 const SchedulerQueue = lazyCtor(getSchedulerQueueMod, 'SchedulerQueue');
 const isDue = lazyFn(getSchedulerQueueMod, 'isDue');
+const ownedHere = lazyFn(getSchedulerQueueMod, 'ownedHere');
 const resetObserved = lazyFn(getSchedulerQueueMod, 'resetObserved');
 const freedBySwitch = lazyFn(getSchedulerQueueMod, 'freedBySwitch');
 const firstPrompt = lazyFn(getSchedulerQueueMod, 'firstPrompt');
@@ -997,6 +1027,7 @@ const fileCount = lazyFn(getTurnUndoMod, 'fileCount');
 const fileList = lazyFn(getTurnUndoMod, 'fileList');
 const turnDiff = lazyProxy(() => require('./lib/turn-diff.ts'));
 const getLoopCommandMod = lazyMod(() => require('./lib/loop-command.ts'));
+const getClaude3dBridgeMod = lazyMod(() => require('./lib/claude-3d-bridge.ts'));
 const parseLoopCommand = lazyFn(getLoopCommandMod, 'parseLoopCommand');
 const chatWorktree = lazyProxy(() => require('./lib/chat-worktree.ts'));
 const gitTree = lazyProxy(() => require('./lib/git-tree.ts'));
@@ -1181,11 +1212,11 @@ const promptReactionsActive = () => getPromptInjectionsMod().resolveReactionsBun
 const clankerToolsActive = () => !promptInjectionsSnapshot().pureAgentDefaults;
 /** One Detail level for every window: saved once, and pushed to all open chats (sidebar, editor tabs, pop-outs) at once. */
 function setDetailLevelEverywhere(hosts, level) {
-  const next = Math.min(5, Math.max(1, Math.round(Number(level) || 3)));
+  const next = Math.min(5, Math.max(1, Math.round(Number(level) || 2)));
   for (const host of hosts || []) void host.panel.webview.postMessage({ type: 'detailLevel', level: next });
   void vscode.workspace.getConfiguration('aiChatPanel').update('detailLevel', next, vscode.ConfigurationTarget.Global);
 }
-const detailLevel = () => Math.min(5, Math.max(1, Math.round(Number(vscode.workspace.getConfiguration('aiChatPanel').get('detailLevel', 3)) || 3)));
+const detailLevel = () => Math.min(5, Math.max(1, Math.round(Number(vscode.workspace.getConfiguration('aiChatPanel').get('detailLevel', 2)) || 2)));
 /** One overall volume (0–100%) for every Clanker Controller player, cue, and chime; synced across all windows & Settings. */
 const clampVolume = (value) => {
   const n = Number(value);
@@ -1207,9 +1238,13 @@ const statusWording = () => {
 const sideReplyMod = () => require('./lib/side-reply.ts') as {
   INTERRUPT_DIRECTIVE: string;
   classifyInterruptStream: (raw: string) => 'pending' | 'interrupt' | 'reply';
+  shouldInterruptImmediately: (input: { prompt: string; sideExchanges?: Array<{ id?: string; prompt: string; answer?: string; status?: string }> }) => { interrupt: boolean; reason?: 'direct_stop' | 'confirmed_offer' };
+  isCommandRecoveryIntent: (input: { userMessage: string; sideExchanges?: Array<{ id?: string; prompt: string; answer?: string; status?: string }>; runningTools?: Array<{ toolId?: string; name?: string; command?: string; startedAt?: number; outputTail?: string }> }) => boolean;
+  buildEscalationPromptPrefix: (input: { userMessage: string; sideExchanges?: Array<{ id?: string; prompt: string; answer?: string; status?: string }>; runningTools?: Array<{ toolId?: string; name?: string; command?: string; startedAt?: number; outputTail?: string }>; activePrompt?: string; now?: number }) => string;
+  buildEscalationPromptSuffix: (input: { userMessage: string; sideExchanges?: Array<{ id?: string; prompt: string; answer?: string; status?: string }>; runningTools?: Array<{ toolId?: string; name?: string; command?: string; startedAt?: number; outputTail?: string }>; now?: number }) => string;
   classifyMidTurnMode: (input: { agent?: string | null; prompt: string; hasRunningTool?: boolean }) => 'side_question' | 'steer';
-  buildNativeSideQuestionPrompt: (question: string) => string;
-  buildSideQuestionPrompt: (input: { question: string; recentMessages?: Array<{ role: string; text?: string }>; runningTools?: Array<{ toolId?: string; name?: string; command?: string; startedAt?: number; outputTail?: string }>; activePrompt?: string; now?: number }) => string;
+  buildNativeSideQuestionPrompt: (question: string, sideExchanges?: Array<{ id?: string; prompt: string; answer?: string; status?: string }>) => string;
+  buildSideQuestionPrompt: (input: { question: string; recentMessages?: Array<{ role: string; text?: string }>; sideExchanges?: Array<{ id?: string; prompt: string; answer?: string; status?: string }>; runningTools?: Array<{ toolId?: string; name?: string; command?: string; startedAt?: number; outputTail?: string }>; activePrompt?: string; now?: number }) => string;
   normalizeCtrlEnterBehavior: (value: unknown) => 'steer' | 'interrupt';
   shouldBranch: (running: { agent?: string | null; model?: string | null } | null, requested: { agent?: string | null; model?: string | null } | null) => boolean;
   buildBranchPrefix: (parentLabel: string) => string;
@@ -1267,6 +1302,8 @@ class SchedulerWatchdog {
   telegram: any;
   onQueueChange: () => void;
   onQueueWait: any;
+  pendingAccountSwitchRelease?: Map<string, { accountId: string; since: number }>;
+  unscheduleTask?: any;
   chatStore: any;
   onHistoryChange: () => void;
   timer: ReturnType<typeof setInterval> | null;
@@ -1289,12 +1326,14 @@ class SchedulerWatchdog {
   waitForMemory?: any;
   wrapSpawn?: any;
 
-  constructor({ knowledge = null, queue, workspaceDir, getModels, getPermissionMode, getSystemPrompt, getModelPrompts, getModelSettings, telegram, onQueueChange, onQueueWait, onPauseBeforeTask = null, chatStore, onHistoryChange, notify, resumeInChat, launchRoutine = null, isChatBusy, getQueueState, getChatMeta, isAgentEnabled, projects, authGate, chooseAutoTask }: AnyRecord) {
+  constructor({ knowledge = null, queue, workspaceDir, getModels, getPermissionMode, getSystemPrompt, getModelPrompts, getModelSettings, telegram, onQueueChange, onQueueWait, onPauseBeforeTask = null, unscheduleTask = null, chatStore, onHistoryChange, notify, resumeInChat, launchRoutine = null, isChatBusy, getQueueState, getChatMeta, isAgentEnabled, projects, authGate, chooseAutoTask }: AnyRecord) {
     this.projects = projects; this.authGate = authGate || null; this.chooseAutoTask = chooseAutoTask || null;
     this.knowledge = knowledge;
     this.launchRoutine = launchRoutine || null;
     this.isChatBusy = isChatBusy || (() => false);
     this.onPauseBeforeTask = onPauseBeforeTask;
+    this.unscheduleTask = unscheduleTask;
+    this.pendingAccountSwitchRelease = new Map();
     this.getQueueState = getQueueState || (id => (chatStore?.scheduleState ? chatStore.scheduleState(id).turnQueue : chatStore?.load(id)?.turnQueue || {}));
     this.getChatMeta = getChatMeta || (id => (chatStore?.scheduleState ? chatStore.scheduleState(id) : chatStore?.load(id) || null));
     this.isAgentEnabled = isAgentEnabled || (() => true);
@@ -1357,7 +1396,8 @@ class SchedulerWatchdog {
         const queue = await this.queue.getQueue();
         const states = new Map(); // a chat without an open run is read from disk: once per chat, not once per due task
         const stateOf = (chatId) => { if (!states.has(chatId)) states.set(chatId, this.getQueueState(chatId)); return states.get(chatId); };
-        const due = queue.filter((task) => task.status === 'pending' && this.taskEnabled(task) && isDue(task, Date.now()) && this.projectAvailable(task) &&
+        const localComp = this.queue.localComputerId?.() || '';
+        const due = queue.filter((task) => task.status === 'pending' && ownedHere(task, localComp) && this.taskEnabled(task) && isDue(task, Date.now()) && this.projectAvailable(task) &&
           (!task.chatId || firstPrompt(stateOf(task.chatId), queue.filter(item => item.chatId === task.chatId))?.id === task.id) && !(task.chatId && this.isChatBusy(task.chatId, task)));
         if (!due.length) return;
         // The first due task may wait on an exhausted model; it must not hold back tasks for models that still have quota.
@@ -1409,20 +1449,80 @@ class SchedulerWatchdog {
     this.onQueueChange();
   }
   /**
-   * The signed-in account of `agent` changed: prompts waiting for the old account's usage reset go by the new account's usage.
-   * Free when it has some left; otherwise they keep waiting.
+   * Records that `agent`'s signed-in account changed and tries to release its reset-scheduled tasks right away.
+   * If the new account's quota hasn't arrived yet (e.g. Gemini hub warming up on Windows), the release stays armed
+   * so `releasePendingAccountSwitches` runs it as soon as fresh quotas land.
    */
-  async releaseOnAccountSwitch(agent) {
-    const waiting = (await this.queue.getQueue()).filter((task) => task.status === 'pending' && task.dispatchTrigger === 'quota-reset' && Date.parse(task.notBefore) > Date.now() && this.taskEnabled(task)
+  noteAccountSwitched(agent: string, accountId = '') {
+    if (!agent) return Promise.resolve(0);
+    this.pendingAccountSwitchRelease ||= new Map();
+    this.pendingAccountSwitchRelease.set(agent, { accountId: String(accountId || ''), since: Date.now() });
+    return this.releaseOnAccountSwitch(agent);
+  }
+  async releasePendingAccountSwitches(quotas: AnyRecord, raw?: AnyRecord | null) {
+    const pending = this.pendingAccountSwitchRelease;
+    if (!pending?.size) return 0;
+    const now = Date.now();
+    let total = 0;
+    for (const [agent, info] of [...pending.entries()]) {
+      if (now - info.since > 5 * 60_000) {
+        pending.delete(agent);
+        continue;
+      }
+      if (agent === 'gemini' && info.accountId && raw?.antigravityAccount && raw.antigravityAccount !== info.accountId) continue;
+      total += await this.releaseOnAccountSwitch(agent, quotas);
+    }
+    return total;
+  }
+  /**
+   * The signed-in account of `agent` changed: prompts waiting for the old account's usage reset go by the new account's usage.
+   * When the new account has usage left, remove their "at usage reset" schedule (moving chat tasks back into the normal
+   * queue in order and draining immediately) instead of leaving them scheduled.
+   */
+  async releaseOnAccountSwitch(agent, preReadQuotas: AnyRecord | null = null) {
+    const waiting = (await this.queue.getQueue()).filter((task) => task.status === 'pending' && task.dispatchTrigger === 'quota-reset' && this.taskEnabled(task)
       && (task.model === agent || (task.model === 'auto' && (!task.resetAgent || task.resetAgent === agent))));
-    if (!waiting.length) return 0;
-    const quotas = await readQuotas();
-    const released = waiting.filter((task) => freedBySwitch(task, quotaFor(quotas, task.model === 'auto' ? null : task.modelId, task.model === 'auto' ? agent : task.model)));
+    const pending = this.pendingAccountSwitchRelease?.get(agent) || null;
+    if (!waiting.length) {
+      this.pendingAccountSwitchRelease?.delete(agent);
+      return 0;
+    }
+    const quotas = preReadQuotas || await readQuotas();
+    if (agent === 'gemini' && pending?.accountId && quotas?.antigravityAccount?.id && quotas.antigravityAccount.id !== pending.accountId) {
+      return 0;
+    }
+    let sawUnknownQuota = false;
+    const released = waiting.filter((task) => {
+      const q = quotaFor(quotas, task.model === 'auto' ? null : task.modelId, task.model === 'auto' ? agent : task.model);
+      const win = task.resetWindow === '7d' ? q?.secondary : q;
+      if (!q || typeof win?.remaining !== 'number') sawUnknownQuota = true;
+      return freedBySwitch(task, q);
+    });
+    if (!sawUnknownQuota) this.pendingAccountSwitchRelease?.delete(agent);
     if (!released.length) return 0;
     const now = new Date().toISOString();
-    for (const task of released) await this.queue.update(task.id, (item) => { if (item.status === 'pending') item.notBefore = now; });
+    const drainedChats = new Set<string>();
+    let keptInScheduler = false;
+    for (const task of released) {
+      let unscheduled = false;
+      if (task.chatId && typeof this.unscheduleTask === 'function') {
+        try {
+          unscheduled = Boolean(await this.unscheduleTask(task, { drain: false }));
+          if (unscheduled) drainedChats.add(task.chatId);
+        } catch { unscheduled = false; }
+      }
+      if (!unscheduled) {
+        await this.queue.update(task.id, (item) => { if (item.status === 'pending') item.notBefore = now; });
+        keptInScheduler = true;
+      }
+    }
     this.onQueueChange();
-    void this.tick();
+    if (drainedChats.size && typeof this.unscheduleTask === 'function') {
+      for (const chatId of drainedChats) {
+        try { await this.unscheduleTask(null, { drainOnlyChatId: chatId }); } catch {}
+      }
+    }
+    if (keptInScheduler) void this.tick();
     return released.length;
   }
   /** P17-H: Run Now on an interrupted card dispatches at once, quota or not. False while another task runs. */
@@ -2215,6 +2315,9 @@ async function planTurn(run, message, deps) {
   const uiBlocksNote = genUiBundle.capabilitiesNote;
   const adaptiveSteeringNote = genUiBundle.adaptiveSteeringNote;
   const targetedUiHint = genUiBundle.targetedUiHint;
+  const freeformUiNote = genUiAllowed && experimentalFreeformUiEnabled() && !codexCommand && !message.restartRecovery && !message.questionAnswer
+    ? freeformUiLabHint()
+    : '';
   const reactionsBundle = piMod.resolveReactionsBundle(piSnapshot);
   const pendingReplyReactions = !slashAgent && !codexCommand && reactionsBundle.enabled
     ? getReplyReactionsMod().formatReplyReactionsContext(run.chat.messages, { guidanceText: reactionsBundle.guidanceText })
@@ -2225,11 +2328,11 @@ async function planTurn(run, message, deps) {
     freshSession,
     slashAgent: Boolean(slashAgent),
     codexCommand: Boolean(codexCommand),
-    generativeUiParts: [uiBlocksNote, adaptiveSteeringNote, targetedUiHint],
+    generativeUiParts: [uiBlocksNote, adaptiveSteeringNote, targetedUiHint, freeformUiNote],
     reactionsText: pendingReplyReactions.text,
     reactionsEnabled: reactionsBundle.enabled,
   });
-  const combinedPrefix = [message.promptPrefix, pendingReplyReactions.text, skillNotes, knowledgeNote, uiBlocksNote, adaptiveSteeringNote, targetedUiHint].filter(Boolean).join('\n\n');
+  const combinedPrefix = [message.promptPrefix, pendingReplyReactions.text, skillNotes, knowledgeNote, uiBlocksNote, adaptiveSteeringNote, targetedUiHint, freeformUiNote].filter(Boolean).join('\n\n');
   if (!slashAgent && (combinedPrefix || message.promptSuffix || systemPrompt || modelPrompt)) promptText = [combinedPrefix, appendInstructions(promptText, { systemPrompt, modelPrompt, verify: message.promptSuffix })].filter(Boolean).join('\n\n');
   // Memory across turns and agents: the agent resumes its own session in this
   // chat (it remembers its turns), and is briefed on the turns it missed while
@@ -2362,6 +2465,10 @@ class ChatRun {
   queuePaused: boolean;
   dotsDispatching = false;
   queueOrder: string[];
+  _queuePausedAt = 0;
+  _queueOrderAt = 0;
+  _queueTombstones: Map<string, number> = new Map();
+  _applyingRemoteQueue = false;
   authHold: AnyRecord | null;
   connectionRetry: ConnectionRetryState | null;
   activeConnectionRetry: ActiveConnectionRetry | null;
@@ -2397,6 +2504,9 @@ class ChatRun {
   runningTools: Map<string, { toolId: string; name: string; command: string; startedAt: number; outputTail: string }>;
   pendingSideExchanges: Map<string, { id: string; question: string; wireQuestion?: string; escalate?: () => Promise<void>; fallback: () => Promise<void>; clearTimer?: () => void }>;
   sideEngines: Set<any>;
+  _activeSideSession: { turnMsg: AnyRecord | null; agent: string; model: string; sessionId: string } | null = null;
+  _pendingInterruptReason: string | null;
+  _pendingInterruptReply: AnyRecord | null;
   lastTurnSteering: any;
   streamEngine: any;
   codexWriterWait: { since: number; retryAt: number } | null;
@@ -2505,6 +2615,8 @@ class ChatRun {
     this.pendingSideExchanges = new Map();
     this.codexWriterWait = null;
     this.sideEngines = new Set();
+    this._pendingInterruptReason = null;
+    this._pendingInterruptReply = null;
     this.turnEmoteTracker = this.createTurnEmoteTracker();
     this.lastTurnSteering = null;
     const liveCostPricer = (turn) => {
@@ -2941,8 +3053,9 @@ class ChatRun {
       this.postAuthHold(null);
     }
     // Confirm local sends too: a replay during planning may have replaced their optimistic bubble.
-    if (user.clientTurnId || user.scheduled || user.pipelineBuild || user.queued || user.contextHandoff || user.billingSwitch || user.autoSkill || user.questionAnswer) {
-      for (const host of this.hosts) host.panel.webview.postMessage({ type: 'userMessage', clientTurnId: user.clientTurnId, text: user.text, at: user.at, scheduled: Boolean(user.scheduled), files: host.webviewFiles(user.attachments), contextHandoff: user.contextHandoff, ...(user.billingSwitch ? { billingSwitch: user.billingSwitch } : {}), ...(user.autoSkill ? { autoSkill: user.autoSkill } : {}), ...(user.questionAnswer ? { questionAnswer: user.questionAnswer } : {}) });
+    if (user.clientTurnId || user.scheduled || user.pipelineBuild || user.queued || user.contextHandoff || user.billingSwitch || user.autoSkill || user.questionAnswer || user.aiRedirect) {
+      const sideExchangeId = request?.sideExchangeId ? String(request.sideExchangeId) : '';
+      for (const host of this.hosts) host.panel.webview.postMessage({ type: 'userMessage', clientTurnId: user.clientTurnId, text: user.text, at: user.at, scheduled: Boolean(user.scheduled), files: host.webviewFiles(user.attachments), contextHandoff: user.contextHandoff, ...(user.billingSwitch ? { billingSwitch: user.billingSwitch } : {}), ...(user.autoSkill ? { autoSkill: user.autoSkill } : {}), ...(user.questionAnswer ? { questionAnswer: user.questionAnswer } : {}), ...(user.aiRedirect ? { aiRedirect: true } : {}), ...(sideExchangeId ? { sideExchangeId } : {}) });
     }
     this.turn = { ...routing, startedAt: reply.historyStartedAt };
     try {
@@ -2974,6 +3087,15 @@ class ChatRun {
     void this.ensureCtlEnv();
     recordDispatch(reply, request, previous, planningAt);
     this.streamEngine.start({ ...run, compactAtTokens: vscode.workspace.getConfiguration('aiChatPanel').get('compactAtTokens', 0) });
+    if (!reply.compact && !this.chat.place) {
+      this.deps.liveSync?.startTurn?.(this.chat.id, {
+        turnId: reply.historyRunId,
+        agent,
+        modelLabel: reply.modelLabel,
+        startedAt: reply.historyStartedAt,
+        userText: user.text,
+      });
+    }
     this.syncQueueToDaemon({ immediate: true });
     if (!reply.compact) this.deps.routing?.router.recordDestination?.(agent);
     // What "Undo turn" goes back to: the repos as this turn found them.
@@ -3503,6 +3625,7 @@ class ChatRun {
   /** The strip shows queued turns and scheduled prompts as one list; this is the order the user dragged it into ("turn:<id>" / "scheduled:<id>"). */
   setQueueOrder(order) {
     this.queueOrder = cleanQueueOrder(order);
+    this._queueOrderAt = Date.now();
     this.startVersion++;
     this.queueChanged();
     void this.drain();
@@ -3513,6 +3636,15 @@ class ChatRun {
     this.saveSoon();
     this.notifyQueueChanged();
     this.syncQueueToDaemon({ immediate: immediateDaemonSync });
+    if (!this.chat.place && !this._applyingRemoteQueue) {
+      this.deps.liveWorkspaceSync?.pushQueue?.(this.chat.id, {
+        turns: this.queue.filter((next) => next.queued),
+        paused: this.queuePaused,
+        order: this.queueOrder,
+        pausedAt: this._queuePausedAt || Date.now(),
+        orderAt: this._queueOrderAt || Date.now(),
+      });
+    }
   }
   notifyQueueChanged() {
     this.syncAwake();
@@ -3671,6 +3803,7 @@ class ChatRun {
   }
   pauseQueue(paused) {
     this.queuePaused = Boolean(paused);
+    this._queuePausedAt = Date.now();
     if (!this.queuePaused && this.usageWait) { clearTimeout(this.usageTimer); this.usageWait = null; } // Resume tries again now
     if (!this.queuePaused && !this._resumingFromConnectionRetry && this.connectionRetry) this.clearConnectionRetry({ reason: 'resumed' });
     this.queueChanged({ immediateDaemonSync: true });
@@ -3691,6 +3824,8 @@ class ChatRun {
   }
   stop() {
     this.startVersion++; // Stop also cancels an Auto decision still in flight.
+    this._pendingInterruptReason = null;
+    this._pendingInterruptReply = null;
     this.clearConnectionRetry({ reason: 'stopped' });
     if (this.externalCodexTurn && !this.turn) {
       if (this.queue.length) this.pauseQueue(true);
@@ -4010,22 +4145,34 @@ class ChatRun {
         }
         continue;
       }
+      let nextId = rawId;
       let nextLabel = typeof change?.placeLabel === 'string' ? change.placeLabel.trim() : '';
       let nextPlatform = typeof change?.placePlatform === 'string' ? change.placePlatform.trim() : '';
       if (rawId === 'here') {
         nextLabel = 'This computer';
         nextPlatform = 'here';
       } else if (rawId === 'cloud') {
-        nextLabel = 'Cloud';
-        nextPlatform = 'cloud';
+        const { pickPrivateCloudHub } = require('./lib/cloud-place.ts');
+        const through = String(this.deps.chatSync?.through?.() || '');
+        const knownNodes = this.deps.remotePanel?.view?.()?.nodes
+          || (through && through !== 'local' && this.deps.remoteNodes?.get?.(through) ? [this.deps.remoteNodes.get(through)] : []);
+        const privateHub = pickPrivateCloudHub(knownNodes, through);
+        if (privateHub) {
+          nextId = privateHub.id;
+          nextLabel = privateHub.label || privateHub.id;
+          nextPlatform = privateHub.platform || '';
+        } else {
+          nextLabel = 'Cloud';
+          nextPlatform = 'cloud';
+        }
       } else {
         const node = this.deps.remoteNodes?.get?.(rawId);
         if (this.deps.remoteNodes && !node) continue;
         nextLabel = node?.label || nextLabel || rawId;
         nextPlatform = node?.platform || nextPlatform || '';
       }
-      if (turn.placeId === rawId && turn.placeLabel === nextLabel && turn.placePlatform === nextPlatform) continue;
-      turn.placeId = rawId;
+      if (turn.placeId === nextId && turn.placeLabel === nextLabel && turn.placePlatform === nextPlatform) continue;
+      turn.placeId = nextId;
       turn.placeLabel = nextLabel;
       if (nextPlatform) turn.placePlatform = nextPlatform;
       else delete turn.placePlatform;
@@ -4490,15 +4637,38 @@ class ChatRun {
       return true;
     }
     const sr = sideReplyMod();
+    const priorSideExchanges = Array.isArray(this.activeAssistantMessage?.sideExchanges)
+      ? this.activeAssistantMessage.sideExchanges.slice()
+      : [];
+    const immediateInterrupt = sr.shouldInterruptImmediately({ prompt: text, sideExchanges: priorSideExchanges });
+    const exchangeId = String(message.exchangeId || crypto.randomUUID());
+    const activeLabel = this.activeAssistantMessage?.modelLabel || providers.get(this.turnAgent)?.name || 'Assistant';
+    const sideAt = new Date().toISOString();
+    const activePrompt = [...(this.chat.messages || [])].reverse().find((m) => m.role === 'user')?.text || '';
+    if (immediateInterrupt.interrupt) {
+      // User explicitly commanded stop/kill/interrupt OR confirmed an earlier sidecar interrupt offer:
+      // interrupt immediately without gambling on another cautious sidecar round-trip.
+      const runningList = [...this.runningTools.values()];
+      const escalationContext = sr.buildEscalationPromptPrefix({
+        userMessage: text,
+        sideExchanges: priorSideExchanges,
+        runningTools: runningList,
+        activePrompt: String(activePrompt || ''),
+      });
+      const escalationSuffix = sr.buildEscalationPromptSuffix({
+        userMessage: text,
+        sideExchanges: priorSideExchanges,
+        runningTools: runningList,
+      });
+      await this.escalateSideExchangeToInterrupt(exchangeId, message, text, escalationContext, escalationSuffix);
+      return true;
+    }
     const explicitMode = message.mode === 'side_question' || message.mode === 'steer' ? message.mode : null;
     const mode = explicitMode || sr.classifyMidTurnMode({
       agent: this.turnAgent,
       prompt: text,
       hasRunningTool: this.runningTools.size > 0,
     });
-    const exchangeId = String(message.exchangeId || crypto.randomUUID());
-    const activeLabel = this.activeAssistantMessage?.modelLabel || providers.get(this.turnAgent)?.name || 'Assistant';
-    const sideAt = new Date().toISOString();
     recordSideExchange(this.chat, this.activeAssistantMessage, {
       id: exchangeId,
       prompt: text,
@@ -4518,11 +4688,25 @@ class ChatRun {
       at: sideAt,
     });
 
-    const runFallback = () => this.runSideQuestionFallback(exchangeId, text, message.modelId || this.turnModelId || this.chat.modelId, message, attachments);
-    const escalate = () => this.escalateSideExchangeToInterrupt(exchangeId, message, text);
+    const runFallback = () => this.runSideQuestionFallback(exchangeId, text, message.modelId || this.turnModelId || this.chat.modelId, message, attachments, priorSideExchanges);
+    const escalate = () => {
+      const runningList = [...this.runningTools.values()];
+      const escalationContext = sr.buildEscalationPromptPrefix({
+        userMessage: text,
+        sideExchanges: priorSideExchanges,
+        runningTools: runningList,
+        activePrompt: String(activePrompt || ''),
+      });
+      const escalationSuffix = sr.buildEscalationPromptSuffix({
+        userMessage: text,
+        sideExchanges: priorSideExchanges,
+        runningTools: runningList,
+      });
+      return this.escalateSideExchangeToInterrupt(exchangeId, message, text, escalationContext, escalationSuffix);
+    };
 
     if (typeof this.streamEngine?.steerTurn === 'function') {
-      const wirePrompt = mode === 'side_question' ? sr.buildNativeSideQuestionPrompt(text) : text;
+      const wirePrompt = mode === 'side_question' ? sr.buildNativeSideQuestionPrompt(text, priorSideExchanges) : text;
       const native = await this.streamEngine.steerTurn(wirePrompt, { attachments, mode });
       if (native?.ok) {
         if (mode === 'steer') {
@@ -4660,27 +4844,55 @@ class ChatRun {
 
   /**
    * Called when the side-reply model decides a non-interrupting message is actually direct
-   * feedback / a change of direction and outputs `[[CLANKER_INTERRUPT]]`. Removes the temporary
-   * side-exchange bubble and seamlessly interrupts the running turn to execute the prompt.
+   * feedback / a change of direction and outputs `[[CLANKER_INTERRUPT]]`. Keeps the user's
+   * bubble in place while quietly redirecting the active turn so the AI continues inline
+   * without any "Interrupted by user" notice.
    */
-  async escalateSideExchangeToInterrupt(exchangeId: string, originalMessage: AnyRecord | null, text: string) {
+  async escalateSideExchangeToInterrupt(exchangeId: string, originalMessage: AnyRecord | null, text: string, escalationContext = '', escalationSuffix = '') {
     removeSideExchange(this.chat, exchangeId);
+    this._activeSideSession = null;
     this.saveSoon();
-    this.post({ type: 'sideExchangeRemove', id: exchangeId });
+    this.post({ type: 'sideExchangeEscalating', id: exchangeId });
     const { type: _type, exchangeId: _exchangeId, mode: _mode, ...rest } = originalMessage || {};
-    await this.startTurn({ ...rest, clientTurnId: originalMessage?.clientTurnId || exchangeId, text, steer: true });
+    let started: unknown = false;
+    try {
+      started = await this.startTurn({
+        ...rest,
+        clientTurnId: originalMessage?.clientTurnId || exchangeId,
+        text,
+        steer: true,
+        aiRedirect: true,
+        sideExchangeId: exchangeId,
+        ...(escalationContext ? { aiRedirectContext: escalationContext } : {}),
+        ...(escalationSuffix ? { aiRedirectSuffix: escalationSuffix } : {}),
+      });
+    } finally {
+      if (started === false) {
+        if (this._pendingInterruptReason === 'ai_redirect') {
+          this._pendingInterruptReason = null;
+          this._pendingInterruptReply = null;
+        }
+        this.post({ type: 'sideExchangeRemove', id: exchangeId });
+        if (!this.turn) this.post({ type: 'turn_complete', interrupted: true, interruptionReason: 'ai_redirect', silentInterrupt: false });
+      }
+    }
   }
 
-  async runSideQuestionFallback(exchangeId: string, question: string, requestedModelId?: string, originalMessage: AnyRecord | null = null, attachments: string[] = []) {
+  async runSideQuestionFallback(exchangeId: string, question: string, requestedModelId?: string, originalMessage: AnyRecord | null = null, attachments: string[] = [], priorSideExchanges: AnyRecord[] = []) {
     const sr = sideReplyMod();
     const recentMessages = (this.chat.messages || []).slice(-6).map((m) => ({
       role: String(m.role || ''),
       text: String(m.text || ''),
     }));
     const activePrompt = [...(this.chat.messages || [])].reverse().find((m) => m.role === 'user')?.text || '';
+    const turnRef = this.activeAssistantMessage || null;
+    const sideHistory = priorSideExchanges.length
+      ? priorSideExchanges
+      : (Array.isArray(turnRef?.sideExchanges) ? turnRef.sideExchanges.filter((ex: AnyRecord) => ex.id !== exchangeId) : []);
     const prompt = sr.buildSideQuestionPrompt({
       question,
       recentMessages,
+      sideExchanges: sideHistory,
       runningTools: [...this.runningTools.values()],
       activePrompt: String(activePrompt || ''),
     });
@@ -4706,12 +4918,20 @@ class ChatRun {
       sideEffort = null;
     }
     const label = chosen?.label || providers.get(agent)?.name || agent;
+    // Reuse the same side-reply session across consecutive check-ins on the same running turn
+    // so follow-ups ("yea", "why did it hang?") stay with the exact same side model/session.
+    const reusableSession = this._activeSideSession
+      && this._activeSideSession.turnMsg === turnRef
+      && this._activeSideSession.agent === agent
+      && this._activeSideSession.model === String(model || '')
+      ? this._activeSideSession.sessionId
+      : null;
 
     const sideEngine = makeStreamEngine({
       cwd: this.deps.workspaceDir,
       attachmentsDir: null,
       sessionDir: this.deps.sessionDir || null,
-      chatId: `${this.chat.id}::side-${exchangeId}`,
+      chatId: `${this.chat.id}::side`,
       models: this.deps.getModels(),
       permissionMode: 'ask',
       interactive: false,
@@ -4733,7 +4953,19 @@ class ChatRun {
       if (settled) return;
       settled = true;
       disposeSide();
-      void this.escalateSideExchangeToInterrupt(exchangeId, originalMessage, question);
+      const runningList = [...this.runningTools.values()];
+      const escalationContext = sr.buildEscalationPromptPrefix({
+        userMessage: question,
+        sideExchanges: sideHistory,
+        runningTools: runningList,
+        activePrompt: String(activePrompt || ''),
+      });
+      const escalationSuffix = sr.buildEscalationPromptSuffix({
+        userMessage: question,
+        sideExchanges: sideHistory,
+        runningTools: runningList,
+      });
+      void this.escalateSideExchangeToInterrupt(exchangeId, originalMessage, question, escalationContext, escalationSuffix);
     };
     const finish = (err?: string) => {
       if (settled) return;
@@ -4763,6 +4995,10 @@ class ChatRun {
 
     sideEngine.on('event', (ev: AnyRecord) => {
       if (settled) return;
+      if (ev.type === 'session' && ev.sessionId) {
+        this._activeSideSession = { turnMsg: turnRef, agent, model: String(model || ''), sessionId: String(ev.sessionId) };
+        return;
+      }
       if (ev.type === 'delta' && typeof ev.text === 'string' && ev.text) {
         if (!prefixDecided) {
           buffered += ev.text;
@@ -4797,6 +5033,7 @@ class ChatRun {
         attachments,
         model: model || null,
         effort: sideEffort,
+        ...(reusableSession ? { sessionId: reusableSession } : {}),
         planMode: true,
         permissionMode: 'ask',
         interactive: false,
@@ -4918,7 +5155,20 @@ class ChatRun {
     this.starting = true;
     this.syncAwake();
     try {
-      if (!queued) this.streamEngine.interrupt();
+      if (!queued) {
+        if (message.aiRedirect && (this.turn || this.activeAssistantMessage)) {
+          this._pendingInterruptReason = 'ai_redirect';
+          this._pendingInterruptReply = this.activeAssistantMessage || null;
+        } else {
+          this._pendingInterruptReason = null;
+          this._pendingInterruptReply = null;
+        }
+        this.streamEngine.interrupt();
+        if (!this.turn && this._pendingInterruptReason === 'ai_redirect') {
+          this._pendingInterruptReason = null;
+          this._pendingInterruptReply = null;
+        }
+      }
       if (this.deps.chatSync?.through() && !this.chat.place) {
         this.awaitingNews = true;
         // On its way now. The chat with the news in it must not bring it back into the input field.
@@ -4989,12 +5239,16 @@ class ChatRun {
       this.pendingShareIntent = mentionContext.shareIntent || null;
       const planPrefix = message.branch ? sideReplyMod().buildBranchPrefix(String(message.branch.parentLabel || ''))
         : message.planMode ? PLAN_MODE_PREFIX : '';
+      const redirectContextPrefix = typeof message.aiRedirectContext === 'string' ? message.aiRedirectContext : '';
       const basePrefix = message.pipelineBuild ? message.promptPrefix : message.pipeline ? getTurnExtrasMod().ARCHITECT_PREFIX : '';
-      const combinedPrefix = [arrival, profilePrefix, policyHookContext, planPrefix, basePrefix, queuedReplyPrefix, mentionContext.directivePrefix].filter(Boolean).join('\n\n') || undefined;
+      const combinedPrefix = [arrival, profilePrefix, policyHookContext, planPrefix, redirectContextPrefix, basePrefix, queuedReplyPrefix, mentionContext.directivePrefix].filter(Boolean).join('\n\n') || undefined;
       const postTurnActive = Boolean(this.deps.postTurnStore && this.deps.postTurnStore.resolveForProject(this.chat.projectId || 'default', { legacyVerifyCommand: verifyCommand }).mode !== 'off');
+      const redirectSuffix = typeof message.aiRedirectSuffix === 'string' ? message.aiRedirectSuffix : '';
+      const verifySuffix = message.verify && !postTurnActive ? verifyInstruction(verifyCommand) : '';
+      const combinedSuffix = [redirectSuffix, verifySuffix].filter(Boolean).join('\n\n') || undefined;
       const extras = message.pipelineBuild ? { promptPrefix: combinedPrefix, promptSuffix: message.promptSuffix }
         : message.pipeline ? { promptPrefix: combinedPrefix, promptSuffix: undefined }
-          : { promptPrefix: combinedPrefix, promptSuffix: message.verify && !postTurnActive ? verifyInstruction(verifyCommand) : undefined };
+          : { promptPrefix: combinedPrefix, promptSuffix: combinedSuffix };
       const modelId = message.pipeline ? pipelineModel('architectModel', 'claude') : pinned ? pipelineModel('editorModel', 'codex') : selected;
       const plan = await planTurn(this, { ...message, text, ...extras, modelId }, this.deps);
       if (version !== this.startVersion) return false;
@@ -5147,6 +5401,7 @@ class ChatRun {
       await this.ensureCtlEnv();
       if (arrival && this.chat.cameFrom && plan.briefed) this.chat.cameFrom.told = true; // it goes out now
       this.missedBefore = plan.briefed ? null : this.chat.sessions?.[plan.agent]?.seen || 0;
+      if (message.aiRedirect) plan.begin.user.aiRedirect = true;
       this.begin(plan.begin, message, planningAt);
       if (queued) this.notifyQueueChanged();
       if (!message.queued) this.syncWindows(origin);
@@ -5780,6 +6035,17 @@ class ChatRun {
       }
     }
     if (event.type === 'turn_complete') {
+      if (event.interrupted && !event.interruptionReason && this._pendingInterruptReason === 'ai_redirect' && (!this._pendingInterruptReply || this._pendingInterruptReply === this.activeAssistantMessage)) {
+        event.interruptionReason = 'ai_redirect';
+        event.silentInterrupt = true;
+        this._pendingInterruptReason = null;
+        this._pendingInterruptReply = null;
+      }
+      const isAiRedirectInterrupt = Boolean(event.interrupted && (event.interruptionReason === 'ai_redirect' || event.silentInterrupt));
+      if (isAiRedirectInterrupt) {
+        event.interruptionReason = 'ai_redirect';
+        event.silentInterrupt = true;
+      }
       this._acpPlanToolId = null;
       this.activeToolName = null;
       this._turnHasTools = false;
@@ -5794,10 +6060,10 @@ class ChatRun {
         } catch { /* fail-open */ }
       }
       if (this.cadLiveTracker?.hasSession) {
-        this.post({ type: 'liveCadProgress', chatId: this.chat.id, active: false, settled: true, interrupted: Boolean(event.interrupted) });
+        this.post({ type: 'liveCadProgress', chatId: this.chat.id, active: false, settled: true, interrupted: Boolean(event.interrupted && !isAiRedirectInterrupt) });
       }
       this.cadLiveTracker = createCadLiveTracker();
-      this.activeThought = finishThought(this.chat, this.activeThought, { interrupted: Boolean(event.interrupted) });
+      this.activeThought = finishThought(this.chat, this.activeThought, { interrupted: Boolean(event.interrupted && !isAiRedirectInterrupt) });
       for (const entry of this.chat.messages) {
         const startedAt = entry.startedAt ?? entry.event?.startedAt;
         if (entry.role === 'tool' && entry.done === false && !Number.isFinite(entry.durationMs) && Number.isFinite(startedAt)) {
@@ -6163,7 +6429,7 @@ class ChatRun {
           modelLabel: runModelLabel,
           accountId: runAccountId,
           accountLabel: runAccountLabel,
-          interrupted: Boolean(event.interrupted),
+          interrupted: Boolean(event.interrupted && event.interruptionReason !== 'ai_redirect'),
           error: hasError,
           quotaLimited,
           timedOut,
@@ -6355,6 +6621,13 @@ class ChatRun {
     if (delay !== undefined || event.type === 'delta' || event.type === 'usage' || event.type === 'thought') this.deps.chatStore.checkpoint(this.chat, { settled: this.settledCount(), delay });
     if (event.type === 'session') this.retitle();
     this.postEvent(autoCompact ? { ...event, compacting: true } : event);
+    if (!this.chat.place && this.deps.liveSync) {
+      if (event.type === 'turn_complete') {
+        this.deps.liveSync.endTurn(this.chat.id, { interrupted: Boolean(event.interrupted) });
+      } else if (this.activeAssistantMessage && !this.activeAssistantMessage.compact && (event.type === 'thought' || event.type === 'delta' || event.type === 'tool_start' || event.type === 'tool_end')) {
+        this.deps.liveSync.noteEvent(this.chat.id, event);
+      }
+    }
     if (combinedOutcome) this.post({ type: 'combinedOutcome', outcome: combinedOutcome });
     if (undoCount) { this.post({ type: 'undoOffer', count: undoCount, diff: this.turnDiffSummary || null }); this.turnDiffSummary = null; }
     if (this.pendingPlanReview) { this.pendingPlanReview = false; this.post({ type: 'planReviewOffer' }); }
@@ -6745,7 +7018,7 @@ const LAUNCHER_STRICT_BOOL_SETTINGS = Object.freeze({
   setOomGuard: 'oomGuard', setAutoUpdateClis: 'autoUpdateClis', setAutoUpdateApps: 'autoUpdateApps',
   setResetNotifications: 'resetNotifications', setCompletionSound: 'completionSound', setDroidSounds: 'droidSounds', setReducedEffects: 'reducedEffects',
   setOpenFailedToolCards: 'openFailedToolCards', setSuggestActiveFile: 'suggestActiveFile', setLinkIcons: 'linkIcons', setFormattingLog: 'formattingLog',
-  setFlagUnrenderedEvents: 'flagUnrenderedEvents', setWorkContextIcons: 'workContextIcons', setChatFolders: 'chatFolders',
+  setFlagUnrenderedEvents: 'flagUnrenderedEvents', setExperimentalFreeformUi: 'experimentalFreeformUi', setWorkContextIcons: 'workContextIcons', setChatFolders: 'chatFolders',
   setRailProjectFolders: 'railProjectFolders', setCadAutoOrient: 'cadAutoOrient',
   setSyncSettings: 'syncSettings', setAutoSyncCleanWip: 'autoSyncCleanWip', setSyncUsageHistory: 'syncUsageHistory',
 });
@@ -6817,7 +7090,10 @@ class ChatWindowHost {
   _typingAssistWarned?: Set<string>;
   atlas?: any;
   chatShareRequest?: any;
+  documentPreviewRevisions?: Map<string, string>;
+  documentPreviewTimers?: Map<string, any>;
   documentPreviewWatches?: Map<string, any>;
+  pendingDocumentPreviewChanges?: Set<string>;
   gitTreeFilter?: string;
   gitTreeFocusChatId?: string | null;
   gitTreeLimit?: number;
@@ -6913,7 +7189,10 @@ class ChatWindowHost {
     if (!this.webviewReady || this.panelDisposed) return;
     const visible = this.panel.visible !== false;
     this.panel.webview.postMessage({ type: 'webviewVisibility', visible });
-    if (visible) void this.pushQuotas();
+    if (visible) {
+      void this.pushQuotas();
+      void this.reconcileDocumentPreviews();
+    }
   }
 
   closePanel() {
@@ -6927,6 +7206,10 @@ class ChatWindowHost {
     this.closeSvgPreviews();
     for (const [file, onChange] of this.documentPreviewWatches || []) fs.unwatchFile(file, onChange);
     this.documentPreviewWatches?.clear();
+    for (const timer of this.documentPreviewTimers?.values() || []) clearTimeout(timer);
+    this.documentPreviewTimers?.clear();
+    this.documentPreviewRevisions?.clear();
+    this.pendingDocumentPreviewChanges?.clear();
     const previewCleanup = this.previewDir && Promise.allSettled(this.previewCopies.values()).then(() => this.previewDir)
       .then(dir => fs.promises.rm(dir, { recursive: true, force: true }))
       .catch(error => log.debug('preview', 'Could not remove preview files:', error));
@@ -7284,7 +7567,15 @@ class ChatWindowHost {
       // real VS Code terminal (only the Terminal button does). 'auto' is the
       // routing preference for the next `send`.
       case 'setModel': this.selectModel(message.modelId); break;
-      case 'composerActivity': this.typingAt = Date.now(); break;
+      case 'composerActivity': {
+        this.typingAt = Date.now();
+        this.deps.liveWorkspaceSync?.updatePresence?.({
+          chatId: this.chat?.id || '',
+          typing: message.typing !== false,
+          editingQueueId: typeof message.editingQueueId === 'string' ? message.editingQueueId : '',
+        });
+        break;
+      }
       // Settings > Loops: validated requests to the investigation manager (lib/investigation-bridge.js).
       case 'investigations': void this.investigationBridge.handle(message); break;
       // The composer's smart-routing switch. Every window and the settings pane follow through routing.onDidChange.
@@ -7366,7 +7657,11 @@ class ChatWindowHost {
         if (message.chatId !== this.chat.id || typeof message.text !== 'string') break;
         const chat = message.dropId ? { ...this.chat } : this.chat;
         chat.draft = message.text;
+        chat.draftUpdatedAt = Date.now();
         if (message.userInput === true && message.text.length) chat.textEntered = true;
+        if (!this.run?.chat?.place) {
+          this.deps.liveWorkspaceSync?.pushDraft?.(chat.id, chat.draft, { immediate: Boolean(message.dropId) });
+        }
         // Attached files are part of the draft: a chat holding only images must not read as empty.
         if (Array.isArray(message.attachments)) {
           const files = this.safeAttachmentPaths(message.attachments.filter(file => typeof file === 'string'));
@@ -8475,6 +8770,13 @@ class ChatWindowHost {
       case 'windowActive': this.deps.chatWindowManager.setActive(this); break;
       case 'micToggle': await this.handleMicToggle(); break;
       case 'micCancel': await this.handleMicCancel(); break;
+      case 'voiceLiveEdit': {
+        const capture = this.deps.voiceCapture;
+        if (capture?.owner === this && capture.liveSession && typeof message.committed === 'string') {
+          capture.liveSession.setCommitted(message.committed);
+        }
+        break;
+      }
       case 'setVoiceTranscriptionMode': {
         saveVoiceTranscriptionMode(message.mode);
         break;
@@ -8576,6 +8878,8 @@ class ChatWindowHost {
       case 'routineCommand': void this.routineCommand(message.args); break;
       case 'routineAction': void this.handleRoutineAction(message); break;
       case 'worktreeCommand': void this.worktreeCommand(message.args); break;
+      case 'claude3dCommand': void this.claude3dCommand(message.args); break;
+      case 'claude3dAction': void this.handleClaude3dAction(message); break;
       case 'handoffAction': void this.handleHandoffAction(message); break;
       case 'requestWorktree': this.pushWorktreeState(); break;
       case 'worktreeMenu': void this.worktreeMenu(); break;
@@ -8583,9 +8887,30 @@ class ChatWindowHost {
         // The full text (and any deferred diff) of one finished card. The index is absolute; the tool id guards against a chat that changed since.
         const entry = message.chatId === this.chat.id && Number.isSafeInteger(message.index) ? this.chat.messages[message.index] : null;
         const event = entry?.role === 'tool' ? entry.event : null;
+        const syncedFrom = typeof entry?.syncedFrom === 'string' ? entry.syncedFrom : (typeof event?.syncedFrom === 'string' ? event.syncedFrom : '');
         const hasDiff = typeof event?.diff === 'string';
         const hasOutput = Boolean(event && (lazyOutputRef(event) || typeof event.output === 'string'));
         const valid = Boolean(event && (hasOutput || hasDiff) && (!message.toolId || event.toolId === message.toolId));
+        const fmtBytes = (n: number) => (n >= 1024 * 1024 ? `${(n / (1024 * 1024)).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
+        if (valid && syncedFrom && !hasDiff && Number(event.diffTruncated) > 0) {
+          this.panel.webview.postMessage({
+            type: 'toolOutput',
+            chatId: message.chatId,
+            index: message.index,
+            text: `Full diff (${fmtBytes(Number(event.diffTruncated))}) stayed on ${syncedFrom}.`,
+          });
+          break;
+        }
+        if (valid && syncedFrom && !lazyOutputRef(event) && Number(event.outputTruncated) > 0) {
+          const preview = typeof event.output === 'string' && event.output.trim() ? `${event.output.trim()}\n\n` : '';
+          this.panel.webview.postMessage({
+            type: 'toolOutput',
+            chatId: message.chatId,
+            index: message.index,
+            text: `${preview}Full output (${fmtBytes(Number(event.outputTruncated))}) stayed on ${syncedFrom}.`,
+          });
+          break;
+        }
         this.panel.webview.postMessage({
           type: 'toolOutput',
           chatId: message.chatId,
@@ -8690,46 +9015,7 @@ class ChatWindowHost {
         const allTasks = await this.deps.schedulerQueue.getQueue();
         const task = message.taskId ? allTasks.find((item) => item.id === message.taskId && item.status === 'pending') : null;
         if (!task) break;
-        const targetChatId = task.chatId || message.chatId;
-        const run = targetChatId ? this.deps.chatWindowManager.runFor(targetChatId) : this.run;
-        if (!run || (task.chatId && run.chat.id !== task.chatId)) break;
-        const scope = this.deps.projects?.context(task.projectId || run.chat.projectId) || run.deps || this.deps;
-        const copiedAttachments = [];
-        if (Array.isArray(task.attachments) && task.attachments.length && scope.attachmentsDir) {
-          fs.mkdirSync(scope.attachmentsDir, { recursive: true });
-          for (const attachment of task.attachments) {
-            const src = path.resolve(task.workspaceDir || this.deps.schedulerQueue.workspaceDir || scope.workspaceDir || this.deps.workspaceDir, attachment.absolutePath || attachment.relativePath);
-            if (!fs.existsSync(src)) continue;
-            const dest = path.join(scope.attachmentsDir, `${Date.now()}_${crypto.randomBytes(4).toString('hex')}_${cleanAttachmentName(attachment.name || path.basename(src))}`);
-            try { fs.copyFileSync(src, dest); copiedAttachments.push(dest); } catch { /* skip unreadable attachment */ }
-          }
-        }
-        const newId = `q-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-        const attachments = safeAttachmentPaths(scope, copiedAttachments);
-        const modelId = task.modelId || (task.model === 'auto' ? 'auto' : chatModelFor(run.chat, task.model)?.id);
-        const oldKey = `scheduled:${task.id}`, newKey = `turn:${newId}`;
-        if (run.queueOrder.includes(oldKey)) {
-          run.queueOrder = cleanQueueOrder(run.queueOrder.map((key) => (key === oldKey ? newKey : key)));
-        } else {
-          const existingKeys = [
-            ...allTasks.filter((t) => t.status === 'pending' && t.chatId === run.chat.id).map((t) => (t.id === task.id ? newKey : `scheduled:${t.id}`)),
-            ...run.queue.filter((q) => q.queued).map((q) => `turn:${q.id}`),
-          ];
-          run.queueOrder = cleanQueueOrder(existingKeys);
-        }
-        run.queue.push({
-          id: newId,
-          text: task.prompt,
-          ...(task.promptTitle ? { promptTitle: cleanPromptTitle(task.promptTitle) } : {}),
-          modelId,
-          attachments,
-          ...(task.pauseBefore ? { pauseBefore: true } : {}),
-          queued: true,
-        });
-        await this.deps.schedulerQueue.dequeue(task.id);
-        run.queueChanged();
-        this.deps.notifySchedulerQueue?.();
-        void run.drain();
+        await this.deps.chatWindowManager.unscheduleTaskToQueue(task, { fallbackRun: this.run, fallbackChatId: message.chatId, allTasks });
         break;
       }
       case 'reorderScheduledTasks': await this.deps.schedulerQueue.reorder(message.ids); this.deps.notifySchedulerQueue?.(); break;
@@ -9226,6 +9512,14 @@ class ChatWindowHost {
     }
     this.pushEditorFileIcons();
     this.panel.webview.postMessage({ type: synced ? 'chatSynced' : 'chatLoaded', chat: this.webviewChat(run.chat), running: run.turn || (run.externalCodexTurn ? { agentId: 'codex' } : null), writerWait: run.turn ? run.codexWriterWait : null });
+    this.deps.liveSync?.focusChat?.(run.chat.id);
+    this.deps.liveWorkspaceSync?.updatePresence?.({ chatId: run.chat.id, typing: false });
+    const remotePeers = this.deps.liveWorkspaceSync?.peersFor?.() || [];
+    this.panel.webview.postMessage({ type: 'remotePresence', chatId: run.chat.id, peers: remotePeers });
+    if (!run.turn && !run.chat.place) {
+      const remoteLive = this.deps.liveSync?.liveFor?.(run.chat.id) || null;
+      if (remoteLive) this.panel.webview.postMessage({ type: 'remoteLiveTurn', chatId: run.chat.id, live: remoteLive });
+    }
     if (run.chat.capHold) this.panel.webview.postMessage({ type: 'apiCapHold', chatId: run.chat.id, ...run.chat.capHold });
     this.postProject();
     this.panel.webview.postMessage(run.placeMessage());
@@ -9237,6 +9531,8 @@ class ChatWindowHost {
     }
     this.postTurnQueue();
     this.postRoutineSnapshots();
+    const c3dSnap = this.deps.chatWindowManager?.claude3dBridge?.status?.(run.chat.id) || null;
+    this.panel.webview.postMessage({ type: 'claude3dBanner', chatId: run.chat.id, banner: c3dSnap ? this.deps.chatWindowManager._formatClaude3dBanner(c3dSnap) : null });
     this.postActiveEditorFile({ force: true });
     this.panel.webview.postMessage({ type: 'contactsList', contacts: contactsStore.list(contactsFile(peopleSessionDir(this.deps))) });
     this.panel.webview.postMessage({ type: 'secureRecipientsList', recipients: secureRecipientsStore.list(secureRecipientsStore.recipientsFile(this.deps.sessionDir)) });
@@ -9252,6 +9548,13 @@ class ChatWindowHost {
       this.panel.webview.postMessage(target
         ? { type: 'micState', ...mic, cue: false, target: true }
         : { type: 'micState', state: 'idle', target: false, elsewhere: mic.state === 'processing' ? 'processing' : 'recording' });
+      const liveSession = this.deps.voiceCapture?.liveSession;
+      if (target && liveSession && (mic.state === 'starting' || mic.state === 'recording')) {
+        const snap = liveSession.snapshot?.() || { committed: liveSession.committed || '', interim: liveSession.interim || '' };
+        if (snap.committed || snap.interim) {
+          this.panel.webview.postMessage({ type: 'voiceLiveDelta', committed: snap.committed, interim: snap.interim, state: 'streaming' });
+        }
+      }
     }
   }
 
@@ -10184,6 +10487,78 @@ class ChatWindowHost {
     run.save();
     post({ type: 'undoOffer', count: done.failed.length });
     notice(`Undid the last turn: ${done.restored} restored, ${done.removed} removed${done.failed.length ? `, ${done.failed.length} could not be changed (${done.failed.slice(0, 3).join(', ')})` : ''}.`);
+  }
+
+  /** /3d-build <description> | watch | status | open | stop: Claude 3D Builds handoff & Downloads auto-import bridge. */
+  async claude3dCommand(args) {
+    const run = this.run;
+    const notice = (text) => run.post({ type: 'notice', text });
+    const bridgeMod = getClaude3dBridgeMod();
+    const parsed = bridgeMod.parse3dBuildArgs(args);
+    const manager = this.deps.chatWindowManager;
+    if (parsed.action === 'help') return notice(bridgeMod.USAGE);
+    try {
+      if (parsed.action === 'open') {
+        const cur = manager.ensureClaude3dBridge().status(run.chat.id);
+        const url = cur?.url || bridgeMod.buildClaude3dUrl(bridgeMod.formatClaude3dPrompt('')).url;
+        await vscode.env.openExternal(vscode.Uri.parse(url));
+        return;
+      }
+      if (parsed.action === 'status') {
+        const st = await manager.runClaude3dAction(run.chat.id, { action: 'status' });
+        if (!st.active) return notice('Claude 3D Builds watcher is not running in this chat. Run `/3d-build <description>` to start.');
+        return notice(`Watching ${st.downloadsDir} for .3mf/.stl/.step exports -> ${st.targetDir} (${st.imports.length} imported).`);
+      }
+      if (parsed.action === 'stop') {
+        const res = await manager.runClaude3dAction(run.chat.id, { action: 'stop' });
+        return notice(res.stopped ? 'Stopped watching Downloads for Claude 3D Builds exports.' : 'No active Claude 3D Builds watcher in this chat.');
+      }
+      await manager.runClaude3dAction(run.chat.id, {
+        action: parsed.action,
+        prompt: parsed.prompt,
+        outDir: parsed.outDir,
+        openBrowser: parsed.action !== 'watch',
+      });
+    } catch (error) {
+      notice(`/3d-build: ${String(error?.message || error).split('\n')[0]}`);
+    }
+  }
+
+  /** Handles buttons on the inline Claude 3D Builds handoff banner (open, copy, stage, stop, dismiss). */
+  async handleClaude3dAction(message) {
+    const chatId = String(message?.chatId || this.chat?.id || '');
+    const action = String(message?.action || '');
+    const manager = this.deps.chatWindowManager;
+    const bridge = manager.ensureClaude3dBridge();
+    const cur = bridge.status(chatId);
+    try {
+      if (action === 'open') {
+        const url = cur?.url || (typeof message?.url === 'string' && /^https:\/\/claude\.ai\//i.test(message.url) ? message.url : 'https://claude.ai/new');
+        await vscode.env.openExternal(vscode.Uri.parse(url));
+      } else if (action === 'copy') {
+        const text = cur?.fullPrompt || String(message?.prompt || '');
+        if (text) {
+          await vscode.env.clipboard.writeText(text);
+          this.run?.post({ type: 'notice', text: 'Copied the Claude 3D Builds prompt to your clipboard.' });
+        }
+      } else if (action === 'stage') {
+        const target = String(message?.targetPath || cur?.imports?.at(-1)?.targetPath || '');
+        if (target && fs.existsSync(target) && this.deps.stageManager) {
+          await this.deps.stageManager.open({ kind: 'cad', target, title: path.basename(target) });
+        }
+      } else if (action === 'reveal') {
+        const target = String(message?.targetPath || cur?.imports?.at(-1)?.targetPath || '');
+        if (target && fs.existsSync(target)) {
+          await vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(target));
+        }
+      } else if (action === 'stop') {
+        await manager.runClaude3dAction(chatId, { action: 'stop' });
+      } else if (action === 'dismiss') {
+        this.panel.webview.postMessage({ type: 'claude3dBanner', chatId, banner: null });
+      }
+    } catch (error) {
+      this.run?.post({ type: 'notice', text: `Claude 3D Builds: ${String(error?.message || error).split('\n')[0]}` });
+    }
   }
 
   /** /loop: repeat a prompt in this chat on the scheduler queue's recurrence, or stop the repeats. */
@@ -11350,16 +11725,82 @@ class ChatWindowHost {
     this.svgPreviews?.clear();
   }
 
-  watchDocumentPreview(file) {
+  notifyDocumentPreviewChanged(file) {
     if (this.panelDisposed) return;
+    const timers = this.documentPreviewTimers ||= new Map();
+    const prevTimer = timers.get(file);
+    if (prevTimer) clearTimeout(prevTimer);
+    timers.set(file, setTimeout(() => {
+      timers.delete(file);
+      if (this.panelDisposed) return;
+      const pending = this.pendingDocumentPreviewChanges ||= new Set();
+      if (this.panel?.visible === false) {
+        pending.add(file);
+        return;
+      }
+      pending.delete(file);
+      Promise.resolve(this.panel?.webview.postMessage({ type: 'documentPreviewChanged', path: file }))
+        .then((ok) => { if (ok === false && !this.panelDisposed) pending.add(file); })
+        .catch(() => {});
+    }, 150));
+  }
+
+  async reconcileDocumentPreviews() {
+    const isHidden = () => this.panel?.visible === false;
+    if (this.panelDisposed || isHidden()) return;
+    const toNotify = new Set<string>();
+    const pending = this.pendingDocumentPreviewChanges;
+    if (pending?.size) {
+      for (const file of pending) toNotify.add(file);
+      pending.clear();
+    }
+    const watches = this.documentPreviewWatches;
+    const revisions = this.documentPreviewRevisions ||= new Map();
+    if (watches?.size) {
+      await Promise.all([...watches.keys()].map(async (file) => {
+        try {
+          const stat = await fs.promises.stat(file);
+          if (!stat.isFile() || stat.size === 0) return;
+          const nextRevision = `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+          const prevRevision = revisions.get(file);
+          if (prevRevision && prevRevision !== nextRevision) {
+            revisions.set(file, nextRevision);
+            toNotify.add(file);
+          } else if (!prevRevision) {
+            revisions.set(file, nextRevision);
+          }
+        } catch {}
+      }));
+    }
+    if (this.panelDisposed || isHidden()) {
+      if (toNotify.size) {
+        const queue = this.pendingDocumentPreviewChanges ||= new Set();
+        for (const file of toNotify) queue.add(file);
+      }
+      return;
+    }
+    for (const file of toNotify) {
+      Promise.resolve(this.panel?.webview.postMessage({ type: 'documentPreviewChanged', path: file }))
+        .then((ok) => { if (ok === false && !this.panelDisposed) (this.pendingDocumentPreviewChanges ||= new Set()).add(file); })
+        .catch(() => {});
+    }
+  }
+
+  watchDocumentPreview(file, revision = '') {
+    if (this.panelDisposed) return;
+    const revisions = this.documentPreviewRevisions ||= new Map();
+    if (revision) revisions.set(file, revision);
     const watches = this.documentPreviewWatches ||= new Map();
     if (watches.has(file)) return;
     const onChange = (stat, previous) => {
       if (this.panelDisposed || !stat.isFile() || stat.size === 0) return;
       if (stat.size === previous.size && stat.mtimeMs === previous.mtimeMs && stat.ctimeMs === previous.ctimeMs && stat.ino === previous.ino) return;
-      this.panel?.webview.postMessage({ type: 'documentPreviewChanged', path: file });
+      const nextRevision = `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+      if (revisions.get(file) === nextRevision) return;
+      revisions.set(file, nextRevision);
+      this.notifyDocumentPreviewChanged(file);
     };
-    fs.watchFile(file, { persistent: false, interval: 2000 }, onChange);
+    fs.watchFile(file, { persistent: false, interval: 1000 }, onChange);
     watches.set(file, onChange);
   }
 
@@ -11510,7 +11951,7 @@ class ChatWindowHost {
       }
       const revision = `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
       if (!mime.startsWith('video/') && !mime.startsWith('audio/')) {
-        this.watchDocumentPreview(resolved);
+        this.watchDocumentPreview(resolved, revision);
       }
       if (knownRevision && knownRevision === revision && !transcodeAudio) {
         return reply({ unchanged: true, path: resolved, revision });
@@ -12259,19 +12700,20 @@ class ChatWindowHost {
     const dir = capture.dir;
     const pipeline = capture.pipeline;
     capture.pipeline = null;
+    const stopTarget = capture.owner || this;
     try {
       await capture.stop();
     } catch (error) {
       pipeline?.cancel();
       liveSession?.cancel();
       hiddenSession?.cancel();
-      if (liveSession) this.panel.webview.postMessage({ type: 'voiceLiveCancel' });
+      if (liveSession) stopTarget.panel.webview.postMessage({ type: 'voiceLiveCancel' });
       fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {}); // nothing was recorded, so there is nothing to keep
-      this.voiceError(error);
+      stopTarget.voiceError(error);
       return;
     }
     if (liveSession) {
-      await this.finishLiveDictation(dir, liveSession);
+      await stopTarget.finishLiveDictation(dir, liveSession);
       return;
     }
     if (hiddenSession) {
@@ -12355,10 +12797,39 @@ class ChatWindowHost {
     const localModel = cfg.get('voiceLocalModel', getLocalSttMod().DEFAULT_LOCAL_MODEL);
     const ffmpeg = this.deps.voiceCapture.ffmpeg();
     const projectName = this.deps.projects?.get(this.chat.projectId)?.name || voiceProjectName(this.chat.projectId);
-    const baseTerms = await voiceVocabulary(this.chat.projectId, projectName);
+    const projectId = this.chat.projectId || '';
+    const baseTerms = await voiceVocabulary(projectId, projectName);
     const vocabularyPrompt = voiceDictionary.whisperPrompt(baseTerms, { projectName });
+    const seededTerms = voiceDictionary.seedEntityTerms(baseTerms, {
+      models: getAvailableModels(),
+      contacts: contactsStore.list(contactsFile(peopleSessionDir(this.deps))),
+    });
+    const sourceByTerm = new Map<string, string>();
+    for (const entry of voiceDictionary.listTerms(voicePaths())) {
+      if (!entry.enabled) continue;
+      if (entry.projectId && entry.projectId !== projectId) continue;
+      const k = String(entry.term || '').trim().toLowerCase();
+      if (!k) continue;
+      const src = String(entry.source || 'manual');
+      // Prefer explicit manual/learned metadata over scanned metadata when both exist.
+      if (!sourceByTerm.has(k) || (sourceByTerm.get(k) === 'scan' && src !== 'scan')) sourceByTerm.set(k, src);
+    }
+    // Index the full enabled dictionary pool (no 150-term LLM prompt cap): bucketed lookup runs in < 0.5 ms live.
+    const liveDictionaryTerms = seededTerms
+      .slice(0, 2500)
+      .map((term) => ({ term, source: sourceByTerm.get(String(term || '').trim().toLowerCase()) || 'entity' }));
+    const liveAliases = voiceDictionary.learnedAliases(voicePaths(), projectId, { limit: 200 });
+    const liveCorrector = getVoiceDictionaryCorrectMod().createLiveDictionaryCorrector({
+      terms: liveDictionaryTerms,
+      aliases: liveAliases,
+      maxTerms: 2500,
+    });
+    const liveFormatter = getVoiceLiveFormatMod().createLiveSpeechFormatter({
+      corrector: liveCorrector,
+    });
 
     const staysLoaded = provider === 'local' && getLocalSttMod().staysLoaded(localModel);
+    const fastServer = provider === 'custom' && isFastSelfHostedVoiceServer(cfg);
     let localSeq = 0;
     const transcribeWav = async (wav: Buffer, { prompt, signal }: { interim: boolean; prompt: string; signal: AbortSignal }) => {
       if (staysLoaded) return this.deps.localStt.transcribe(wav, { signal, modelId: localModel });
@@ -12387,9 +12858,10 @@ class ChatWindowHost {
 
     return new LiveDictationSession({
       transcribeWav,
+      postProcess: (text: string, opts: { interim: boolean }) => liveFormatter.format(text, opts),
       vocabularyPrompt,
       isLocal: provider === 'local',
-      ...(staysLoaded ? LOADED_MODEL_TIMING : {}),
+      ...((staysLoaded || fastServer) ? LOADED_MODEL_TIMING : {}),
       cloudflareWs: useCloudflareWs ? {
         accountId: process.env.CLOUDFLARE_ACCOUNT_ID,
         apiToken: process.env.CLOUDFLARE_API_TOKEN,
@@ -12431,9 +12903,10 @@ class ChatWindowHost {
             ? await this.deps.localStt.transcribe(segs[0], { modelId: localModel, ffmpeg })
             : await transcribeAudio(segs[0], { provider, model: groqModel, cloudflareModel }) || '').trim();
           if (fallbackText) {
-            voiceArchive.finishRecording(dir, { cleaned: fallbackText, raw: fallbackText, partial: false, cleanupFailed: false });
+            const cleanedFallback = liveSession.applyPostProcess ? liveSession.applyPostProcess(fallbackText, false) : fallbackText;
+            voiceArchive.finishRecording(dir, { cleaned: cleanedFallback, raw: fallbackText, partial: false, cleanupFailed: false });
             this.postMic({ state: 'idle' });
-            this.panel.webview.postMessage({ type: 'voiceLiveComplete', text: fallbackText, rawTranscript: fallbackText });
+            this.panel.webview.postMessage({ type: 'voiceLiveComplete', text: cleanedFallback, rawTranscript: fallbackText });
             return;
           }
         }
@@ -13139,6 +13612,7 @@ class ChatWindowManager {
   recentSelections: Map<string, any>;
   routines: any;
   ctlServer: any;
+  claude3dBridge: any;
   vscodeCmdSessionPatterns: Set<string>;
   vscodeCmdAudit: any;
   launcherDeps?: AnyRecord;
@@ -13168,6 +13642,7 @@ class ChatWindowManager {
     this.recentSelections = new Map(); // sidebar chats left in the last five minutes
     this.routines = null;
     this.ctlServer = null;
+    this.claude3dBridge = null;
     this.vscodeCmdSessionPatterns = new Set();
     this.vscodeCmdAudit = require('./lib/vscode-command-bridge.ts').createAuditStore();
     this.activeDaemonSessions = new Map();
@@ -13871,9 +14346,161 @@ class ChatWindowManager {
         if (!id || !reason) throw new Error('module.install needs "id" and "reason" (what you need it for; the user reads it).');
         return moduleHost.request({ id, reason }, manager.moduleChat(ctx.chatId));
       }
+      case 'builds.handoff':
+        return await this.runClaude3dAction(ctx.chatId, {
+          action: params.openBrowser === false ? 'watch' : 'handoff',
+          prompt: String(params.prompt || ''),
+          outDir: String(params.outDir || ''),
+          openBrowser: params.openBrowser !== false,
+        });
+      case 'builds.status':
+        return await this.runClaude3dAction(ctx.chatId, { action: 'status' });
+      case 'builds.stop':
+        return await this.runClaude3dAction(ctx.chatId, { action: 'stop' });
       default:
         throw new Error(getClankerOpsMod().unknownOp(op));
     }
+  }
+
+  ensureClaude3dBridge() {
+    if (!this.claude3dBridge) {
+      const { Claude3dBridge } = getClaude3dBridgeMod();
+      this.claude3dBridge = new Claude3dBridge();
+    }
+    return this.claude3dBridge;
+  }
+
+  _formatClaude3dBanner(snap: AnyRecord | null) {
+    if (!snap) return null;
+    const latest = Array.isArray(snap.imports) && snap.imports.length ? snap.imports[snap.imports.length - 1] : null;
+    const relTarget = path.relative(snap.projectRoot, snap.targetDir).replace(/\\/g, '/') || '.';
+    const state = snap.lastError ? 'conflicts' : (latest ? 'applied' : (snap.active ? 'syncing' : 'info'));
+    const title = snap.lastError
+      ? 'Claude 3D Builds · Import warning'
+      : latest
+        ? (snap.active ? `Imported ${latest.fileName} · Still watching Downloads` : `Imported ${latest.fileName} from Claude 3D Builds`)
+        : (snap.active ? 'Claude 3D Builds · Watching Downloads' : 'Claude 3D Builds watcher stopped');
+    const detail = snap.lastError
+      ? snap.lastError
+      : latest
+        ? `Copied to ${latest.relPath}. Export another .3mf/.stl/.step from claude.ai anytime to auto-import it here.`
+        : `Export .3mf, .stl, or .step from claude.ai into ${path.basename(snap.downloadsDir)} — Clanker copies it to ${relTarget}/ and opens it inline.`;
+    return {
+      state,
+      active: Boolean(snap.active),
+      title,
+      detail,
+      url: snap.url,
+      prompt: snap.fullPrompt,
+      targetDir: relTarget,
+      latestTargetPath: latest?.targetPath || '',
+      latestRelPath: latest?.relPath || '',
+      files: (snap.imports || []).map((x: AnyRecord) => x.relPath),
+      totalFiles: (snap.imports || []).length,
+      canDismiss: !snap.active,
+    };
+  }
+
+  _postClaude3dMessage(chatId: string, payload: AnyRecord) {
+    const run = this.runs.get(chatId);
+    if (run) {
+      run.post(payload);
+      return;
+    }
+    for (const host of this.hosts) {
+      if (host.chat?.id === chatId) host.panel?.webview?.postMessage?.(payload);
+    }
+  }
+
+  async runClaude3dAction(chatId: string, opts: { action?: string; prompt?: string; outDir?: string; openBrowser?: boolean; downloadsDir?: string } = {}) {
+    const bridge = this.ensureClaude3dBridge();
+    const action = String(opts.action || 'handoff');
+    if (action === 'status') {
+      const snap = bridge.status(chatId);
+      return snap || { active: false, chatId, imports: [] };
+    }
+    if (action === 'stop') {
+      const stopped = bridge.stop(chatId, 'manual', false);
+      this._postClaude3dMessage(chatId, { type: 'claude3dBanner', chatId, banner: null });
+      return { ok: true, stopped };
+    }
+
+    const run = this.runs.get(chatId) || this.activeHost?.run || null;
+    const targetChatId = run?.chat?.id || chatId;
+    const projectCtx = run?.chat?.projectId ? this.deps.projects?.context(run.chat.projectId, { allowMissing: true }) : null;
+    const projectRoot = projectCtx?.project?.root || this.deps.workspaceDir || process.cwd();
+
+    const fmtBytes = (n: number) => (n >= 1024 * 1024 ? `${(n / (1024 * 1024)).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
+    const snap = bridge.start({
+      chatId: targetChatId,
+      prompt: opts.prompt || '',
+      projectRoot,
+      outDir: opts.outDir || '',
+      downloadsDir: opts.downloadsDir || '',
+      onStatus: (nextSnap) => {
+        this._postClaude3dMessage(targetChatId, {
+          type: 'claude3dBanner',
+          chatId: targetChatId,
+          banner: nextSnap.active || nextSnap.imports.length ? this._formatClaude3dBanner(nextSnap) : null,
+        });
+      },
+      onImport: (record, nextSnap) => {
+        const nowIso = new Date().toISOString();
+        const fileUri = vscode.Uri.file(record.targetPath).toString();
+        const body = `Imported **${record.fileName}** (${fmtBytes(record.size)}) from Claude 3D Builds into [\`${record.relPath}\`](${fileUri}).`;
+        const liveRun = this.runs.get(targetChatId);
+        if (liveRun?.chat) {
+          liveRun.chat.messages.push({
+            role: 'assistant',
+            text: body,
+            agent: 'claude',
+            modelLabel: 'Claude 3D Builds',
+            at: nowIso,
+          });
+          liveRun.save();
+        }
+        this._postClaude3dMessage(targetChatId, {
+          type: 'claude3dImported',
+          chatId: targetChatId,
+          text: body,
+          at: nowIso,
+          record,
+          banner: this._formatClaude3dBanner(nextSnap),
+        });
+        void this.deps.stageManager?.updateCadIfOpen?.({
+          kind: '3d',
+          engine: 'Claude 3D Builds',
+          filePath: record.targetPath,
+          name: record.fileName,
+          ext: record.ext,
+          size: record.size,
+          mtimeMs: record.importedAt,
+          revision: nextSnap.imports.length,
+          stepLabel: 'Imported from Downloads',
+          imageDataUri: '',
+        });
+        this.deps.projectFilesView?.touch?.();
+      },
+    });
+
+    if (snap.fullPrompt) {
+      try { await vscode.env.clipboard.writeText(snap.fullPrompt); } catch { /* clipboard optional */ }
+    }
+    let openedBrowser = false;
+    if (opts.openBrowser !== false) {
+      try { openedBrowser = Boolean(await vscode.env.openExternal(vscode.Uri.parse(snap.url))); } catch { openedBrowser = false; }
+    }
+    return {
+      ok: true,
+      active: true,
+      openedBrowser,
+      copiedToClipboard: Boolean(snap.fullPrompt),
+      url: snap.url,
+      prompt: snap.fullPrompt,
+      downloadsDir: snap.downloadsDir,
+      targetDir: snap.targetDir,
+      relTargetDir: path.relative(snap.projectRoot, snap.targetDir).replace(/\\/g, '/') || '.',
+    };
   }
 
   /** Starts the authenticated local clanker-ctl socket + mailbox server once per extension host. */
@@ -14452,6 +15079,62 @@ class ChatWindowManager {
     return this.buildRun(chat, chatId, projectId);
   }
 
+  /** Moves a pending scheduled task back into its chat's normal turn queue, removing its schedule cleanly in place. */
+  async unscheduleTaskToQueue(task: AnyRecord | null, { fallbackRun = null, fallbackChatId = '', allTasks = null, drain = true, drainOnlyChatId = '' }: AnyRecord = {}) {
+    if (drainOnlyChatId) {
+      const run = this.runs.get(drainOnlyChatId);
+      if (run) void run.drain();
+      return true;
+    }
+    if (!task || task.status !== 'pending') return false;
+    const targetChatId = task.chatId || fallbackChatId;
+    const run = targetChatId ? this.runFor(targetChatId) : fallbackRun;
+    if (!run || (task.chatId && run.chat.id !== task.chatId)) return false;
+    const scheduler = this.deps.schedulerQueue;
+    if (!scheduler) return false;
+    const tasks = Array.isArray(allTasks) ? allTasks : await scheduler.getQueue();
+    const scope = this.deps.projects?.context(task.projectId || run.chat.projectId) || run.deps || this.deps;
+    const copiedAttachments = [];
+    if (Array.isArray(task.attachments) && task.attachments.length && scope.attachmentsDir) {
+      fs.mkdirSync(scope.attachmentsDir, { recursive: true });
+      for (const attachment of task.attachments) {
+        const src = path.resolve(task.workspaceDir || scheduler.workspaceDir || scope.workspaceDir || this.deps.workspaceDir, attachment.absolutePath || attachment.relativePath);
+        if (!fs.existsSync(src)) continue;
+        const dest = path.join(scope.attachmentsDir, `${Date.now()}_${crypto.randomBytes(4).toString('hex')}_${cleanAttachmentName(attachment.name || path.basename(src))}`);
+        try { fs.copyFileSync(src, dest); copiedAttachments.push(dest); } catch { /* skip unreadable attachment */ }
+      }
+    }
+    const newId = `q-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const attachments = safeAttachmentPaths(scope, copiedAttachments);
+    const modelId = task.modelId || (task.model === 'auto' ? 'auto' : chatModelFor(run.chat, task.model)?.id);
+    const oldKey = `scheduled:${task.id}`, newKey = `turn:${newId}`;
+    if (run.queueOrder.includes(oldKey)) {
+      run.queueOrder = cleanQueueOrder(run.queueOrder.map((key) => (key === oldKey ? newKey : key)));
+    } else {
+      const existingKeys = [
+        ...tasks.filter((t) => t.status === 'pending' && t.chatId === run.chat.id).map((t) => (t.id === task.id ? newKey : `scheduled:${t.id}`)),
+        ...run.queue.filter((q) => q.queued).map((q) => `turn:${q.id}`),
+      ];
+      run.queueOrder = cleanQueueOrder(existingKeys);
+    }
+    run.queue.push({
+      id: newId,
+      text: task.prompt,
+      ...(task.promptTitle ? { promptTitle: cleanPromptTitle(task.promptTitle) } : {}),
+      modelId,
+      attachments,
+      ...(task.pauseBefore ? { pauseBefore: true } : {}),
+      queued: true,
+    });
+    await scheduler.dequeue(task.id);
+    run.queueChanged();
+    if (drain) {
+      this.deps.notifySchedulerQueue?.();
+      void run.drain();
+    }
+    return true;
+  }
+
   /** Non-blocking counterpart to `runFor` for cold chat switches. */
   async runForAsync(chatId, projectId = this.selectedProjectId ?? this.deps.defaultProjectId) {
     if (!chatId || this.runs.has(chatId)) return this.runFor(chatId, projectId);
@@ -14574,20 +15257,51 @@ class ChatWindowManager {
   async setChatPlace(chatId: string, nodeId: string | null, { withoutChanges = false, marks = false }: { withoutChanges?: boolean; marks?: boolean } = {}) {
     const run = this.runFor(chatId);
     if (!run) throw new Error('This chat is no longer available.');
-    const { CLOUD, cloudOf, placeKey } = require('./lib/cloud-place.ts');
-    if (placeKey(run.chat.place) === (nodeId || null)) return run;
+    const { CLOUD, cloudOf, pickPrivateCloudHub, placeKey } = require('./lib/cloud-place.ts');
+    // When Cloud is chosen and the user's configured sync hub is a healthy remote PC, route privately
+    // through that hub so turns run silently in the background with zero GitHub pushes or modals.
+    let targetNodeId = nodeId;
+    let resolvedPrivateHub: AnyRecord | null = null;
+    if (targetNodeId === CLOUD) {
+      const through = String(this.deps.chatSync?.through?.() || '');
+      const knownNodes = this.deps.remotePanel?.view?.()?.nodes
+        || (through && through !== 'local' && this.deps.remoteNodes?.get?.(through) ? [this.deps.remoteNodes.get(through)] : []);
+      const privateHub = pickPrivateCloudHub(knownNodes, through);
+      if (privateHub) {
+        targetNodeId = privateHub.id;
+        resolvedPrivateHub = privateHub;
+      }
+    }
+    if (placeKey(run.chat.place) === (targetNodeId || null)) {
+      if (resolvedPrivateHub && run.queue.some((turn) => turn.placeId === CLOUD)) {
+        for (const turn of run.queue) {
+          if (turn.placeId === CLOUD) {
+            turn.placeId = resolvedPrivateHub.id;
+            turn.placeLabel = resolvedPrivateHub.label || resolvedPrivateHub.id;
+            turn.placePlatform = resolvedPrivateHub.platform || '';
+          }
+        }
+        run.queueChanged();
+      }
+      return run;
+    }
     if (run.turn || run.starting) throw new Error('A chat can move when nothing is running in it. Stop the turn or wait for it.');
     if (run.remote) throw new Error('End Remote Control first.');
     // A provider's cloud is reached through the hub of this computer, with the sign-ins that are here.
-    const cloud = nodeId === CLOUD;
-    const node = nodeId ? this.deps.remoteNodes?.get(cloud ? 'local' : nodeId) : null;
-    if (nodeId && !node) throw new Error('This computer is no longer in the list.');
+    const cloud = targetNodeId === CLOUD;
+    const node = targetNodeId ? this.deps.remoteNodes?.get(cloud ? 'local' : targetNodeId) : null;
+    if (targetNodeId && !node) throw new Error('This computer is no longer in the list.');
     const to = cloud ? 'Cloud' : node?.label || os.hostname();
     const from = run.chat.place?.label || 'the other computer';
     const left = run.chat.place ? await run.leave({ withoutChanges, marks, to }) : run.queue;
     // Here a message runs with the rights of this computer. One that somebody else wrote waits until it was read.
     // One with files from a phone waits as well: they stay over there.
-    const waiting = left.map(({ hubKey: _told, hubAttachments, ...turn }) => (turn.fromOthers && !node || hubAttachments ? { ...turn, pauseBefore: true } : turn));
+    const waiting = left.map(({ hubKey: _told, hubAttachments, ...turn }) => {
+      const aligned = resolvedPrivateHub && turn.placeId === CLOUD
+        ? { ...turn, placeId: resolvedPrivateHub.id, placeLabel: resolvedPrivateHub.label || resolvedPrivateHub.id, placePlatform: resolvedPrivateHub.platform || '' }
+        : turn;
+      return (aligned.fromOthers && !node || hubAttachments ? { ...aligned, pauseBefore: true } : aligned);
+    });
     const without = left.filter((turn) => turn.hubAttachments);
     if (node) this.deps.hubCleanup?.cameBack(node.id, chatId);
     const hosts = [...run.hosts];
@@ -14920,6 +15634,9 @@ class ChatWindowManager {
   /** Flat list of all visible chats before collapsing fork families. */
   listRawChats(rawSessions = null) {
     const live = new Map([...this.runs.values()].filter((run) => run.state).map((run) => [run.chat.id, run.state]));
+    for (const remote of this.deps.liveSync?.activeRemoteTurns?.() || []) {
+      if (remote?.id && !live.has(remote.id)) live.set(remote.id, 'running');
+    }
     const now = Date.now();
     for (const [id, leftAt] of this.recentSelections) if (now - leftAt >= ACTIVE_WINDOW_MS) this.recentSelections.delete(id);
     const selectedId = this.sidebar?.chat.id;
@@ -15577,11 +16294,23 @@ class ChatWindowManager {
    */
   setActive(host) {
     if (this.activeHost === host) return;
+    const prevHost = this.activeHost;
     this.activeHost = host;
     this.deps.projectFilesView?.projectsChanged();
     if (this.mic?.state === 'starting' || this.mic?.state === 'recording') {
+      const prevOwner = this.deps.voiceCapture.owner || prevHost;
+      const liveSession = this.deps.voiceCapture.liveSession;
+      if (liveSession && prevOwner && prevOwner !== host && !prevOwner.panelDisposed) {
+        void prevOwner.panel.webview.postMessage({ type: 'voiceLiveCancel' });
+      }
       this.deps.voiceCapture.owner = host;
       this.broadcastMic(host, this.mic);
+      if (liveSession && !host.panelDisposed) {
+        const snap = liveSession.snapshot?.() || { committed: liveSession.committed || '', interim: liveSession.interim || '' };
+        if (snap.committed || snap.interim) {
+          void host.panel.webview.postMessage({ type: 'voiceLiveDelta', committed: snap.committed, interim: snap.interim, state: 'streaming' });
+        }
+      }
     }
   }
 
@@ -16897,6 +17626,12 @@ class LauncherViewProvider {
       case 'saveCustomProvider':
         void this.deps.saveCustomProvider?.(message).then((result) => this.view?.webview.postMessage({ type: 'customProviderResult', action: 'save', ...(result || { ok: false, error: 'Unavailable.' }) }));
         break;
+      case 'testCustomProvider':
+        void this.deps.testCustomProvider?.(message).then((result) => this.view?.webview.postMessage({ type: 'customProviderResult', action: message.autoSave ? 'connect' : 'test', ...(result || { ok: false, error: 'Unavailable.' }) }));
+        break;
+      case 'discoverCustomProviders':
+        void this.deps.discoverCustomProviders?.().then((servers) => this.view?.webview.postMessage({ type: 'customProviderDiscovered', servers: Array.isArray(servers) ? servers : [] }));
+        break;
       case 'clearCustomProviderKey':
         void this.deps.clearCustomProviderKey?.().then(() => this.view?.webview.postMessage({ type: 'customProviderResult', action: 'clear', ok: true }));
         break;
@@ -16993,6 +17728,7 @@ class LauncherViewProvider {
       statusWording: statusWording(),
       ctrlEnterBehavior: ctrlEnterBehavior(),
       flagUnrenderedEvents: flagUnrenderedEventsEnabled(),
+      experimentalFreeformUi: experimentalFreeformUiEnabled(),
       formattingLog: formattingLogEnabled(),
       rail: railLimits(),
       sessionWarmup: this.deps.getSessionWarmup?.(),
@@ -18618,7 +19354,7 @@ function activate(context: import('vscode').ExtensionContext) {
   setAccountManager('copilot', copilotAccounts);
   setAccountManager('grok', grokAccounts);
   const providerAccounts = { gemini: geminiAccounts, codex: codexAccounts, copilot: copilotAccounts, grok: grokAccounts };
-  for (const [agent, manager] of Object.entries(providerAccounts)) manager.onSwitched = () => watchdog?.releaseOnAccountSwitch(agent);
+  for (const [agent, manager] of Object.entries(providerAccounts)) manager.onSwitched = (activeId) => watchdog?.noteAccountSwitched(agent, activeId || manager.active);
   // A sign-in made here that lands on an account already on the list is undone: a new account is removed again (its sign-in with
   // it) and the one used before comes back; Sign in on an existing account signs it out. The card and a warning say which one.
   const turnAwayDuplicates = async (onlyAgent = null, onlyAccountId = null) => {
@@ -18672,6 +19408,7 @@ function activate(context: import('vscode').ExtensionContext) {
       }
       if (agent === 'gemini') resetQuotaConnection(geminiAccounts.active, { force: true });
       if (agent === 'claude') showClaudeUsage(0); // maybe another account: the last reading does not count
+      void watchdog?.noteAccountSwitched(agent, accountId || providerAccounts[agent]?.active || '');
       refreshQuotas();
     },
   });
@@ -18787,9 +19524,11 @@ function activate(context: import('vscode').ExtensionContext) {
   authGate.on('resolved', (agent) => { for (const run of chatWindowManager?.runs.values() || []) run.authResolved(agent); void watchdog?.tick(); });
   context.subscriptions.push({ dispose: () => authGate.dispose() });
   // Launcher list and every open chat window's Queue badge/manager.
+  let pushSchedulerToSync: (() => void) | null = null;
   function notifySchedulerQueue(dispatch = false) {
     void launcher?.pushSchedulerQueue();
     for (const host of chatWindowManager?.hosts || []) void host.pushSchedulerQueue();
+    pushSchedulerToSync?.();
     setImmediate(() => { for (const run of chatWindowManager?.runs.values() || []) void run.drain(); });
     if (dispatch === true) void watchdog.tick();
   }
@@ -18822,6 +19561,7 @@ function activate(context: import('vscode').ExtensionContext) {
       if (freshLive) cliAccounts.usageArrived(agent);
     }
     for (const host of chatWindowManager?.hosts || []) void host.pushQuotas({ quotas });
+    void watchdog?.releasePendingAccountSwitches(quotas, raw);
     if (['codex', 'antigravity'].map((provider) => resetCredits.sync(provider, quotas.resetCredits?.[provider])).includes(true)) broadcastResets();
     remindAboutResets(quotas);
   }));
@@ -19187,18 +19927,181 @@ function activate(context: import('vscode').ExtensionContext) {
     onStatus: () => remotePanel?.emit('changed'),
     log,
   });
+  const { LiveSync } = require('./lib/live-sync.ts');
+  const liveSync = new LiveSync({
+    nodes: remoteNodes,
+    sessionDir: SESSION_DIR,
+    device: chatSync.device,
+    through: () => String(vscode.workspace.getConfiguration('aiChatPanel').get('syncChatsThrough', '') || ''),
+    awake: () => vscode.window.state.focused || [...(chatWindowManager?.runs.values() || [])].some((run) => run.turn),
+    isPrivateChat: (chatId: string) => {
+      const run = chatWindowManager?.runs.get(chatId);
+      const chat = run?.chat || chatStore.load(chatId);
+      if (!chat || chat.private || chat.isPrivate || chat.place) return true;
+      const proj = chat.projectId ? projects?.get?.(chat.projectId) : null;
+      if (proj?.private || proj?.isPrivate) return true;
+      try {
+        const { privateProject } = require('./lib/routing.ts');
+        const rules = routingRuntimeRef?.getConfig?.();
+        if (rules && proj && privateProject({ project: proj.id, project_aliases: [proj.name, proj.root].filter(Boolean) }, rules)) return true;
+      } catch { /* fail-closed below only when explicitly private */ }
+      return false;
+    },
+    activeChatId: () => chatWindowManager?.activeHost?.chat?.id || chatWindowManager?.sidebar?.chat?.id || '',
+    onActiveSummary: () => notifyHistory(),
+    onLiveChat: (chatId: string, live: AnyRecord | null) => {
+      for (const host of chatWindowManager?.hosts || []) {
+        if (host.chat?.id === chatId && !host.run?.turn && !host.chat?.place) {
+          host.panel.webview.postMessage({ type: 'remoteLiveTurn', chatId, live });
+        }
+      }
+    },
+    onRemoteTurnDone: (chatId: string) => {
+      if (!chatId || !chatSync.through()) return;
+      chatSync.first = chatId;
+      chatSync.soon(200);
+    },
+    log,
+  });
+  const { WorkspaceSync, mergeQueueState } = require('./lib/live-workspace-sync.ts');
+  const isPrivateProjectForSync = (projectId: string) => {
+    if (!projectId) return false;
+    const proj = projects?.get?.(projectId);
+    if (!proj) return true;
+    if (proj.private || proj.isPrivate) return true;
+    try {
+      const { privateProject } = require('./lib/routing.ts');
+      const rules = routingRuntimeRef?.getConfig?.();
+      if (rules && privateProject({ project: proj.id, project_aliases: [proj.name, proj.root].filter(Boolean) }, rules)) return true;
+    } catch { /* ignore */ }
+    return false;
+  };
+  const isPrivateChatForSync = (chatId: string) => {
+    const run = chatWindowManager?.runs.get(chatId);
+    const chat = run?.chat || chatStore.load(chatId);
+    if (!chat || chat.private || chat.isPrivate || chat.place) return true;
+    return chat.projectId ? isPrivateProjectForSync(chat.projectId) : false;
+  };
+  const liveWorkspaceSync = new WorkspaceSync({
+    nodes: remoteNodes,
+    sessionDir: SESSION_DIR,
+    device: chatSync.device,
+    through: () => String(vscode.workspace.getConfiguration('aiChatPanel').get('syncChatsThrough', '') || ''),
+    awake: () => vscode.window.state.focused || [...(chatWindowManager?.runs.values() || [])].some((run) => run.turn),
+    isPrivateChat: isPrivateChatForSync,
+    isPrivateProject: isPrivateProjectForSync,
+    onRemoteQueue: (chatId: string, remoteQueue: AnyRecord) => {
+      const run = chatWindowManager?.runs.get(chatId);
+      if (run) {
+        if (run.chat.place) return;
+        const merged = mergeQueueState({
+          turns: run.queue.filter((t) => t.queued),
+          paused: run.queuePaused,
+          order: run.queueOrder,
+          pausedAt: run._queuePausedAt || 0,
+          orderAt: run._queueOrderAt || 0,
+          tombstones: run._queueTombstones ||= new Map(),
+        }, remoteQueue);
+        if (!merged.changed) return;
+        run._applyingRemoteQueue = true;
+        try {
+          const nonQueued = run.queue.filter((t) => !t.queued);
+          run.queue = [...nonQueued, ...merged.turns];
+          run.queuePaused = merged.paused;
+          run.queueOrder = merged.order;
+          run._queuePausedAt = merged.pausedAt;
+          run._queueOrderAt = merged.orderAt;
+          run.chat.turnQueue = run.queueState();
+          liveWorkspaceSync.noteSyncedQueue(chatId, { turns: merged.turns, paused: merged.paused, order: merged.order });
+          run.saveSoon();
+          run.notifyQueueChanged();
+          run.syncQueueToDaemon({ immediate: true });
+          void run.drain();
+        } finally {
+          run._applyingRemoteQueue = false;
+        }
+        return;
+      }
+      const stored = chatStore.load(chatId);
+      if (!stored || stored.private || stored.isPrivate || stored.place) return;
+      const tq = stored.turnQueue || {};
+      const merged = mergeQueueState({
+        turns: Array.isArray(tq.turns) ? tq.turns : [],
+        paused: tq.paused === true,
+        order: Array.isArray(tq.order) ? tq.order : [],
+        pausedAt: Number(tq.pausedAt || 0),
+        orderAt: Number(tq.orderAt || 0),
+      }, remoteQueue);
+      if (!merged.changed) return;
+      stored.turnQueue = {
+        turns: merged.turns,
+        paused: merged.paused,
+        ...(merged.order.length ? { order: merged.order } : {}),
+        pausedAt: merged.pausedAt,
+        orderAt: merged.orderAt,
+      };
+      liveWorkspaceSync.noteSyncedQueue(chatId, { turns: merged.turns, paused: merged.paused, order: merged.order });
+      chatStore.save(stored);
+      notifyHistory();
+    },
+    onRemoteDraft: (chatId: string, remoteDraft: AnyRecord) => {
+      const run = chatWindowManager?.runs.get(chatId);
+      const chat = run?.chat || chatStore.load(chatId);
+      if (!chat || chat.private || chat.isPrivate) return;
+      const text = typeof remoteDraft?.text === 'string' ? remoteDraft.text : '';
+      const updatedAt = Number(remoteDraft?.updatedAt || 0);
+      if (updatedAt > 0 && updatedAt <= Number(chat.draftUpdatedAt || 0)) return;
+      if ((chat.draft || '') === text) return;
+      chat.draft = text;
+      chat.draftUpdatedAt = updatedAt || Date.now();
+      liveWorkspaceSync.noteSyncedDraft(chatId, text);
+      chatStore.checkpoint(chat, { settled: run?.settledCount?.() });
+      for (const host of chatWindowManager?.hosts || []) {
+        if (host.chat?.id === chatId) {
+          host.panel.webview.postMessage({ type: 'remoteDraft', chatId, text, updatedAt: chat.draftUpdatedAt, device: String(remoteDraft?.device || '') });
+        }
+      }
+    },
+    onRemoteScheduler: (remoteSched: AnyRecord) => {
+      void schedulerQueue.mergeSynced(remoteSched).then((changed) => {
+        if (!changed) return;
+        liveWorkspaceSync.noteSyncedScheduler(schedulerQueue.tasks);
+        notifySchedulerQueue(true);
+      }).catch(() => {});
+    },
+    onPresence: (peers: AnyRecord[]) => {
+      for (const host of chatWindowManager?.hosts || []) {
+        host.panel.webview.postMessage({ type: 'remotePresence', chatId: host.chat?.id || '', peers });
+      }
+    },
+    log,
+  });
+  schedulerQueue.getComputerId = () => liveWorkspaceSync.computerId();
+  schedulerQueue.getDeviceName = () => chatSync.device;
+  pushSchedulerToSync = () => {
+    if (schedulerQueue.loaded) liveWorkspaceSync.pushScheduler(schedulerQueue.tasks, { orderAt: schedulerQueue.orderUpdatedAt });
+  };
+  void schedulerQueue.getQueue().then((tasks) => {
+    if (tasks.length) liveWorkspaceSync.pushScheduler(tasks, { orderAt: schedulerQueue.orderUpdatedAt });
+  }).catch(() => {});
   leaveChatSync = () => chatSync.leave();
-  context.subscriptions.push(chatSync, settingsSync, vaultSync,
+  context.subscriptions.push(chatSync, liveSync, liveWorkspaceSync, settingsSync, vaultSync,
     vscode.window.onDidChangeWindowState((state) => {
       if (state.focused) {
         chatSync.focused();
+        liveSync.focused();
+        liveWorkspaceSync.focused();
         settingsSync.focused();
         vaultSync.focused();
+      } else {
+        liveWorkspaceSync.blurred();
       }
     }),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration('aiChatPanel.syncChatsThrough')) {
         chatSync.restart();
+        liveSync.restart();
+        liveWorkspaceSync.restart();
         settingsSync.restart();
         vaultSync.restart();
       } else if (event.affectsConfiguration('aiChatPanel.syncSettings') || event.affectsConfiguration('aiChatPanel.syncCategories')) {
@@ -19209,6 +20112,8 @@ function activate(context: import('vscode').ExtensionContext) {
       }
     }),
   );
+  liveSync.start();
+  liveWorkspaceSync.start();
   settingsSync.start();
   const remotePanel = new RemotePanel({
     chatSync,
@@ -19234,7 +20139,7 @@ function activate(context: import('vscode').ExtensionContext) {
   vaultSync.start();
   chatWindowManager = new ChatWindowManager(context.extensionUri, {
     secrets: context.secrets,
-    remoteNodes, remotePanel, hubCleanup, chatSync, sessionManager, chatStore, projects, postTurnStore, workspaceSync, projectFilesView, scheduledChat: () => watchdog?.chat, defaultProjectId, cliAccounts, geminiApiKeys, knowledge, voiceCapture, voiceDir, workspaceDir, sessionDir: SESSION_DIR, attachmentsDir, vendorAssetCache, cadSceneCache, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, getCostMeter: () => costMeter, codexCommands, codexThreadTitles, codexChatSync, slashCommands, schedulerQueue, notifySchedulerQueue, onQueueResumed: (chatId) => void watchdog?.tick(chatId), renameChat, getEditorTheme: () => editorTheme, getActiveEditorFile: (dir) => activeEditorTracker.forWorkspace(dir), notify, notifyHistory, onActivityChanged: () => { syncActivityIndicators(); projectFilesView.touch(); }, onDaemonDrainChanged: () => onDaemonSynced?.(), onTelegramEvent, keepAwake, livePreview, livePreviewWatch, stageManager, mediaFullscreenManager,
+    remoteNodes, remotePanel, hubCleanup, chatSync, liveSync, liveWorkspaceSync, sessionManager, chatStore, projects, postTurnStore, workspaceSync, projectFilesView, scheduledChat: () => watchdog?.chat, defaultProjectId, cliAccounts, geminiApiKeys, knowledge, voiceCapture, voiceDir, workspaceDir, sessionDir: SESSION_DIR, attachmentsDir, vendorAssetCache, cadSceneCache, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, getCostMeter: () => costMeter, codexCommands, codexThreadTitles, codexChatSync, slashCommands, schedulerQueue, notifySchedulerQueue, onQueueResumed: (chatId) => void watchdog?.tick(chatId), renameChat, getEditorTheme: () => editorTheme, getActiveEditorFile: (dir) => activeEditorTracker.forWorkspace(dir), notify, notifyHistory, onActivityChanged: () => { syncActivityIndicators(); projectFilesView.touch(); }, onDaemonDrainChanged: () => onDaemonSynced?.(), onTelegramEvent, keepAwake, livePreview, livePreviewWatch, stageManager, mediaFullscreenManager,
     authGate, checkOnline,
     // Which scheduling mode (usage reset, timer, calendar) the clock starts with: the one used last, kept for good.
     publicClouds: {
@@ -19258,6 +20163,7 @@ function activate(context: import('vscode').ExtensionContext) {
   });
   void chatWindowManager.ensureCtlServer().catch((error) => log.warn('ctl', 'Could not start clanker-ctl socket server:', error?.message || error));
   context.subscriptions.push({ dispose: () => chatWindowManager?.ctlServer?.close() });
+  context.subscriptions.push({ dispose: () => chatWindowManager?.claude3dBridge?.dispose() });
   context.subscriptions.push(vscode.workspace.onDidChangeWorkspaceFolders(event => {
     void workspaceSync.handleWorkspaceChange(event);
   }));
@@ -19578,7 +20484,7 @@ function activate(context: import('vscode').ExtensionContext) {
       void launcher?.pushFleet();
       for (const host of chatWindowManager?.hosts || []) void host.settingsPane?.pushFleet();
     }
-    if (event.affectsConfiguration('aiChatPanel.syncWorkspaceFolders') || event.affectsConfiguration('aiChatPanel.enableEditorShortcuts') || event.affectsConfiguration('aiChatPanel.openChatOnStartup') || event.affectsConfiguration('aiChatPanel.autoContinueOnLimit') || event.affectsConfiguration('aiChatPanel.autoUpdateClis') || event.affectsConfiguration('aiChatPanel.autoUpdateApps') || event.affectsConfiguration('aiChatPanel.cliTelemetry') || event.affectsConfiguration('aiChatPanel.confirmExternalLinks') || event.affectsConfiguration('aiChatPanel.flagUnrenderedEvents') || event.affectsConfiguration('aiChatPanel.formattingLog') || event.affectsConfiguration('aiChatPanel.completionSound') || event.affectsConfiguration('aiChatPanel.droidSounds') || event.affectsConfiguration('aiChatPanel.syncSettings') || event.affectsConfiguration('aiChatPanel.syncCategories') || event.affectsConfiguration('aiChatPanel.autoSyncCleanWip') || event.affectsConfiguration('aiChatPanel.syncUsageHistory')) {
+    if (event.affectsConfiguration('aiChatPanel.syncWorkspaceFolders') || event.affectsConfiguration('aiChatPanel.enableEditorShortcuts') || event.affectsConfiguration('aiChatPanel.openChatOnStartup') || event.affectsConfiguration('aiChatPanel.autoContinueOnLimit') || event.affectsConfiguration('aiChatPanel.autoUpdateClis') || event.affectsConfiguration('aiChatPanel.autoUpdateApps') || event.affectsConfiguration('aiChatPanel.cliTelemetry') || event.affectsConfiguration('aiChatPanel.confirmExternalLinks') || event.affectsConfiguration('aiChatPanel.flagUnrenderedEvents') || event.affectsConfiguration('aiChatPanel.experimentalFreeformUi') || event.affectsConfiguration('aiChatPanel.formattingLog') || event.affectsConfiguration('aiChatPanel.completionSound') || event.affectsConfiguration('aiChatPanel.droidSounds') || event.affectsConfiguration('aiChatPanel.syncSettings') || event.affectsConfiguration('aiChatPanel.syncCategories') || event.affectsConfiguration('aiChatPanel.autoSyncCleanWip') || event.affectsConfiguration('aiChatPanel.syncUsageHistory')) {
       void launcher?.pushFleet();
       for (const host of chatWindowManager?.hosts || []) void host.settingsPane?.pushFleet();
     }
@@ -19684,6 +20590,7 @@ function activate(context: import('vscode').ExtensionContext) {
     },
     isChatBusy: (chatId, task) => chatWindowManager?.isChatBusy(chatId, task),
     onPauseBeforeTask: (chatId) => { if (chatId) chatWindowManager?.runFor(chatId)?.pauseQueue(true); },
+    unscheduleTask: (task, opts) => chatWindowManager?.unscheduleTaskToQueue(task, opts),
     getQueueState: id => chatWindowManager?.runs.get(id)?.queueState() || (chatStore.scheduleState ? chatStore.scheduleState(id).turnQueue : chatStore.load(id)?.turnQueue || {}),
     getChatMeta: id => {
       const run = chatWindowManager?.runs.get(id);
@@ -20366,17 +21273,35 @@ function activate(context: import('vscode').ExtensionContext) {
     else if (process.env.CHAT_PROVIDER === 'custom') delete process.env.CHAT_PROVIDER;
   };
   void syncCustomProviderEnv();
-  const saveCustomProvider = async (payload: AnyRecord = {}) => {
-    const rawUrl = String(payload.baseUrl || '').trim().replace(/\/+$/, '');
-    if (rawUrl) {
-      let parsed;
-      try { parsed = new URL(rawUrl); } catch { return { ok: false, error: 'Enter a valid http:// or https:// base URL.' }; }
-      if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || parsed.username || parsed.password) {
-        return { ok: false, error: 'Base URL must use http:// or https:// without embedded credentials.' };
-      }
+  const normalizeVoiceServerInput = (input: unknown): { ok: true; rawUrl: string; parsed: URL | null; normalizedBaseUrl: string } | { ok: false; error: string } => {
+    const trimmed = String(input || '').trim().replace(/\/+$/, '');
+    if (!trimmed) return { ok: true, rawUrl: '', parsed: null, normalizedBaseUrl: '' };
+    let candidate = trimmed;
+    if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(candidate)) {
+      // Allow bare IP/host (100.64.0.7 -> http://100.64.0.7:8378) or host:port (unraid:8378 -> http://unraid:8378).
+      const hasSlash = candidate.includes('/');
+      const hostPart = hasSlash ? candidate.slice(0, candidate.indexOf('/')) : candidate;
+      const pathPart = hasSlash ? candidate.slice(candidate.indexOf('/')) : '';
+      const hasPort = /:\d+$/.test(hostPart) && !/^\[[^\]]+\]$/.test(hostPart);
+      const isBracketedIpv6 = hostPart.startsWith('[') && hostPart.includes(']');
+      const bareIpv6 = !isBracketedIpv6 && (hostPart.match(/:/g)?.length || 0) >= 2;
+      const formattedHost = bareIpv6 ? `[${hostPart}]` : hostPart;
+      candidate = `http://${formattedHost}${hasPort || hasSlash ? '' : ':8378'}${pathPart}`;
     }
+    let parsed: URL;
+    try { parsed = new URL(candidate); } catch { return { ok: false, error: 'Enter a host, IP:port, or http(s):// URL (e.g. 100.64.0.7:8378).' }; }
+    if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || parsed.username || parsed.password) {
+      return { ok: false, error: 'Server URL must use http:// or https:// without embedded credentials.' };
+    }
+    const clean = candidate.replace(/\/+$/, '');
+    const normalizedBaseUrl = parsed.pathname === '/' || parsed.pathname === '' ? `${clean}/v1` : clean;
+    return { ok: true, rawUrl: clean, parsed, normalizedBaseUrl };
+  };
+  const saveCustomProvider = async (payload: AnyRecord = {}) => {
+    const norm = normalizeVoiceServerInput(payload.baseUrl);
+    if ('error' in norm) return { ok: false, error: norm.error };
     const cfg = vscode.workspace.getConfiguration('aiChatPanel');
-    await cfg.update('customProviderBaseUrl', rawUrl, vscode.ConfigurationTarget.Global);
+    await cfg.update('customProviderBaseUrl', norm.normalizedBaseUrl, vscode.ConfigurationTarget.Global);
     if (typeof payload.whisperModel === 'string') {
       await cfg.update('customProviderWhisperModel', payload.whisperModel.trim(), vscode.ConfigurationTarget.Global);
     }
@@ -20389,13 +21314,146 @@ function activate(context: import('vscode').ExtensionContext) {
     }
     await syncCustomProviderEnv();
     broadcastVoice();
-    return { ok: true };
+    return { ok: true, normalizedBaseUrl: norm.normalizedBaseUrl };
   };
   const clearCustomProviderKey = async () => {
     await context.secrets.delete(CUSTOM_PROVIDER_SECRET_KEY);
     vaultSync.noteLocalChange([CUSTOM_PROVIDER_SECRET_KEY]);
     await syncCustomProviderEnv();
     broadcastVoice();
+  };
+  const testCustomProvider = async (payload: AnyRecord = {}) => {
+    const cfg = vscode.workspace.getConfiguration('aiChatPanel');
+    const inputUrl = String(payload.baseUrl || cfg.get('customProviderBaseUrl', '') || '').trim();
+    if (!inputUrl) return { ok: false, error: 'Enter a server IP, host:port, or URL (e.g. 100.64.0.7:8378).' };
+    const norm = normalizeVoiceServerInput(inputUrl);
+    if ('error' in norm) return { ok: false, error: norm.error };
+    if (!norm.parsed) return { ok: false, error: 'Enter a valid server URL.' };
+    const { rawUrl, parsed, normalizedBaseUrl } = norm;
+    const apiKey = String(payload.apiKey || '').trim() || String((await context.secrets.get(CUSTOM_PROVIDER_SECRET_KEY)) || '').trim();
+    const headers: Record<string, string> = apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
+    const started = Date.now();
+    const finalizeSuccess = async (result: AnyRecord) => {
+      if (payload.autoSave === true) {
+        const existingModel = typeof payload.whisperModel === 'string' ? payload.whisperModel.trim() : String(cfg.get('customProviderWhisperModel', '') || '').trim();
+        const whisperModel = existingModel && existingModel !== 'whisper-1' ? existingModel : (result.model || existingModel);
+        await saveCustomProvider({
+          baseUrl: result.normalizedBaseUrl || normalizedBaseUrl,
+          apiKey: payload.apiKey,
+          whisperModel,
+          ...(typeof payload.chatModel === 'string' ? { chatModel: payload.chatModel } : {}),
+        });
+        return { ...result, model: whisperModel || result.model, saved: true };
+      }
+      return result;
+    };
+
+    let healthInfo: AnyRecord | null = null;
+    try {
+      const hRes = await fetch(`${parsed.origin}/health`, { signal: AbortSignal.timeout(4000) });
+      const hJson: any = await hRes.json().catch(() => null);
+      if (hJson && typeof hJson === 'object' && (hJson.service === 'clanker-voice-server' || hJson.engine === 'parakeet')) {
+        healthInfo = hJson;
+        if (!hRes.ok || hJson.ready === false) {
+          return {
+            ok: false,
+            normalizedBaseUrl,
+            engine: String(hJson.engine || 'parakeet'),
+            model: String(hJson.model || ''),
+            error: `Server reachable, but ${hJson.label || hJson.model || 'Parakeet'} is still downloading or warming up.`,
+          };
+        }
+      }
+    } catch { /* Non-Clanker OpenAI-compatible servers may not expose /health; continue to /models */ }
+
+    const candidateUrls = normalizedBaseUrl === rawUrl ? [`${rawUrl}/models`] : [`${normalizedBaseUrl}/models`, `${rawUrl}/models`];
+    let lastErr = '';
+    for (const modelsUrl of candidateUrls) {
+      try {
+        const res = await fetch(modelsUrl, { headers, signal: AbortSignal.timeout(6000) });
+        const latencyMs = Date.now() - started;
+        if (res.status === 401 || res.status === 403) {
+          return { ok: false, needsAuth: true, latencyMs, normalizedBaseUrl, error: `Server requires a Bearer token / API key (HTTP ${res.status}).` };
+        }
+        if (!res.ok) {
+          lastErr = `Server responded with HTTP ${res.status}.`;
+          continue;
+        }
+        const data: any = await res.json().catch(() => ({}));
+        const models: string[] = Array.isArray(data?.data)
+          ? data.data.map((m: any) => String(m?.id || '').trim()).filter(Boolean)
+          : [];
+        const detectedModel = String(healthInfo?.model || models.find((m) => /parakeet|whisper|stt|transcrib/i.test(m)) || models[0] || '');
+        const resolvedBase = modelsUrl.replace(/\/models$/, '');
+        return await finalizeSuccess({
+          ok: true,
+          latencyMs,
+          normalizedBaseUrl: resolvedBase,
+          engine: String(healthInfo?.engine || 'openai-compat'),
+          label: String(healthInfo?.label || ''),
+          model: detectedModel,
+          models: models.slice(0, 12),
+        });
+      } catch (err: any) {
+        lastErr = err?.name === 'TimeoutError'
+          ? 'Connection timed out. Check the IP/port and Tailscale or firewall rules.'
+          : (err?.message || 'Could not reach server.');
+      }
+    }
+    if (healthInfo?.ready) {
+      return await finalizeSuccess({
+        ok: true,
+        latencyMs: Date.now() - started,
+        normalizedBaseUrl,
+        engine: String(healthInfo.engine || 'parakeet'),
+        label: String(healthInfo.label || ''),
+        model: String(healthInfo.model || ''),
+        models: healthInfo.model ? [String(healthInfo.model)] : [],
+      });
+    }
+    return { ok: false, normalizedBaseUrl, error: lastErr || 'Could not reach server.' };
+  };
+  const discoverCustomProviders = async () => {
+    const cfg = vscode.workspace.getConfiguration('aiChatPanel');
+    const seen = new Set<string>();
+    const targets: Array<{ origin: string; hostLabel: string }> = [];
+    const addTarget = (origin: string, hostLabel: string) => {
+      const clean = origin.replace(/\/+$/, '');
+      if (!clean || seen.has(clean)) return;
+      seen.add(clean);
+      targets.push({ origin: clean, hostLabel });
+    };
+    addTarget('http://127.0.0.1:8378', 'This computer');
+    for (const node of remoteNodes?.known || []) {
+      const rawHost = String(node?.host || '').trim().replace(/^[^@]+@/, '');
+      if (!rawHost) continue;
+      const hostOnly = rawHost.includes(':') && !rawHost.startsWith('[') ? `[${rawHost}]` : rawHost;
+      addTarget(`http://${hostOnly}:8378`, String(node?.label || rawHost));
+    }
+    const savedNorm = normalizeVoiceServerInput(cfg.get('customProviderBaseUrl', ''));
+    if (!('error' in savedNorm) && savedNorm.parsed) {
+      addTarget(savedNorm.parsed.origin, savedNorm.parsed.host);
+    }
+    const found = await Promise.all(targets.map(async ({ origin, hostLabel }) => {
+      const started = Date.now();
+      try {
+        const res = await fetch(`${origin}/health`, { signal: AbortSignal.timeout(1200) });
+        const json: any = await res.json().catch(() => null);
+        if (json && typeof json === 'object' && (json.service === 'clanker-voice-server' || json.engine === 'parakeet')) {
+          return {
+            baseUrl: `${origin}/v1`,
+            hostLabel,
+            label: String(json.label || json.model || 'Clanker Voice Server'),
+            model: String(json.model || ''),
+            engine: String(json.engine || 'parakeet'),
+            ready: res.ok && json.ready !== false,
+            latencyMs: Date.now() - started,
+          };
+        }
+      } catch {}
+      return null;
+    }));
+    return found.filter(Boolean);
   };
   vaultSyncCustomProviderReload = syncCustomProviderEnv;
   vaultSyncBroadcastVoice = () => broadcastVoice();
@@ -20692,7 +21750,7 @@ function activate(context: import('vscode').ExtensionContext) {
     },
   });
   const launcherDeps = {
-    settingsFile, settingsSync, vaultSync, groqAccount, colabAccounts, saveCustomProvider, clearCustomProviderKey, resetCredits, broadcastResets, localStt, localDecision, getVoice: voiceState, checkHotkeyConflicts, startHotkeyProbe, stopHotkeyProbe, setupLinuxPortal, listMicDevices: () => voiceCapture.probe(), startMicTest, stopMicTest, routing, cloudWarmup,
+    settingsFile, settingsSync, vaultSync, groqAccount, colabAccounts, saveCustomProvider, testCustomProvider, discoverCustomProviders, clearCustomProviderKey, resetCredits, broadcastResets, localStt, localDecision, getVoice: voiceState, checkHotkeyConflicts, startHotkeyProbe, stopHotkeyProbe, setupLinuxPortal, listMicDevices: () => voiceCapture.probe(), startMicTest, stopMicTest, routing, cloudWarmup,
     cliHub, cliAccounts, geminiAccounts, geminiApiKeys, knowledge, providerAccounts, chatStore, projects, chatWindowManager, schedulerQueue, getModels, getPermissionMode, watchdog, notifySchedulerQueue, renameChat,
     getServices, getSessionWarmup: () => sessionWarmup.snapshot(), configureTelegram, disconnectTelegram, startTunnel: () => tunnel.start(), stopTunnel: () => tunnel.stop(), remoteGateway,
     getTelegramBridge: () => telegram, sessionManager, getCostMeter: () => costMeter, authGate,
@@ -20907,6 +21965,16 @@ function activate(context: import('vscode').ExtensionContext) {
       return getRemotePlaceActionsMod().openElsewhere(host, null, host.placeTools()).catch((error: Error) => void vscode.window.showWarningMessage(error.message));
     }),
     vscode.commands.registerCommand('aiChatPanel.chooseProject', () => chatWindowManager.getOrCreateActive().chooseProject()),
+    vscode.commands.registerCommand('aiChatPanel.claude3dBuilds', async () => {
+      const prompt = await vscode.window.showInputBox({
+        title: 'Claude 3D Builds',
+        prompt: 'Describe the 3D object to build on claude.ai (leave blank to just watch Downloads)',
+        placeHolder: 'e.g. Raspberry Pi 5 snap-fit enclosure with vent slots and M2.5 standoffs',
+      });
+      if (prompt === undefined) return;
+      const host = chatWindowManager.getOrCreateActive();
+      await host.claude3dCommand(prompt.trim() ? prompt.trim() : 'watch');
+    }),
     vscode.commands.registerCommand('aiChatPanel.switchGeminiAccount', async () => switchAccountFor('gemini')),
     vscode.commands.registerCommand('aiChatPanel.switchProviderAccount', async () => {
       const picked = await vscode.window.showQuickPick(

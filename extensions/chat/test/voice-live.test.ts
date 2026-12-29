@@ -70,6 +70,45 @@ test('LiveDictationSession emits interim text while speaking and commits punctua
   assert.equal(updates.at(-1)?.committed, 'Hello world.');
 });
 
+test('LiveDictationSession applies live postProcess to interim/committed text while preserving rawTranscript', async () => {
+  let clock = 2000;
+  const updates: Array<{ committed: string; interim: string; state: string }> = [];
+  const { createLiveDictionaryCorrector } = require('../lib/voice-dictionary-correct.ts');
+  const corrector = createLiveDictionaryCorrector({
+    terms: [
+      { term: 'Clanker UI', source: 'manual' },
+      { term: 'Parakeet', source: 'manual' },
+    ],
+    aliases: [['nano by nano', 'Nano Banana']],
+  });
+
+  const session = new LiveDictationSession({
+    now: () => clock,
+    interimIntervalMs: 500,
+    pauseCommitMs: 600,
+    minSpeechMs: 250,
+    postProcess: (text: string) => corrector.correct(text),
+    onUpdate: (u: any) => updates.push(u),
+    transcribeWav: async (_wav: Buffer, { interim }: { interim: boolean }) => (
+      interim ? 'Use Parakit in Tanker UI' : 'Use Parakit in Tanker UI with nano by nano.'
+    ),
+  });
+
+  session.push(makePcm(200), { level: 0.01 });
+  clock += 300;
+  session.push(makePcm(300), { level: 0.5 });
+  clock += 550;
+  session.push(makePcm(350), { level: 0.5 });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.ok(updates.some((u) => u.state === 'streaming' && u.interim === 'Use Parakeet in Clanker UI'));
+
+  clock += 650;
+  session.push(makePcm(650), { level: 0.01 });
+  const final = await session.finish();
+  assert.equal(final.text, 'Use Parakeet in Clanker UI with Nano Banana.');
+  assert.equal(final.rawTranscript, 'Use Parakit in Tanker UI with nano by nano.');
+});
+
 test('LiveDictationSession cancel aborts in-flight work and clears state', async () => {
   let aborted = false;
   const session = new LiveDictationSession({
@@ -286,4 +325,41 @@ test('HiddenDictationSession falls back cleanly when a background chunk fails or
   assert.equal(aborted, true);
   const cancelRes = await cancelling.finish();
   assert.equal(cancelRes.used, false);
+});
+
+test('LiveDictationSession snapshot() and setCommitted() carry live user edits across chats and subsequent phrases', async () => {
+  let clock = 1000;
+  let call = 0;
+  const session = new LiveDictationSession({
+    now: () => clock,
+    interimIntervalMs: 500,
+    pauseCommitMs: 600,
+    minSpeechMs: 250,
+    transcribeWav: async (_wav: Buffer, { interim }: { interim: boolean }) => {
+      call += 1;
+      if (call === 1 && !interim) return 'Fix the flowchart';
+      if (interim) return 'on Windows';
+      return 'on Windows now.';
+    },
+  });
+
+  // Phrase 1 commits
+  session.push(makePcm(300), { level: 0.5 });
+  clock += 650;
+  session.push(makePcm(650), { level: 0.01 });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.deepEqual(session.snapshot(), { committed: 'Fix the flowchart', interim: '' });
+
+  // Phrase 2 starts streaming (gray interim) while user live-edits the committed white text
+  clock += 300;
+  session.push(makePcm(300), { level: 0.5 });
+  clock += 550;
+  session.push(makePcm(350), { level: 0.5 });
+  await new Promise((r) => setTimeout(r, 15));
+  session.setCommitted('Fix the diagram');
+  assert.deepEqual(session.snapshot(), { committed: 'Fix the diagram', interim: 'on Windows' });
+
+  // Phrase 2 finishes and appends onto the user's edited text
+  const final = await session.finish();
+  assert.equal(final.text, 'Fix the diagram on Windows now.');
 });

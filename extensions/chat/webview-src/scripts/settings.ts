@@ -431,7 +431,7 @@
         if (mode === 'custom' && appliedByRecommended.has(key)) { if (on) setOption(key, type, false); appliedByRecommended.delete(key); }
       }
       if (mode === 'recommended' && !detailAppliedByRecommended) {
-        const cur = Math.min(5, Math.max(1, Math.round(Number(document.body.dataset.detailLevel || window.DETAIL_LEVEL) || 3)));
+        const cur = Math.min(5, Math.max(1, Math.round(Number(document.body.dataset.detailLevel || window.DETAIL_LEVEL) || 2)));
         if (cur !== 2) {
           detailBeforeRecommended = cur;
           setDetail(2);
@@ -774,20 +774,20 @@
             </div>
           </div>
           <div class="cs-row cs-row-wrap">
-            <div class="cs-info"><span class="cs-title">Content detail level</span><span class="cs-desc" data-role="detailLevelDesc">Level 3 (Balanced) — answers, media, thoughts, and the current tool steps. Also draggable live on the right sidebar.</span></div>
+            <div class="cs-info"><span class="cs-title">Content detail level</span><span class="cs-desc" data-role="detailLevelDesc">Level 2 (Clean) — default view with Update To-Dos checklists, the latest thought once it is newer than the last to-do update, and collapsed step summaries. Also draggable live on the right sidebar.</span></div>
             <div class="time-format-picker pill-track" data-role="detailLevelPills" role="radiogroup" aria-label="Content detail level">
               <button type="button" class="format-pill" data-detail="1" title="Minimal: answers, media & approvals only">1</button>
-              <button type="button" class="format-pill" data-detail="2" title="Clean: + checklists, latest thought & step summaries">2</button>
-              <button type="button" class="format-pill active" data-detail="3" title="Balanced (default): + thoughts & current steps">3</button>
+              <button type="button" class="format-pill active" data-detail="2" title="Clean (default): + checklists, latest thought & step summaries">2</button>
+              <button type="button" class="format-pill" data-detail="3" title="Balanced: + thoughts & current steps">3</button>
               <button type="button" class="format-pill" data-detail="4" title="Detailed: + unfolded steps & full metadata">4</button>
               <button type="button" class="format-pill" data-detail="5" title="Everything: + diagnostic & raw harness events">5</button>
             </div>
           </div>
           <div class="cs-row cs-row-wrap">
-            <div class="cs-info"><span class="cs-title">Ctrl+Enter while running</span><span class="cs-desc" data-role="ctrlEnterDesc">Sends a follow-up or side question without interrupting the active turn. Ctrl+Shift+Enter interrupts.</span></div>
+            <div class="cs-info"><span class="cs-title">Ctrl+Enter while running</span><span class="cs-desc" data-role="ctrlEnterDesc">Sends without interrupting — the AI answers questions inline, or silently pauses and pivots if you ask for a change. Ctrl+Shift+Enter always interrupts.</span></div>
             <div class="time-format-picker pill-track" data-role="ctrlEnterPills" role="radiogroup" aria-label="Ctrl+Enter while running">
-              <button type="button" class="format-pill active" data-ctrl-enter="steer" role="radio" aria-checked="true" title="Keep running commands alive and send a mid-turn steer or side question">Keep running</button>
-              <button type="button" class="format-pill" data-ctrl-enter="interrupt" role="radio" aria-checked="false" title="Stop the running turn first and start the new prompt immediately">Interrupt</button>
+              <button type="button" class="format-pill active" data-ctrl-enter="steer" role="radio" aria-checked="true" title="Send without interrupting; the AI answers questions inline or silently pivots on change requests">Keep running</button>
+              <button type="button" class="format-pill" data-ctrl-enter="interrupt" role="radio" aria-checked="false" title="Always stop the running turn first and start the new prompt immediately">Interrupt</button>
             </div>
           </div>
           <div class="cs-row">
@@ -1479,7 +1479,16 @@
     </div>
 
     <div class="cs-pane" data-pane="developer" role="tabpanel" hidden>
-      <div class="cs-pane-head"><h3 class="cs-pane-title">Developer</h3><p class="cs-pane-sub">Event diagnostics, raw agent logs, JSON settings, and recovery.</p></div>
+      <div class="cs-pane-head"><h3 class="cs-pane-title">Developer</h3><p class="cs-pane-sub">Generative UI experiments, event diagnostics, raw agent logs, and recovery.</p></div>
+      <div class="cs-grp">
+        <div class="cs-grp-head"><span class="cs-grp-title">Experimental</span></div>
+        <section class="cs-card">
+          <div class="cs-row">
+            <div class="cs-info"><span class="cs-title">Let AI invent generative UI</span><span class="cs-desc">Encourages agents to design and render bespoke inline visuals from scratch inside Clanker’s zero-network sandbox (<code>clanker-widget</code>) instead of sticking to preset JSON blocks. Click <b>Promote</b> on any invention you love to turn it into a permanent Clanker block.</span></div>
+            <button class="cs-switch" data-role="experimentalFreeformUi" role="switch" aria-checked="false" aria-label="Let AI invent generative UI" type="button"></button>
+          </div>
+        </section>
+      </div>
       <div class="cs-grp">
         <div class="cs-grp-head"><span class="cs-grp-title">Diagnostics</span></div>
         <section class="cs-card">
@@ -1674,7 +1683,7 @@
             <div class="voice-provider-picker pill-track" role="radiogroup" aria-label="Transcription backend">
               <button class="provider-pill active" data-provider="groq" type="button">Groq</button>
               <button class="provider-pill" data-provider="cloudflare" type="button">Cloudflare</button>
-              <button class="provider-pill" data-provider="custom" type="button">Custom</button>
+              <button class="provider-pill" data-provider="custom" type="button">Server</button>
               <button class="provider-pill" data-provider="local" type="button">Local</button>
             </div>
           </div>
@@ -1697,25 +1706,52 @@
           </div>
           <div class="cs-voice-custom" data-role="voiceCustomPanel" hidden>
             <div class="cs-row cs-row-wrap">
-              <div class="cs-info"><span class="cs-title">OpenAI-compatible base URL</span><span class="cs-desc">Works with OpenAI, Mistral, Together, Fireworks, OpenRouter, or local Ollama/faster-whisper servers.</span></div>
-              <input class="cs-field" data-role="customProviderUrl" type="url" placeholder="https://api.openai.com/v1" autocomplete="off" spellcheck="false" aria-label="Custom provider base URL">
-            </div>
-            <div class="cs-row cs-row-wrap">
-              <div class="cs-info"><span class="cs-title">API key</span><span class="cs-desc" data-role="customProviderKeyDesc">Stored in VS Code SecretStorage (optional for local loopback servers).</span></div>
-              <div class="cs-actions">
-                <input class="cs-field" data-role="customProviderKey" type="password" placeholder="Paste API key…" autocomplete="off" spellcheck="false" aria-label="Custom provider API key">
-                <button class="cs-btn is-quiet is-small" data-role="customProviderClearKey" type="button" hidden>Remove key</button>
+              <div class="cs-info">
+                <div class="cs-title-line"><span class="cs-title">Voice server</span><span class="cs-tag" data-role="customProviderTag">Not configured</span></div>
+                <span class="cs-desc">Paste an IP, host:port, or URL — port <code>8378</code>, <code>/v1</code>, and model are detected automatically.</span>
+              </div>
+              <div class="cs-actions cs-voice-connect-bar">
+                <input class="cs-field cs-voice-url-field" data-role="customProviderUrl" type="text" inputmode="url" placeholder="100.x.x.x:8378 or https://…" autocomplete="off" spellcheck="false" aria-label="Voice server address or URL">
+                <button class="cs-btn is-quiet is-small" data-role="customProviderScan" type="button" title="Scan this computer and paired Tailscale/LAN peers for a running voice server">Scan</button>
+                <button class="cs-btn is-primary is-small" data-role="customProviderConnect" type="button">Connect</button>
               </div>
             </div>
-            <div class="cs-row cs-row-wrap">
-              <div class="cs-info"><span class="cs-title">Models</span><span class="cs-desc">Audio transcription model &amp; optional cleanup/chat model.</span></div>
-              <div class="cs-actions">
-                <input class="cs-field" data-role="customProviderWhisper" type="text" placeholder="whisper-1" autocomplete="off" spellcheck="false" aria-label="Custom Whisper model">
-                <input class="cs-field" data-role="customProviderChat" type="text" placeholder="gpt-4o-mini" autocomplete="off" spellcheck="false" aria-label="Custom chat model">
-                <button class="cs-btn is-primary is-small" data-role="customProviderSave" type="button">Save</button>
-              </div>
-            </div>
+            <div class="cs-voice-discovered" data-role="voiceServerDiscovered" hidden></div>
             <p class="cs-status" data-role="customProviderStatus" role="status"></p>
+            <details class="cs-voice-advanced" data-role="voiceServerAdvanced">
+              <summary class="cs-voice-host-summary">Auth &amp; model overrides</summary>
+              <div class="cs-voice-advanced-body">
+                <div class="cs-row cs-row-wrap">
+                  <div class="cs-info"><span class="cs-title">Bearer token / API key</span><span class="cs-desc" data-role="customProviderKeyDesc">Optional on Tailscale/LAN. Stored in SecretStorage and synced to your devices.</span></div>
+                  <div class="cs-actions">
+                    <input class="cs-field" data-role="customProviderKey" type="password" placeholder="Optional token or API key…" autocomplete="new-password" data-1p-ignore data-lpignore="true" spellcheck="false" aria-label="Custom provider API key">
+                    <button class="cs-btn is-quiet is-small" data-role="customProviderClearKey" type="button" hidden>Remove key</button>
+                  </div>
+                </div>
+                <div class="cs-row cs-row-wrap">
+                  <div class="cs-info"><span class="cs-title">Model overrides</span><span class="cs-desc">Auto-detected on Connect. Override only if your server hosts multiple models.</span></div>
+                  <div class="cs-actions">
+                    <input class="cs-field" data-role="customProviderWhisper" type="text" placeholder="parakeet-tdt-0.6b-v3" autocomplete="off" spellcheck="false" aria-label="Custom transcription model">
+                    <input class="cs-field" data-role="customProviderChat" type="text" placeholder="Optional chat model" autocomplete="off" spellcheck="false" aria-label="Custom chat model">
+                    <button class="cs-btn is-quiet is-small" data-role="customProviderSave" type="button">Save overrides</button>
+                  </div>
+                </div>
+              </div>
+            </details>
+            <details class="cs-voice-host-guide">
+              <summary class="cs-voice-host-summary">Don&rsquo;t have a server yet? Host Parakeet on Unraid / Docker</summary>
+              <div class="cs-voice-host-body">
+                <p class="cs-voice-host-note">Runs <code>parakeet-tdt-0.6b-v3</code> once on port <code>8378</code> and caches the ~672 MB model in <code>/data</code> (map to <code>/mnt/user/appdata/clanker-voice</code> on Unraid). Bind to your Tailscale IP to keep it private.</p>
+                <div class="cs-voice-host-cmd">
+                  <code data-role="voiceServerDockerCmd">docker compose -f deploy/voice-server/docker-compose.yml up -d --build</code>
+                  <button class="cs-btn is-quiet is-small" data-role="voiceServerCopyDocker" type="button">Copy</button>
+                </div>
+                <div class="cs-voice-host-cmd">
+                  <code data-role="voiceServerNodeCmd">npm run voice:server -- --port 8378</code>
+                  <button class="cs-btn is-quiet is-small" data-role="voiceServerCopyNode" type="button">Copy</button>
+                </div>
+              </div>
+            </details>
           </div>
           <div class="cs-voice-local" data-role="voiceLocalPanel" hidden>
             <div class="cs-row">
@@ -3398,7 +3434,7 @@
       if (cadProgLibraryEl.open) renderCadProgramLibrary(window.CAD_PROGRAM_ORIENTATIONS || {});
     });
     cadProgLibFilter?.addEventListener('input', () => renderCadProgramLibrary(window.CAD_PROGRAM_ORIENTATIONS || {}));
-    let currentDetail = Math.min(5, Math.max(1, Math.round(Number(window.DETAIL_LEVEL) || 3)));
+    let currentDetail = Math.min(5, Math.max(1, Math.round(Number(window.DETAIL_LEVEL) || 2)));
     const updateLookMeta = () => setTabMeta('tabMetaLook', `L${currentDetail}`);
     const permissionPills = stage.querySelectorAll('.permission-pill');
     const PERM_LABELS = { ask: 'Ask', auto: 'Auto', fullAccess: 'Full Access' };
@@ -5819,15 +5855,19 @@
     const devPaneEl = stage.querySelector('[data-pane="developer"]');
     const useDevIsland = Boolean(devPaneEl && window.ClankerUi?.settingsDeveloper?.mount);
     let devIslandMounted = false;
-    let pendingDevFlags: { flagUnrenderedEvents: boolean; formattingLog: boolean } | null = null;
+    let pendingDevFlags: { flagUnrenderedEvents: boolean; formattingLog: boolean; experimentalFreeformUi: boolean } | null = null;
     let pendingDevSettingsFileResult: any = null;
     let pendingDevRepairResult: any = null;
     const ensureDevIsland = () => {
       if (!useDevIsland || devIslandMounted) return;
       devIslandMounted = true;
+      let devFlagOn = false;
+      let devFreeformOn = false;
+      const syncDevTabMeta = () => setTabMeta('tabMetaDeveloper', [devFreeformOn ? 'Freeform UI' : '', devFlagOn ? 'Flagging on' : ''].filter(Boolean).join(' · '));
       window.ClankerUi.settingsDeveloper.mount(devPaneEl, {
         postMessage: (msg) => vscode.postMessage(msg),
-        onFlagUnrenderedChange: (enabled) => setTabMeta('tabMetaDeveloper', enabled ? 'Flagging on' : ''),
+        onFlagUnrenderedChange: (enabled) => { devFlagOn = enabled; syncDevTabMeta(); },
+        onFreeformUiChange: (enabled) => { devFreeformOn = enabled; (window as any).CLANKER_FREEFORM_UI = enabled; syncDevTabMeta(); },
         resetIconHtml: ICON.reset,
         trashIconHtml: ICON.trash,
       });
@@ -5899,7 +5939,12 @@
       }
       setTabMeta('tabMetaChats', services.chatFolders === false ? 'Folders off' : '');
       setTabMeta('tabMetaUsage', resetCreditsCount ? `${resetCreditsCount} reset${resetCreditsCount === 1 ? '' : 's'}` : (services.autoContinueOnLimit !== false ? 'Auto-continue' : 'Manual'));
-      setTabMeta('tabMetaDeveloper', services.flagUnrenderedEvents === true ? 'Flagging on' : '');
+      const devMetaParts = [
+        services.experimentalFreeformUi === true ? 'Freeform UI' : '',
+        services.flagUnrenderedEvents === true ? 'Flagging on' : '',
+      ].filter(Boolean);
+      setTabMeta('tabMetaDeveloper', devMetaParts.join(' · '));
+      (window as any).CLANKER_FREEFORM_UI = services.experimentalFreeformUi === true;
 
       $('statusBar').setAttribute('aria-checked', String(Boolean(services.statusBar)));
       $('autoContinueOnLimit').setAttribute('aria-checked', String(services.autoContinueOnLimit !== false));
@@ -5919,17 +5964,19 @@
         const nextFlags = {
           flagUnrenderedEvents: services.flagUnrenderedEvents === true,
           formattingLog: services.formattingLog === true,
+          experimentalFreeformUi: services.experimentalFreeformUi === true,
         };
         if (devIslandMounted) window.ClankerUi.settingsDeveloper.setFlags(nextFlags);
         else pendingDevFlags = nextFlags;
       } else {
         $('flagUnrenderedEvents').setAttribute('aria-checked', String(services.flagUnrenderedEvents === true));
         $('formattingLog').setAttribute('aria-checked', String(services.formattingLog === true));
+        $('experimentalFreeformUi')?.setAttribute('aria-checked', String(services.experimentalFreeformUi === true));
       }
       renderSystemPrompt(services.systemPrompt);
       renderPromptInjections(services.promptInjections, services.systemPrompt);
       renderFormattingPrompt(services.formattingPrompt);
-      syncDetailSetting(services.detailLevel ?? window.DETAIL_LEVEL ?? 3);
+      syncDetailSetting(services.detailLevel ?? window.DETAIL_LEVEL ?? 2);
       $('railProjectFolders').setAttribute('aria-checked', String((services.rail ?? window.RAIL_LIMITS)?.projectFolders !== false));
       if (services.rail) for (const [key, value] of [['railProjects', services.rail.projects], ['railChats', services.rail.chats]]) setRailSelect($(key), value);
       renderWarmup(services.sessionWarmup);
@@ -6313,14 +6360,14 @@
     });
     const DETAIL_DESC = {
       1: 'Level 1 (Minimal) — answers, current Update To-Dos progress, media, and approvals only.',
-      2: 'Level 2 (Clean) — + Update To-Dos checklists, the latest thought once it is newer than the last to-do update, and collapsed step summaries.',
-      3: 'Level 3 (Balanced) — default view with the current thought and active steps; earlier thoughts and steps roll into a single collapsed step count.',
+      2: 'Level 2 (Clean) — default view with Update To-Dos checklists, the latest thought once it is newer than the last to-do update, and collapsed step summaries.',
+      3: 'Level 3 (Balanced) — + current thought and active steps; earlier thoughts and steps roll into a single collapsed step count.',
       4: 'Level 4 (Detailed) — unfolds step bundles and shows full durations, token context, counts, and model chips.',
       5: 'Level 5 (Everything) — unfiltered diagnostic view including raw/flagged provider events.',
     };
     const detailPills = [...stage.querySelectorAll('[data-detail]')];
     function syncDetailSetting(level) {
-      const lvl = Math.min(5, Math.max(1, Math.round(Number(level) || 3)));
+      const lvl = Math.min(5, Math.max(1, Math.round(Number(level) || 2)));
       currentDetail = lvl;
       updateLookMeta();
       for (const pill of detailPills) {
@@ -6329,7 +6376,7 @@
         pill.setAttribute('aria-checked', String(active));
       }
       const desc = $('detailLevelDesc');
-      if (desc) desc.textContent = DETAIL_DESC[lvl] || DETAIL_DESC[3];
+      if (desc) desc.textContent = DETAIL_DESC[lvl] || DETAIL_DESC[2];
     }
     for (const pill of detailPills) {
       pill.addEventListener('click', () => {
@@ -6339,10 +6386,10 @@
       });
     }
     window.addEventListener('clanker-detail-changed', (ev) => syncDetailSetting(ev.detail?.level));
-    syncDetailSetting(window.DETAIL_LEVEL ?? 3);
+    syncDetailSetting(window.DETAIL_LEVEL ?? 2);
     const CTRL_ENTER_DESC = {
-      steer: 'Sends a follow-up or side question without interrupting the active turn. Ctrl+Shift+Enter interrupts.',
-      interrupt: 'Stops the running turn first and starts your new prompt immediately. Ctrl+Shift+Enter keeps it running.',
+      steer: 'Sends without interrupting — the AI answers questions inline, or silently pauses and pivots if you ask for a change. Ctrl+Shift+Enter always interrupts.',
+      interrupt: 'Always stops the running turn first and starts your new prompt immediately. Ctrl+Shift+Enter keeps it running.',
     };
     const ctrlEnterPills = [...stage.querySelectorAll('[data-ctrl-enter]')];
     function syncCtrlEnterSetting(mode) {
@@ -6391,8 +6438,17 @@
       $('flagUnrenderedEvents').addEventListener('click', () => {
         const enabled = $('flagUnrenderedEvents').getAttribute('aria-checked') !== 'true';
         $('flagUnrenderedEvents').setAttribute('aria-checked', String(enabled));
-        setTabMeta('tabMetaDeveloper', enabled ? 'Flagging on' : '');
+        const freeformOn = $('experimentalFreeformUi')?.getAttribute('aria-checked') === 'true';
+        setTabMeta('tabMetaDeveloper', [freeformOn ? 'Freeform UI' : '', enabled ? 'Flagging on' : ''].filter(Boolean).join(' · '));
         vscode.postMessage({ type: 'setFlagUnrenderedEvents', enabled });
+      });
+      $('experimentalFreeformUi')?.addEventListener('click', () => {
+        const enabled = $('experimentalFreeformUi').getAttribute('aria-checked') !== 'true';
+        $('experimentalFreeformUi').setAttribute('aria-checked', String(enabled));
+        (window as any).CLANKER_FREEFORM_UI = enabled;
+        const flagOn = $('flagUnrenderedEvents').getAttribute('aria-checked') === 'true';
+        setTabMeta('tabMetaDeveloper', [enabled ? 'Freeform UI' : '', flagOn ? 'Flagging on' : ''].filter(Boolean).join(' · '));
+        vscode.postMessage({ type: 'setExperimentalFreeformUi', enabled });
       });
     }
     for (const pill of chatIconPills) {
@@ -6512,13 +6568,13 @@
     const PROVIDER_TEXT = {
       groq: 'Fast cloud transcription via Groq (spills to Cloudflare or Custom if rate-limited).',
       cloudflare: 'Cloud transcription via Cloudflare Workers AI (Whisper Turbo or Deepgram Nova-3), reusing your Cloudflare credentials.',
-      custom: 'Any OpenAI-compatible transcription & cleanup endpoint (OpenAI, Mistral, Together, local server).',
+      custom: 'Stream audio to your own self-hosted Parakeet server (Unraid / Docker / home PC) or any OpenAI-compatible endpoint.',
       local: 'Private on-device transcription with Whisper or NVIDIA Parakeet. With Parakeet, text appears while you speak, unless you choose Format with LLM.',
     };
     const DEFAULT_LOCAL_MODEL_ID = 'parakeet-tdt-0.6b-v3';
     const FALLBACK_LOCAL_MODELS = [
-      { id: 'parakeet-tdt-0.6b-v3', label: 'NVIDIA Parakeet v3', group: 'multilingual', languages: '25 European', engine: 'sherpa', recommended: true, quality: 5, speed: 5, footprint: 3, sizeMb: 672, ramGb: 1.3, description: 'Recommended default: fast live dictation across 25 European languages with punctuation. Dictionary applies with Format with LLM.' },
-      { id: 'parakeet-unified-en-0.6b', label: 'NVIDIA Parakeet EN', group: 'english', languages: 'English only', engine: 'sherpa', quality: 5, speed: 5, footprint: 3, sizeMb: 663, ramGb: 1.3, description: 'NVIDIA’s English-only model with punctuation and live dictation. Dictionary applies with Format with LLM.' },
+      { id: 'parakeet-tdt-0.6b-v3', label: 'NVIDIA Parakeet v3', group: 'multilingual', languages: '25 European', engine: 'sherpa', recommended: true, quality: 5, speed: 5, footprint: 3, sizeMb: 672, ramGb: 1.3, description: 'Recommended default: fast live dictation across 25 European languages with punctuation and live dictionary correction.' },
+      { id: 'parakeet-unified-en-0.6b', label: 'NVIDIA Parakeet EN', group: 'english', languages: 'English only', engine: 'sherpa', quality: 5, speed: 5, footprint: 3, sizeMb: 663, ramGb: 1.3, description: 'NVIDIA’s English-only model with punctuation, live dictation, and live dictionary correction.' },
       { id: 'large-v3-turbo', label: 'Whisper Large v3 Turbo', group: 'multilingual', languages: '99+ global', quality: 4, speed: 3, footprint: 4, sizeMb: 574, ramGb: 1.6, description: 'Broadest language coverage (99+ languages) with custom voice dictionary prompting.' },
       { id: 'small', label: 'Whisper Small', group: 'multilingual', languages: '99+ global', quality: 3, speed: 4, footprint: 1, sizeMb: 190, ramGb: 0.5, description: 'Lightweight multilingual fallback for low-RAM machines (~0.5 GB free RAM).' },
     ];
@@ -6831,7 +6887,16 @@
       $('customProviderClearKey').hidden = !cp.hasKey;
       $('customProviderKeyDesc').textContent = cp.hasKey
         ? `Saved in SecretStorage (${cp.maskedKey}). Leave blank to keep the saved key.`
-        : 'Stored in VS Code SecretStorage (optional for local loopback servers).';
+        : 'Optional on Tailscale/LAN. Stored in SecretStorage and synced to your devices.';
+      if ($('customProviderTag') && !$('customProviderTag').dataset.tested) {
+        const isParakeet = String(cp.whisperModel || '').toLowerCase().startsWith('parakeet');
+        setTag($('customProviderTag'), cp.baseUrl ? 'ok' : '', cp.baseUrl ? (isParakeet ? 'Parakeet server' : 'Configured') : 'Not configured');
+      }
+      if (provider === 'custom' && !voiceServerScannedOnce) {
+        voiceServerScannedOnce = true;
+        vscode.postMessage({ type: 'discoverCustomProviders' });
+      }
+      if (lastDiscoveredVoiceServers.length) renderDiscoveredVoiceServers(lastDiscoveredVoiceServers);
       $('voiceGroqModel').value = state.groqModel === 'whisper-large-v3' ? 'whisper-large-v3' : 'whisper-large-v3-turbo';
 
       const local = state.localStt || {};
@@ -7273,10 +7338,72 @@
         vscode.postMessage({ type: 'setVoiceProvider', provider });
       });
     }
+    let voiceServerScannedOnce = false;
+    let lastDiscoveredVoiceServers = [];
+    const renderDiscoveredVoiceServers = (servers) => {
+      lastDiscoveredVoiceServers = Array.isArray(servers) ? servers : [];
+      const box = $('voiceServerDiscovered');
+      if (!box) return;
+      if (!lastDiscoveredVoiceServers.length) {
+        box.hidden = true;
+        box.replaceChildren();
+        return;
+      }
+      const activeUrl = ($('customProviderUrl')?.value || voiceState?.customProvider?.baseUrl || '').trim().replace(/\/+$/, '');
+      const nodes = lastDiscoveredVoiceServers.map((srv) => {
+        const row = document.createElement('div');
+        const isCurrent = Boolean(activeUrl && srv.baseUrl.replace(/\/+$/, '') === activeUrl);
+        row.className = `cs-voice-found-row${isCurrent ? ' is-current' : ''}`;
+        const hostAddr = srv.baseUrl.replace(/^https?:\/\//, '').replace(/\/v1$/, '');
+        const info = document.createElement('div');
+        info.className = 'cs-voice-found-info';
+        const dot = document.createElement('span');
+        dot.className = `cs-voice-found-dot${srv.ready ? ' is-ready' : ''}`;
+        const text = document.createElement('div');
+        text.className = 'cs-voice-found-text';
+        const top = document.createElement('div');
+        top.className = 'cs-voice-found-top';
+        const name = document.createElement('span');
+        name.className = 'cs-voice-found-name';
+        name.textContent = srv.hostLabel || hostAddr;
+        const model = document.createElement('span');
+        model.className = 'cs-voice-found-model';
+        model.textContent = srv.label || 'Voice Server';
+        top.append(name, model);
+        const sub = document.createElement('span');
+        sub.className = 'cs-voice-found-meta';
+        sub.textContent = hostAddr;
+        text.append(top, sub);
+        info.append(dot, text);
+        const right = document.createElement('div');
+        right.className = 'cs-voice-found-right';
+        if (typeof srv.latencyMs === 'number') {
+          const ping = document.createElement('span');
+          ping.className = 'cs-voice-found-ping';
+          ping.textContent = `${srv.latencyMs} ms`;
+          right.append(ping);
+        }
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = isCurrent ? 'cs-btn is-quiet is-small cs-voice-found-active' : 'cs-btn is-primary is-small';
+        btn.textContent = isCurrent ? 'Connected' : 'Use';
+        btn.disabled = isCurrent;
+        btn.addEventListener('click', () => {
+          $('customProviderUrl').value = srv.baseUrl;
+          if (srv.model) $('customProviderWhisper').value = srv.model;
+          connectCustomProvider(srv.baseUrl);
+        });
+        right.append(btn);
+        row.append(info, right);
+        return row;
+      });
+      box.replaceChildren(...nodes);
+      box.hidden = false;
+    };
     const saveCustomProvider = () => {
       $('customProviderSave').disabled = true;
       $('customProviderStatus').className = 'cs-status';
-      $('customProviderStatus').textContent = 'Saving custom provider…';
+      $('customProviderStatus').textContent = 'Saving overrides…';
       vscode.postMessage({
         type: 'saveCustomProvider',
         baseUrl: $('customProviderUrl').value,
@@ -7285,10 +7412,60 @@
         chatModel: $('customProviderChat').value,
       });
     };
+    const connectCustomProvider = (overrideUrl?: string) => {
+      const url = typeof overrideUrl === 'string' ? overrideUrl : $('customProviderUrl').value;
+      if ($('customProviderConnect')) $('customProviderConnect').disabled = true;
+      if ($('customProviderSave')) $('customProviderSave').disabled = true;
+      $('customProviderStatus').className = 'cs-status';
+      $('customProviderStatus').textContent = 'Connecting to voice server…';
+      vscode.postMessage({
+        type: 'testCustomProvider',
+        baseUrl: url,
+        apiKey: $('customProviderKey').value,
+        whisperModel: $('customProviderWhisper').value,
+        chatModel: $('customProviderChat').value,
+        autoSave: true,
+      });
+    };
+    const scanVoiceServers = () => {
+      const btn = $('customProviderScan');
+      if (btn) { btn.disabled = true; btn.textContent = 'Scanning…'; }
+      $('customProviderStatus').className = 'cs-status';
+      $('customProviderStatus').textContent = 'Scanning this computer and paired devices on port 8378…';
+      vscode.postMessage({ type: 'discoverCustomProviders' });
+    };
     $('customProviderSave').addEventListener('click', saveCustomProvider);
+    $('customProviderConnect')?.addEventListener('click', () => connectCustomProvider());
+    $('customProviderScan')?.addEventListener('click', scanVoiceServers);
+    $('customProviderUrl')?.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        connectCustomProvider();
+      }
+    });
+    $('customProviderKey')?.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        connectCustomProvider();
+      }
+    });
     $('customProviderClearKey').addEventListener('click', () => {
       vscode.postMessage({ type: 'clearCustomProviderKey' });
     });
+    const wireCopyCmd = (btnRole: string, codeRole: string) => {
+      const btn = $(btnRole);
+      const code = $(codeRole);
+      if (!btn || !code) return;
+      btn.addEventListener('click', () => {
+        const text = code.textContent || '';
+        if (navigator.clipboard?.writeText) void navigator.clipboard.writeText(text).catch(() => {});
+        const prev = btn.textContent;
+        btn.textContent = 'Copied';
+        setTimeout(() => { btn.textContent = prev; }, 1400);
+      });
+    };
+    wireCopyCmd('voiceServerCopyDocker', 'voiceServerDockerCmd');
+    wireCopyCmd('voiceServerCopyNode', 'voiceServerNodeCmd');
     $('voiceGroqModel').addEventListener('change', () => {
       const model = $('voiceGroqModel').value;
       voiceState = { ...(voiceState || {}), groqModel: model };
@@ -7572,17 +7749,65 @@
         groqStatus(ok ? '' : `Could not check: ${error}`, ok ? '' : 'error');
       }
     }
-    function customProviderResult({ action, ok, error }) {
-      $('customProviderSave').disabled = false;
+    function customProviderDiscovered({ servers }) {
+      const btn = $('customProviderScan');
+      const wasManual = Boolean(btn?.disabled);
+      if (btn) { btn.disabled = false; btn.textContent = 'Scan'; }
+      renderDiscoveredVoiceServers(servers);
+      if (wasManual) {
+        const el = $('customProviderStatus');
+        if (Array.isArray(servers) && servers.length) {
+          el.className = 'cs-status is-ok';
+          el.textContent = `Found ${servers.length} running voice server${servers.length === 1 ? '' : 's'}. Click Use to connect.`;
+        } else {
+          el.className = 'cs-status';
+          el.textContent = 'No voice server responded on localhost or paired peers (port 8378). Paste its address above.';
+        }
+      }
+    }
+    function customProviderResult({ action, ok, error, latencyMs, model, label, normalizedBaseUrl, engine, needsAuth, saved }) {
+      if ($('customProviderSave')) $('customProviderSave').disabled = false;
+      if ($('customProviderConnect')) $('customProviderConnect').disabled = false;
       const el = $('customProviderStatus');
+      const tag = $('customProviderTag');
       if (action === 'clear') {
         el.className = 'cs-status is-ok';
         el.textContent = 'Saved API key removed.';
         return;
       }
+      if (action === 'connect' || action === 'test') {
+        if (tag) tag.dataset.tested = '1';
+        if (ok) {
+          if (normalizedBaseUrl && $('customProviderUrl')) $('customProviderUrl').value = normalizedBaseUrl;
+          const whisperInput = $('customProviderWhisper');
+          if (model && whisperInput && (!whisperInput.value.trim() || whisperInput.value.trim() === 'whisper-1')) {
+            whisperInput.value = model;
+          }
+          if (saved) $('customProviderKey').value = '';
+          const detail = [label || model || 'Connected', typeof latencyMs === 'number' ? `${latencyMs} ms` : ''].filter(Boolean).join(' · ');
+          if (tag) setTag(tag, 'ok', engine === 'parakeet' ? `Connected · ${label || 'Parakeet'}` : 'Connected');
+          el.className = 'cs-status is-ok';
+          el.textContent = saved ? `Connected & saved (${detail}).` : `Connected (${detail}).`;
+          if (lastDiscoveredVoiceServers.length) renderDiscoveredVoiceServers(lastDiscoveredVoiceServers);
+        } else {
+          if (tag) setTag(tag, 'err', needsAuth ? 'Auth required' : 'Unreachable');
+          el.className = 'cs-status is-error';
+          el.textContent = error || 'Could not reach voice server.';
+          if (needsAuth) {
+            const adv = $('voiceServerAdvanced') as HTMLDetailsElement | null;
+            if (adv) adv.open = true;
+            $('customProviderKey')?.focus();
+          }
+        }
+        return;
+      }
       el.className = `cs-status${ok ? ' is-ok' : ' is-error'}`;
-      el.textContent = ok ? 'Custom provider saved.' : (error || 'Could not save custom provider.');
-      if (ok) $('customProviderKey').value = '';
+      el.textContent = ok ? 'Voice server overrides saved.' : (error || 'Could not save server settings.');
+      if (ok) {
+        if (normalizedBaseUrl && $('customProviderUrl')) $('customProviderUrl').value = normalizedBaseUrl;
+        $('customProviderKey').value = '';
+        if (tag) delete tag.dataset.tested;
+      }
     }
     function localSpeech(state) {
       const stt = state?.localStt;
@@ -12241,7 +12466,7 @@
       if (msg?.error) probeState.error = msg.error;
       renderProbeUi();
     };
-    return { modules, typingPrefs, fleet, resets, quotas, cliStatus, cliConnections, colab: renderColab, geminiApiKeyError, geminiApiKeyRefreshed, showTab, syncSidebarControls, voice, hotkeyConflicts, hotkeyProbeHit, hotkeyProbeEnded, micDevices, micTestState, micTestChunk, stopMicTest, projectIcons, postTurnSettings, focusPostTurn, remoteGateway, remoteNodes, acpAgents, acpProbeResult, skills, skillEntry, openSkill, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, videoPresets, videoHarnessDocResult, videoRoutineInstalled, voiceDictionary, groqResult, customProviderResult, settingsFileResult, repairResult, routingResult, apiValue, usageHistory, secureRecipientsList, secureRecipientsError, secureKeygenResult, secureDecryptFilePicked, secureDecryptResult, clearSecureDialogs, secretDropState, secretDropError, policyHook: renderPolicyHook,
+    return { modules, typingPrefs, fleet, resets, quotas, cliStatus, cliConnections, colab: renderColab, geminiApiKeyError, geminiApiKeyRefreshed, showTab, syncSidebarControls, voice, hotkeyConflicts, hotkeyProbeHit, hotkeyProbeEnded, micDevices, micTestState, micTestChunk, stopMicTest, projectIcons, postTurnSettings, focusPostTurn, remoteGateway, remoteNodes, acpAgents, acpProbeResult, skills, skillEntry, openSkill, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, videoPresets, videoHarnessDocResult, videoRoutineInstalled, voiceDictionary, groqResult, customProviderResult, customProviderDiscovered, settingsFileResult, repairResult, routingResult, apiValue, usageHistory, secureRecipientsList, secureRecipientsError, secureKeygenResult, secureDecryptFilePicked, secureDecryptResult, clearSecureDialogs, secretDropState, secretDropError, policyHook: renderPolicyHook,
       localDecision(payload) {
         if (!payload) return;
         renderDecisionEngine({

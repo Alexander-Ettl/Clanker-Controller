@@ -114,8 +114,8 @@ try {
     await send({ type: 'tool_end', toolId: 'fixture-read', output: '1\tFixture contents' });
     await send({ type: 'turn_complete' });
 
-    // #26: the low-detail failure affordance does not show the raw invocation, including
-    // inside opted-in auto-open output. High-detail rows and diagnostics retain their command.
+    // Level 1 and Level 2 omit failed tool rows (commands, edits, etc.) from the main transcript;
+    // levels 3–5 keep them with full diagnostics.
     await setLevel(2);
     await send({ type: 'toolPrefs', openFailed: true });
     await loadTurn('failure');
@@ -128,37 +128,37 @@ try {
     const raw = row.locator('.tool-label');
     const quiet = row.locator('.tool-shell-failed');
     const body = failed.locator('> .tool-body');
-    assert.equal(await failed.getAttribute('open'), '');
-    assert.equal(await quiet.isVisible(), true);
-    assert.equal(await raw.isVisible(), false);
-    assert.equal(await body.locator('.tv-cmd').isVisible(), false);
-    assert.equal(await body.locator('.tv-out').isVisible(), true);
-    assert.ok((await body.innerText()).includes(failure));
-    assert.ok(!(await failed.innerText()).includes('--missing-fixture'));
-    assert.equal(await body.getByRole('button', { name: 'Copy' }).count(), 1);
-    assert.equal(await body.getByRole('button', { name: 'View larger' }).count(), 1);
-    await shot(failed, 'failed-level2-output');
+    assert.equal(await failed.isVisible(), false, 'level 2 omits standalone failed command rows');
 
-    // Keep diagnostics anchored to the user's existing expandable row.
-    await row.click();
-    assert.equal(await failed.getAttribute('open'), null);
-    await shot(row, 'failed-level2-row');
     for (const level of [1, 2, 3, 4, 5]) {
       await setLevel(level);
-      assert.equal(await quiet.isVisible(), level === 2);
+      assert.equal(await failed.isVisible(), level >= 3, `failed command row visibility at level ${level}`);
+      assert.equal(await quiet.isVisible(), false);
       assert.equal(await raw.isVisible(), level >= 3);
-      if (level === 1) assert.equal(await failed.isVisible(), false, 'level 1 still omits command-step rows');
       if (level >= 3) assert.equal((await raw.textContent())?.trim(), failedCommand);
       if (level === 4) await shot(row, 'failed-level4-row');
     }
-    await row.click();
+    assert.equal(await failed.getAttribute('open'), '');
     assert.equal(await body.locator('.tv-cmd').isVisible(), true);
     assert.ok((await body.innerText()).includes(failure));
     assert.equal(await body.getByRole('button', { name: 'View larger' }).count(), 1);
+    await send({ type: 'turn_complete' });
+
+    // Failed Edit rows follow the exact same cutoff: hidden at levels 1–2, visible at levels 3–5.
+    await setLevel(2);
+    await loadTurn('edit-failure');
+    await send({ type: 'tool_start', name: 'Edit', toolId: 'fixture-failed-edit', command: 'extensions/chat/lib/media-fullscreen.ts', startedAt: (await now()) - 1400 });
+    await send({ type: 'tool_end', toolId: 'fixture-failed-edit', error: true, output: 'Target text not found in file.' });
+    const failedEdit = transcript.locator('[data-tool-id="fixture-failed-edit"]');
+    for (const level of [1, 2, 3, 4, 5]) {
+      await setLevel(level);
+      assert.equal(await failedEdit.isVisible(), level >= 3, `failed edit row visibility at level ${level}`);
+      if (level === 2 || level === 3) await shot(transcript.locator('.turn').last(), `failed-edit-level${level}`);
+    }
     assert.deepEqual(problems, []);
     await page.close();
   }
-  console.log('shell-detail-ui passed: #26 failure + #33 live shell, levels 1–5 in both themes at 390px');
+  console.log('shell-detail-ui passed: #26 failure hidden at L1–L2 + #33 live shell, levels 1–5 in both themes at 390px');
 } finally {
   await browser.close();
 }

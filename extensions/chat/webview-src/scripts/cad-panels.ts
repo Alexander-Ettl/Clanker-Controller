@@ -26,6 +26,8 @@
     exactCamera: () => any;
     buildMotion: () => void;
     buildProgram: () => void;
+    buildBuild?: () => void;
+    buildPhysics?: () => void;
     programReport: () => Record<string, any>;
     moveCamera: (view: Record<string, number>) => void;
     slicers: () => ((id: string) => Promise<any> | void) | null;
@@ -650,6 +652,8 @@
     const BUILD = {
       design: buildDesign,
       inspect: () => (state.profile === 'print' ? buildPrint() : buildEngineering()),
+      build: () => host.buildBuild?.(),
+      physics: () => host.buildPhysics?.(),
       motion: () => host.buildMotion(), program: () => host.buildProgram(), look: buildLook, layers: buildLayers, points: buildPoints, snapshots: buildSnapshots, compare: buildCompare,
     };
     return {

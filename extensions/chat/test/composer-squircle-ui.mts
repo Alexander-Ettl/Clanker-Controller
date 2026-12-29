@@ -68,7 +68,7 @@ async function assertSquircleAlignment(page, label) {
     };
   });
   assert.equal(info.hasLgIsland, true, `${label}: body.lg-island active`);
-  const isSquircle = /^(squircle|superellipse\(2\))$/;
+  const isSquircle = /^(squircle|superellipse\(1\.6\))$/;
   assert.match(String(info.composerCorner), isSquircle, `${label}: composer corner-shape`);
   assert.match(String(info.slabCorner), isSquircle, `${label}: slab corner-shape`);
   assert.match(String(info.frostCorner), isSquircle, `${label}: frost corner-shape`);
@@ -133,7 +133,7 @@ try {
         await page.waitForTimeout(250);
       }
       const dictInfo = await assertSquircleAlignment(page, `dictating-${theme}${suffix}`);
-      assert.match(String(dictInfo.afterCorner), /^(squircle|superellipse\(2\))$/, 'dictation ring corner-shape');
+      assert.match(String(dictInfo.afterCorner), /^(squircle|superellipse\(1\.6\))$/, 'dictation ring corner-shape');
       assert.equal(dictInfo.afterLeft, '-1px', 'dictation ring aligned to border-box');
       if (glassRendering === 'refractive') {
         const refDiag = await page.evaluate(() => ({

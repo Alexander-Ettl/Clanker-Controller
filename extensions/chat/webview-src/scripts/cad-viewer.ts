@@ -43,6 +43,8 @@
     pbr: cadSvg('<circle cx="8" cy="8" r="5.5"/><path d="M3.2 10.6a5.5 5.5 0 0 0 9.6 0C10.8 9 8.6 11.6 3.2 10.6z" fill="currentColor" stroke="none" opacity="0.34"/><circle cx="6" cy="5.7" r="1.1" fill="currentColor" stroke="none"/>'),
     matcap: cadSvg('<circle cx="8" cy="8" r="5.5"/><path d="M4.4 6.4C5 4.9 6.4 4.1 7.9 4.1"/><path d="M12.4 9.4c-.7 1.6-2.2 2.6-4 2.7" opacity="0.5"/>'),
     inspect: cadSvg('<path d="M3 13.2V8.6M6.4 13.2V5.2M9.8 13.2V9.8M13.2 13.2V3"/>'),
+    build: cadSvg('<path d="M2.6 4.2h10.8v8.6H2.6z"/><path d="M2.6 7.4h10.8M6.6 7.4v5.4M5 2.4v1.8M11 2.4v1.8"/>'),
+    physics: cadSvg('<path d="M8 2.2 12.6 4.6v4.8L8 11.8 3.4 9.4V4.6z" fill="currentColor" fill-opacity="0.16"/><path d="M3.4 4.6 8 7l4.6-2.4M8 7v4.8"/><path d="M2.2 13.8h11.6" stroke-dasharray="2 1.5"/>'),
     snapshots: cadSvg('<path d="M4.2 2.4h7.6v11.2L8 10.7l-3.8 2.9z"/>'),
     program: cadSvg('<path d="M5.9 1.9h4.2v5L8 9.6 5.9 6.9z" fill="currentColor" fill-opacity="0.24"/><path d="M1.8 13.4h2.4c1.4 0 1.4-2.6 3.8-2.6s2.4 2.6 3.8 2.6h2.4"/>'),
     layers: cadSvg('<path d="M2.6 12.8h10.8M2.6 9.9h10.8M4.2 7h7.6M5.8 4.1h4.4"/>'),
@@ -7590,6 +7592,7 @@
       massCenter: null as number[] | null,
       material: '',
       pose: null as any,
+      physicsActive: false,
       motion: null as any,
       turntable: false,
       sceneCamera: null as any,
@@ -7624,6 +7627,8 @@
     let panels = null;
     let timeline = null;
     let program = null; // playback and panel of a G-code file
+    let buildPanel = null;
+    let physicsPanel = null;
     let displayPaintFor = null, displayPaintVersion = -1, cloudPaintVersion = 0;
     let readout = null, readoutTimer = 0;
     let lastCam = null;
@@ -7938,6 +7943,7 @@
         rw = rect.width; rh = rect.height;
       }
       if (panels && rw > 0 && panels.tick(performance.now())) more = true;
+      if (physicsPanel && rw > 0 && physicsPanel.tick(performance.now())) more = true;
       if (timeline && rw > 0 && timeline.tick(performance.now())) more = true;
       if (state.motion) state.motion.path = timeline?.path() || null;
       if (more && !raf) raf = requestAnimationFrame(draw);
@@ -8365,9 +8371,9 @@
     const profileModes = () => profileDef()?.modes || RENDER_MODES;
     const syncViewButtons = () => {
       viewBtns.motion?.setAttribute('aria-pressed', String(Boolean(state.motion)));
-      for (const kind of ['design', 'inspect', 'snapshots', 'look', 'layers', 'points', 'compare']) {
+      for (const kind of ['design', 'inspect', 'build', 'physics', 'snapshots', 'look', 'layers', 'points', 'compare']) {
         const b = viewBtns[kind];
-        if (b) b.setAttribute('aria-pressed', String(state.panel === kind || (kind === 'inspect' && Boolean(state.analysis) && state.analysis.kind !== 'diff') || (kind === 'compare' && Boolean(state.compare))));
+        if (b) b.setAttribute('aria-pressed', String(state.panel === kind || (kind === 'inspect' && Boolean(state.analysis) && state.analysis.kind !== 'diff') || (kind === 'compare' && Boolean(state.compare)) || (kind === 'physics' && Boolean(state.physicsActive))));
       }
       const sec = viewBtns.section, exp = viewBtns.explode, cfg = viewBtns.settings, bl = viewBtns.blender;
       if (bl) {
@@ -8586,6 +8592,7 @@
     // Off → on with controls; on but hidden → show controls; on with controls → off.
     const toggleView = (kind) => {
       if (kind === 'motion') {
+        physicsPanel?.reset();
         if (state.motion && state.panel === 'motion') { timeline.close(); viewBtns.motion?.focus(); return; }
         if (state.tool !== 'orbit') setTool('orbit');
         if (!timeline?.open()) return;
@@ -8594,7 +8601,8 @@
         return;
       }
       // Design sliders rebuild the mesh the timeline is animating.
-      if (kind === 'design') timeline?.close();
+      if (kind === 'design') { physicsPanel?.reset(); timeline?.close(); }
+      if (kind === 'physics') timeline?.close();
       if (kind === 'settings' || kind === 'blender' || panels?.has(kind)) {
         if (state.tool !== 'orbit') setTool('orbit', state.panel);
         state.panel = state.panel === kind ? null : kind;
@@ -9044,7 +9052,7 @@
 
         // Tools the profile keeps out of the toolbar stay one step away here.
         const shown = new Set([...hudRight.querySelectorAll<HTMLElement>('[data-action], .cad-tool-btn')].filter((b) => b.offsetParent).map((b) => b.dataset.action || b.dataset.tool));
-        const extra = [['section', 'Section'], ['explode', 'Explode'], ['inspect', 'Inspect'], ['snapshots', 'Views'], ['layers', 'Layers'], ['look', 'Look'], ['blender', 'Cycles'], ['measure', 'Measure']]
+        const extra = [['section', 'Section'], ['explode', 'Explode'], ['inspect', 'Inspect'], ['build', 'Build'], ['physics', 'Try It'], ['snapshots', 'Views'], ['layers', 'Layers'], ['look', 'Look'], ['blender', 'Cycles'], ['measure', 'Measure']]
           .filter(([id]) => !shown.has(id) && (scene.triParts.length || id === 'snapshots') && (id !== 'blender' || canBlenderRender()) && (id !== 'explode' || explodeGroups(scene).active > 1));
         if (extra.length) {
           toolDrawer.append(el('div', 'cad-drawer-label', 'More tools'));
@@ -9486,7 +9494,7 @@
       state.tool = next;
       state.panel = panel;
       clearReadout();
-      if (next !== 'orbit') { panels?.stopMotion(); timeline?.close(); } // paint and measurements belong to the rest pose
+      if (next !== 'orbit') { panels?.stopMotion(); physicsPanel?.reset(); timeline?.close(); } // paint and measurements belong to the rest pose
       state.measurePickA = null;
       hoverHit = null;
       hoverFeature = null;
@@ -9556,7 +9564,7 @@
       if (!keepLook || !initialCamera?.projection) state.projection = projectionFor(state.renderMode);
       if (!profileDef().tools.includes(state.tool)) state.tool = 'orbit';
       state.panel = null;
-      panels?.stopMotion(); timeline?.close();
+      panels?.stopMotion(); physicsPanel?.reset(); timeline?.close();
       if (state.analysis && state.analysis.kind !== 'diff') panels?.clearAnalysis();
       state.healthLines = null;
       if (scene.fea && state.profile === 'engineering') {
@@ -9635,9 +9643,13 @@
         const views = profileDef()?.views || ['section', 'explode'];
         // A multi-part print project can still be pulled apart.
         const canDesign = !scene.fea && !scene.cloud && !scene.rig && scene.triParts.length && scene.parts.every(p => p.triCount);
-        const kinds = [...views, ...(canDesign && ['engineering', 'print'].includes(state.profile) ? ['design'] : []), ...(state.profile === 'print' && scene.parts.length > 1 && !scene.faceRegions ? ['explode'] : []), ...(state.previous ? ['compare'] : [])];
+        const canFab = !scene.cloud && !scene.toolpath && scene.triParts.length > 0;
+        const fabKinds = canFab && ['engineering', 'print'].includes(state.profile) ? ['build', 'physics'] : [];
+        const kinds = [...views, ...fabKinds, ...(canDesign && ['engineering', 'print'].includes(state.profile) ? ['design'] : []), ...(state.profile === 'print' && scene.parts.length > 1 && !scene.faceRegions ? ['explode'] : []), ...(state.previous ? ['compare'] : [])];
         const VIEW_TIPS = {
           design: 'Design — dimensions, joints and assembly steps',
+          build: 'Build — parts BOM, 3MF/STL/STEP export and 1:1 flat templates',
+          physics: 'Try It — interactive offline Rapier3D physics sandbox',
           inspect: scene.fea ? 'Simulation — stress, displacement and yield factor' : state.profile === 'print' ? 'Pre-flight — mesh health, overhangs, plate fit' : 'Inspect — mass, parts list, wall, draft and clearance checks',
           snapshots: 'Saved views', look: 'Look — material channels, light, MatCaps, animation', layers: 'Layers — scrub through the print height', points: 'Points — size, budget, splats', program: 'Program — code, steps, checks and colours', compare: 'Compare with the previous version',
         };
@@ -10734,6 +10746,16 @@
         } else if (state.tool === 'measure') {
           drag = { mode: 'measure-or-orbit', rect, startX: event.clientX, startY: event.clientY, lx, ly, moved: false, yaw: state.yaw, pitch: state.pitch, panX: state.panX, panY: state.panY };
           return;
+        } else if (state.tool === 'orbit' && physicsPanel?.isInteractive()) {
+          const hit = pick(lx, ly, rect.width, rect.height);
+          if (hit) {
+            const ray = screenRay(lastCam, lx, ly, rect.width, rect.height);
+            if (physicsPanel.onPointerDown(hit, ray.origin, ray.dir, lastCam.forward)) {
+              drag = { mode: 'physics', rect, startX: event.clientX, startY: event.clientY, moved: true };
+              state.dragging = true;
+              return;
+            }
+          }
         }
       }
 
@@ -10843,6 +10865,14 @@
         return;
       }
 
+      if (drag.mode === 'physics') {
+        if (lastCam) {
+          const ray = screenRay(lastCam, lx, ly, drag.rect.width, drag.rect.height);
+          physicsPanel?.onPointerMove(ray.origin, ray.dir);
+        }
+        return;
+      }
+
       if (drag.mode === 'region') {
         drag.box.x1 = Math.max(0, Math.min(1, (event.clientX - drag.rect.left) / drag.rect.width));
         drag.box.y1 = Math.max(0, Math.min(1, (event.clientY - drag.rect.top) / drag.rect.height));
@@ -10891,6 +10921,11 @@
       if (d.mode === 'gizmo') {
         if (!d.moved) animateView(d.gizmoTarget || 'iso');
         else schedule();
+        return;
+      }
+      if (d.mode === 'physics') {
+        physicsPanel?.onPointerUp();
+        schedule();
         return;
       }
       if (d.mode === 'brush' || d.mode === 'eraser') {
@@ -11084,7 +11119,7 @@
         panels = window.cadPanels.create({
           state, name, storeKey, drawer: toolDrawer, el, schedule, scene: () => scene, head: drawerHead, pill: drawerPill, rebuild: buildToolDrawer, sync: syncViewButtons,
           exactCamera: () => { const c = state.sceneCamera; return c && c.ymag ? { ...c, ymag: c.ymag / Math.max(0.1, state.zoom) } : c; }, buildMotion: () => timeline?.build(),
-          buildProgram: () => program?.build(), programReport: () => program?.report() || {},
+          buildProgram: () => program?.build(), buildBuild: () => buildPanel?.build(), buildPhysics: () => physicsPanel?.build(), programReport: () => program?.report() || {},
           setRenderMode, setSection, setExplode, setProjection: (projection) => setProjection(projection, { persist: false }),
           previewMesh: (triList) => {
             const base = loaded;
@@ -11141,6 +11176,21 @@
           openPanel: () => toggleView('program'),
           sync: () => { timeline?.refresh(); syncViewButtons(); }, seekTimeline: (share) => timeline?.seekProgram(share) ?? false,
           replace: (next) => { scene = next; orientProgram(); buildPartsBar(); showProgram(); },
+        });
+      }
+      if (panels && scene.triParts.length && (window as any).cadBuild) {
+        buildPanel = (window as any).cadBuild.create({
+          state, scene: () => scene, name, filePath: sourcePath, drawer: toolDrawer, el, head: drawerHead, pill: drawerPill, ui: panels.ui, rebuild: buildToolDrawer,
+          selectParts: (parts) => { state.selectedParts = new Set(parts); syncSelectionUi(); schedule(); },
+          slicers: () => (hooks.onOpenSlicer && sourcePath ? (id) => hooks.onOpenSlicer({ path: sourcePath, slicer: id === 'auto' ? scene.sourceProgram?.id || '' : id }) : null),
+        });
+      }
+      if (panels && scene.triParts.length && (window as any).cadPhysics) {
+        physicsPanel = (window as any).cadPhysics.create({
+          state, scene: () => scene, drawer: toolDrawer, el, head: drawerHead, pill: drawerPill, ui: panels.ui,
+          rest: (of) => { const mesh = prepareMeshData(of); return { normals: mesh.vNormals, edges: mesh.edgePositions, edgeParts: mesh.edgeParts }; },
+          jointControls: () => panels.jointControls(),
+          schedule, rebuild: buildToolDrawer, sync: syncViewButtons,
         });
       }
       if (scene.mode === '3d') {
@@ -11225,6 +11275,8 @@
       if (raf) cancelAnimationFrame(raf);
       clearTimeout(readoutTimer);
       panels?.dispose();
+      buildPanel?.dispose();
+      physicsPanel?.dispose();
       timeline?.dispose(); program?.dispose();
       filmGl?.renderer.dispose(); filmGl = null;
       glRenderer?.dispose();
@@ -11366,7 +11418,7 @@
       saveView: (label = '') => panels?.saveView(label),
       element: root, ready, captureView, metadata, dispose, isDisposed: () => disposed,
       pickReviewPoint, clearReviewPoint,
-      setTool, animateView, setSection, setExplode, setUpAxis, applyAutoOrient, syncProgramOrientations, syncStyleProjections, setRenderMode, setProjection, setCompact, setHooks, resize: schedule,
+      setTool, toggleView, animateView, setSection, setExplode, setUpAxis, applyAutoOrient, syncProgramOrientations, syncStyleProjections, setRenderMode, setProjection, setCompact, setHooks, resize: schedule,
       undo: performUndo, redo: performRedo,
       getVisibleBounds, getAutoView, getCamera,
       get2DStats, state,

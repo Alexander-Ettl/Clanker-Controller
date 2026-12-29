@@ -181,8 +181,45 @@ try {
     await heatCal.waitFor({ state: 'visible' });
     await heatCal.screenshot({ path: fileURLToPath(new URL(`heatmap-calendar-${theme}.png`, outDir)), animations: 'disabled' });
 
-    // Narrow viewport check (380 px)
+    // Wide viewport check (1360 px): slider fits its image aspect width with no dead sidebars,
+    // and focusing the card or mode button draws zero orange outline even with Clanker Ink's #ff5a1f accent.
     if (theme === 'dark') {
+      await page.setViewportSize({ width: 1360, height: 1100 });
+      await page.waitForTimeout(120);
+      await page.evaluate(() => {
+        document.body.style.setProperty('--accent', '#ff5a1f');
+        document.body.style.setProperty('--vscode-focusBorder', '#ff5a1f');
+      });
+      await sliderCard.focus();
+      const wideMetrics = await sliderCard.evaluate((card) => {
+        const stage = card.querySelector<HTMLElement>('.cui-slider-stage')!;
+        const img = card.querySelector<HTMLImageElement>('.cui-slider-img.is-after')!;
+        const cr = card.getBoundingClientRect();
+        const sr = stage.getBoundingClientRect();
+        const cardCs = getComputedStyle(card);
+        const modeBtn = card.querySelector<HTMLElement>('.cui-slider-mode.is-active')!;
+        modeBtn.focus();
+        const btnCs = getComputedStyle(modeBtn);
+        return {
+          cardWidth: cr.width,
+          stageWidth: sr.width,
+          stageHeight: sr.height,
+          naturalW: img.naturalWidth,
+          naturalH: img.naturalHeight,
+          cardOutline: cardCs.outlineStyle,
+          btnOutline: btnCs.outlineStyle,
+        };
+      });
+      const expectedRatio = wideMetrics.naturalW / wideMetrics.naturalH;
+      const actualRatio = wideMetrics.stageWidth / wideMetrics.stageHeight;
+      assert.ok(Math.abs(actualRatio - expectedRatio) < 0.04, `slider stage matches image aspect with zero pillarbox sidebars (got ${actualRatio.toFixed(3)} vs ${expectedRatio.toFixed(3)})`);
+      assert.ok(wideMetrics.cardWidth < 900, `slider card shrinks to image width instead of stretching full 1360px (got ${wideMetrics.cardWidth}px)`);
+      assert.equal(wideMetrics.cardOutline, 'none', 'focused slider card draws no outline');
+      assert.equal(wideMetrics.btnOutline, 'none', 'focused button draws no outline');
+
+      await sliderCard.screenshot({ path: fileURLToPath(new URL('slider-dark-wide.png', outDir)), animations: 'disabled' });
+
+      // Narrow viewport check (380 px)
       await page.setViewportSize({ width: 380, height: 1100 });
       await page.waitForTimeout(120);
       await sliderCard.screenshot({ path: fileURLToPath(new URL('slider-dark-narrow.png', outDir)), animations: 'disabled' });

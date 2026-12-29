@@ -208,7 +208,10 @@ for (const file of ['clanker-dark.svg', 'clanker.svg', 'style.css', 'settings.cs
   const src = fs.existsSync(path.join(panelMedia, file)) ? path.join(panelMedia, file) : path.join(realUi, file);
   if (fs.existsSync(src)) fs.copyFileSync(src, path.join(publicDir, 'media', file));
 }
-for (const library of ['meshoptimizer', 'occt']) copyDir(path.join(panelMedia, 'vendor', library), path.join(publicDir, 'media', 'vendor', library));
+for (const library of ['meshoptimizer', 'occt', 'rapier']) {
+  const libSrc = path.join(panelMedia, 'vendor', library);
+  if (fs.existsSync(libSrc)) copyDir(libSrc, path.join(publicDir, 'media', 'vendor', library));
+}
 
 writeText(path.join(publicDir, 'index.html'), `<!DOCTYPE html>
 <html lang="en">

@@ -27,7 +27,7 @@ An in-chat turn can enter the queue while another turn or question is active. Di
 
 Use **Ctrl-click** (**Cmd-click** on macOS) to select individual rows, or **Shift-click** to select a range. Scheduled and queued rows can move together. Drag a selected row to move the group, or choose **Move to top**. Combine remains available for compatible queued prompts.
 
-Queued and scheduled rows share one order. A future scheduled row at the head holds later prompts in that chat. [Mixed-order regression](../../../extensions/chat/test/turn-queue.test.ts#L108-L136)
+Queued and scheduled rows share one order. A future scheduled row at the head holds later prompts in that chat. When synced via `clankerd`, live workspace sync mirrors prompt queues, drafts, active agent presence, and scheduled prompts (`scheduler-queue.json`) across paired editors and the Hub Web UI in near real time. [Mixed-order regression](../../../extensions/chat/test/turn-queue.test.ts#L108-L136) · [Live workspace sync](../../../core/clankerd/src/workspace_sync.rs#L1-L80) · [Extension workspace sync client](../../../extensions/chat/lib/live-workspace-sync.ts#L1-L80)
 
 A scheduled draft keeps the task ID and queue-owned attachments. Replacing the provider or switching Antigravity models clears the old reset deadline unless a new schedule is supplied. The task remains held while editing. [Scheduled draft update](../../../extensions/chat/lib/scheduler-queue.ts#L361-L402) · [Staging, order and reset edit tests](../../../extensions/chat/test/scheduler-attachments.test.ts#L10-L120)
 

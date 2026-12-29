@@ -307,6 +307,7 @@ class SlashCommandCatalog {
       { name: 'loop', description: 'Repeat a prompt in this chat: /loop 5m <prompt>, /loop stop', agent: 'claude', panel: true },
       { name: 'worktree', description: 'Give this chat its own git worktree: /worktree new, status, diff, open, remove', agent: 'claude', panel: true },
       { name: 'architect', description: 'One model plans, another builds: /architect <task>', agent: 'claude', panel: true },
+      { name: '3d-build', description: 'Open Claude 3D Builds on claude.ai & auto-import exported .3mf/.stl/.step from Downloads', agent: 'claude', panel: true },
     ];
     return [
       ...panel,

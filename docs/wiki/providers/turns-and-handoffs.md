@@ -42,6 +42,10 @@ When Codex has a native thread, the chat syncs it before beginning a local turn.
 
 Enable **Settings → Developer → Diagnostics → Flag unrendered provider events** to surface unfamiliar event shapes in chat. Clanker records recognized gaps in its local `unrendered-events.json` ledger, with schema shape, counts and timestamps. [Diagnostics switch](../../../extensions/chat/webview-src/scripts/settings.ts#L510-L519) · [Ledger storage and event flags](../../../extensions/chat/lib/unrendered-tracker.ts#L242-L294)
 
+## Mid-turn steering and hung-command auto-recovery
+
+When you send a follow-up message while a turn is running, Clanker's lightweight sidecar (`side-reply.ts`) answers quick status questions without disrupting the active turn or escalates with `[[CLANKER_INTERRUPT]]` when the running agent must change course. If you explicitly ask to stop, kill, cancel or skip a stuck/hung command while a tool is running (`isCommandRecoveryIntent`), the sidecar auto-aborts the stuck command immediately without asking for redundant confirmation and appends a `[RECOVERY DIRECTIVE]` (`buildEscalationPromptSuffix`) instructing the resumed agent to move past the killed command rather than halting with a terse `"Stopped."` reply. [Side-reply recovery intent and escalation](../../../extensions/chat/lib/side-reply.ts#L156-L275) · [Hung-command recovery tests](../../../extensions/chat/test/side-reply.test.ts#L1-L95)
+
 ## Codex writer ownership
 
 An external Codex client can keep a writer lease even after its visible reply finishes. If Clanker sees the writer error before any input is accepted, it keeps the original prompt, retries the same thread every five seconds and shows one waiting notice. **Stop** cancels that retry without interrupting the other client. A missing native thread takes the fresh-session route described above. [Writer backoff](../../../extensions/chat/lib/stream-engine.ts#L1103-L1115) · [Same thread, exact input and Stop assertions](../../../extensions/chat/test/codex-writer.test.ts#L29-L68)

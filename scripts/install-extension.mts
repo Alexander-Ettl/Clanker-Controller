@@ -11,10 +11,12 @@ import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { syncPdfjs } from './sync-pdfjs.mts';
+import { syncRapier } from './sync-rapier.mts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const src = path.join(root, 'extensions', 'chat');
 syncPdfjs();
+syncRapier();
 const hostBuild = spawnSync(process.execPath, [path.join(root, 'scripts', 'build-host.mts')], { cwd: root, stdio: 'inherit' });
 if (hostBuild.status !== 0) process.exit(hostBuild.status || 1);
 const webviewBuild = spawnSync(process.execPath, [path.join(root, 'scripts', 'build-webview.mts')], { cwd: root, stdio: 'inherit' });

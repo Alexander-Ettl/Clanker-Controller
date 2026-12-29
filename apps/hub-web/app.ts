@@ -1,6 +1,6 @@
 // The hub's page for a phone or any browser. Everything shown comes from the hub, and every tap is a request to it.
 import { ago, h, icon, newId } from './dom.ts';
-import { doingLine, drawOverviewInto, needsYou, problemsOf, serverFacts, serverSheet, type Doing, type Server, type ToolState } from './overview.ts';
+import { doingLine, drawOverviewInto, needsYou, problemsOf, serverFacts, serverSheet, type Doing, type Server, type SyncedQueueTurn, type SyncedScheduledTask, type ToolState, type WorkspaceSnapshot } from './overview.ts';
 import { agentName, approval, button, cardView, diff, iconButton, mark, messageView, questions, type Ask, type Card, type Chat, type Folds, type Message, type Tool } from './view.ts';
 
 interface Me { device: { id: string; name: string; role: 'owner' | 'viewer' | 'guest' }; host: string; version: string }
@@ -38,6 +38,11 @@ let ahead = 0;
 let server: Server | null = null;
 let tools: ToolState[] | null = null;
 let overview: { facts: HTMLElement; body: HTMLElement } | null = null;
+let workspace: WorkspaceSnapshot | null = null;
+let editingQueueTurnId = '';
+let lastLocalDraftAt = 0;
+let draftSyncTimer = 0;
+let presenceIdleTimer = 0;
 let source: EventSource | null = null;
 let heard = 0;
 let offline = false;
@@ -133,7 +138,7 @@ function clearAll(): void {
   source = null;
   store.forget();
   attached.clear(); edits.clear(); outgoing.clear(); inFlight.clear();
-  doing.clear(); server = null; tools = null; overview = null;
+  doing.clear(); server = null; tools = null; overview = null; workspace = null; editingQueueTurnId = '';
   me = null; cards = null; chat = null; live = null; liveMessage = null; waiting = [];
 }
 
@@ -144,11 +149,12 @@ function signedOut(): void {
 
 function drawPairing(code: string, problem = ''): void {
   document.title = 'Clanker';
-  const codeField = h('input', { type: 'text', value: code, autocomplete: 'one-time-code', autocapitalize: 'characters', placeholder: 'XXXXX-XXXXX', required: true });
-  const nameField = h('input', { type: 'text', value: deviceName(), maxLength: 40, autocomplete: 'off' });
+  const noPwMgr = { bwignore: 'true', '1pIgnore': 'true', lpignore: 'true', formType: 'other' };
+  const codeField = h('input', { type: 'text', value: code, autocomplete: 'off', autocorrect: 'off', autocapitalize: 'characters', spellcheck: false, placeholder: 'XXXXX-XXXXX', required: true, data: noPwMgr });
+  const nameField = h('input', { type: 'text', value: deviceName(), maxLength: 40, autocomplete: 'off', autocorrect: 'off', spellcheck: false, data: noPwMgr });
   const submit = h('button', { type: 'submit', class: 'btn primary' }, 'Connect');
   const note = h('p', { class: 'problem', role: 'alert' }, problem);
-  const form = h('form', { class: 'pair', onsubmit: async (event: Event) => {
+  const form = h('form', { class: 'pair', autocomplete: 'off', onsubmit: async (event: Event) => {
     event.preventDefault();
     submit.disabled = true;
     note.textContent = '';
@@ -168,6 +174,35 @@ function drawPairing(code: string, problem = ''): void {
   if (!code) codeField.focus();
 }
 
+/** Auto-pairs when opened via the 1-click "Open in browser" button (`#pair=CODE&auto=1`). */
+async function autoPair(code: string): Promise<void> {
+  document.title = 'Clanker';
+  app.replaceChildren(h('div', { class: 'pair' },
+    h('img', { src: '/icon.svg', alt: '', width: 56, height: 44 }),
+    h('h1', null, 'Connecting…'),
+    h('p', null, 'Pairing this browser with Clanker Hub.')));
+  try {
+    // If this browser is already paired, go straight in without adding a duplicate device.
+    const check = await fetch('/api/me', { headers: { 'X-Clanker': '1' } }).catch(() => null);
+    if (check?.ok) {
+      const existing = await check.json().catch(() => null) as Me | null;
+      if (existing?.device) {
+        me = named(existing);
+        history.replaceState(null, '', '#/');
+        begin();
+        return;
+      }
+    }
+    const next = await call<Me>('pair', { code, name: deviceName() });
+    clearAll();
+    me = named(next);
+    history.replaceState(null, '', '#/');
+    begin();
+  } catch (error) {
+    drawPairing(code, (error as Error).message);
+  }
+}
+
 // --- The event stream --------------------------------------------------------------------------------
 
 function connect(): void {
@@ -182,6 +217,7 @@ function connect(): void {
   on<{ chats: Card[] }>('chats', (data) => { cards = data.chats; drawList(); drawHead(); drawOverview(); });
   on<{ at: number; chats: Doing[] }>('now', (data) => { ahead = data.at - Date.now(); doing = new Map(data.chats.map((d) => [d.id, d])); drawList(); drawOverview(); drawState(); });
   on<Chat>('chat', (data) => { chat = data; missing = false; live = null; liveMessage = null; if (!data.running) waiting = []; settleOutgoing(); drawChat(); });
+  on<WorkspaceSnapshot>('workspace', applyWorkspace);
   on<Live>('live', applyLive);
   on<{ chatId: string }>('gone', () => { chat = null; missing = true; drawChat(); });
   on('signedout', signedOut);
@@ -208,6 +244,131 @@ function setOffline(now: boolean): void {
   if (offline === now) return;
   offline = now;
   document.documentElement.toggleAttribute('data-offline', now);
+}
+
+function pushPresence(typing = false, editingId = editingQueueTurnId): void {
+  if (!isOwner() || offline) return;
+  const platform = /iPhone|iPad/.test(navigator.userAgent) ? 'ios' : /Android/.test(navigator.userAgent) ? 'android' : 'web';
+  void call('workspace/presence', {
+    platform,
+    chatId: chatId || '',
+    typing: Boolean(typing && chatId),
+    ...(editingId ? { editingQueueId: editingId } : {}),
+  }).catch(() => {});
+}
+
+function scheduleDraftSync(id: string, text: string, immediate = false): void {
+  if (!isOwner()) return;
+  clearTimeout(draftSyncTimer);
+  const sendNow = (): void => {
+    draftSyncTimer = 0;
+    if (!isOwner() || offline) return;
+    void call('workspace/draft', { chatId: id, text, updatedAt: Date.now() }).catch(() => {});
+  };
+  if (immediate) sendNow();
+  else draftSyncTimer = window.setTimeout(sendNow, 400);
+}
+
+function applyWorkspace(next: WorkspaceSnapshot): void {
+  workspace = next;
+  if (page && chatId && next.draft && next.draft.chatId === chatId && page.field && Date.now() - lastLocalDraftAt > 1500) {
+    if (page.field.value !== next.draft.text) {
+      page.field.value = next.draft.text;
+      store.set(`draft.${chatId}`, next.draft.text);
+      page.field.style.height = 'auto';
+      page.field.style.height = `${Math.min(page.field.scrollHeight, 180)}px`;
+      if (page.send) page.send.disabled = !page.field.value.trim() && !(attached.get(chatId) || []).length;
+    }
+  }
+  drawOverview();
+  if (page && chatId) {
+    drawPresence();
+    drawExtra();
+  }
+}
+
+async function mutateQueue(id: string, body: Record<string, unknown>): Promise<void> {
+  try {
+    await call('workspace/queue', { chatId: id, ...body });
+  } catch (error) { say(error); }
+}
+
+async function mutateScheduler(body: Record<string, unknown>): Promise<void> {
+  try {
+    await call('workspace/scheduler', body);
+  } catch (error) { say(error); }
+}
+
+function openScheduleSheet(existing?: SyncedScheduledTask): void {
+  const promptField = h('textarea', { rows: 4, placeholder: 'Prompt to run later…', value: existing?.prompt || '', 'aria-label': 'Scheduled prompt' });
+  const modelSel = h('select', null,
+    h('option', { value: 'auto' }, 'Auto'),
+    h('option', { value: 'claude' }, 'Claude'),
+    h('option', { value: 'codex' }, 'Codex'),
+    h('option', { value: 'gemini' }, 'Gemini'));
+  modelSel.value = existing?.model || 'auto';
+  const triggerSel = h('select', null,
+    h('option', { value: 'quota-reset' }, 'On quota reset'),
+    h('option', { value: 'fixed-time' }, 'At a specific time'));
+  triggerSel.value = existing?.dispatchTrigger === 'fixed-time' ? 'fixed-time' : 'quota-reset';
+  const defaultLocal = (() => {
+    const d = existing?.dispatchTime ? new Date(existing.dispatchTime) : new Date(Date.now() + 60 * 60_000);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  })();
+  const timeInput = h('input', { type: 'datetime-local', value: defaultLocal });
+  const timeWrap = h('label', null, 'When', timeInput);
+  const syncTrigger = (): void => { timeWrap.hidden = triggerSel.value !== 'fixed-time'; };
+  triggerSel.addEventListener('change', syncTrigger);
+  syncTrigger();
+  const submitBtn = button(existing ? 'Save changes' : 'Schedule', () => {
+    const text = promptField.value.trim();
+    if (!text) return;
+    const now = Date.now();
+    const isFixed = triggerSel.value === 'fixed-time';
+    const dispatchTime = isFixed ? new Date(timeInput.value).toISOString() : undefined;
+    if (isFixed && (!dispatchTime || Number.isNaN(Date.parse(dispatchTime)))) { toast('Pick a valid date and time.'); return; }
+    const taskId = existing?.id || `sched_${now}_${newId().slice(0, 8)}`;
+    const task = {
+      ...(existing || {}),
+      id: taskId,
+      model: modelSel.value,
+      prompt: text,
+      dispatchTrigger: triggerSel.value,
+      ...(isFixed ? { dispatchTime } : {}),
+      status: existing?.status || 'pending',
+      createdAt: existing?.createdAt || new Date(now).toISOString(),
+      updatedAt: now,
+    };
+    closeSheet();
+    void mutateScheduler({ tasks: [task] });
+  }, 'primary');
+  sheet(existing ? 'Edit scheduled prompt' : 'Schedule prompt', () => [
+    h('label', null, 'Prompt', promptField),
+    h('label', null, 'Model', modelSel),
+    h('label', null, 'Trigger', triggerSel),
+    timeWrap,
+    h('div', { class: 'row' }, button('Cancel', () => closeSheet()), submitBtn),
+  ]);
+  promptField.focus();
+}
+
+function moveScheduledTask(taskId: string, dir: -1 | 1): void {
+  const list = (workspace?.scheduler?.tasks || []).filter((t) => t.status === 'pending' || t.status === 'interrupted');
+  const ids = list.map((t) => t.id);
+  const idx = ids.indexOf(taskId);
+  const next = idx + dir;
+  if (idx < 0 || next < 0 || next >= ids.length) return;
+  [ids[idx], ids[next]] = [ids[next], ids[idx]];
+  void mutateScheduler({ order: ids, orderAt: Date.now() });
+}
+
+function toggleCancelScheduled(task: SyncedScheduledTask): void {
+  const now = Date.now();
+  const nextStatus = task.status === 'cancelled' ? 'pending' : 'cancelled';
+  void mutateScheduler({
+    tasks: [{ ...task, status: nextStatus, updatedAt: now }],
+  });
 }
 
 function applyLive(news: Live): void {
@@ -245,11 +406,48 @@ const isOwner = (): boolean => me?.device.role === 'owner';
 let listBox: HTMLElement | null = null;
 let drawnList = '';
 
+function openScheduledListSheet(): void {
+  const listWrap = h('div', { class: 'sched-sheet-list' });
+  const render = (): void => {
+    const all = (workspace?.scheduler?.tasks || []).filter((t) => t.status !== 'done').slice(0, 20);
+    if (!all.length) {
+      listWrap.replaceChildren(h('p', { class: 'note' }, 'No scheduled prompts yet. Tap + Schedule to add one that syncs to your PC.'));
+      return;
+    }
+    listWrap.replaceChildren(...all.map((task, idx) => {
+      const active = task.status === 'pending' || task.status === 'interrupted';
+      const cancelled = task.status === 'cancelled';
+      const when = task.dispatchTrigger === 'fixed-time' && task.dispatchTime
+        ? new Date(task.dispatchTime).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+        : 'On quota reset';
+      const meta = [task.model ? agentName(task.model) : '', when, task.ownerDevice ? `on ${task.ownerDevice}` : '', task.status !== 'pending' ? task.status : ''].filter(Boolean).join(' · ');
+      return h('article', { class: `sched-card is-${task.status}` },
+        h('div', { class: 'sched-main' },
+          h('p', { class: 'sched-prompt' }, task.promptTitle || task.prompt),
+          h('p', { class: 'sched-meta' }, icon('clock'), meta)),
+        h('div', { class: 'sched-actions' },
+          active && idx > 0 ? h('button', { type: 'button', class: 'ibtn small', 'aria-label': 'Move up', onclick: () => { moveScheduledTask(task.id, -1); } }, icon('up')) : null,
+          active && idx < all.length - 1 ? h('button', { type: 'button', class: 'ibtn small', 'aria-label': 'Move down', onclick: () => { moveScheduledTask(task.id, 1); } }, icon('down')) : null,
+          active ? h('button', { type: 'button', class: 'ibtn small', 'aria-label': 'Edit prompt', onclick: () => openScheduleSheet(task) }, icon('edit')) : null,
+          active || cancelled ? h('button', { type: 'button', class: 'btn quiet small', onclick: () => toggleCancelScheduled(task) }, cancelled ? 'Restore' : 'Cancel') : null));
+    }));
+  };
+  render();
+  sheet('Scheduled prompts', () => [
+    h('div', { class: 'row' }, button('+ Schedule', () => openScheduleSheet(), 'primary')),
+    listWrap,
+  ]);
+}
+
 function drawFrame(): void {
   listBox = h('div', { class: 'cards' });
   drawnList = '';
   const list = h('section', { class: 'list' },
-    h('header', { class: 'bar' }, h('h1', null, me?.device.role === 'guest' ? 'Shared chats' : h('a', { href: '#/' }, me?.host || 'Overview')), iconButton('more', 'This device', deviceMenu), isOwner() ? iconButton('plus', 'New chat', () => { location.hash = '#/new'; }, 'primary') : null),
+    h('header', { class: 'bar' },
+      h('h1', null, me?.device.role === 'guest' ? 'Shared chats' : h('a', { href: '#/' }, me?.host || 'Overview')),
+      isOwner() ? iconButton('clock', 'Scheduled prompts', openScheduledListSheet) : null,
+      iconButton('more', 'This device', deviceMenu),
+      isOwner() ? iconButton('plus', 'New chat', () => { location.hash = '#/new'; }, 'primary') : null),
     me?.device.role === 'guest' ? null : h('div', { class: 'phone-state' }, stateButton()), listBox);
   app.replaceChildren(list, h('main', { class: 'main' }), h('div', { class: 'offline', role: 'status' }, 'Reconnecting…'));
   page = null;
@@ -326,9 +524,22 @@ function openOverview(): void {
 
 function drawOverview(): void {
   if (!overview || !cards) return;
-  drawOverviewInto(overview.body, { cards, doing, now: Date.now() + ahead, owner: isOwner(), answer: async (id, ask, body) => {
-    try { await call(`chats/${id}/${ask.type === 'question_required' ? 'answer' : 'approve'}`, body); } catch (error) { say(error); throw error; }
-  } });
+  drawOverviewInto(overview.body, {
+    cards,
+    doing,
+    now: Date.now() + ahead,
+    owner: isOwner(),
+    workspace,
+    schedulerActions: isOwner() ? {
+      onAdd: () => openScheduleSheet(),
+      onEdit: (task) => openScheduleSheet(task),
+      onToggleCancel: toggleCancelScheduled,
+      onMove: moveScheduledTask,
+    } : undefined,
+    answer: async (id, ask, body) => {
+      try { await call(`chats/${id}/${ask.type === 'question_required' ? 'answer' : 'approve'}`, body); } catch (error) { say(error); throw error; }
+    },
+  });
 }
 
 function deviceMenu(): void {
@@ -358,7 +569,7 @@ function sheet(title: string, body: () => Node[]): void {
 
 // --- One chat --------------------------------------------------------------------------------------------
 
-interface Page { id: string; head: HTMLElement; scroll: HTMLElement; messages: HTMLElement; asks: HTMLElement; extra: HTMLElement; field: HTMLTextAreaElement | null; send: HTMLButtonElement | null; stop: HTMLButtonElement | null; files: HTMLElement; jump: HTMLButtonElement }
+interface Page { id: string; head: HTMLElement; scroll: HTMLElement; messages: HTMLElement; asks: HTMLElement; extra: HTMLElement; presence: HTMLElement; field: HTMLTextAreaElement | null; send: HTMLButtonElement | null; stop: HTMLButtonElement | null; files: HTMLElement; jump: HTMLButtonElement }
 let page: Page | null = null;
 const drawn = new WeakMap<Element, string>();
 
@@ -382,12 +593,27 @@ function composer(id: string): { box: HTMLElement; field: HTMLTextAreaElement | 
   const files = h('div', { class: 'files' });
   if (me?.device.role === 'viewer') return { box: h('p', { class: 'note readonly' }, 'This device can only read.'), field: null, send: null, stop: null, files };
   const guest = me?.device.role === 'guest';
-  const field = h('textarea', { rows: 1, placeholder: guest ? 'Suggest a message to the owner' : 'Message', 'aria-label': guest ? 'Suggestion' : 'Message', value: store.get(`draft.${id}`), oninput: () => { store.set(`draft.${id}`, field.value); size(); check(); } });
+  const field = h('textarea', {
+    rows: 1,
+    placeholder: guest ? 'Suggest a message to the owner' : 'Message',
+    'aria-label': guest ? 'Suggestion' : 'Message',
+    value: store.get(`draft.${id}`) || (workspace?.draft?.chatId === id ? workspace.draft.text : ''),
+    oninput: () => {
+      lastLocalDraftAt = Date.now();
+      store.set(`draft.${id}`, field.value);
+      scheduleDraftSync(id, field.value);
+      pushPresence(true);
+      clearTimeout(presenceIdleTimer);
+      presenceIdleTimer = window.setTimeout(() => pushPresence(false), 3000);
+      size();
+      check();
+    },
+  });
   const size = (): void => { field.style.height = 'auto'; field.style.height = `${Math.min(field.scrollHeight, 180)}px`; };
   const send = iconButton('send', guest ? 'Send suggestion' : 'Send', () => (guest ? suggest() : submit()), 'primary send');
   const stop = iconButton('stop', 'Stop', () => { call(`chats/${id}/stop`, {}).catch(say); }, 'stop');
   const check = (): void => { send.disabled = !field.value.trim() && !(attached.get(id) || []).length; };
-  const clear = (): void => { field.value = ''; store.set(`draft.${id}`, ''); size(); check(); };
+  const clear = (): void => { field.value = ''; store.set(`draft.${id}`, ''); scheduleDraftSync(id, '', true); pushPresence(false); size(); check(); };
   const submit = (): void => {
     const some = attached.get(id) || [];
     const text = field.value.trim();
@@ -437,12 +663,25 @@ function openPage(id: string): void {
   const messages = h('div', { class: 'messages' });
   const extra = h('div', { class: 'extra' });
   const asks = h('div', { class: 'asks' });
+  const presence = h('div', { class: 'ws-presence', hidden: true });
   const jump = iconButton('down', 'Go to the newest message', () => { scroll.scrollTo({ top: scroll.scrollHeight, behavior: 'smooth' }); }, 'jump');
   jump.hidden = true;
   const scroll = h('div', { class: 'scroll', onscroll: () => { jump.hidden = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 90; } }, messages, extra);
   const { box, field, send, stop, files } = composer(id);
-  main.replaceChildren(head, scroll, h('footer', null, jump, asks, box));
-  page = { id, head, scroll, messages, asks, extra, field, send, stop, files, jump };
+  main.replaceChildren(head, scroll, h('footer', null, jump, asks, presence, box));
+  page = { id, head, scroll, messages, asks, extra, presence, field, send, stop, files, jump };
+  drawPresence();
+}
+
+function drawPresence(): void {
+  if (!page) return;
+  const here = (workspace?.presence || []).filter((p) => p?.chatId === page!.id && p.device);
+  page.presence.hidden = !here.length;
+  if (!here.length) { page.presence.replaceChildren(); return; }
+  page.presence.replaceChildren(...here.slice(0, 4).map((p) => {
+    const action = p.editingQueueId ? 'editing queue…' : p.typing ? 'typing…' : 'viewing';
+    return h('span', { class: `ws-pill${p.typing || p.editingQueueId ? ' is-typing' : ''}` }, h('i', { class: 'ws-dot' }), `${p.device} · ${action}`);
+  }));
 }
 
 function drawHead(): void {
@@ -515,9 +754,18 @@ async function older(): Promise<void> {
 }
 
 function drawExtra(): void {
-  if (!page || !chat) return;
-  const { queue = [], suggestions = [], queuePaused, queueNote, queueError } = chat;
-  const id = chat.id;
+  if (!page) return;
+  const id = chat?.id || chatId;
+  if (!id) return;
+  const syncedQueue = workspace?.queues?.[id];
+  const hubQueue = chat?.queue || [];
+  const queueItems: SyncedQueueTurn[] = syncedQueue?.turns?.length
+    ? syncedQueue.turns
+    : hubQueue.map((q) => ({ id: q.id, text: q.text }));
+  const queuePaused = syncedQueue ? syncedQueue.paused : Boolean(chat?.queuePaused);
+  const suggestions = chat?.suggestions || [];
+  const queueNote = chat?.queueNote;
+  const queueError = chat?.queueError;
   const parts: Node[] = [];
   for (const out of outgoing.get(id) || []) {
     parts.push(h('article', { class: `msg user ${out.failed ? 'failed' : 'sending'}` }, h('div', { class: 'bubble' }, h('p', null, out.text), out.names.length ? h('div', { class: 'files' }, out.names.map((n) => h('span', { class: 'chip' }, icon('clip'), n))) : null),
@@ -525,12 +773,63 @@ function drawExtra(): void {
         ? h('p', { class: 'problem' }, out.failed, ' ', button('Try again', () => dispatch(id, out), 'quiet'), button('Discard', () => { drop(id, out.id); drawChat(); }, 'quiet'))
         : h('p', { class: 'note' }, out.waiting ? 'Queued offline — sends automatically when back online' : 'Sending…')));
   }
-  if (queue.length) {
-    parts.push(h('section', { class: 'queue' }, h('h2', null, queuePaused ? 'Paused' : 'Next', queuePaused ? button('Continue', () => { call(`chats/${id}/update`, { paused: false }).catch(say); }, 'quiet') : null),
-      queue.map((q) => h('div', { class: 'queued' }, h('p', null, q.text), q.hold ? h('span', { class: 'note' }, 'being edited') : null, isOwner() ? iconButton('close', 'Remove from the queue', () => { call(`chats/${id}/update`, { remove: [q.id] }).catch(say); }) : null))));
+  const moveQueued = (turnId: string, dir: -1 | 1): void => {
+    const ids = queueItems.map((q) => q.id);
+    const idx = ids.indexOf(turnId);
+    const next = idx + dir;
+    if (idx < 0 || next < 0 || next >= ids.length) return;
+    [ids[idx], ids[next]] = [ids[next], ids[idx]];
+    void mutateQueue(id, { order: ids.map((tid) => `turn:${tid}`), orderAt: Date.now() });
+  };
+  const openAddQueue = (): void => {
+    const input = h('textarea', { rows: 3, placeholder: 'Add a prompt to the queue…', 'aria-label': 'Queued prompt' });
+    sheet('Add to prompt queue', () => [
+      input,
+      h('div', { class: 'row' }, button('Cancel', () => closeSheet()), button('Queue prompt', () => {
+        const text = input.value.trim();
+        if (!text) return;
+        const now = Date.now();
+        closeSheet();
+        void mutateQueue(id, { turns: [{ id: newId(), text, updatedAt: now }] });
+      }, 'primary')),
+    ]);
+    input.focus();
+  };
+  if (queueItems.length || queuePaused) {
+    parts.push(h('section', { class: 'queue' },
+      h('h2', null,
+        queuePaused ? `Paused queue (${queueItems.length})` : `Prompt queue (${queueItems.length})`,
+        isOwner() ? h('span', { class: 'queue-head-actions' },
+          button(queuePaused ? 'Resume' : 'Pause', () => { void mutateQueue(id, { paused: !queuePaused, pausedAt: Date.now() }); }, 'quiet'),
+          button('+ Queue', openAddQueue, 'quiet')) : null),
+      queueItems.map((q, idx) => {
+        const isEditing = editingQueueTurnId === q.id;
+        if (isEditing && isOwner()) {
+          const editBox = h('textarea', { rows: 2, class: 'queued-edit-input', value: q.text, 'aria-label': 'Edit queued prompt' });
+          const saveBtn = button('Save', () => {
+            const nextText = editBox.value.trim();
+            if (!nextText) return;
+            editingQueueTurnId = '';
+            pushPresence(false, '');
+            void mutateQueue(id, { turns: [{ id: q.id, text: nextText, updatedAt: Date.now() }] });
+            drawExtra();
+          }, 'primary');
+          const cancelBtn = button('Cancel', () => { editingQueueTurnId = ''; pushPresence(false, ''); drawExtra(); });
+          return h('div', { class: 'queued is-editing' }, editBox, h('div', { class: 'row' }, cancelBtn, saveBtn));
+        }
+        return h('div', { class: 'queued' },
+          h('div', { class: 'queued-text' },
+            h('p', null, q.text),
+            q.attachments?.length ? h('span', { class: 'note' }, `${q.attachments.length} attachment${q.attachments.length === 1 ? '' : 's'} kept on ${q.attachments[0].originDevice || 'PC'}`) : null),
+          isOwner() ? h('div', { class: 'queued-actions' },
+            idx > 0 ? h('button', { type: 'button', class: 'ibtn small', 'aria-label': 'Move up', onclick: () => moveQueued(q.id, -1) }, icon('up')) : null,
+            idx < queueItems.length - 1 ? h('button', { type: 'button', class: 'ibtn small', 'aria-label': 'Move down', onclick: () => moveQueued(q.id, 1) }, icon('down')) : null,
+            h('button', { type: 'button', class: 'ibtn small', 'aria-label': 'Edit queued prompt', onclick: () => { editingQueueTurnId = q.id; pushPresence(false, q.id); drawExtra(); } }, icon('edit')),
+            h('button', { type: 'button', class: 'ibtn small', 'aria-label': 'Remove from queue', onclick: () => { const now = Date.now(); void mutateQueue(id, { turns: [{ id: q.id, text: '', deleted: true, deletedAt: now, updatedAt: now }] }); } }, icon('close'))) : null);
+      })));
   }
   if (queueError) parts.push(h('p', { class: 'problem' }, queueError));
-  else if (queueNote && queue.length) parts.push(h('p', { class: 'note' }, queueNote));
+  else if (queueNote && queueItems.length) parts.push(h('p', { class: 'note' }, queueNote));
   for (const idea of suggestions) {
     const own = !isOwner();
     const field = h('textarea', { rows: 1, data: { idea: idea.id }, value: edits.get(idea.id) ?? idea.text, 'aria-label': 'Suggested message', oninput: () => { edits.set(idea.id, field.value); accept.disabled = !field.value.trim(); field.style.height = 'auto'; field.style.height = `${field.scrollHeight}px`; } });
@@ -542,8 +841,8 @@ function drawExtra(): void {
       own ? h('p', { class: 'note' }, 'Waiting for the owner.') : h('div', { class: 'row' }, button('Dismiss', () => decide(false)), accept)));
     if (!own) requestAnimationFrame(() => { field.style.height = `${field.scrollHeight}px`; });
   }
-  // Typing in a suggestion must survive a redraw that has nothing to do with it.
-  const now = JSON.stringify([queue, suggestions, queuePaused, queueNote, queueError, outgoing.get(id)]);
+  // Typing in a suggestion or inline queue editor must survive a redraw that has nothing to do with it.
+  const now = JSON.stringify([queueItems, editingQueueTurnId, suggestions, queuePaused, queueNote, queueError, outgoing.get(id)]);
   if (drawn.get(page.extra) === now) return;
   drawn.set(page.extra, now);
   const before = document.activeElement instanceof HTMLTextAreaElement ? document.activeElement : null;
@@ -711,8 +1010,12 @@ async function newChat(): Promise<void> {
 // --- Start ------------------------------------------------------------------------------------------------
 
 function route(): void {
-  const invite = /^#pair=([\w-]+)$/.exec(location.hash);
-  if (invite) { drawPairing(invite[1]); return; }
+  const invite = /^#pair=([\w-]+)(?:&auto=(1))?$/.exec(location.hash);
+  if (invite) {
+    if (invite[2] === '1') void autoPair(invite[1]);
+    else drawPairing(invite[1]);
+    return;
+  }
   if (!me) return;
   if (!app.querySelector('.main')) drawFrame();
   closeSheet();
@@ -722,8 +1025,10 @@ function route(): void {
   document.documentElement.dataset.view = next || isNew ? 'chat' : 'list';
   if (next !== chatId || !source) {
     chatId = next;
+    editingQueueTurnId = '';
     chat = null; live = null; liveMessage = null; waiting = []; missing = false;
     connect();
+    pushPresence(false, '');
   }
   overview = null;
   if (isNew) void newChat();

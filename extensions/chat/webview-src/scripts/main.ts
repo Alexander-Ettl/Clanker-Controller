@@ -590,6 +590,8 @@
 
   if (document.body.classList.contains('has-rail')) {
     document.body.append(projectAnchor, projectAnchorMenu);
+  } else {
+    document.body.append(projectAnchorMenu);
   }
 
   function closeProjectAnchorMenu({ returnFocus = false } = {}) {
@@ -714,6 +716,11 @@
     projectAnchorInput.value = '';
     projectAnchorFocusIdx = 0;
     renderProjectAnchorMenu();
+    const anchorRect = projectAnchorBtn.getBoundingClientRect();
+    if (anchorRect.width > 0 && anchorRect.height > 0) {
+      projectAnchorMenu.style.top = `${Math.round(anchorRect.bottom + 6)}px`;
+      projectAnchorMenu.style.left = `${Math.round(Math.max(8, anchorRect.left))}px`;
+    }
     projectAnchorMenu.hidden = false;
     projectAnchorBtn.setAttribute('aria-expanded', 'true');
     projectAnchor.classList.add('is-open');
@@ -2193,7 +2200,7 @@
       railRO.observe(projectBar);
     }
     syncRailScrollState();
-  } else if (topbar) topbar.prepend(projectBar); else transcriptEl.before(projectBar);
+  } else if (topbar) topbar.prepend(projectAnchor); else transcriptEl.before(projectBar);
 
   // ---------- 5-level Real-Time Content Detail / Priority Slider ----------
   const DETAIL_LEVELS = {
@@ -2203,7 +2210,7 @@
     4: { name: 'Detailed', sub: '+ unfolded steps & metadata' },
     5: { name: 'Everything', sub: '+ raw & flagged events' },
   };
-  let currentDetailLevel = Math.min(5, Math.max(1, Math.round(Number(window.DETAIL_LEVEL) || 3)));
+  let currentDetailLevel = Math.min(5, Math.max(1, Math.round(Number(window.DETAIL_LEVEL) || 2)));
   let detailSliderEl = null;
 
   /** Subtle upward fade-in tick shared by live step-count increments and queue title updates. */
@@ -2228,23 +2235,18 @@
   const stepObserver = new MutationObserver((records) => {
     for (const record of records) {
       const target = record.target instanceof Element ? record.target : record.target?.parentElement;
-      if (record.type === 'attributes' && !target?.matches?.('.tool-card')) continue;
+      if (record.type === 'attributes' && !target?.matches?.('.tool-card, .step-strip')) continue;
       const turn = target?.closest?.('.turn');
       if (turn) {
-        const lvl = detailLevelForRoot(turn);
-        if (lvl === 2 || lvl === 3) queueStepSync(turn);
+        queueStepSync(turn);
         continue;
       }
       for (const node of record.addedNodes) {
         if (!(node instanceof Element)) continue;
         if (node.matches('.turn')) {
-          const lvl = detailLevelForRoot(node);
-          if (lvl === 2 || lvl === 3) queueStepSync(node);
+          queueStepSync(node);
         } else {
-          node.querySelectorAll('.turn').forEach((t) => {
-            const lvl = detailLevelForRoot(t);
-            if (lvl === 2 || lvl === 3) queueStepSync(t);
-          });
+          node.querySelectorAll('.turn').forEach((t) => queueStepSync(t));
         }
       }
     }
@@ -2261,11 +2263,11 @@
   function syncTurnSteps(turn) {
     if (!turn?.isConnected) return;
     const level = detailLevelForRoot(turn);
-    clearLevel2StepBundles(turn);
+    clearReactiveDetailBundles(turn);
     syncPriorThoughtFolds(turn);
     if (level === 3) syncStepLines(turn);
     else dropStepStrips(turn);
-    syncLevel2StepBundles(turn, level);
+    syncReactiveDetailBundles(turn, level);
     syncDetailBundles(effectiveDetailLevel());
   }
 
@@ -2292,10 +2294,11 @@
         if (!turn.isConnected) continue;
         tuckOldMemoryNotices(turn);
         const lvl = detailLevelForRoot(turn);
+        clearReactiveDetailBundles(turn);
         if (lvl <= 3) syncPriorThoughtFolds(turn);
         if (lvl === 3) syncStepLines(turn);
         else dropStepStrips(turn);
-        syncLevel2StepBundles(turn, lvl);
+        syncReactiveDetailBundles(turn, lvl);
       }
     } finally {
       for (const root of detailRoots()) stepObserver.observe(root, STEP_OBSERVE);
@@ -2306,10 +2309,13 @@
     for (const strip of host.querySelectorAll(':scope > .step-strip')) strip.remove();
   }
 
-  // ---------- Detail level 2: bundle consecutive collapsed step rows into one summed row ----------
-  // At level 2, superseded task checklists and thoughts between step groups are hidden, leaving
-  // stacked "19 steps > / 46 steps > / 7 steps >" rows. Bundle those runs non-destructively so
-  // level 2 shows one summed "91 steps >" row while higher detail levels keep each group intact.
+  // ---------- General reactive detail-level bundling (all levels 1–5) ----------
+  // When lowering the detail slider hides intervening tool cards, thoughts, checklists, or notices,
+  // anything still visible that can be bundled merges non-destructively:
+  //   1. Consecutive visible .work-summary rows (levels 2–3) -> one summed "N steps >" row
+  //   2. Consecutive visible .tool-viewed-images cards (levels 2–5) -> one "Viewed N images" strip
+  //   3. Consecutive visible .tool-card rows across hidden siblings -> tight stacked spacing
+  // Raising the detail slider restores every original DOM card, label, and tile position cleanly.
   function stepCountOfSummary(ws: HTMLElement): number {
     const explicit = Number(ws.dataset.stepCount);
     if (Number.isFinite(explicit) && explicit > 0) return explicit;
@@ -2319,7 +2325,7 @@
     return Math.max(1, ws.querySelectorAll(STEP_CARD).length);
   }
 
-  function clearLevel2StepBundles(host: Element) {
+  function clearReactiveDetailBundles(host: Element) {
     if (!host) return;
     for (const ws of host.querySelectorAll<HTMLDetailsElement & { _l2Followers?: HTMLDetailsElement[] }>(':scope > .work-summary')) {
       if (ws.dataset.origLabel !== undefined) {
@@ -2336,78 +2342,221 @@
       }
       delete ws._l2Followers;
     }
+    for (const card of host.querySelectorAll<HTMLDetailsElement & { _bundledViewedFollowers?: HTMLElement[] }>(':scope > .tool-viewed-images')) {
+      const followers = card._bundledViewedFollowers;
+      if (Array.isArray(followers) && followers.length) {
+        for (const follower of followers) {
+          delete follower.dataset.detailBundled;
+          const fState = viewedImagesState.get(follower);
+          if (fState) {
+            for (const item of fState.items) {
+              if (item.tile.parentElement !== fState.strip) fState.strip.appendChild(item.tile);
+            }
+          }
+        }
+        delete card._bundledViewedFollowers;
+        syncViewedImagesHeader(card);
+      }
+      delete card.dataset.detailBundled;
+    }
+    for (const card of host.querySelectorAll<HTMLElement>(':scope > .tool-card[data-detail-stacked]')) {
+      delete card.dataset.detailStacked;
+    }
   }
 
-  function isHiddenAtLevel2(el: Element, lastTodo: Element | null, lastThoughtOrCutoffIdx: number, idx: number): boolean {
+  function isHiddenAtDetailLevel(
+    el: Element,
+    level: number,
+    ctx: {
+      lastTodo: Element | null;
+      lastThoughtCutoff: number;
+      lastL3ToolCutoff: number;
+      turnDone: boolean;
+      closedStripIdx: number;
+    },
+    idx: number,
+  ): boolean {
+    if (el instanceof HTMLElement && (el.hidden || el.style.display === 'none')) return true;
     if (el.matches(STEP_TRANSPARENT)) return true;
-    if (el.matches('.compact-divider, .model-handoff-divider, .chat-notice.is-schedule.is-settled')) return true;
-    if (el.matches('.tool-card.tool-todo')) return el !== lastTodo;
-    if (el.matches('.thought-fold')) return idx < lastThoughtOrCutoffIdx;
-    if (el.matches('.tool-card:not(.tool-todo):not(.has-mcp-app):not(.tool-viewed-images):not(.is-error)')) return true;
+    if (el.matches('.tool-card.is-running.is-in-pending:not([open]):not(.tool-todo):not(.has-mcp-app):not(.tool-viewed-images)')) return true;
+    if (level <= 1) {
+      if (el.matches('.thought-fold, .work-summary, .msg-role-chip, .notice:not(.is-error), .unrendered-flag, .compact-divider, .model-handoff-divider, .chat-notice.is-schedule.is-settled, [data-provider-detail]')) return true;
+      if (el.matches('.tool-card.tool-todo')) return el !== ctx.lastTodo;
+      if (el.matches('.tool-card:not(.tool-todo):not(.has-mcp-app)')) return true;
+      return false;
+    }
+    if (level === 2) {
+      if (el.matches('.compact-divider, .model-handoff-divider, .chat-notice.is-schedule.is-settled, .msg-role-chip, .unrendered-flag, [data-provider-detail]')) return true;
+      if (el.matches('.tool-card.tool-todo')) return el !== ctx.lastTodo;
+      if (el.matches('.thought-fold')) return idx < ctx.lastThoughtCutoff;
+      if (el.matches('.tool-card:not(.tool-todo):not(.has-mcp-app):not(.tool-viewed-images), .tool-card.tool-viewed-images.is-error')) return true;
+      return false;
+    }
+    if (level === 3) {
+      if (el.matches('.chat-notice.is-schedule.is-settled, .model-handoff-divider, .compact-divider.is-auto, .unrendered-flag, [data-provider-detail="4"], [data-provider-detail="5"]')) return true;
+      if (el.matches('.tool-card:not(.tool-todo):not(.has-mcp-app):not(.tool-viewed-images)')) {
+        if (ctx.turnDone || idx < ctx.lastL3ToolCutoff) return true;
+        if (ctx.closedStripIdx >= 0 && idx > ctx.closedStripIdx) return true;
+      }
+      return false;
+    }
+    if (level === 4) {
+      if (el.matches('.unrendered-flag, [data-provider-detail="5"]')) return true;
+      return false;
+    }
     return false;
   }
 
-  function syncLevel2StepBundles(turn: Element, level = detailLevelForRoot(turn)) {
+  function syncReactiveDetailBundles(turn: Element, level = detailLevelForRoot(turn)) {
     if (!turn?.isConnected) return;
-    if (level !== 2) {
-      clearLevel2StepBundles(turn);
-      return;
-    }
     const children = [...turn.children];
     const todos = children.filter((el) => el.matches('.tool-card.tool-todo'));
     const lastTodo = todos.length ? todos[todos.length - 1] : null;
-    // Matches CSS rule: .turn > .thought-fold:has(~ :is(.thought-fold, .tool-todo, .msg-assistant)) is hidden at level 2.
     let lastThoughtCutoff = -1;
+    let lastL3ToolCutoff = -1;
+    let closedStripIdx = -1;
     for (let i = 0; i < children.length; i++) {
-      if (children[i].matches('.thought-fold, .tool-card.tool-todo, .msg-assistant')) lastThoughtCutoff = i;
+      const child = children[i];
+      if (child.matches('.thought-fold, .tool-card.tool-todo, .msg-assistant')) {
+        lastThoughtCutoff = i;
+        lastL3ToolCutoff = i;
+      }
+      if (child.matches('.step-strip:not(.is-open)')) closedStripIdx = i;
     }
+    const ctx = {
+      lastTodo,
+      lastThoughtCutoff,
+      lastL3ToolCutoff,
+      turnDone: turn.classList.contains('is-done'),
+      closedStripIdx,
+    };
 
-    // Snapshot previous totals so live increments animate cleanly without losing original labels.
+    // Snapshot previous step totals so live increments animate cleanly without losing original labels.
     const prevTotals = new Map<Element, number>();
     for (const el of children) {
       if (el instanceof HTMLElement && el.matches('.work-summary[data-l2-bundle]')) {
         prevTotals.set(el, Number(el.dataset.l2Bundle) || 0);
       }
     }
-    clearLevel2StepBundles(turn);
+    clearReactiveDetailBundles(turn);
 
-    let run: (HTMLDetailsElement & { _l2Followers?: HTMLDetailsElement[] })[] = [];
-    const flush = () => {
-      if (run.length < 2) { run = []; return; }
-      const [head, ...followers] = run;
-      run = [];
-      const total = [head, ...followers].reduce((sum, ws) => sum + stepCountOfSummary(ws), 0);
-      const lbl = head.querySelector(':scope > summary .work-label');
-      if (lbl) {
-        head.dataset.origLabel = lbl.textContent || '';
-        const nextText = `${total} step${total === 1 ? '' : 's'}`;
-        const prev = prevTotals.get(head);
-        lbl.textContent = nextText;
-        if (prev && total > prev && !head.open) animateSubtleTextUpdate(lbl);
+    const visible: Element[] = [];
+    for (let i = 0; i < children.length; i++) {
+      if (!isHiddenAtDetailLevel(children[i], level, ctx, i)) visible.push(children[i]);
+    }
+
+    // 1. Bundle consecutive visible .work-summary rows (levels 2 and 3).
+    if (level === 2 || level === 3) {
+      let wsRun: (HTMLDetailsElement & { _l2Followers?: HTMLDetailsElement[] })[] = [];
+      const flushWs = () => {
+        if (wsRun.length < 2) { wsRun = []; return; }
+        const [head, ...followers] = wsRun;
+        wsRun = [];
+        const total = [head, ...followers].reduce((sum, ws) => sum + stepCountOfSummary(ws), 0);
+        const lbl = head.querySelector(':scope > summary .work-label');
+        if (lbl) {
+          head.dataset.origLabel = lbl.textContent || '';
+          const nextText = `${total} step${total === 1 ? '' : 's'}`;
+          const prev = prevTotals.get(head);
+          lbl.textContent = nextText;
+          if (prev && total > prev && !head.open) animateSubtleTextUpdate(lbl);
+        }
+        if (level === 3) {
+          const line = head.querySelector(':scope > summary');
+          if (line) {
+            const allCards = [head, ...followers].flatMap((ws) => [...ws.querySelectorAll(STEP_CARD)]);
+            fillStepLine(line, allCards);
+          }
+        }
+        head.dataset.l2Bundle = String(total);
+        head._l2Followers = followers;
+        for (const follower of followers) {
+          follower.dataset.l2Bundled = '1';
+          if (head.open) {
+            follower.dataset.l2Expanded = '1';
+            follower.dataset.l2AutoOpen = '1';
+            follower.open = true;
+          }
+        }
+      };
+      for (const el of visible) {
+        if (el.matches('.work-summary:not(.is-empty)')) wsRun.push(el as HTMLDetailsElement & { _l2Followers?: HTMLDetailsElement[] });
+        else flushWs();
       }
-      head.dataset.l2Bundle = String(total);
-      head._l2Followers = followers;
-      for (const follower of followers) {
-        follower.dataset.l2Bundled = '1';
-        if (head.open) {
-          follower.dataset.l2Expanded = '1';
-          follower.dataset.l2AutoOpen = '1';
-          follower.open = true;
+      flushWs();
+    }
+
+    // 2. Reactively bundle consecutive visible .tool-viewed-images cards (levels 2–5).
+    if (level >= 2) {
+      let viewedRun: (HTMLDetailsElement & { _bundledViewedFollowers?: HTMLElement[] })[] = [];
+      const flushViewed = () => {
+        if (viewedRun.length < 2) { viewedRun = []; return; }
+        const [head, ...followers] = viewedRun;
+        viewedRun = [];
+        const headState = viewedImagesState.get(head);
+        if (!headState) return;
+        const seen = new Set(headState.items.map((it) => it.normPath));
+        let anyRunning = headState.items.some((it) => it.running);
+        let count = headState.items.length;
+        for (const follower of followers) {
+          follower.dataset.detailBundled = '1';
+          const fState = viewedImagesState.get(follower);
+          if (!fState) continue;
+          if (fState.items.some((it) => it.running)) anyRunning = true;
+          for (const item of fState.items) {
+            if (seen.has(item.normPath)) continue;
+            seen.add(item.normPath);
+            count += 1;
+            headState.strip.appendChild(item.tile);
+            if (head.open) loadViewedImageTile(item, { eager: true });
+          }
+        }
+        head._bundledViewedFollowers = followers;
+        head.classList.toggle('is-running', anyRunning);
+        headState.titleEl.textContent = anyRunning
+          ? (count === 1 ? 'Viewing image' : `Viewing ${count} images`)
+          : (count === 1 ? 'Viewed image' : `Viewed ${count} images`);
+        if (anyRunning && !head.open && head.dataset.userCollapsed !== '1') {
+          (head as any)._programmaticOpen = true;
+          head.open = true;
+        }
+      };
+      for (const el of visible) {
+        if (el.matches('.tool-viewed-images')) viewedRun.push(el as HTMLDetailsElement & { _bundledViewedFollowers?: HTMLElement[] });
+        else flushViewed();
+      }
+      flushViewed();
+    }
+
+    // 3. Auto-collapse any finished .tool-viewed-images card once newer visible non-image work follows it.
+    for (let i = 0; i < visible.length; i++) {
+      const el = visible[i];
+      if (!el.matches('.tool-viewed-images:not([data-detail-bundled="1"]):not(.is-running)')) continue;
+      const card = el as HTMLDetailsElement;
+      if (!card.open || card.dataset.userOpened === '1') continue;
+      let nonImageToolsAfter = 0;
+      let superseded = ctx.turnDone;
+      for (let j = i + 1; j < visible.length && !superseded; j++) {
+        const after = visible[j];
+        if (after.matches('.tool-viewed-images')) continue;
+        if (after.matches('.msg-assistant, .thought-fold, .work-summary, .step-strip')) {
+          superseded = true;
+        } else if (after.matches('.tool-card:not(.tool-todo)')) {
+          nonImageToolsAfter += 1;
+          if (nonImageToolsAfter >= 2) superseded = true;
         }
       }
-    };
-
-    for (let i = 0; i < children.length; i++) {
-      const el = children[i];
-      if (el.matches('.work-summary:not(.is-empty)')) {
-        run.push(el as HTMLDetailsElement & { _l2Followers?: HTMLDetailsElement[] });
-      } else if (isHiddenAtLevel2(el, lastTodo, lastThoughtCutoff, i)) {
-        continue;
-      } else {
-        flush();
-      }
+      if (superseded) autoCollapseViewedImageCard(card);
     }
-    flush();
+
+    // 4. Stack consecutive visible tool cards flush (zero gap even when hidden DOM nodes sit between them).
+    let prevVisibleWasTool = false;
+    for (const el of visible) {
+      if (el instanceof HTMLElement && (el.dataset.l2Bundled === '1' || el.dataset.detailBundled === '1')) continue;
+      const isStackableTool = el.matches('.tool-card:not(.tool-todo):not(.tool-viewed-images)');
+      if (isStackableTool && prevVisibleWasTool) (el as HTMLElement).dataset.detailStacked = '1';
+      prevVisibleWasTool = isStackableTool;
+    }
   }
 
   // The unbroken run of tool cards at the end of a turn (the Thinking pill and our own strip do not break it).
@@ -2643,7 +2792,7 @@
   }
 
   function applyDetailLevel(level, { persist = false } = {}) {
-    const lvl = Math.min(5, Math.max(1, Math.round(Number(level) || 3)));
+    const lvl = Math.min(5, Math.max(1, Math.round(Number(level) || 2)));
     currentDetailLevel = lvl;
     window.DETAIL_LEVEL = lvl;
     document.body.dataset.detailLevel = String(lvl);
@@ -7058,11 +7207,17 @@
         if (initial) {
           show(initial);
           void loadPreview(item.file, { fallbackPaths: item.fallbackPaths }).then((reply) => {
-            if (reply && !reply.error && !previewUnchanged(initial, reply)) show(reply);
+            if (reply && !reply.error && !previewUnchanged(initial, reply)) {
+              item.reply = reply;
+              show(reply);
+            }
           });
         } else {
           show({ loading: true });
-          void loadPreview(item.file, { fallbackPaths: item.fallbackPaths }).then(show);
+          void loadPreview(item.file, { fallbackPaths: item.fallbackPaths }).then((reply) => {
+            if (reply && !reply.error) item.reply = reply;
+            show(reply);
+          });
         }
       }
       if (navigable) {
@@ -9761,24 +9916,35 @@
   // There is no pill state any more, so only the textarea's height follows what is typed.
   const composerEl = document.querySelector<HTMLElement>('.composer');
   const composerActions = composerEl.querySelector<HTMLElement>('.composer-actions');
+  // The words live transcription may still change: drawn gray in the composer until they are committed. Ignored once the text differs.
+  let liveInterimSpan: { start: number; end: number; value: string } | null = null;
   const typingAssist = window.mountTypingAssist?.({
     input: promptInput, composer: composerEl, post: message => vscode.postMessage(message),
     chat: () => currentChatId,
     project: () => railProjects.find(project => project.id === railActiveProject),
     menusOpen: () => islandMenuOpen(mentionMenu) || islandMenuOpen(slashMenu),
     toast: text => showToast(text),
-    getDecorations: (value) => mentionStore.syncWithText(value, { contacts: contactsCache }).spans,
+    getDecorations: (value) => {
+      const spans = mentionStore.syncWithText(value, { contacts: contactsCache }).spans;
+      const live = liveInterimSpan;
+      if (!live || live.value !== value) return spans;
+      return [...spans.filter((span) => span.end <= live.start || span.start >= live.end), { start: live.start, end: live.end, kind: 'voice-interim' }];
+    },
     onMentionHover: handleMirrorMentionHover,
     onMentionClick: handleMirrorMentionClick,
     onLinkClick: (url) => vscode.postMessage({ type: 'openUrl', url }),
   });
   vscode.postMessage({ type: 'requestTypingPrefs' });
   let savedDraft = null;
+  function composerTextWithoutLiveHover(value = promptInput.value) {
+    return liveVoiceSession ? `${liveVoiceSession.before}${liveVoiceSession.after}` : value;
+  }
   function saveDraft(userInput = false, dropId?: string) {
     if (!currentChatId) return;
+    const rawPrompt = composerTextWithoutLiveHover(promptInput.value);
     const text = editingQueue
       ? withSkillLines(formatQuotedPrompt(composerDraft?.quotes, composerDraft?.text || ''), composerDraft?.skills || [])
-      : composedPromptText(promptInput.value);
+      : composedPromptText(rawPrompt);
     const files = (editingQueue ? composerDraft?.files || [] : attachments).filter(file => !file.pending).map((file) => file.path);
     const signature = JSON.stringify([currentChatId, text, files]);
     if (editingQueue) dropId = undefined;
@@ -9841,9 +10007,18 @@
     if (syncAssist) typingAssist?.sync?.();
   }
   let composerShapeFrame = 0;
+  let lastLocalTypingAt = 0;
+  let typingIdleTimer: ReturnType<typeof setTimeout> | null = null;
+  function emitPresenceActivity(typing: boolean) {
+    const editingId = editingQueue?.id ? String(editingQueue.id) : '';
+    vscode.postMessage({ type: 'composerActivity', typing, ...(editingId ? { editingQueueId: editingId } : {}) });
+  }
   function autoGrow(event?: any) {
     if (event?.type === 'input') {
-      vscode.postMessage({ type: 'composerActivity' });
+      lastLocalTypingAt = Date.now();
+      emitPresenceActivity(true);
+      if (typingIdleTimer) clearTimeout(typingIdleTimer);
+      typingIdleTimer = setTimeout(() => { typingIdleTimer = null; emitPresenceActivity(false); }, 3000);
       saveDraft(!editingQueue, event?.detail?.dropId);
       if (lastComposerHeightPx > 0 && promptInput.value.length >= lastComposerTextLen) {
         if (!composerShapeFrame) {
@@ -10229,6 +10404,7 @@
 
   function saveQueueEdit(finish = false, { submit = false, dropId }: { submit?: boolean; dropId?: string } = {}) {
     if (!editingQueue) return;
+    if (liveVoiceSession && !finish) return;
     if (dropId) (editingQueue.dropIds ||= []).push(dropId);
     if (attachments.some(file => file.pending)) return;
     const fullText = composedPromptText(promptInput.value);
@@ -10339,8 +10515,8 @@
       sendBtn.innerHTML = mode === 'edit' ? SAVE_EDIT_SVG : queueing ? QUEUE_SVG : SEND_SVG;
     }
     const ctrlLabel = ctrlEnterBehavior === 'interrupt'
-      ? 'Ctrl+Enter interrupts · Ctrl+Shift+Enter keeps running'
-      : 'Ctrl+Enter sends without interrupting · Ctrl+Shift+Enter interrupts';
+      ? 'Ctrl+Enter interrupts · Ctrl+Shift+Enter lets AI decide'
+      : 'Ctrl+Enter sends without interrupting (AI can pivot) · Ctrl+Shift+Enter interrupts';
     const nextTitle = dictating ? 'Finish dictating first: click the microphone to stop, or press Esc to cancel'
       : unscheduling
       ? (queueing ? `Remove schedule and queue behind pending prompts (Enter). ${ctrlLabel}.` : 'Remove schedule and send now (Enter)')
@@ -10981,7 +11157,7 @@
     if (Array.isArray(mutations) && !mutations.some((m) => m.target === host || m.target === transcriptEl)) return;
     let last = host.lastElementChild;
     while (last && last === pendingEl) last = last.previousElementSibling;
-    const detailLevel = Number(document.body.dataset.detailLevel) || 3;
+    const detailLevel = Number(document.body.dataset.detailLevel) || 2;
     let liveThoughtVisible = Boolean(
       liveThought?.fold?.isConnected
       && liveThought.fold.open
@@ -11055,18 +11231,238 @@
   }
 
   /** What stayed on the computer a message was written on. */
-  function appendElsewhere(message: any, isLast: boolean) {
+  function appendElsewhere(message: any, isLast: boolean, { hasSyncedSteps = false } = {}) {
     const { device, steps = 0, files } = message.elsewhere || {};
     if (!device) return;
     const names = (Array.isArray(files) ? files : []).filter((name) => typeof name === 'string');
     const group = message.role === 'user' ? currentTurnEl?.querySelector(':scope > .msg-group-user') as HTMLElement | null : null;
     if (group && names.length) group.dataset.elsewhere = `${names.join(', ')} ${names.length === 1 ? 'is' : 'are'} on ${device}`;
-    const text = message.role === 'assistant' ? `Answered on ${device}${steps ? ` · ${steps} ${steps === 1 ? 'step' : 'steps'} there` : ''}`
+    const text = message.role === 'assistant' ? `Answered on ${device}${steps && !hasSyncedSteps ? ` · ${steps} ${steps === 1 ? 'step' : 'steps'} there` : ''}`
       : isLast ? `Asked on ${device}. The answer appears here when it is finished.` : '';
     if (text) turnHost().appendChild(Object.assign(document.createElement('div'), { className: 'elsewhere-note', textContent: text }));
   }
 
+  let activeRemoteLive: any = null;
+  let remoteLiveClockTimer: ReturnType<typeof setInterval> | null = null;
+  const remoteLiveOpenState = new Map<string, boolean>();
+
+  function clearRemoteLiveTurn() {
+    activeRemoteLive = null;
+    if (remoteLiveClockTimer) { clearInterval(remoteLiveClockTimer); remoteLiveClockTimer = null; }
+    transcriptEl.querySelectorAll('.turn.is-remote-live').forEach((el) => el.remove());
+  }
+
+  function updateRemoteLiveClock() {
+    const turn = transcriptEl.querySelector('.turn.is-remote-live') as HTMLElement | null;
+    if (!turn || !activeRemoteLive) {
+      if (remoteLiveClockTimer) { clearInterval(remoteLiveClockTimer); remoteLiveClockTimer = null; }
+      return;
+    }
+    const clock = turn.querySelector('.remote-live-clock');
+    if (clock && activeRemoteLive.startedAt > 0) {
+      const elapsed = Math.max(0, Date.now() - Number(activeRemoteLive.startedAt));
+      clock.textContent = elapsed >= 1000 ? formatDuration(elapsed) : '';
+    }
+  }
+
+  let latestRemotePeers: any[] = [];
+  function renderRemotePresence(peers?: any[]) {
+    if (Array.isArray(peers)) latestRemotePeers = peers;
+    const composer = document.querySelector('.composer');
+    const inputScroll = composer?.querySelector('.composer-input-scroll') || composer?.firstElementChild;
+    if (!composer || !inputScroll) return;
+    let bar = composer.querySelector<HTMLElement>(':scope > .remote-presence-bar');
+    const here = latestRemotePeers.filter((p) => p && p.chatId && p.chatId === currentChatId);
+    if (!here.length) {
+      if (bar) { bar.hidden = true; bar.replaceChildren(); }
+      return;
+    }
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.className = 'remote-presence-bar';
+      bar.setAttribute('role', 'status');
+      bar.setAttribute('aria-live', 'polite');
+      composer.insertBefore(bar, inputScroll);
+    }
+    bar.hidden = false;
+    const nodes = here.slice(0, 4).map((peer) => {
+      const pill = document.createElement('span');
+      const isEditing = Boolean(peer.editingQueueId);
+      const isTyping = Boolean(peer.typing || isEditing);
+      pill.className = `remote-presence-pill${isTyping ? ' is-typing' : ''}`;
+      const dot = document.createElement('span');
+      dot.className = 'remote-presence-dot';
+      dot.setAttribute('aria-hidden', 'true');
+      const name = String(peer.device || 'Another device');
+      const action = isEditing ? 'editing queue…' : peer.typing ? 'typing…' : 'viewing';
+      const label = document.createElement('span');
+      label.textContent = `${name} · ${action}`;
+      pill.append(dot, label);
+      return pill;
+    });
+    bar.replaceChildren(...nodes);
+  }
+
+  /** Renders an ephemeral live turn currently running on another synced machine without touching local chat history. */
+  function renderRemoteLiveTurn(live: any) {
+    if (!live || live.done || busy) {
+      clearRemoteLiveTurn();
+      return;
+    }
+    const prevTurnId = activeRemoteLive?.turnId || '';
+    if (prevTurnId && prevTurnId !== live.turnId) remoteLiveOpenState.clear();
+    activeRemoteLive = live;
+    clearEmptyState();
+
+    // Capture any manual fold toggles the user made so live refreshes never snap them shut.
+    const existing = transcriptEl.querySelector('.turn.is-remote-live') as HTMLElement | null;
+    if (existing) {
+      existing.querySelectorAll<HTMLDetailsElement>('[data-remote-step-key]').forEach((el) => {
+        const key = el.dataset.remoteStepKey;
+        if (key) remoteLiveOpenState.set(key, el.open);
+      });
+    }
+
+    const turnEl = document.createElement('div');
+    turnEl.className = 'turn is-remote-live';
+    turnEl.dataset.remoteLiveTurnId = String(live.turnId || '');
+    if (live.agent) turnEl.dataset.agent = String(live.agent);
+
+    const device = String(live.device || 'another computer');
+    const agentLabel = live.agent ? (AGENT_NAMES?.[live.agent] || String(live.agent).replace(/^./, (c) => c.toUpperCase())) : '';
+    const modelTag = String(live.modelLabel || agentLabel).trim();
+    const header = document.createElement('div');
+    header.className = 'remote-live-header';
+    const dot = document.createElement('span');
+    dot.className = 'remote-live-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    const badgeText = document.createElement('span');
+    badgeText.className = 'remote-live-label';
+    badgeText.textContent = modelTag ? `Live on ${device} · ${modelTag}` : `Live on ${device}`;
+    header.append(dot, badgeText);
+    turnEl.appendChild(header);
+
+    const userText = String(live.userText || '').trim();
+    if (userText) {
+      const lastUserText = [...transcriptEl.querySelectorAll('.turn:not(.is-remote-live) .msg-user .msg-text')].pop()?.textContent?.trim() || '';
+      if (lastUserText !== userText) {
+        const userGroup = document.createElement('div');
+        userGroup.className = 'msg-group-user';
+        const userBubble = document.createElement('div');
+        userBubble.className = 'msg msg-user';
+        const body = document.createElement('div');
+        body.className = 'msg-text';
+        body.textContent = userText;
+        userBubble.appendChild(body);
+        userGroup.appendChild(userBubble);
+        turnEl.appendChild(userGroup);
+      }
+    }
+
+    const text = String(live.text || '');
+    const steps: any[] = Array.isArray(live.steps) ? live.steps : [];
+    const orderedSteps = steps
+      .map((step, idx) => ({ step, idx, offset: Number.isFinite(Number(step?.offset)) ? Number(step.offset) : text.length }))
+      .sort((a, b) => a.offset - b.offset || a.idx - b.idx);
+
+    const appendTextSlice = (slice: string) => {
+      if (!slice) return;
+      const bubble = document.createElement('div');
+      bubble.className = 'msg msg-assistant';
+      const content = document.createElement('div');
+      content.className = 'msg-content';
+      content.appendChild(buildMessageBody(slice));
+      bubble.appendChild(content);
+      turnEl.appendChild(bubble);
+    };
+
+    let from = 0;
+    const lastStepIdx = orderedSteps.length ? orderedSteps[orderedSteps.length - 1].idx : -1;
+    for (const { step, idx, offset } of orderedSteps) {
+      const clamped = Math.max(from, Math.min(text.length, offset));
+      if (clamped > from) {
+        appendTextSlice(text.slice(from, clamped));
+        from = clamped;
+      }
+      const stepKey = `${step.role}:${idx}`;
+      if (step.role === 'thought') {
+        const liveOpen = step.done === false && idx === lastStepIdx;
+        const state = createThoughtFold({
+          text: String(step.text || ''),
+          durationMs: Number.isFinite(step.durationMs) ? step.durationMs : null,
+          startedAt: Number(live.startedAt) || Date.now(),
+          live: liveOpen,
+          restored: !liveOpen,
+          truncated: Number.isFinite(step.truncated) ? step.truncated : 0,
+          interrupted: Boolean(step.interrupted),
+        });
+        state.fold.dataset.remoteStepKey = stepKey;
+        if (remoteLiveOpenState.has(stepKey)) state.fold.open = remoteLiveOpenState.get(stepKey)!;
+        turnEl.appendChild(state.fold);
+      } else if (step.role === 'tool' && step.event) {
+        const ev = step.event;
+        const output = {
+          text: ev.output || '',
+          ...(typeof ev.diffAdded === 'number' ? { added: ev.diffAdded, removed: ev.diffRemoved || 0 } : {}),
+        };
+        const card = appendToolCard({
+          name: ev.name,
+          command: ev.command || ev.file,
+          intent: ev.summary,
+          acpKind: ev.kind || '',
+          title: ev.title || '',
+          output,
+          toolId: ev.toolId,
+          done: step.done !== false,
+          cancelled: Boolean(step.interrupted),
+          error: step.error,
+          diff: ev.diff,
+          images: ev.images,
+          startedAt: step.startedAt ?? ev.startedAt ?? live.startedAt,
+          durationMs: step.durationMs ?? ev.durationMs,
+          host: turnEl,
+        });
+        if (card) {
+          card.dataset.remoteStepKey = stepKey;
+          if (remoteLiveOpenState.has(stepKey)) card.open = remoteLiveOpenState.get(stepKey)!;
+        }
+      }
+    }
+    if (from < text.length) appendTextSlice(text.slice(from));
+
+    // Compact live footer matching Clanker's pending row.
+    const runningStep = [...orderedSteps].reverse().find(({ step }) => step.done === false)?.step;
+    const statusText = runningStep?.role === 'tool'
+      ? `Running ${runningStep.event?.summary || runningStep.event?.title || runningStep.event?.name || 'step'} on ${device}…`
+      : runningStep?.role === 'thought'
+        ? `Thinking on ${device}…`
+        : text.trim()
+          ? `Writing on ${device}…`
+          : `Working on ${device}…`;
+    const footer = document.createElement('div');
+    footer.className = 'remote-live-status';
+    const matrix = document.createElement('dot-matrix');
+    matrix.setAttribute('activity', runningStep?.role === 'tool' ? 'tool' : 'thinking');
+    const statusLabel = document.createElement('span');
+    statusLabel.className = 'remote-live-status-text';
+    statusLabel.textContent = statusText;
+    const clock = document.createElement('span');
+    clock.className = 'remote-live-clock';
+    footer.append(matrix, statusLabel, clock);
+    turnEl.appendChild(footer);
+
+    if (existing) existing.replaceWith(turnEl);
+    else transcriptEl.appendChild(turnEl);
+
+    updateRemoteLiveClock();
+    if (!remoteLiveClockTimer) {
+      remoteLiveClockTimer = setInterval(updateRemoteLiveClock, 1000);
+    }
+    if (stickToEnd) scrollTranscriptToEnd(false);
+  }
+
   function appendInterruptedPill(reason?: any) {
+    if (reason === 'ai_redirect') return;
     foldSteps();
     appendNotice(reason === 'recovered_incomplete' ? 'Recovered output · No completed reply was recorded'
       : reason === 'host_shutdown' ? 'Interrupted by IDE restart · Saved output restored'
@@ -13426,7 +13822,7 @@
         : busy
           ? (ctrlEnterBehavior === 'interrupt'
             ? 'Send & interrupt current turn (Shift+click to keep running)'
-            : 'Send without interrupting current turn (Shift+click to interrupt)')
+            : 'Send without interrupting — AI answers inline or pivots if needed (Shift+click to always interrupt)')
           : 'Send this now';
       const sendBtn = button(QUEUE_ICONS.send, '', sendNowTitle, 'is-primary is-icon', (ev) => sendNow(null, ev));
       const more = button('<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="8" r="1.25"/><circle cx="8" cy="8" r="1.25"/><circle cx="13" cy="8" r="1.25"/></svg>', '', 'Prompt actions', 'is-more is-icon', () => contextAtControl(more));
@@ -14195,6 +14591,14 @@
       closeSlashMenu(); autoGrow(); renderComposerState();
       return;
     }
+    // /3d-build <description> | watch | status | open | stop: Claude 3D Builds handoff + Downloads auto-import bridge.
+    const claude3dCmd = /^\/(?:3d-build|claude-3d)(?:\s+([\s\S]*))?$/i.exec(text);
+    if (claude3dCmd) {
+      vscode.postMessage({ type: 'claude3dCommand', args: claude3dCmd[1] || '' });
+      promptInput.value = '';
+      closeSlashMenu(); autoGrow(); renderComposerState();
+      return;
+    }
     // A panel command, not a turn: hands this chat's Claude session to the phone (see extension.js).
     if (/^\/(remote-control|rc)(\s|$)/i.test(text)) {
       vscode.postMessage({ type: 'remoteControl' });
@@ -14471,7 +14875,7 @@
     promptScrollHost.animate([{ height: `${from}px` }, { height: `${to}px` }], { duration: 380, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' });
   }
   function openVoiceRow() {
-    if (voiceRowOpen || (!promptInput.value.trim() && !liveVoiceActive)) return;
+    if (voiceRowOpen || liveVoiceActive || !promptInput.value.trim()) return; // live words appear in the text itself, the waves in the mic button
     const from = promptScrollHost.offsetHeight;
     voiceRowOpen = true;
     composerEl.classList.add('has-voice-row');
@@ -14555,6 +14959,17 @@
   });
   voiceOverlay.append(...waveBars, voiceStatus);
   composerEl.appendChild(voiceOverlay);
+  // Live transcription writes into the text itself, so its meter is a small one inside the mic button.
+  const micWaves = document.createElement('span');
+  micWaves.className = 'mic-live-waves';
+  micWaves.setAttribute('aria-hidden', 'true');
+  const micWaveBars = Array.from({ length: 9 }, () => {
+    const bar = document.createElement('span');
+    bar.className = 'mic-wave-bar';
+    return bar;
+  });
+  micWaves.append(...micWaveBars);
+  micBtn.prepend(micWaves);
   const WAVE_MIN = 3; // px: a resting dot
   const WAVE_MAX = 34; // px: fits inside the 40px voice row
   const WAVE_DASH = 6; // px: a closed-shutter dash while the microphone opens (the bar lying on its side)
@@ -14696,6 +15111,10 @@
   const WAVE_STEP_MS = 24; // about 0.36 s from centre to edge
   const WAVE_CALM_TAU = 80;
   const waveHistory = new Float32Array(WAVE_HALF + 3);
+  // The meter in use: the wide one in the composer, or the small one in the mic button (max matches .mic-wave-bar's height;
+  // reach spreads the ripple's history over fewer bars).
+  const WIDE_METER = { bars: waveBars, min: WAVE_MIN, max: WAVE_MAX, dash: WAVE_DASH, reach: 1 };
+  const MIC_METER = { bars: micWaveBars, min: 3, max: 16, dash: 4, reach: 2 };
   const waveDrawn = new Array(WAVE_BARS).fill(''); // what each bar was last given, so an unchanged bar is not touched
   let waveLastAt = 0;
   let waveShiftAcc = 0;
@@ -14703,24 +15122,31 @@
   let voiceSignalTimer;
   let voiceTranscriptionMode: 'formatted' | 'live' = 'formatted';
   let liveVoiceActive = false;
-  let liveVoiceInterimText = '';
-  let liveVoiceSession: { before: string; after: string; committed: string; interim: string; lastApplied: string } | null = null;
+  interface LiveVoiceSessionState {
+    before: string;
+    after: string;
+    committed: string;
+    interim: string;
+    lead: string;
+    sep: string;
+    trail: string;
+    lastApplied: string;
+    commStart: number;
+    commEnd: number;
+    interimStart: number;
+    interimEnd: number;
+  }
+  let liveVoiceSession: LiveVoiceSessionState | null = null;
   function syncVoiceStatus() {
     const classes = composerEl.classList;
-    const isLive = classes.contains('is-voice-live') && classes.contains('is-voice') && !classes.contains('is-polishing');
-    const visible = (REDUCED_MOTION.matches && classes.contains('is-voice')) || isLive;
+    const visible = REDUCED_MOTION.matches && classes.contains('is-voice') && !classes.contains('is-voice-live');
     voiceOverlay.classList.toggle('has-voice-status', visible);
-    const liveTail = liveVoiceInterimText.length > 56 ? `…${liveVoiceInterimText.slice(-55)}` : liveVoiceInterimText;
     const label = !visible ? ''
       : classes.contains('is-polishing') ? 'Polishing…'
-        : isLive
-          ? (classes.contains('is-voice-processing') ? 'Live · finishing…'
-            : classes.contains('is-voice-starting') ? 'Live · opening mic…'
-              : liveTail ? `Live · ${liveTail}` : 'Live · listening…')
-          : classes.contains('is-voice-processing') ? 'Transcribing…'
-            : classes.contains('is-voice-starting') ? 'Opening microphone…' : 'Listening…';
+        : classes.contains('is-voice-processing') ? 'Transcribing…'
+          : classes.contains('is-voice-starting') ? 'Opening microphone…' : 'Listening…';
     voiceStatus.textContent = label;
-    if (label !== 'Listening…' && label !== 'Live · listening…') {
+    if (label !== 'Listening…') {
       clearTimeout(voiceSignalTimer);
       voiceStatus.removeAttribute('data-signal');
     }
@@ -14731,8 +15157,7 @@
     if (REDUCED_MOTION.matches) {
       cancelAnimationFrame(waveFrame);
       waveRunning = false;
-      waveBars.forEach(bar => { bar.style.opacity = ''; bar.style.transform = ''; });
-      waveDrawn.fill('');
+      clearWaveBars();
       waveLevelDrawn = -1;
       micBtn.style.removeProperty('--mic-level');
       composerEl.style.removeProperty('--mic-level');
@@ -14742,6 +15167,10 @@
       waveFrame = requestAnimationFrame(waveStep);
     }
   });
+  function clearWaveBars() {
+    waveDrawn.fill('');
+    for (const bar of [...waveBars, ...micWaveBars]) { bar.style.opacity = ''; bar.style.transform = ''; }
+  }
   function waveStep(now) {
     waveFrame = requestAnimationFrame(waveStep);
     const dt = waveLastAt ? Math.min(50, Math.max(1, now - waveLastAt)) : 16.67;
@@ -14762,7 +15191,8 @@
     }
     const frac = waveShiftAcc;
     const t = now / 1000;
-    const mid = WAVE_HALF;
+    const { bars, min, max, dash, reach } = liveVoiceActive ? MIC_METER : WIDE_METER;
+    const mid = (bars.length - 1) / 2;
     // Loading: the bars lie on their side as one flat dashed line, a shut shutter, and a soft glint travels along it. It is
     // deliberately not a wave: nothing is being heard yet. When the microphone is live (the same moment as the start cue)
     // every dash turns a quarter turn into an upright bar, centre first, like louvres opening, and the meter takes over.
@@ -14773,9 +15203,9 @@
       const clamped = Math.min(waveHistory.length - 1, idx);
       return waveHistory[clamped] * (1 - frac) + waveHistory[clamped - 1] * frac;
     };
-    for (let i = 0; i < WAVE_BARS; i++) {
-      const d = Math.abs(i - mid); // 0 at the centre, WAVE_HALF at the edges
-      const x = d / mid;
+    for (let i = 0; i < bars.length; i++) {
+      const d = Math.abs(i - mid) * reach; // 0 at the centre, largest at the edges
+      const x = d / (mid * reach);
       // Broad Gaussian bell envelope so the centre and mid-bars breathe expressively while tapering softly toward the edges.
       const env = 0.26 + 0.74 * Math.exp(-((x * 1.28) ** 2));
       // Light 3-tap spatial smoothing preserves syllable crests and valleys while keeping the travelling ripple liquid.
@@ -14787,15 +15217,15 @@
       const turn = ease(Math.min(1, p / 0.7)); // the turn finishes at full dash length...
       const settle = ease(Math.max(0, (p - 0.55) / 0.45)); // ...then the upright bar relaxes to the meter's height
       const s = raw * env;
-      const meter = WAVE_MIN + (WAVE_MAX - WAVE_MIN) * s;
-      const shut = 0.3 + 0.24 * Math.exp(-((((i / (WAVE_BARS - 1)) - glint) / 0.14) ** 2));
-      const scaleY = ((WAVE_DASH + (meter - WAVE_DASH) * settle) / WAVE_MAX).toFixed(4);
+      const meter = min + (max - min) * s;
+      const shut = 0.3 + 0.24 * Math.exp(-((((i / (bars.length - 1)) - glint) / 0.14) ** 2));
+      const scaleY = ((dash + (meter - dash) * settle) / max).toFixed(4);
       const transform = turn < 1 ? `rotate(${(90 * (1 - turn)).toFixed(1)}deg) scaleY(${scaleY})` : `scaleY(${scaleY})`;
       const opacity = (shut + (0.24 + 0.70 * s - shut) * settle).toFixed(2);
       const drawn = `${transform}|${opacity}`;
       if (waveDrawn[i] === drawn) continue;
       waveDrawn[i] = drawn;
-      const style = waveBars[i].style;
+      const style = bars[i].style;
       style.transform = transform; style.opacity = opacity;
     }
     const level = Math.round(waveCalm * WAVE_LEVEL_STEPS) / WAVE_LEVEL_STEPS;
@@ -14843,94 +15273,210 @@
             : `Voice input (${voiceTranscriptionMode === 'live' ? 'Live transcription' : 'Format with LLM'} · right-click to switch)`;
     setVoiceState(state);
   }
+  function composeLiveVoiceLayout(before: string, committed: string, interim: string, after: string) {
+    const hasLive = Boolean(committed || interim);
+    const firstLive = committed || interim;
+    const lastLive = interim || committed;
+    const lead = !hasLive || !before || /\s$/.test(before) || /^[,.;:!?)\]}]/.test(firstLive) ? '' : ' ';
+    const sep = committed && interim && !/\s$/.test(committed) && !/^[,.;:!?)\]}]/.test(interim) ? ' ' : '';
+    const trail = !hasLive || !after || /^\s/.test(after) || /\s$/.test(lastLive) ? '' : ' ';
+    const commStart = before.length + lead.length;
+    const commEnd = commStart + committed.length;
+    const interimStart = commEnd + sep.length;
+    const interimEnd = interimStart + interim.length;
+    const value = `${before}${lead}${committed}${sep}${interim}${trail}${after}`;
+    return { value, lead, sep, trail, commStart, commEnd, interimStart, interimEnd };
+  }
   function beginLiveVoiceSession() {
     const current = promptInput.value;
     const { start, end } = resolveVoiceSelection(current);
-    liveVoiceInterimText = '';
+    liveInterimSpan = null;
+    const before = current.slice(0, start);
+    const after = current.slice(end);
     liveVoiceSession = {
-      before: current.slice(0, start),
-      after: current.slice(end),
+      before,
+      after,
       committed: '',
       interim: '',
+      lead: '',
+      sep: '',
+      trail: '',
       lastApplied: current,
+      commStart: before.length,
+      commEnd: before.length,
+      interimStart: before.length,
+      interimEnd: before.length,
     };
+    composerEl.classList.add('is-voice-hovering');
   }
   function renderLiveVoiceDraft(committed: string, interim: string) {
     if (!liveVoiceSession) beginLiveVoiceSession();
     const sess = liveVoiceSession!;
-    // If the user typed manually while live dictation was running, rebase around their current text instead of clobbering it.
-    if (promptInput.value !== sess.lastApplied) {
-      const cur = promptInput.value;
-      const { start, end } = resolveVoiceSelection(cur);
-      sess.before = cur.slice(0, start);
-      sess.after = cur.slice(end);
+    const prevCommitted = sess.committed;
+    const prevCommEnd = sess.commEnd;
+    const prevInterimEnd = sess.interimEnd;
+    const isFocused = document.activeElement === promptInput;
+    const prevSelStart = isFocused && typeof promptInput.selectionStart === 'number' ? promptInput.selectionStart : -1;
+    const prevSelEnd = isFocused && typeof promptInput.selectionEnd === 'number' ? promptInput.selectionEnd : -1;
+    const editingWhite = isFocused && prevSelStart >= 0 && prevSelStart <= prevCommEnd && prevSelEnd <= prevCommEnd
+      && (prevSelStart < prevCommEnd || prevSelEnd < prevCommEnd || Boolean(sess.interim) || prevCommitted !== prevCommitted.trim());
+
+    const incomingCommitted = String(committed || '').trim();
+    const incomingInterim = String(interim || '').trim();
+    // Keep the user's in-progress trailing space while editing the white committed text if no new phrase arrived.
+    const nextCommitted = (editingWhite && incomingCommitted === prevCommitted.trim()) ? prevCommitted : incomingCommitted;
+    const nextInterim = incomingInterim;
+
+    const layout = composeLiveVoiceLayout(sess.before, nextCommitted, nextInterim, sess.after);
+    sess.committed = nextCommitted;
+    sess.interim = nextInterim;
+    sess.lead = layout.lead;
+    sess.sep = layout.sep;
+    sess.trail = layout.trail;
+    sess.commStart = layout.commStart;
+    sess.commEnd = layout.commEnd;
+    sess.interimStart = layout.interimStart;
+    sess.interimEnd = layout.interimEnd;
+    sess.lastApplied = layout.value;
+
+    // Caret stays where the user is editing in the white text; otherwise tracks the end of the hovering transcription.
+    let nextSelStart = layout.interimEnd;
+    let nextSelEnd = layout.interimEnd;
+    if (editingWhite) {
+      nextSelStart = Math.max(0, Math.min(prevSelStart, layout.commEnd));
+      nextSelEnd = Math.max(nextSelStart, Math.min(prevSelEnd, layout.commEnd));
+    } else if (isFocused && prevSelStart >= 0 && prevSelStart < prevInterimEnd && prevSelEnd <= prevCommEnd) {
+      nextSelStart = Math.max(0, Math.min(prevSelStart, layout.commEnd));
+      nextSelEnd = Math.max(nextSelStart, Math.min(prevSelEnd, layout.commEnd));
     }
-    sess.committed = String(committed || '').trim();
-    sess.interim = String(interim || '').trim();
-    liveVoiceInterimText = sess.interim;
-    const combined = [sess.committed, sess.interim].filter(Boolean).join(' ').trim();
-    const lead = !combined || !sess.before || /\s$/.test(sess.before) || /^[,.;:!?)\]}]/.test(combined) ? '' : (sess.before.trim() && !sess.after ? ' ' : ' ');
-    const trail = !combined || !sess.after || /^\s/.test(sess.after) || /^[,.;:!?)\]}]/.test(sess.after) ? '' : ' ';
-    const nextValue = combined ? `${sess.before}${lead}${combined}${trail}${sess.after}` : `${sess.before}${sess.after}`;
-    const cursorPos = sess.before.length + (combined ? lead.length + combined.length : 0);
+
+    liveInterimSpan = nextInterim ? { start: layout.interimStart, end: layout.interimEnd, value: layout.value } : null;
+    composerEl.classList.add('is-voice-hovering');
     voiceInserting = true;
     try {
-      promptInput.value = nextValue;
-      promptInput.selectionStart = cursorPos;
-      promptInput.selectionEnd = cursorPos;
-      sess.lastApplied = nextValue;
+      promptInput.value = layout.value;
+      promptInput.selectionStart = nextSelStart;
+      promptInput.selectionEnd = nextSelEnd;
       rememberVoiceCursor();
       syncComposerShape(true);
-      if (voiceRowOpen) {
-        if (promptScrollHost.scrollHeight > promptScrollHost.clientHeight + 2) {
-          promptScrollHost.scrollTop = promptScrollHost.scrollHeight;
-        } else {
-          promptScrollHost.scrollTop = 0;
-        }
-        voiceOverlay.style.setProperty('--row-top', `${Math.max(0, promptScrollHost.scrollHeight - VOICE_ROW - promptScrollHost.scrollTop)}px`);
-      }
-      saveDraft(false);
-      saveQueueEdit(false);
+      typingAssist?.updateDecorations?.(); // words can turn from gray to committed without the text changing
+      if (!sess.after && !editingWhite) promptScrollHost.scrollTop = promptScrollHost.scrollHeight;
+      // Intentionally do NOT call saveDraft/saveQueueEdit here: live transcription stays in a hovering
+      // uncommitted state until Stop/F9 commits it into the currently selected chat.
       renderComposerState();
     } finally {
       voiceInserting = false;
     }
-    syncVoiceStatus();
+  }
+  function isBlockedGrayInterimEdit(event: InputEvent, sess: LiveVoiceSessionState): boolean {
+    if (!sess.interim || sess.interimStart >= sess.interimEnd) return false;
+    const s = typeof promptInput.selectionStart === 'number' ? promptInput.selectionStart : 0;
+    const e = typeof promptInput.selectionEnd === 'number' ? promptInput.selectionEnd : s;
+    const it = String(event.inputType || '');
+    if (it.startsWith('history')) return true;
+    // Any selection overlapping the gray interim block is blocked.
+    if (e > sess.interimStart && s < sess.interimEnd) return true;
+    // Caret positioned inside or right after the gray interim block cannot edit it.
+    if (s >= sess.interimStart && s <= sess.interimEnd) {
+      if (s > sess.interimStart) return true;
+      if (it.startsWith('insert') || it.startsWith('deleteContentForward')) return true;
+    }
+    // Pressing forward-delete right at the end of the white block would eat into the separator/gray block.
+    if (it.startsWith('deleteContentForward') && s === e && s >= sess.commEnd && s < sess.interimEnd) return true;
+    return false;
+  }
+  function syncLiveVoiceUserEdit(): boolean {
+    const sess = liveVoiceSession;
+    if (!sess || voiceInserting) return false;
+    const cur = promptInput.value;
+    const tailSuffix = `${sess.sep}${sess.interim}${sess.trail}${sess.after}`;
+    if (tailSuffix && !cur.endsWith(tailSuffix)) {
+      // Restore protected gray interim tail if an external/IME edit mutated it.
+      renderLiveVoiceDraft(sess.committed, sess.interim);
+      return true;
+    }
+    const head = tailSuffix ? cur.slice(0, cur.length - tailSuffix.length) : cur;
+    if (sess.before && head.startsWith(sess.before)) {
+      const rest = head.slice(sess.before.length);
+      const lead = sess.lead && rest.startsWith(sess.lead) ? sess.lead : '';
+      sess.lead = lead;
+      sess.committed = rest.slice(lead.length);
+    } else if (!sess.before) {
+      sess.lead = '';
+      sess.committed = head;
+    } else if (sess.committed && head.endsWith(sess.committed)) {
+      const rawBefore = head.slice(0, head.length - sess.committed.length);
+      sess.lead = sess.lead && rawBefore.endsWith(sess.lead) ? sess.lead : '';
+      sess.before = sess.lead ? rawBefore.slice(0, -sess.lead.length) : rawBefore;
+    } else {
+      sess.before = '';
+      sess.lead = '';
+      sess.committed = head;
+    }
+    sess.commStart = sess.before.length + sess.lead.length;
+    sess.commEnd = sess.commStart + sess.committed.length;
+    sess.interimStart = sess.commEnd + sess.sep.length;
+    sess.interimEnd = sess.interimStart + sess.interim.length;
+    sess.lastApplied = cur;
+    liveInterimSpan = sess.interim ? { start: sess.interimStart, end: sess.interimEnd, value: cur } : null;
+    typingAssist?.updateDecorations?.();
+    vscode.postMessage({ type: 'voiceLiveEdit', committed: sess.committed.trim() });
+    return true;
   }
   function cancelLiveVoiceSession() {
     const sess = liveVoiceSession;
     liveVoiceSession = null;
-    liveVoiceInterimText = '';
-    if (sess && promptInput.value === sess.lastApplied) {
+    liveInterimSpan = null;
+    composerEl.classList.remove('is-voice-hovering');
+    if (sess) {
       const restored = `${sess.before}${sess.after}`;
-      voiceInserting = true;
-      try {
-        promptInput.value = restored;
-        promptInput.selectionStart = sess.before.length;
-        promptInput.selectionEnd = sess.before.length;
-        rememberVoiceCursor();
-        autoGrow();
-        saveDraft(false);
-        saveQueueEdit(false);
-        renderComposerState();
-      } finally {
-        voiceInserting = false;
+      if (promptInput.value !== restored) {
+        voiceInserting = true;
+        try {
+          promptInput.value = restored;
+          promptInput.selectionStart = sess.before.length;
+          promptInput.selectionEnd = sess.before.length;
+          rememberVoiceCursor();
+          autoGrow();
+          renderComposerState();
+        } finally {
+          voiceInserting = false;
+        }
       }
     }
-    syncVoiceStatus();
+    typingAssist?.updateDecorations?.();
   }
   function completeLiveVoiceSession(finalText: string) {
     const text = String(finalText || '').trim();
     const sess = liveVoiceSession;
     liveVoiceSession = null;
-    liveVoiceInterimText = '';
+    liveInterimSpan = null;
+    composerEl.classList.remove('is-voice-hovering');
     if (!text) {
-      syncVoiceStatus();
+      if (sess) {
+        const restored = `${sess.before}${sess.after}`;
+        if (promptInput.value !== restored) {
+          voiceInserting = true;
+          try {
+            promptInput.value = restored;
+            promptInput.selectionStart = sess.before.length;
+            promptInput.selectionEnd = sess.before.length;
+            rememberVoiceCursor();
+            autoGrow();
+            saveDraft(false);
+            saveQueueEdit(false);
+            renderComposerState();
+          } finally {
+            voiceInserting = false;
+          }
+        }
+      }
+      typingAssist?.updateDecorations?.();
       return;
     }
     resetVoiceCorrections();
     dismissedVoiceTerms.clear();
-    if (sess && promptInput.value === sess.lastApplied) {
+    if (sess) {
       const lead = !sess.before || /\s$/.test(sess.before) || /^[,.;:!?)\]}]/.test(text) ? '' : ' ';
       const trail = !sess.after || /^\s/.test(sess.after) || /^[,.;:!?)\]}]/.test(sess.after) ? '' : ' ';
       const nextValue = `${sess.before}${lead}${text}${trail}${sess.after}`;
@@ -14965,7 +15511,7 @@
       });
       renderVoiceMentionSuggestions();
     }
-    syncVoiceStatus();
+    typingAssist?.updateDecorations?.();
   }
   function setVoiceState(state) {
     const starting = state === 'starting';
@@ -14988,13 +15534,14 @@
       micBtn.style.removeProperty('--mic-level');
       composerEl.style.removeProperty('--mic-level');
     }
-    if (processing) { waveDrawn.fill(''); waveBars.forEach((bar) => { bar.style.opacity = ''; bar.style.transform = ''; }); } // CSS collapses them to the 4px baseline
+    if (processing) clearWaveBars(); // CSS collapses them to the 4px baseline
     // Written text stays visible: the meter and then the ghost lines take a row under it .
     if (starting || recording || processing) { voiceOverlay.hidden = false; clearTimeout(voiceRowTimer); openVoiceRow(); }
     composerEl.classList.toggle('is-voice', starting || recording || processing);
     composerEl.classList.toggle('is-voice-starting', starting);
     composerEl.classList.toggle('is-voice-processing', processing);
     composerEl.classList.toggle('is-voice-live', liveVoiceActive && (starting || recording || processing));
+    if (liveVoiceActive && (starting || recording)) promptInput.placeholder = starting ? 'Opening microphone…' : 'Listening…';
     syncVoiceStatus();
     if (!starting && !recording && !processing) {
       setScheduleArmed(scheduleArmed); // restores the placeholder
@@ -15089,6 +15636,14 @@
   }
   let beforeCorrection = null;
   promptInput.addEventListener('beforeinput', event => {
+    if (!voiceInserting && liveVoiceSession && isBlockedGrayInterimEdit(event as InputEvent, liveVoiceSession)) {
+      event.preventDefault();
+      // Gently park the caret at the end of the editable white text so the user can edit immediately.
+      const clampPos = liveVoiceSession.commEnd;
+      promptInput.selectionStart = clampPos;
+      promptInput.selectionEnd = clampPos;
+      return;
+    }
     beforeCorrection = !voiceInserting && event.isTrusted ? {
       value: promptInput.value, start: promptInput.selectionStart, end: promptInput.selectionEnd,
     } : null;
@@ -15097,6 +15652,11 @@
     const before = beforeCorrection;
     beforeCorrection = null;
     if (voiceInserting) return;
+    if (liveVoiceSession) {
+      syncLiveVoiceUserEdit();
+      rememberVoiceCursor();
+      return;
+    }
     rememberVoiceCursor();
     if (!promptInput.value.trim()) voiceSource = '';
     const inputType = (event as InputEvent).inputType || '';
@@ -16695,15 +17255,28 @@
   }
 
   let cuiBlockSeq = 0;
-  function renderClankerUiBlock(code, complete) {
-    const inlineReact = tryApplyInlineReactionBlock(code, complete);
-    if (inlineReact) return inlineReact;
-    if (!window.ClankerUiBlocks || typeof window.ClankerUiBlocks.render !== 'function') return null;
+  function parseWidgetFenceTitle(info: string): string {
+    const rest = String(info || '').trim().replace(/^clanker-widget\b/i, '').trim();
+    if (!rest) return '';
+    const quoted = /title\s*=\s*(?:"([^"]+)"|'([^']+)')/i.exec(rest);
+    if (quoted) return (quoted[1] || quoted[2] || '').trim().slice(0, 96);
+    return rest.replace(/^title\s*=\s*/i, '').trim().slice(0, 96);
+  }
+
+  function renderClankerUiBlock(code, complete, { isWidget = false, widgetTitle = '' } = {}) {
+    if (!isWidget) {
+      const inlineReact = tryApplyInlineReactionBlock(code, complete);
+      if (inlineReact) return inlineReact;
+    }
+    if (!window.ClankerUiBlocks) return null;
     const blockId = `cui-${++cuiBlockSeq}`;
-    return window.ClankerUiBlocks.render(code, {
+    const opts = {
       complete,
       blockId,
+      title: widgetTitle || undefined,
       openExternal: (url) => vscode.postMessage({ type: 'openUrl', url }),
+      openFile: (filePath) => vscode.postMessage({ type: 'openFile', path: filePath }),
+      downloadFile: (filePath) => vscode.postMessage({ type: 'downloadAttachment', path: filePath, name: filePath.split(/[\\/]/).pop() || 'file' }),
       onSecureSave: requestSecureSave,
       getSecureRecipients: () => secureRecipients,
       fetchMapTile: requestMapTile,
@@ -16718,48 +17291,185 @@
         promptInput.focus();
         promptInput.setSelectionRange?.(promptInput.value.length, promptInput.value.length);
       },
-    });
+    };
+    if (isWidget && typeof window.ClankerUiBlocks.renderWidgetCode === 'function') {
+      return window.ClankerUiBlocks.renderWidgetCode(code, opts);
+    }
+    if (typeof window.ClankerUiBlocks.render !== 'function') return null;
+    return window.ClankerUiBlocks.render(code, opts);
   }
 
-  function buildCodeBlock(lang, code, complete = true, final = false) {
-    if (String(lang || '').toLowerCase() === 'clanker-ui') {
-      const rendered = renderClankerUiBlock(code, complete || final);
+  const CODE_FOLDER_SHOULDER_SVG =
+    '<svg class="code-block-shoulder" viewBox="0 0 34 31" aria-hidden="true">'
+    + '<path class="code-block-shoulder-fill" d="M 0 0.5 L 3 0.5 C 13.5 0.5, 14.5 11.5, 17.5 16.5 C 20.5 21.5, 22.5 30.5, 34 30.5 L 34 31 L 0 31 Z"/>'
+    + '<path class="code-block-shoulder-stroke" d="M 0 0.5 L 3 0.5 C 13.5 0.5, 14.5 11.5, 17.5 16.5 C 20.5 21.5, 22.5 30.5, 34 30.5"/>'
+    + '</svg>';
+
+  const CODE_LANG_ICONS: Record<string, string> = {
+    shell: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="#89e051" stroke-width="1.35" opacity="0.9"/><path d="M4.5 6.2L7 8.2L4.5 10.2" fill="none" stroke="#89e051" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M8.5 10.2H11.5" fill="none" stroke="#89e051" stroke-width="1.4" stroke-linecap="round"/></svg>',
+    ts: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.2 4.4H8.6V5.9H6.2V12.6H4.6V5.9H2.2V4.4Z" fill="#519aba"/><path d="M13.5 6.1C13 5.7 12.3 5.5 11.7 5.5C10.9 5.5 10.4 5.8 10.4 6.4C10.4 7 10.9 7.2 12 7.6C13.4 8.1 14.2 8.7 14.2 10.1C14.2 11.7 12.9 12.8 11.1 12.8C10 12.8 9 12.4 8.3 11.8L9.1 10.5C9.7 11 10.4 11.3 11.2 11.3C12 11.3 12.5 10.9 12.5 10.3C12.5 9.7 12.1 9.4 11 9C9.6 8.5 8.7 7.9 8.7 6.5C8.7 5 10 4 11.7 4C12.7 4 13.5 4.3 14.2 4.8L13.5 6.1Z" fill="#519aba"/></svg>',
+    js: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.4 4.2H8V10.1C8 11.8 7 12.8 5.2 12.8C4.3 12.8 3.5 12.5 3 12L3.8 10.7C4.2 11.1 4.6 11.3 5.1 11.3C5.9 11.3 6.4 10.9 6.4 10V4.2Z" fill="#cbcb41"/><path d="M13.8 6.1C13.3 5.7 12.6 5.5 12 5.5C11.2 5.5 10.7 5.8 10.7 6.4C10.7 7 11.2 7.2 12.3 7.6C13.7 8.1 14.5 8.7 14.5 10.1C14.5 11.7 13.2 12.8 11.4 12.8C10.3 12.8 9.3 12.4 8.6 11.8L9.4 10.5C10 11 10.7 11.3 11.5 11.3C12.3 11.3 12.8 10.9 12.8 10.3C12.8 9.7 12.4 9.4 11.3 9C9.9 8.5 9 7.9 9 6.5C9 5 10.3 4 12 4C13 4 13.8 4.3 14.5 4.8L13.8 6.1Z" fill="#cbcb41"/></svg>',
+    css: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.4 2.4L4.7 13.6M11.3 2.4L9.6 13.6M2.8 6.1H13.5M2.2 10.1H12.9" fill="none" stroke="#519aba" stroke-width="1.65" stroke-linecap="round"/></svg>',
+    json: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.8 3.2C4.6 3.2 4.2 3.9 4.2 5V6.6C4.2 7.3 3.7 7.8 3 8C3.7 8.2 4.2 8.7 4.2 9.4V11C4.2 12.1 4.6 12.8 5.8 12.8M10.2 3.2C11.4 3.2 11.8 3.9 11.8 5V6.6C11.8 7.3 12.3 7.8 13 8C12.3 8.2 11.8 8.7 11.8 9.4V11C11.8 12.1 11.4 12.8 10.2 12.8" fill="none" stroke="#cbcb41" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    rust: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="4.4" fill="none" stroke="#e37933" stroke-width="1.5"/><path d="M8 2V3.5M8 12.5V14M2 8H3.5M12.5 8H14M3.8 3.8L4.9 4.9M11.1 11.1L12.2 12.2M12.2 3.8L11.1 4.9M4.9 11.1L3.8 12.2" stroke="#e37933" stroke-width="1.35" stroke-linecap="round"/></svg>',
+    python: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.2 6.8V4.8C5.2 3.7 6.1 3 7.6 3H8.6C10 3 10.8 3.8 10.8 5V7.1C10.8 7.8 10.2 8.3 9.4 8.3H6.5C5.6 8.3 5 9 5 9.9V11.2C5 12.3 5.9 13 7.4 13H8.4C9.9 13 10.8 12.2 10.8 11V9.4" fill="none" stroke="#519aba" stroke-width="1.4" stroke-linecap="round"/><circle cx="7" cy="4.9" r="0.7" fill="#cbcb41"/><circle cx="9" cy="11.1" r="0.7" fill="#cbcb41"/></svg>',
+    html: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.4 4.6L2.4 8L5.4 11.4M10.6 4.6L13.6 8L10.6 11.4M8.9 3.6L7.1 12.4" fill="none" stroke="#e37933" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    md: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.8" y="3.2" width="12.4" height="9.6" rx="1.8" fill="none" stroke="#519aba" stroke-width="1.3"/><path d="M4.2 10.2V5.8L6.2 8.2L8.2 5.8V10.2M11 5.8V10.2M9.7 8.9L11 10.3L12.3 8.9" fill="none" stroke="#519aba" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    diff: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.2 3.6V8.4M2.8 6H7.6M8.6 11H13.2" fill="none" stroke="#89e051" stroke-width="1.45" stroke-linecap="round"/></svg>',
+    code: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.6 4.8L2.6 8L5.6 11.2M10.4 4.8L13.4 8L10.4 11.2" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  };
+
+  function codeLangMeta(rawLang: string): { label: string; file: string; fallbackSvg: string } {
+    const key = String(rawLang || '').trim().toLowerCase();
+    const map: Record<string, [string, string, string]> = {
+      bash: ['Bash', 'script.sh', 'shell'],
+      sh: ['Shell', 'script.sh', 'shell'],
+      zsh: ['Zsh', 'script.zsh', 'shell'],
+      shell: ['Shell', 'script.sh', 'shell'],
+      powershell: ['PowerShell', 'script.ps1', 'shell'],
+      ps1: ['PowerShell', 'script.ps1', 'shell'],
+      pwsh: ['PowerShell', 'script.ps1', 'shell'],
+      cmd: ['CMD', 'script.cmd', 'shell'],
+      bat: ['Batch', 'script.bat', 'shell'],
+      ts: ['TypeScript', 'file.ts', 'ts'],
+      typescript: ['TypeScript', 'file.ts', 'ts'],
+      tsx: ['TSX', 'file.tsx', 'ts'],
+      mts: ['TypeScript', 'file.mts', 'ts'],
+      cts: ['TypeScript', 'file.cts', 'ts'],
+      js: ['JavaScript', 'file.js', 'js'],
+      javascript: ['JavaScript', 'file.js', 'js'],
+      jsx: ['JSX', 'file.jsx', 'js'],
+      mjs: ['JavaScript', 'file.mjs', 'js'],
+      cjs: ['JavaScript', 'file.cjs', 'js'],
+      css: ['CSS', 'style.css', 'css'],
+      scss: ['SCSS', 'style.scss', 'css'],
+      less: ['Less', 'style.less', 'css'],
+      html: ['HTML', 'index.html', 'html'],
+      xml: ['XML', 'file.xml', 'html'],
+      svg: ['SVG', 'image.svg', 'html'],
+      json: ['JSON', 'data.json', 'json'],
+      jsonc: ['JSONC', 'data.jsonc', 'json'],
+      rs: ['Rust', 'main.rs', 'rust'],
+      rust: ['Rust', 'main.rs', 'rust'],
+      py: ['Python', 'main.py', 'python'],
+      python: ['Python', 'main.py', 'python'],
+      md: ['Markdown', 'README.md', 'md'],
+      markdown: ['Markdown', 'README.md', 'md'],
+      yml: ['YAML', 'config.yml', 'json'],
+      yaml: ['YAML', 'config.yaml', 'json'],
+      toml: ['TOML', 'Cargo.toml', 'json'],
+      sql: ['SQL', 'query.sql', 'code'],
+      go: ['Go', 'main.go', 'code'],
+      c: ['C', 'main.c', 'code'],
+      cpp: ['C++', 'main.cpp', 'code'],
+      java: ['Java', 'Main.java', 'code'],
+      swift: ['Swift', 'main.swift', 'code'],
+      dockerfile: ['Dockerfile', 'Dockerfile', 'shell'],
+      docker: ['Docker', 'Dockerfile', 'shell'],
+      diff: ['Diff', 'patch.diff', 'diff'],
+      patch: ['Patch', 'change.patch', 'diff'],
+      text: ['Text', 'file.txt', 'code'],
+      txt: ['Text', 'file.txt', 'code'],
+      plain: ['Text', 'file.txt', 'code'],
+    };
+    const hit = map[key];
+    if (hit) return { label: hit[0], file: hit[1], fallbackSvg: CODE_LANG_ICONS[hit[2]] || CODE_LANG_ICONS.code };
+    const clean = String(rawLang || '').trim();
+    const label = clean ? clean.charAt(0).toUpperCase() + clean.slice(1) : 'Text';
+    const ext = /^[a-z0-9]+$/i.test(key) ? `file.${key}` : 'file.txt';
+    return { label, file: ext, fallbackSvg: CODE_LANG_ICONS.code };
+  }
+
+  function buildCodeBlock(lang, code, complete = true, final = false, fenceInfo = '') {
+    const langLow = String(lang || '').toLowerCase();
+    if (langLow === 'clanker-ui' || langLow === 'clanker-widget') {
+      const isWidget = langLow === 'clanker-widget';
+      const widgetTitle = isWidget ? parseWidgetFenceTitle(fenceInfo) : '';
+      const rendered = renderClankerUiBlock(code, complete || final, { isWidget, widgetTitle });
       if (rendered) return rendered;
       if (!window.ClankerUiBlocks && window.CLANKER_LAZY_ASSETS?.uiBlocks) {
         const slot = document.createElement('div');
         slot.className = 'cui-loading-slot';
         void Promise.resolve(lazyFallback.ensureUiBlocks()).then(() => {
           if (!slot.isConnected) return;
-          const hydrated = renderClankerUiBlock(code, complete || final);
+          const hydrated = renderClankerUiBlock(code, complete || final, { isWidget, widgetTitle });
           if (hydrated) slot.replaceWith(hydrated);
         }).catch(() => {});
         return slot;
       }
     }
 
+    const lineCount = code ? code.split('\n').length : 0;
+    const isSingle = lineCount <= 1;
+    const meta = codeLangMeta(lang);
+
     const block = document.createElement('div');
-    block.className = 'code-block';
+    block.className = `code-block${isSingle ? ' is-single' : ''}`;
 
     const header = document.createElement('div');
     header.className = 'code-block-header';
+
+    const tabWrap = document.createElement('div');
+    tabWrap.className = 'code-block-tab-wrap';
+    const tab = document.createElement('span');
+    tab.className = 'code-block-tab';
+    const icoSpan = document.createElement('span');
+    icoSpan.className = 'code-lang-ico';
+    icoSpan.setAttribute('aria-hidden', 'true');
+    const resolvedIcon = resolveEditorFileIcon(meta.file, { isDir: false });
+    const editorIconNode = resolvedIcon ? createEditorIconNode(resolvedIcon) : null;
+    if (editorIconNode) icoSpan.appendChild(editorIconNode);
+    else icoSpan.appendChild(cloneHtmlFragment(meta.fallbackSvg));
     const langSpan = document.createElement('span');
-    langSpan.textContent = lang || 'text';
+    langSpan.className = 'code-lang-label';
+    langSpan.textContent = meta.label;
+    tab.append(icoSpan, langSpan);
+    tabWrap.append(tab, cloneHtmlFragment(CODE_FOLDER_SHOULDER_SVG));
+
+    const shelf = document.createElement('div');
+    shelf.className = 'code-block-shelf';
+    if (!isSingle) {
+      const linesMeta = document.createElement('span');
+      linesMeta.className = 'code-lines-meta';
+      linesMeta.textContent = `${lineCount} lines`;
+      shelf.appendChild(linesMeta);
+    }
+
     const copyBtn = document.createElement('button');
     copyBtn.type = 'button';
     copyBtn.className = 'copy-btn';
-    copyBtn.appendChild(cloneHtmlFragment(COPY_ICON));
+    const copyLabel = document.createElement('span');
+    copyLabel.textContent = 'Copy';
+    copyBtn.append(cloneHtmlFragment(COPY_ICON), copyLabel);
     copyBtn.title = 'Copy code';
     copyBtn.setAttribute('aria-label', 'Copy code');
+
+    const well = document.createElement('div');
+    well.className = `code-block-well${isSingle ? ' is-single' : ''}`;
+    if (!isSingle) {
+      const gutter = document.createElement('div');
+      gutter.className = 'code-gutter';
+      gutter.setAttribute('aria-hidden', 'true');
+      let nums = '';
+      for (let idx = 1; idx <= lineCount; idx++) nums += idx === lineCount ? `${idx}` : `${idx}\n`;
+      gutter.textContent = nums;
+      well.appendChild(gutter);
+    }
+
     const pre = document.createElement('pre');
     const codeEl = document.createElement('code');
     codeEl.textContent = code;
     copyBtn.addEventListener('click', () => {
       const done = () => {
-        copyBtn.replaceChildren(cloneHtmlFragment(CHECK_ICON));
+        const doneLabel = document.createElement('span');
+        doneLabel.textContent = 'Copied';
+        copyBtn.replaceChildren(cloneHtmlFragment(CHECK_ICON), doneLabel);
         copyBtn.classList.add('copied');
         copyBtn.title = 'Copied';
         setTimeout(() => {
-          copyBtn.replaceChildren(cloneHtmlFragment(COPY_ICON));
+          const resetLabel = document.createElement('span');
+          resetLabel.textContent = 'Copy';
+          copyBtn.replaceChildren(cloneHtmlFragment(COPY_ICON), resetLabel);
           copyBtn.classList.remove('copied');
           copyBtn.title = 'Copy code';
         }, 1400);
@@ -16768,12 +17478,14 @@
         navigator.clipboard.writeText(codeEl.textContent || '').then(done).catch(() => {});
       }
     });
-    header.append(langSpan, copyBtn);
+    shelf.appendChild(copyBtn);
+    header.append(tabWrap, shelf);
 
     if (lang) { codeEl.dataset.lang = lang.toLowerCase(); codeEl.dataset.complete = String(complete); queueCode(codeEl); }
     pre.appendChild(codeEl);
+    well.appendChild(pre);
 
-    block.append(header, pre);
+    block.append(header, well);
     return block;
   }
 
@@ -16803,7 +17515,8 @@
         }
         flushMd();
         const fenceLen = open[1].length;
-        const lang = open[2].trim().split(/\s+/)[0] || '';
+        const fenceInfo = open[2].trim();
+        const lang = fenceInfo.split(/\s+/)[0] || '';
         const closeRe = new RegExp(`^[ \\t]{0,3}\`{${fenceLen},}[ \\t]*$`);
         const codeLines = [];
         let closed = false;
@@ -16811,7 +17524,7 @@
           if (closeRe.test(lines[i])) { closed = true; break; }
           codeLines.push(lines[i]);
         }
-        frag.appendChild(buildCodeBlock(lang, codeLines.join('\n'), closed, final));
+        frag.appendChild(buildCodeBlock(lang, codeLines.join('\n'), closed, final, fenceInfo));
       }
       flushMd();
     }
@@ -17058,20 +17771,20 @@
         if (message.subagentType && !agent.subagentType) agent.subagentType = message.subagentType;
       }
       if (message.prompt && !agent.events.some((e) => e.type === 'task')) pushAgentEvent(agent, { type: 'task', text: message.prompt });
+      const agentAt = parseTimeMs(agent.launchedAt) || parseTimeMs(agent.lastAt);
+      const curTurnStart = currentTurnEl?.isConnected ? (Number(currentTurnEl.dataset.startedAt) || 0) : 0;
+      const isLiveForCurrentTurn = Boolean(
+        currentTurnEl?.isConnected
+        && !message.historical
+        && (!curTurnStart || !agentAt || agentAt >= curTurnStart - 10_000),
+      );
       if (!alreadySettled && !restoringHistory && !replayingSubagents && !agent.isWorktreeLane) {
-        const agentAt = parseTimeMs(agent.launchedAt) || parseTimeMs(agent.lastAt);
-        const curTurnStart = currentTurnEl?.isConnected ? (Number(currentTurnEl.dataset.startedAt) || 0) : 0;
-        const isLiveForCurrentTurn = Boolean(
-          currentTurnEl?.isConnected
-          && !message.historical
-          && (!curTurnStart || !agentAt || agentAt >= curTurnStart - 10_000),
-        );
         if (isLiveForCurrentTurn) currentAssistantBubble = null;
         // Claim the exact chronological DOM slot now (before any subsequent delta/tool in the same frame); painting stays batched in rAF.
         mountInlineAgent(agent, null, { live: isLiveForCurrentTurn });
       }
-      if (!alreadySettled && !message.historical && !restoringHistory && isImageGenSubagent(message.subagentType, message.description)) {
-        startImageGen(`subagent:${message.id}`, { agent: message.agent || turnRoutedAgent, label: imageGenTitle(message.prompt || message.description) });
+      if (!alreadySettled && !message.historical && !restoringHistory && !replayingSubagents && isLiveForCurrentTurn && isImageGenSubagent(message.subagentType, message.description)) {
+        startImageGen(`subagent:${message.id}`, { agent: message.agent || turnRoutedAgent, label: imageGenTitle(message.prompt || message.description), startedAt: agentAt || Date.now() });
       }
     } else if (message.type === 'subagent_event') {
       const ev = message.event;
@@ -21053,7 +21766,7 @@
     return marker;
   }
 
-  function appendUserMessage(text: string, at: string | null = new Date().toISOString(), files: any[] = [], { scheduled = false, clientTurnId = null, background = false, contextHandoff = null, billingSwitch = null, reaction = null, autoSkill = null, importedShare = false, from = '' }: { scheduled?: boolean; clientTurnId?: any; background?: boolean; contextHandoff?: any; billingSwitch?: any; reaction?: any; autoSkill?: any; importedShare?: boolean; from?: string } = {}) {
+  function appendUserMessage(text: string, at: string | null = new Date().toISOString(), files: any[] = [], { scheduled = false, clientTurnId = null, background = false, contextHandoff = null, billingSwitch = null, reaction = null, autoSkill = null, importedShare = false, from = '', aiRedirect = false, sideExchangeId = null }: { scheduled?: boolean; clientTurnId?: any; background?: boolean; contextHandoff?: any; billingSwitch?: any; reaction?: any; autoSkill?: any; importedShare?: boolean; from?: string; aiRedirect?: boolean; sideExchangeId?: string | null } = {}) {
     if (restoringHistory) {
       if (currentTurnEl?.classList.contains('is-waiting-question')) {
         currentTurnEl.classList.remove('is-waiting-question');
@@ -21122,6 +21835,38 @@
     const { group } = buildUserMessageGroup(text, { at, files, extraActions: [revert], clientTurnId, reaction, autoSkill, importedShare, userIndex: index });
     if (from) group.dataset.from = from; // written on another device, or by a guest and sent by the owner
     if (clientTurnId && restoreClientTurns) restoreClientTurns.set(clientTurnId, group);
+    const liveSide = aiRedirect && sideExchangeId ? sideExchanges.get(String(sideExchangeId)) : null;
+    const redirectTurn = aiRedirect
+      ? ((liveSide?.closest?.('.turn') as HTMLElement | null)
+        || (isInTranscript(currentTurnEl) ? currentTurnEl : ([...transcriptMount().children].findLast((el) => el.classList.contains('turn')) as HTMLElement | undefined) || null))
+      : null;
+    if (redirectTurn) {
+      currentTurnEl = redirectTurn;
+      group.classList.add('is-inline-redirect');
+      if (liveSide && liveSide.isConnected && liveSide.parentElement === redirectTurn) {
+        group.classList.add('is-promoted');
+        liveSide.replaceWith(group);
+        sideExchanges.delete(String(sideExchangeId));
+      } else {
+        if (liveSide) {
+          sideExchanges.delete(String(sideExchangeId));
+          liveSide.remove();
+        }
+        foldSteps(redirectTurn);
+        appendBeforePending(redirectTurn, group);
+      }
+      redirectTurn.classList.remove('is-done', 'is-waiting-question');
+      insertContextHandoff(redirectTurn, contextHandoff, group);
+      insertBillingSwitch(redirectTurn, billingSwitch, group);
+      freshStatusNonce();
+      activeTurnEmote = '';
+      turnLastDeltaAt = 0;
+      turnLastToolEndAt = 0;
+      turnHadTools = false;
+      currentAssistantBubble = null;
+      if (restoringHistory) scrollTranscriptToEnd(true); else glideTranscriptToEnd();
+      return;
+    }
     const turn = document.createElement('div');
     turn.className = restoringHistory ? 'turn is-restored' : 'turn';
     const userStartMs = parseTimeMs(at);
@@ -21177,6 +21922,27 @@
   function ensureTurnRole(model, label = null, roleName = null, harness = null) {
     if (!model || !isInTranscript(currentTurnEl)) return null;
     const existing = currentTurnEl.querySelector(':scope > .msg-role') as HTMLElement | null;
+    const latestRedirect = [...currentTurnEl.querySelectorAll(':scope > .msg-group-user.is-inline-redirect')].pop() as HTMLElement | undefined || null;
+    if (existing && latestRedirect) {
+      const prevAgent = currentTurnEl.dataset.lastAgent || existing.dataset.agent || currentTurnEl.dataset.agent || '';
+      const prevLabel = currentTurnEl.dataset.lastModelLabel || existing.dataset.modelLabel || '';
+      const changed = Boolean((model && prevAgent && model !== prevAgent) || (label && prevLabel && label !== prevLabel));
+      currentTurnEl.dataset.agent = model;
+      currentTurnEl.dataset.lastAgent = model;
+      if (label) currentTurnEl.dataset.lastModelLabel = label;
+      if (changed) {
+        const afterEl = latestRedirect.nextElementSibling;
+        const nextRole = buildRoleLabel(model, label, roleName, harness);
+        nextRole.classList.add('is-inline-handoff');
+        if (afterEl?.classList.contains('msg-role') && afterEl.classList.contains('is-inline-handoff')) {
+          afterEl.replaceWith(nextRole);
+        } else {
+          latestRedirect.after(nextRole);
+        }
+        return nextRole;
+      }
+      return existing;
+    }
     const latestContinue = [...currentTurnEl.querySelectorAll(':scope > .turn-continue-marker')].pop() as HTMLElement | undefined || null;
     if (existing && latestContinue) {
       const prevAgent = currentTurnEl.dataset.lastAgent || existing.dataset.agent || currentTurnEl.dataset.agent || '';
@@ -21657,10 +22423,225 @@
     for (const g of touchedGrids) updateChatImageGridCount(g);
   }
 
-  // ---------- Live image generation animation (Gemini & Codex imagegen) ----------
-  const IMAGEGEN_SPARKLE_SVG = '<svg class="chat-image-gen-sparkle" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.2c.55 3.1 1.75 4.9 6.8 6.8-5.05 1.9-6.25 3.7-6.8 6.8-.55-3.1-1.75-4.9-6.8-6.8 5.05-1.9 6.25-3.7 6.8-6.8z"/></svg>';
+  // ---------- Live image generation animation (shared-field mosaic latent diffusion) ----------
   const liveImageGens = new Map();
   let imageGenTick = null;
+  let imageGenRaf = 0;
+  let imageGenLastDraw = 0;
+  const imageGenGridSeeds = new WeakMap();
+  const IMAGEGEN_FIELD_W = 160;
+  const IMAGEGEN_FIELD_H = 104;
+  const IMAGEGEN_FRAME_MS = 33; // ~30 fps keeps GPU/CPU whisper-quiet while silky smooth
+
+  function imageGenGridSeed(grid) {
+    let seed = imageGenGridSeeds.get(grid);
+    if (seed === undefined) {
+      seed = ((Date.now() % 9719) / 9719) * 18.0 + 1.3;
+      imageGenGridSeeds.set(grid, seed);
+    }
+    return seed;
+  }
+
+  function paintImageGenTile(canvas, gridSeed, tileRect, unionRect, t, { light = false, agent = '', error = false } = {}) {
+    const w = IMAGEGEN_FIELD_W;
+    const h = IMAGEGEN_FIELD_H;
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    let imgData = canvas._igBuf;
+    if (!imgData || imgData.width !== w || imgData.height !== h) {
+      imgData = ctx.createImageData(w, h);
+      canvas._igBuf = imgData;
+    }
+    const data = imgData.data;
+    const scale = Math.max(unionRect.height, 160);
+    const ox = (tileRect.left - unionRect.left) / scale;
+    const oy = (tileRect.top - unionRect.top) / scale;
+    const sw = Math.max(tileRect.width, 1) / scale;
+    const sh = Math.max(tileRect.height, 1) / scale;
+    const isCodex = agent === 'codex';
+    const ts = t * 0.55; // unhurried, fluid dream tempo (smooth drift, not frantic)
+
+    let idx = 0;
+    for (let py = 0; py < h; py += 1) {
+      const fy = (py + 0.5) / h;
+      const ly = fy * 2 - 1;
+      const ay = Math.abs(ly);
+      const ay2 = ay * ay;
+      const ay5 = ay2 * ay2 * ay; // |ly|^5 crisp-yet-soft squircle contour
+      const wy = oy + fy * sh + gridSeed * 0.37;
+
+      for (let px = 0; px < w; px += 1) {
+        const fx = (px + 0.5) / w;
+        const lx = fx * 2 - 1;
+        const ax = Math.abs(lx);
+        const ax2 = ax * ax;
+        const d = Math.pow(ax2 * ax2 * ax + ay5, 0.2);
+        const wx = ox + fx * sw + gridSeed;
+
+        // Sculptural domain warp in shared world coordinates: rich sweeping aurora ribbons flow seamlessly across tiles.
+        const qx = Math.sin(wx * 1.25 + ts * 0.52) * Math.cos(wy * 1.48 - ts * 0.40)
+          + 0.40 * Math.sin(wx * 2.25 - wy * 1.90 + ts * 0.58);
+        const qy = Math.cos(wx * 1.32 - ts * 0.44) * Math.sin(wy * 1.56 + ts * 0.50)
+          + 0.40 * Math.cos(wx * 2.05 + wy * 2.35 - ts * 0.52);
+        const rx = wx + 0.42 * qx + 0.12 * Math.sin(qy * 2.6 + wx * 1.4 + ts * 0.48);
+        const ry = wy + 0.42 * qy + 0.12 * Math.cos(qx * 2.6 - wy * 1.4 - ts * 0.44);
+
+        const f1 = 0.5 + 0.5 * Math.sin(rx * 1.82 + Math.cos(ry * 1.96 - ts * 0.50) * 1.18 + ts * 0.42);
+        const f2 = 0.5 + 0.5 * Math.cos(ry * 2.08 - Math.sin(rx * 1.66 + ts * 0.54) * 1.10 - ts * 0.36);
+        const f3 = 0.5 + 0.5 * Math.sin((rx * 1.22 - ry * 1.58) + qx * 1.32 - ts * 0.40);
+
+        // Luminous silk caustic ribbons where harmonic wave fronts cross (crisp enough to read as one shared scene, softly capped).
+        const ridgeRaw = 1 - Math.min(1, Math.abs(f1 - f2) * 3.8);
+        const ridge = ridgeRaw * ridgeRaw * ridgeRaw * (0.42 + 0.58 * f3);
+        const veilRaw = 1 - Math.min(1, Math.abs(f2 - f3) * 3.2);
+        const veil = veilRaw * veilRaw * 0.45;
+
+        // Soft breathing fuzzy cloud edge: organic & alive without jitter, always fades to 0 strictly inside canvas.
+        const mist = 0.028 * Math.sin(wx * 2.8 + ly * 2.4 + ts * 0.72)
+          + 0.019 * Math.cos(wy * 3.1 - lx * 2.6 - ts * 0.60)
+          + 0.018 * (f2 - 0.5);
+        const outer = Math.min(0.955, 0.90 + mist);
+        const inner = Math.max(0.46, outer - 0.23);
+        const tEdge = outer > inner ? Math.max(0, Math.min(1, (outer - d) / (outer - inner))) : 0;
+        const edgeMask = tEdge * tEdge * (3 - 2 * tEdge);
+
+        if (edgeMask <= 0.002) {
+          data[idx] = 0; data[idx + 1] = 0; data[idx + 2] = 0; data[idx + 3] = 0;
+          idx += 4;
+          continue;
+        }
+
+        // Subtle tactile film texture (gentle spatial grain without rapid static flicker).
+        const gSeed = Math.sin(px * 12.9898 + py * 78.233) * 43758.5453;
+        const grain = (gSeed - Math.floor(gSeed) - 0.5) * 8;
+
+        let r = 0; let g = 0; let b = 0; let alpha = 0;
+        if (error) {
+          r = 165 + 68 * f1 + 32 * ridge;
+          g = 44 + 46 * f2 + 22 * ridge;
+          b = 48 + 28 * f3;
+          alpha = (light ? 0.38 : 0.62) * edgeMask;
+        } else if (light) {
+          const warm = Math.max(0, f3 - 0.48) * 1.92;
+          const iris = Math.max(0, f2 - 0.38) * 1.61;
+          if (isCodex) {
+            r = 44 + 78 * iris + 78 * warm + 42 * ridge;
+            g = 140 + 62 * f1 + 28 * warm + 44 * ridge;
+            b = 172 + 56 * f2 + 24 * ridge;
+          } else {
+            r = 62 + 84 * iris + 122 * warm + 40 * ridge + 18 * veil;
+            g = 118 + 78 * f1 + 40 * warm + 44 * ridge + 16 * veil;
+            b = 204 + 38 * f1 + 26 * iris + 24 * ridge;
+          }
+          alpha = (0.24 + 0.32 * Math.max(f1, f2) + 0.22 * ridge + 0.08 * veil) * edgeMask;
+        } else if (isCodex) {
+          const glint = Math.max(0, f3 - 0.52) * 2.08;
+          const depth = 0.28 + 0.72 * Math.max(f1, f2 * 0.9);
+          r = (12 + 24 * f2 + 68 * glint) * depth + 58 * ridge + 22 * veil;
+          g = (28 + 138 * f1 + 44 * f2 + 54 * glint) * depth + 74 * ridge + 30 * veil;
+          b = (44 + 114 * f2 + 78 * f1 + 46 * glint) * depth + 68 * ridge + 28 * veil;
+          alpha = (0.64 + 0.24 * Math.max(f1, f2) + 0.12 * ridge) * edgeMask;
+        } else {
+          // Deep velvety indigo valleys + luminous glacial cyan-blue, rich iris-violet, warm dusk-coral aurora & pearlescent silk ribbons.
+          const warm = Math.max(0, f3 - 0.50) * 2.0;
+          const iris = Math.max(0, f2 - 0.38) * 1.61;
+          const depth = 0.30 + 0.70 * Math.max(f1, f2 * 0.92, warm * 0.85);
+          r = (12 + 20 * f1 + 86 * iris + 136 * warm) * depth + 64 * ridge + 26 * veil;
+          g = (18 + 130 * f1 + 38 * iris + 68 * warm) * depth + 74 * ridge + 28 * veil;
+          b = (42 + 150 * f1 + 112 * iris + 52 * warm) * depth + 72 * ridge + 34 * veil;
+          alpha = (0.66 + 0.22 * Math.max(f1, f2) + 0.12 * ridge) * edgeMask;
+        }
+
+        data[idx] = Math.max(0, Math.min(255, r + grain));
+        data[idx + 1] = Math.max(0, Math.min(255, g + grain));
+        data[idx + 2] = Math.max(0, Math.min(255, b + grain));
+        data[idx + 3] = Math.max(0, Math.min(255, alpha * 255));
+        idx += 4;
+      }
+    }
+    ctx.putImageData(imgData, 0, 0);
+  }
+
+  function renderImageGenFields(nowMs = performance.now()) {
+    const groups = new Map();
+    for (const entry of liveImageGens.values()) {
+      if (!entry.card.isConnected || !entry.card.classList.contains('is-generating')) continue;
+      const canvas = entry.card.querySelector('.chat-image-gen-field');
+      const stage = entry.card.querySelector('.chat-image-stage');
+      if (!canvas || !stage) continue;
+      const grid = entry.card.closest('.chat-image-grid') || entry.grid || entry.card;
+      const list = groups.get(grid) || [];
+      list.push({ entry, canvas, stage });
+      groups.set(grid, list);
+    }
+    if (!groups.size) return false;
+
+    const light = document.body.classList.contains('vscode-light');
+    const t = REDUCED_MOTION.matches ? 2.4 : nowMs / 1000;
+
+    // Batch all layout reads before canvas writes to avoid layout thrashing.
+    const measured = [];
+    for (const [grid, items] of groups) {
+      let minX = Infinity; let minY = Infinity; let maxX = -Infinity; let maxY = -Infinity;
+      const rects = items.map((item) => {
+        const rect = item.stage.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          if (rect.left < minX) minX = rect.left;
+          if (rect.top < minY) minY = rect.top;
+          if (rect.right > maxX) maxX = rect.right;
+          if (rect.bottom > maxY) maxY = rect.bottom;
+        }
+        return { ...item, rect };
+      });
+      if (!Number.isFinite(minX)) continue;
+      measured.push({
+        seed: imageGenGridSeed(grid),
+        unionRect: { left: minX, top: minY, width: Math.max(1, maxX - minX), height: Math.max(1, maxY - minY) },
+        rects,
+      });
+    }
+
+    let hasAnimated = false;
+    for (const group of measured) {
+      for (const item of group.rects) {
+        if (item.rect.width <= 0 || item.rect.height <= 0) continue;
+        const isErr = item.entry.card.classList.contains('is-gen-error');
+        if (!isErr) hasAnimated = true;
+        paintImageGenTile(item.canvas, group.seed, item.rect, group.unionRect, isErr ? 1.8 : t, {
+          light,
+          agent: item.entry.agent || item.entry.card.dataset.agent || '',
+          error: isErr,
+        });
+      }
+    }
+    return hasAnimated;
+  }
+
+  function stopImageGenAnimation() {
+    if (imageGenRaf) { cancelAnimationFrame(imageGenRaf); imageGenRaf = 0; }
+  }
+
+  function ensureImageGenAnimation() {
+    if (REDUCED_MOTION.matches) {
+      renderImageGenFields(2400);
+      return;
+    }
+    if (imageGenRaf) return;
+    const step = (now) => {
+      imageGenRaf = 0;
+      if (!document.hidden && now - imageGenLastDraw >= IMAGEGEN_FRAME_MS) {
+        imageGenLastDraw = now;
+        const active = renderImageGenFields(now);
+        if (!active) return;
+      } else if (![...liveImageGens.values()].some((e) => !e.settled && e.card.isConnected && !e.card.classList.contains('is-gen-error'))) {
+        return;
+      }
+      imageGenRaf = requestAnimationFrame(step);
+    };
+    imageGenLastDraw = 0;
+    imageGenRaf = requestAnimationFrame(step);
+  }
 
   const isImageGenSubagent = (typeName, desc) => /image[-_ ]?gen/i.test(`${typeName || ''} ${desc || ''}`);
   function isImageGenTool(message) {
@@ -21721,7 +22702,7 @@
     if (!cards.length) grid.remove();
     else updateChatImageGridCount(grid);
   }
-  function startImageGen(key, { agent = '', label = '' } = {}) {
+  function startImageGen(key, { agent = '', label = '', startedAt = 0 } = {}) {
     if (!key || restoringHistory || liveImageGens.has(key)) return;
     clearEmptyState();
     const host = turnHost();
@@ -21741,11 +22722,12 @@
     if (agent) card.dataset.agent = agent;
     card.dataset.label = shown;
     card.dataset.explicit = '1';
-    card.innerHTML = `<div class="chat-image-head"><figcaption class="chat-image-caption" title="${escapeHtml(shown)}"><span class="chat-image-gen-dot" aria-hidden="true"></span><span>${escapeHtml(shown)}</span></figcaption><div class="chat-image-actions"></div></div><button type="button" class="chat-image-stage" aria-label="${escapeHtml(shown)}" aria-busy="true"><div class="chat-image-gen-canvas" aria-hidden="true"><div class="chat-image-gen-bloom"></div><div class="chat-image-gen-dots-wrap"><div class="chat-image-gen-dots"></div></div><span class="chat-image-gen-pill">${IMAGEGEN_SPARKLE_SVG}<span class="chat-image-gen-status">Generating</span><span class="chat-image-gen-time"></span></span></div></button>`;
+    card.innerHTML = `<div class="chat-image-head"><figcaption class="chat-image-caption" title="${escapeHtml(shown)}"><span class="chat-image-gen-dot" aria-hidden="true"></span><span>${escapeHtml(shown)}</span></figcaption><div class="chat-image-actions"></div></div><button type="button" class="chat-image-stage" aria-label="${escapeHtml(shown)}" aria-busy="true"><div class="chat-image-gen-canvas" aria-hidden="true"><canvas class="chat-image-gen-field"></canvas><span class="chat-image-gen-status"></span><span class="chat-image-gen-time"></span></div></button>`;
     grid.append(card);
     updateChatImageGridCount(grid);
-    liveImageGens.set(key, { card, grid, host, agent, startedAt: Date.now(), latestPath: '', settled: false });
+    liveImageGens.set(key, { card, grid, host, agent, startedAt: startedAt > 0 ? startedAt : Date.now(), latestPath: '', settled: false });
     ensureImageGenTimer();
+    ensureImageGenAnimation();
     scrollTranscriptToEnd();
   }
   function noteImageGenPath(key, text) {
@@ -21820,6 +22802,7 @@
       const time = card.querySelector('.chat-image-gen-time');
       if (time) time.textContent = '';
       card.querySelector('.chat-image-stage')?.removeAttribute('aria-busy');
+      renderImageGenFields(performance.now());
       return;
     }
     if (file) {
@@ -21882,6 +22865,7 @@
       }
     }
     if (imageGenTick && ![...liveImageGens.values()].some((e) => !e.settled)) { clearInterval(imageGenTick); imageGenTick = null; }
+    if (![...liveImageGens.values()].some((e) => !e.settled && e.card.isConnected && !e.card.classList.contains('is-gen-error'))) stopImageGenAnimation();
   }
 
   // ---------- Live 3D / CAD modeling preview while the AI builds or renders ----------
@@ -22827,7 +23811,7 @@
         const lang = fenceMatch[2].trim().split(/\s+/)[0] || '';
         const fenceHeader = `${fenceMatch[1]}:${lang}`;
         const codeBody = fenceMatch[3];
-        if (lang.toLowerCase() !== 'clanker-ui') {
+        if (lang.toLowerCase() !== 'clanker-ui' && lang.toLowerCase() !== 'clanker-widget') {
           if (inc.openFence && inc.openFence.header === fenceHeader && body.childNodes.length === inc.count + 1 && body.lastElementChild === inc.openFence.block) {
             inc.openFence.codeEl.textContent = codeBody;
             return;
@@ -23382,6 +24366,7 @@
   function effectiveDetailLevel() { return Number(document.body.dataset.detailLevel) || currentDetailLevel; }
   function stepCountOf(el) {
     if (el.matches(STEP_TRANSPARENT)) return 0;
+    if (el.matches('.tool-viewed-images')) return Math.max(1, viewedImagesState.get(el)?.items.length || 1);
     return el.matches('.work-summary.is-thought-steps, .work-summary.is-prior-steps')
       ? (Number(el.dataset.stepCount) || 1)
       : 1;
@@ -23411,7 +24396,7 @@
       unwrapPriorThoughtFolds(root);
       return;
     }
-    const PRIOR_STEP = '.tool-card:not(.tool-todo):not(.tool-viewed-images), .thought-fold, .work-summary.is-thought-steps, .work-summary.is-prior-steps, .approval-card';
+    const PRIOR_STEP = '.tool-card:not(.tool-todo), .thought-fold, .work-summary.is-thought-steps, .work-summary.is-prior-steps, .approval-card';
     const hosts = root.matches?.('.turn')
       ? [root]
       : [...root.querySelectorAll('.turn'), ...(root === transcriptEl ? [transcriptEl] : [])];
@@ -23419,7 +24404,7 @@
     for (const host of hosts) {
       if (!host?.isConnected) continue;
       dropStepStrips(host); // the strip is re-made from the cards afterwards
-      clearLevel2StepBundles(host);
+      clearReactiveDetailBundles(host);
       const children = [...host.children];
       let start = 0;
       while (start < children.length) {
@@ -23440,6 +24425,7 @@
               let added = 0;
               for (const el of prior.slice(1)) {
                 closeThoughtCleanly(el);
+                if (el.matches('.tool-viewed-images')) autoCollapseViewedImageCard(el);
                 if (el.matches('.work-summary.is-prior-steps')) {
                   added += Number(el.dataset.stepCount) || 1;
                   const inner = el.querySelector(':scope > .work-steps');
@@ -23459,6 +24445,7 @@
             const flat = [];
             for (const el of prior) {
               closeThoughtCleanly(el);
+              if (el.matches('.tool-viewed-images')) autoCollapseViewedImageCard(el);
               if (el.matches('.work-summary.is-prior-steps')) {
                 const inner = el.querySelector(':scope > .work-steps');
                 if (inner) flat.push(...inner.children);
@@ -23501,9 +24488,9 @@
   }
   function foldSteps(host = turnHost()) {
     dropStepStrips(host);
-    clearLevel2StepBundles(host);
+    clearReactiveDetailBundles(host);
     // Your message sent mid-task ends a stretch of steps too: without a row of their own they would vanish at detail level 3.
-    for (const sent of host.querySelectorAll(':scope > .side-exchange')) foldStepsBefore(host, sent.previousElementSibling, true);
+    for (const sent of host.querySelectorAll(':scope > .side-exchange, :scope > .msg-group-user.is-inline-redirect')) foldStepsBefore(host, sent.previousElementSibling, true);
     foldStepsBefore(host, host.lastElementChild);
   }
   function foldStepsBefore(host: HTMLElement, last: Element | null, earlier = false) {
@@ -23546,6 +24533,8 @@
           el.classList.remove('is-closing');
           const body = el.querySelector('.thought-body, .tool-body');
           if (body) body.style.maxHeight = '';
+        } else if (el.matches('.tool-viewed-images')) {
+          autoCollapseViewedImageCard(el);
         }
       }
       if (slice.length === 1 && slice[0].matches('.thought-fold')) return; // one lone thought needs no redundant "1 step" wrapper
@@ -23556,7 +24545,7 @@
     const lastTodoIndex = earlier ? -1 : steps.findLastIndex((el) => el.matches('.tool-todo')); // only the newest list stays open
     const keepIndices: number[] = [];
     for (let i = 0; i < steps.length; i++) {
-      if (i === lastTodoIndex || steps[i].matches('.tool-viewed-images')) keepIndices.push(i);
+      if (i === lastTodoIndex) keepIndices.push(i);
     }
     if (keepIndices.length) {
       const next = steps[steps.length - 1].nextElementSibling;
@@ -23803,6 +24792,10 @@
     window.dispatchEvent(new CustomEvent('clanker-svg-preview', { detail: update }));
   }
   const samePreviewPath = (a, b) => Boolean(a && b && (a === b || normImageKey(a).toLowerCase() === normImageKey(b).toLowerCase()));
+  const previewMatchesReply = (candidatePath, targetPath, relativePath = '') => Boolean(
+    samePreviewPath(candidatePath, targetPath)
+    || (relativePath && samePreviewPath(candidatePath, relativePath))
+  );
   const previewUnchanged = (prev, next) => Boolean(
     prev && next
     && prev.uri === next.uri
@@ -23812,18 +24805,49 @@
   );
   function syncPreviewCards(reply) {
     if (!reply || reply.error || !reply.path) return;
-    const cards = [...transcriptEl.querySelectorAll<ClankerPreviewElement>('.chat-image-card.is-ready, .chat-media-card.is-ready')]
-      .filter((card) => samePreviewPath(card._preview?.path || card.dataset.path, reply.path));
+    const rel = reply.relativePath || '';
+    const cards = [
+      ...transcriptEl.querySelectorAll<ClankerPreviewElement>('.chat-image-card.is-ready, .chat-media-card.is-ready'),
+      ...replyStrip.querySelectorAll<ClankerPreviewElement>('.chat-image-card.is-ready, .chat-media-card.is-ready'),
+    ].filter((card) => previewMatchesReply(card._preview?.path, reply.path, rel) || previewMatchesReply(card.dataset.path, reply.path, rel));
     for (const card of cards) {
       if (!card.isConnected || previewUnchanged(card._preview, reply)) continue;
       if (card.classList.contains('chat-media-card')) {
         window.inlineMedia?.hydrateCard(card, reply, mediaHooks(card, reply));
       } else {
-        const image = card.querySelector('.chat-image-stage img');
+        const image = card.querySelector<HTMLImageElement>('.chat-image-stage img');
         if (!image) continue;
         card._preview = reply;
         if (reply.width && reply.height) setChatImageSize(card, reply.width, reply.height);
+        else {
+          image.addEventListener('load', () => {
+            if (card.isConnected && image.naturalWidth && image.naturalHeight) {
+              setChatImageSize(card, image.naturalWidth, image.naturalHeight);
+            }
+          }, { once: true });
+        }
         setPreviewImageSource(image, reply);
+      }
+    }
+    if (reply.uri) {
+      for (const viewedCard of transcriptEl.querySelectorAll<HTMLElement>('.tool-viewed-images')) {
+        const state = viewedImagesState.get(viewedCard);
+        if (!state) continue;
+        for (const item of state.items) {
+          if (!item.tile.isConnected) continue;
+          if (!previewMatchesReply(item.reply?.path, reply.path, rel) && !previewMatchesReply(item.path, reply.path, rel)) continue;
+          if (previewUnchanged(item.reply, reply)) continue;
+          applyViewedImageSource(item, reply.uri, reply);
+        }
+      }
+      for (const thumb of transcriptEl.querySelectorAll<ClankerPreviewElement>('.tool-thumb[data-preview-path]')) {
+        if (!thumb.isConnected) continue;
+        if (!previewMatchesReply(thumb._preview?.path, reply.path, rel) && !previewMatchesReply(thumb.dataset.previewPath, reply.path, rel)) continue;
+        if (previewUnchanged(thumb._preview, reply)) continue;
+        const img = thumb.querySelector<HTMLImageElement>('img');
+        if (!img) continue;
+        thumb._preview = reply;
+        setPreviewImageSource(img, reply);
       }
     }
   }
@@ -23832,9 +24856,17 @@
     for (const [key, reply] of previewCache) {
       if (samePreviewPath(reply?.path || key, file)) previewCache.delete(key);
     }
-    const cards = [...transcriptEl.querySelectorAll<ClankerPreviewElement>('.chat-image-card.is-ready, .chat-media-card.is-ready')]
-      .filter((card) => samePreviewPath(card._preview?.path || card.dataset.path, file));
-    if (!cards.length) return;
+    const cards = [
+      ...transcriptEl.querySelectorAll<ClankerPreviewElement>('.chat-image-card.is-ready, .chat-media-card.is-ready'),
+      ...replyStrip.querySelectorAll<ClankerPreviewElement>('.chat-image-card.is-ready, .chat-media-card.is-ready'),
+    ].filter((card) => samePreviewPath(card._preview?.path || card.dataset.path, file));
+    const hasViewedTile = [...transcriptEl.querySelectorAll<HTMLElement>('.tool-viewed-images')].some((viewedCard) => {
+      const state = viewedImagesState.get(viewedCard);
+      return Boolean(state?.items.some((item) => item.tile.isConnected && (samePreviewPath(item.reply?.path, file) || samePreviewPath(item.path, file))));
+    });
+    const hasToolThumb = [...transcriptEl.querySelectorAll<ClankerPreviewElement>('.tool-thumb[data-preview-path]')].some((thumb) =>
+      thumb.isConnected && (samePreviewPath(thumb._preview?.path, file) || samePreviewPath(thumb.dataset.previewPath, file)));
+    if (!cards.length && !hasViewedTile && !hasToolThumb) return;
     const ticket = {};
     documentPreviewRefreshes.set(file, ticket);
     try {
@@ -23868,6 +24900,7 @@
         finish(reply) {
           clearTimeout(timer);
           if (reply?.unchanged && cached) {
+            if (chatId === currentChatId) syncPreviewCards(cached);
             resolve(cached);
             return;
           }
@@ -23879,7 +24912,7 @@
               }
             }
             if (previewCache.size > 20) previewCache.delete(previewCache.keys().next().value);
-            if (cached && !previewUnchanged(cached, reply)) syncPreviewCards(reply);
+            syncPreviewCards(reply);
           }
           resolve(reply);
         },
@@ -24749,11 +25782,14 @@
   // The picture, sound or clip a step points at, drawn the same way in an opened card and in the hover card.
   function buildToolMedia(target) {
     if (target?.type === 'image') {
-      const thumb = document.createElement('button');
+      const thumb = document.createElement('button') as ClankerPreviewElement;
       thumb.type = 'button'; thumb.className = 'tool-thumb is-loading'; thumb.title = 'Preview picture';
+      thumb.dataset.previewPath = target.value;
       void loadPreview(target.value).then((reply) => {
         thumb.classList.remove('is-loading');
         if (reply.error) { thumb.replaceWith(Object.assign(document.createElement('div'), { className: 'tool-thumb-note', textContent: reply.error })); return; }
+        thumb._preview = reply;
+        if (reply.path) thumb.dataset.previewPath = reply.path;
         const img = document.createElement('img'); setPreviewImageSource(img, reply); img.alt = reply.name || ''; img.draggable = false;
         thumb.append(img);
         thumb.addEventListener('click', () => peek(target, thumb));
@@ -24802,6 +25838,35 @@
     titleEl: HTMLElement;
   };
   const viewedImagesState = new WeakMap<HTMLElement, ViewedImagesGroupState>();
+  const viewedImageCollapseTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
+  const VIEWED_IMAGE_AUTO_COLLAPSE_MS = 8000;
+  function cancelViewedImageAutoCollapse(card: HTMLElement) {
+    const timer = viewedImageCollapseTimers.get(card);
+    if (timer) {
+      clearTimeout(timer);
+      viewedImageCollapseTimers.delete(card);
+    }
+  }
+  function autoCollapseViewedImageCard(card: HTMLDetailsElement) {
+    cancelViewedImageAutoCollapse(card);
+    if (!card.isConnected || !card.open || card.classList.contains('is-running') || card.dataset.userOpened === '1') return;
+    (card as any)._programmaticOpen = false;
+    card.open = false;
+    card.dataset.autoCollapsed = '1';
+  }
+  function scheduleViewedImageAutoCollapse(card: HTMLDetailsElement, delayMs = VIEWED_IMAGE_AUTO_COLLAPSE_MS) {
+    cancelViewedImageAutoCollapse(card);
+    if (!card.isConnected || !card.open || card.classList.contains('is-running') || card.dataset.userOpened === '1') return;
+    viewedImageCollapseTimers.set(card, setTimeout(() => {
+      viewedImageCollapseTimers.delete(card);
+      if (!card.isConnected || !card.open || card.classList.contains('is-running') || card.dataset.userOpened === '1') return;
+      if (card.matches(':hover')) {
+        scheduleViewedImageAutoCollapse(card, 3000);
+        return;
+      }
+      autoCollapseViewedImageCard(card);
+    }, delayMs));
+  }
   const viewedImageLazyQueue = new WeakMap<Element, () => void>();
   const viewedImageObserver = typeof IntersectionObserver === 'function'
     ? new IntersectionObserver((entries) => {
@@ -25019,10 +26084,13 @@
     if (prev && prev.classList.contains('tool-viewed-images') && viewedImagesState.has(prev)) {
       card = prev as HTMLDetailsElement;
       state = viewedImagesState.get(card)!;
+      if (!done) cancelViewedImageAutoCollapse(card);
     } else {
       card = document.createElement('details');
       card.className = `tool-card tool-viewed-images${done ? '' : ' is-running'}${error ? ' is-error' : ''}${cancelled ? ' is-cancelled' : ''}`;
-      card.open = true;
+      card.open = !(restoringHistory && done);
+      (card as any)._programmaticOpen = card.open;
+      if (!card.open) card.dataset.autoCollapsed = '1';
       if (toolId) card.dataset.toolId = String(toolId);
       const explicitStartMs = Number.isFinite(Number(startedAt)) && Number(startedAt) > 0 ? Math.round(Number(startedAt)) : 0;
       const startMs = explicitStartMs || Date.now();
@@ -25052,10 +26120,27 @@
       card.append(summary, body);
 
       card.addEventListener('toggle', () => {
+        if ((card as any)._programmaticOpen === card.open) {
+          delete (card as any)._programmaticOpen;
+          return;
+        }
+        delete (card as any)._programmaticOpen;
         if (card.open) {
+          cancelViewedImageAutoCollapse(card);
+          card.dataset.userOpened = '1';
           delete card.dataset.userCollapsed;
+          delete card.dataset.autoCollapsed;
           for (const item of state.items) loadViewedImageTile(item, { eager: true });
+          const followers = (card as any)._bundledViewedFollowers;
+          if (Array.isArray(followers)) {
+            for (const f of followers) {
+              const fState = viewedImagesState.get(f);
+              if (fState) for (const it of fState.items) loadViewedImageTile(it, { eager: true });
+            }
+          }
         } else {
+          cancelViewedImageAutoCollapse(card);
+          delete card.dataset.userOpened;
           card.dataset.userCollapsed = '1';
         }
       });
@@ -25109,6 +26194,7 @@
     }
 
     syncViewedImagesHeader(card);
+    if (!restoringHistory && !state.items.some((it) => it.running)) scheduleViewedImageAutoCollapse(card);
     if (!host && toolId) toolCards.set(toolId, card);
     if (!host && !restoringHistory) scrollTranscriptToEnd();
     return card;
@@ -25139,6 +26225,7 @@
       const elapsed = Number.isFinite(Number(durationMs)) ? Number(durationMs) : (startedAt > 0 ? Date.now() - startedAt : 0);
       card.dataset.durationMs = String(Math.round(elapsed));
       card.classList.remove('is-in-pending');
+      if (!restoringHistory) scheduleViewedImageAutoCollapse(card as HTMLDetailsElement);
     }
     syncViewedImagesHeader(card);
     if (pendingEl.isConnected) renderPendingClock();
@@ -26389,6 +27476,12 @@
     }
     return null;
   }
+  function turnPausedOnQuestion(turn) {
+    if (!turn) return false;
+    if (turn.querySelector('.question-card[data-deferred="true"]:not(.resolved)')) return true;
+    const lastChild = [...turn.children].findLast((el) => !el.matches('.msg-actions, .msg-pending'));
+    return Boolean(lastChild?.matches('.question-card[data-deferred="true"]'));
+  }
   function continueTurnForQuestionAnswer(actionId, { contextHandoff = null, answers = null } = {}) {
     nextUserIndex++; // keep user-message revert indices aligned with chat.messages
     const mount = transcriptMount();
@@ -26402,10 +27495,11 @@
     }
     if (!turn) return false;
     turn.classList.remove('is-done', 'is-waiting-question');
-    // Remove any premature "Worked for ..." summary from before the question was answered.
+    // Remove any premature "Worked for ..." summary or bare turn-level telemetry/time row from before the question was answered.
     for (const summary of turn.querySelectorAll(':scope > .work-summary:not(.is-thought-steps):not(.is-prior-steps)')) {
       if (!summary.querySelector('.work-steps') && /^Worked for /i.test(summary.textContent?.trim() || '')) summary.remove();
     }
+    for (const row of turn.querySelectorAll(':scope > .msg-actions.has-run-telemetry')) row.remove();
     currentTurnEl = turn;
     turnAnchor = turn.querySelector(':scope > .msg-group-user') || turnAnchor;
     currentAssistantBubble = null;
@@ -27099,6 +28193,136 @@
       scrollTranscriptToEnd();
     }
   }
+  function clearClaude3dBanner() {
+    transcriptEl.querySelectorAll('.chat-notice.is-claude3d').forEach((el) => el.remove());
+  }
+  function renderClaude3dBanner(banner: any, chatId = currentChatId) {
+    if (!banner || typeof banner !== 'object') {
+      clearClaude3dBanner();
+      return;
+    }
+    clearEmptyState();
+    const existing = transcriptEl.querySelector('.chat-notice.is-claude3d') as HTMLElement | null;
+    const state = String(banner.state || 'syncing');
+    const note = existing || document.createElement('div');
+    note.className = `chat-notice is-handoff is-claude3d is-handoff-${state}`;
+    note.setAttribute('role', state === 'conflicts' ? 'alert' : 'status');
+    note.innerHTML = '';
+
+    const iconWrap = document.createElement('span');
+    iconWrap.className = 'handoff-notice-icon';
+    iconWrap.innerHTML = state === 'applied'
+      ? HANDOFF_CHECK_SVG
+      : state === 'syncing'
+        ? HANDOFF_SYNC_SVG
+        : state === 'conflicts'
+          ? RECOVERY_ICONS.warning
+          : NOTICE_INFO_SVG;
+    note.append(iconWrap);
+
+    const body = document.createElement('div');
+    body.className = 'handoff-notice-body';
+
+    const head = document.createElement('div');
+    head.className = 'handoff-notice-head';
+    const title = document.createElement('span');
+    title.className = 'handoff-notice-title';
+    title.textContent = String(banner.title || 'Claude 3D Builds');
+    head.append(title);
+
+    const sendAction = (action: string) => {
+      vscode.postMessage({
+        type: 'claude3dAction',
+        chatId: chatId || currentChatId,
+        action,
+        url: banner.url || '',
+        prompt: banner.prompt || '',
+        targetPath: banner.latestTargetPath || '',
+      });
+    };
+
+    if (banner.canDismiss) {
+      const dismiss = document.createElement('button');
+      dismiss.type = 'button';
+      dismiss.className = 'handoff-dismiss-btn';
+      dismiss.title = 'Dismiss';
+      dismiss.setAttribute('aria-label', 'Dismiss Claude 3D Builds notice');
+      dismiss.innerHTML = HANDOFF_DISMISS_SVG;
+      dismiss.addEventListener('click', () => sendAction('dismiss'));
+      head.append(dismiss);
+    }
+    body.append(head);
+
+    if (banner.detail) {
+      const detail = document.createElement('div');
+      detail.className = 'handoff-notice-detail';
+      detail.textContent = String(banner.detail);
+      body.append(detail);
+    }
+
+    const files = Array.isArray(banner.files) ? banner.files.map(String).filter(Boolean) : [];
+    if (files.length) {
+      const fileRow = document.createElement('div');
+      fileRow.className = 'handoff-notice-files';
+      for (const file of files.slice(-4)) {
+        const chip = document.createElement('code');
+        chip.className = 'handoff-file-chip';
+        chip.title = file;
+        const parts = file.replace(/\\/g, '/').split('/');
+        chip.textContent = parts.length > 2 ? `${parts[parts.length - 2]}/${parts[parts.length - 1]}` : file;
+        fileRow.append(chip);
+      }
+      body.append(fileRow);
+    }
+
+    const actions: Array<{ label: string; action: string; primary?: boolean }> = [];
+    if (banner.latestTargetPath) actions.push({ label: 'Open in Stage', action: 'stage', primary: true });
+    if (banner.url) actions.push({ label: 'Open claude.ai', action: 'open', primary: !banner.latestTargetPath });
+    if (banner.prompt) actions.push({ label: 'Copy prompt', action: 'copy' });
+    if (banner.latestTargetPath) actions.push({ label: 'Reveal', action: 'reveal' });
+    if (banner.active) actions.push({ label: 'Stop watching', action: 'stop' });
+
+    if (actions.length) {
+      const actionRow = document.createElement('div');
+      actionRow.className = 'handoff-notice-actions';
+      for (const item of actions) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `handoff-action-btn${item.primary ? ' is-primary' : ''}`;
+        btn.dataset.claude3dAction = item.action;
+        btn.textContent = item.label;
+        btn.addEventListener('click', () => sendAction(item.action));
+        actionRow.append(btn);
+      }
+      body.append(actionRow);
+    }
+
+    note.append(body);
+    if (!existing) {
+      const host = turnHost();
+      const pending = host.lastElementChild?.classList.contains('msg-pending') ? host.lastElementChild : null;
+      host.insertBefore(note, pending);
+      scrollTranscriptToEnd();
+    }
+  }
+  function appendClaude3dImportBubble(message: any) {
+    if (!message?.text) return;
+    clearEmptyState();
+    const host = turnHost();
+    const bubble = document.createElement('div') as ClankerBubbleElement;
+    bubble.className = 'msg msg-assistant is-claude3d-import';
+    bubble._raw = String(message.text);
+    bubble.appendChild(buildRoleLabel('claude', 'Claude 3D Builds'));
+    const body = document.createElement('div');
+    body.className = 'msg-body';
+    bubble.appendChild(body);
+    const pending = host.lastElementChild?.classList.contains('msg-pending') ? host.lastElementChild : null;
+    host.insertBefore(bubble, pending);
+    renderAssistantBody(bubble);
+    if (message.banner) renderClaude3dBanner(message.banner, message.chatId || currentChatId);
+    invalidateTranscriptMetrics();
+    scrollTranscriptToEnd();
+  }
   function clearDaemonStalledNotice() {
     transcriptEl.querySelectorAll('.chat-notice.is-daemon-stalled').forEach((el) => el.remove());
   }
@@ -27369,6 +28593,7 @@
     toolCards.clear(); pendingCards.clear(); sideExchanges.clear(); openToolCard = null;
     for (const key of [...liveImageGens.keys()]) removeImageGen(key);
     if (imageGenTick) { clearInterval(imageGenTick); imageGenTick = null; }
+    stopImageGenAnimation();
     disposeLiveCadCards();
     currentTurnEl = null;
     // For huge unpaged chats (> 18 user turns), render the visible tail (last 14 turns) immediately on Frame 1
@@ -27603,6 +28828,14 @@
             endedAt = null;
             return;
           }
+          if (!message.compact && message.aiRedirect && isInTranscript(currentTurnEl)) {
+            hiddenCompactTurn = false;
+            appendUserMessage(message.text || '', message.at || null, message.files, { scheduled: message.scheduled, clientTurnId: message.clientTurnId, background: false, contextHandoff: message.contextHandoff, billingSwitch: message.billingSwitch, reaction: message.reaction, autoSkill: message.autoSkill, importedShare: Boolean(message.importedShare), from: message.from, aiRedirect: true });
+            appendElsewhere(message, index === messages.length - 1);
+            anchor ||= currentTurnEl?.firstElementChild || null;
+            endedAt = null;
+            return;
+          }
           flush();
           hiddenCompactTurn = Boolean(message.compact);
           if (hiddenCompactTurn) {
@@ -27657,10 +28890,12 @@
             if (firstIndex === 0) lastEndedAssistantBubble.dataset.assistantIndex = String(nextAssistantIndex++);
             if (message.userReaction?.emoji) setReplyUserReaction(lastEndedAssistantBubble, message.userReaction, { animate: false });
           }
-          appendElsewhere(message, false);
+          appendElsewhere(message, false, { hasSyncedSteps: lastFollowing > index });
           if (message.dotsResult?.worktree && lastEndedAssistantBubble) appendDotsResult(lastEndedAssistantBubble, message.dotsResult);
           if (message.combinedOutcome?.items?.length && lastEndedAssistantBubble) appendCombinedOutcomeBar(lastEndedAssistantBubble, message.combinedOutcome);
-          if (message.runTelemetry) appendRunTelemetryBar(lastEndedAssistantBubble || currentTurnEl, message.runTelemetry);
+          if (message.runTelemetry && (lastEndedAssistantBubble || !turnPausedOnQuestion(currentTurnEl))) {
+            appendRunTelemetryBar(lastEndedAssistantBubble || currentTurnEl, message.runTelemetry);
+          }
           endedAt = message.at;
         }
         else if (message.role === 'tool' && !placed.has(index)) storedTool(message, index);
@@ -30038,13 +31273,18 @@
         deferCodeHighlighting();
         isChatSwitching = false;
         if (message.chat?.id !== currentChatId) {
-          const hadDraft = Boolean(promptInput.value || attachments.length || replyQuotes.length || selectedSkills.length || mentioned.size);
+          const cleanOutgoingDraft = composerTextWithoutLiveHover(promptInput.value);
+          const hadDraft = Boolean(cleanOutgoingDraft || attachments.length || replyQuotes.length || selectedSkills.length || mentioned.size || liveVoiceSession);
+          // Hovering live transcription is never permanently saved into the outgoing chat; it moves to the newly opened chat.
+          liveVoiceSession = null;
+          liveInterimSpan = null;
+          composerEl.classList.remove('is-voice-hovering');
           previewCache.clear();
           Object.values(startWaits).forEach(clearStartWait);
           refreshStartWait();
           resetVoiceCorrections(); lastVoiceDraft = null; voiceSource = ''; dismissedVoiceTerms.clear();
           if (editingQueue) finishQueueEdit();
-          if (currentChatId) chatDrafts.set(currentChatId, { text: promptInput.value, files: attachments.slice(), mentions: mentionStore.serialize(), skills: selectedSkills.slice(), quotes: replyQuotes.slice() });
+          if (currentChatId) chatDrafts.set(currentChatId, { text: cleanOutgoingDraft, files: attachments.slice(), mentions: mentionStore.serialize(), skills: selectedSkills.slice(), quotes: replyQuotes.slice() });
           const draft = chatDrafts.get(message.chat?.id);
           const restored = extractLeadingQuotes(message.chat?.draft);
           selectedSkills = draft?.skills || restored.skills;
@@ -30088,6 +31328,7 @@
         const pendingScheduled = message.chat?.scheduledPending;
         chatLoadingQueueCount = !schedulerQueueLoaded && (pendingScheduled === null || (typeof pendingScheduled === 'number' && pendingScheduled > 0)) ? pendingScheduled : 0;
         const isSameChatSync = message.type === 'chatSynced' && message.chat?.id === currentChatId;
+        clearRemoteLiveTurn();
         busy = false;
         setCodexWriterWait(message.running ? message.writerWait || null : null, false);
         resetThought();
@@ -30107,6 +31348,26 @@
         break;
       }
       case 'chatHistory': prependHistory(message); placeChatBranches(); break;
+      case 'remoteLiveTurn':
+        if (message.chatId === currentChatId) renderRemoteLiveTurn(message.live);
+        break;
+      case 'remotePresence':
+        renderRemotePresence(Array.isArray(message.peers) ? message.peers : []);
+        break;
+      case 'remoteDraft': {
+        const cid = String(message.chatId || '');
+        const text = typeof message.text === 'string' ? message.text : '';
+        if (!cid) break;
+        const existing = chatDrafts.get(cid) || { text: '', files: [], mentions: [] };
+        existing.text = text;
+        chatDrafts.set(cid, existing);
+        if (cid === currentChatId && !editingQueue && Date.now() - lastLocalTypingAt > 1500 && promptInput.value !== text) {
+          promptInput.value = text;
+          syncComposerShape(false, { syncAssist: true });
+          renderComposerState();
+        }
+        break;
+      }
       case 'findResults':
         if (message.chatId !== currentChatId) break;
         if (pendingQuoteSearch && pendingQuoteSearch.requestId === message.requestId) pendingQuoteSearch.finish(message.turns || []);
@@ -30439,6 +31700,23 @@
         } finally {
           replayingSubagents = false;
         }
+        // Only mount live image-gen placeholders for subagents STILL actively generating in the current turn;
+        // completed historical image-gen subagents already belong to earlier replies and must never linger at the bottom.
+        if (currentTurnEl?.isConnected && busy) {
+          const curTurnStart = Number(currentTurnEl.dataset.startedAt) || 0;
+          for (const agent of subagents.values()) {
+            if (!agentWorking(agent) || agent.isWorktreeLane) continue;
+            if (!isImageGenSubagent(agent.subagentType, agent.description)) continue;
+            const agentAt = parseTimeMs(agent.launchedAt) || parseTimeMs(agent.lastAt);
+            if (curTurnStart && agentAt && agentAt < curTurnStart - 10_000) continue;
+            const taskEv = agent.events.find((e) => e.type === 'task');
+            startImageGen(`subagent:${agent.id}`, {
+              agent: agent.agent || turnRoutedAgent,
+              label: imageGenTitle(taskEv?.text || agent.description),
+              startedAt: agentAt || Date.now(),
+            });
+          }
+        }
         if (wasModalOpen) {
           const all = agentsByRecent();
           const targetId = prevShownId && subagents.has(prevShownId)
@@ -30570,6 +31848,14 @@
       }
       case 'handoffBanner': {
         if (!message.chatId || message.chatId === currentChatId) renderHandoffBanner(message.banner, message.chatId || currentChatId);
+        break;
+      }
+      case 'claude3dBanner': {
+        if (!message.chatId || message.chatId === currentChatId) renderClaude3dBanner(message.banner, message.chatId || currentChatId);
+        break;
+      }
+      case 'claude3dImported': {
+        if (!message.chatId || message.chatId === currentChatId) appendClaude3dImportBubble(message);
         break;
       }
       case 'daemonStalled': {
@@ -30992,7 +32278,9 @@
       case 'turn_complete': {
         deferCodeHighlighting();
         if (Number.isFinite(message.chatCostUsd)) renderChatCost(message.chatCostUsd); // every turn, compactions too: the same chat goes on
-        settleAgents(Boolean(message.interrupted));
+        const isAiRedirect = Boolean(message.interruptionReason === 'ai_redirect');
+        const isSilentContinuing = Boolean(isAiRedirect && message.silentInterrupt);
+        settleAgents(Boolean(message.interrupted && !isAiRedirect));
         if (awaitingInterruptAck) {
           if (message.runTelemetry && !isCompacting) appendRunTelemetryBar(lastEndedAssistantBubble || currentTurnEl, message.runTelemetry);
           markStoredReply(message.replyIndex);
@@ -31008,15 +32296,21 @@
         if (!completedCompaction) {
           document.querySelectorAll<HTMLElement>('.tool-card.is-running').forEach((card) => {
             finishToolCard(card, { output: rawToolOutput(card) });
-            if (message.interrupted) card.classList.add('is-cancelled');
+            if (message.interrupted && !isAiRedirect) card.classList.add('is-cancelled');
           });
           foldThought({ immediate: true });
-          if (message.interrupted) appendInterruptedPill(message.interruptionReason); // interrupted host-side (voice turn / API cap)
+          if (message.interrupted && !isAiRedirect) appendInterruptedPill(message.interruptionReason); // interrupted host-side (voice turn / API cap)
           endAssistantTurn(undefined);
           markStoredReply(message.replyIndex);
-          if (message.runTelemetry) appendRunTelemetryBar(lastEndedAssistantBubble || currentTurnEl, message.runTelemetry);
-          settleLiveImageGens(Boolean(message.interrupted));
-          settleLiveCadCards(Boolean(message.interrupted));
+          if (message.runTelemetry && (lastEndedAssistantBubble || !turnPausedOnQuestion(currentTurnEl))) {
+            appendRunTelemetryBar(lastEndedAssistantBubble || currentTurnEl, message.runTelemetry);
+          }
+          settleLiveImageGens(Boolean(message.interrupted && !isAiRedirect));
+          settleLiveCadCards(Boolean(message.interrupted && !isAiRedirect));
+          if (isSilentContinuing) {
+            syncPending();
+            break;
+          }
           collapseTurn(turnAnchor, Date.now() - turnStartedAt);
         } else resetThought();
         turnAnchor = null;
@@ -31191,6 +32485,15 @@
         if (!id) break;
         updateSideExchangeCard(id, message);
         scrollTranscriptToEnd();
+        break;
+      }
+      case 'sideExchangeEscalating': {
+        const id = String(message.id || '');
+        const card = id ? sideExchanges.get(id) : null;
+        if (card) {
+          card.dataset.status = 'escalating';
+          card.querySelector('.side-exchange-note')?.remove();
+        }
         break;
       }
       case 'sideExchangeRemove': {
@@ -31387,6 +32690,7 @@
       case 'groqResult': chatSettings.groqResult(message); break;
       case 'colab': chatSettings.colab?.(message.colab); break;
       case 'customProviderResult': chatSettings.customProviderResult(message); break;
+      case 'customProviderDiscovered': chatSettings.customProviderDiscovered?.(message); break;
       case 'localTextModelResult': chatSettings.localTextModelResult(message); break;
       case 'localDecision': chatSettings.localDecision(message); break;
       case 'settingsFileResult': chatSettings.settingsFileResult(message); break;
@@ -31488,7 +32792,7 @@
           transcriptEl.querySelectorAll('.continue-at-reset').forEach(button => button.remove());
         }
         if (!message.compact) dropLastTurnOffers(); // a queued or scheduled prompt, or one sent from another window
-        appendUserMessage(message.text || '', message.at || undefined, message.files || [], { scheduled: message.scheduled, clientTurnId: message.clientTurnId, background: isBackgroundPrompt(message), contextHandoff: message.contextHandoff, billingSwitch: message.billingSwitch, autoSkill: message.autoSkill });
+        appendUserMessage(message.text || '', message.at || undefined, message.files || [], { scheduled: message.scheduled, clientTurnId: message.clientTurnId, background: isBackgroundPrompt(message), contextHandoff: message.contextHandoff, billingSwitch: message.billingSwitch, autoSkill: message.autoSkill, aiRedirect: Boolean(message.aiRedirect), sideExchangeId: message.sideExchangeId || null });
         break;
       }
       case 'taskScheduled': {

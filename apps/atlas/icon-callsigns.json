@@ -104,5 +104,15 @@
   "Condor": ["Chat & conversation / Decision","Permission denied","Question","Send","Skip","Skipped","Write"],
   "Garnet": ["Inline component controls","Arrow","Glyph","Glyph","Glyph","Glyph","Glyph","Glyph"],
   "Magnet": ["Modules ui","Chevron","Install","Module","No"],
-  "Quartz": ["Place menu","Darwin","Linux","Win32"]
+  "Quartz": ["Place menu","Darwin","Linux","Win32"],
+  "Azalea": ["Apps & connectors","Pin"],
+  "Anvil": ["CAD viewer","Build","Physics"],
+  "Citron": ["Chat & conversation","Caution","Float chevron","Fullscreen","Glyph","Handoff check","Handoff dismiss","Handoff sync","Important","Note"],
+  "Claret": ["Chat & conversation","Pd grid","Pd lock","Pd more","Pd note","Pd sync","Tip","Warning"],
+  "Silver": ["Chat & conversation / Code lang","Code","Css","Diff","Html","Js","Json","Md","Python","Rust"],
+  "Slate": ["Chat & conversation / Code lang","Shell","Ts"],
+  "Topaz": ["Inline component controls","Check","Glyph","Glyph"],
+  "Velvet": ["Media player","Fullscreen","Step back","Step fwd","Volume low"],
+  "Onyx": ["Provider marks","Claude","Gemini"],
+  "Prism": ["Settings","Auto prism","Colab","Glyph","Star","Uh machine"]
 }

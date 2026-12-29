@@ -96,6 +96,10 @@ class Parakeet {
 
   rest(): void {
     if (this.idleTimer) clearTimeout(this.idleTimer);
+    if (this.idleMs <= 0) {
+      this.idleTimer = null;
+      return;
+    }
     this.idleTimer = setTimeout(() => { if (!this.jobs.size) this.stop(); }, this.idleMs);
     this.idleTimer.unref?.();
   }

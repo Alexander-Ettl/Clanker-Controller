@@ -1,0 +1,21 @@
+services:
+  clanker-voice:
+    build:
+      context: ../..
+      dockerfile: deploy/voice-server/Dockerfile
+    image: clanker-voice-server:latest
+    container_name: clanker-voice
+    restart: unless-stopped
+    # Tip for Unraid + Tailscale: change to "100.x.x.x:8378:8378" so it is only reachable on your tailnet.
+    ports:
+      - "8378:8378"
+    environment:
+      CLANKER_VOICE_MODEL: "parakeet-tdt-0.6b-v3"
+      # Optional: set a shared Bearer token (paste into Clanker Settings > Voice > Server > API key).
+      CLANKER_VOICE_TOKEN: ""
+    volumes:
+      # On Unraid, bind to /mnt/user/appdata/clanker-voice so the ~672 MB Parakeet model persists across rebuilds.
+      - clanker-voice-data:/data
+
+volumes:
+  clanker-voice-data:

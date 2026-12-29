@@ -652,6 +652,10 @@ pub fn extract_present_markdown(input: &Value) -> Option<String> {
             | "checklist"
             | "sequence"
             | "heatmap"
+            | "board"
+            | "cards"
+            | "svg"
+            | "widget"
             | "slider"
             | "group"
     ) {
@@ -693,6 +697,24 @@ pub fn extract_present_markdown(input: &Value) -> Option<String> {
                     .iter()
                     .all(|key| has_non_empty_array(spec_map, key))
         }
+        "board" => has_non_empty_array(spec_map, "items") || has_non_empty_array(spec_map, "tiles"),
+        "cards" => {
+            has_non_empty_array(spec_map, "items")
+                || has_non_empty_array(spec_map, "cards")
+                || spec_map.get("title").and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty())
+                || spec_map.get("rating").is_some()
+                || has_non_empty_array(spec_map, "bars")
+        }
+        "svg" => spec_map
+            .get("svg")
+            .or_else(|| spec_map.get("markup"))
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty()),
+        "widget" => spec_map
+            .get("html")
+            .or_else(|| spec_map.get("code"))
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty()),
         "slider" => ["before", "after"].iter().all(|key| {
             spec_map
                 .get(*key)
@@ -1358,6 +1380,11 @@ mod tests {
 
         // Rejects missing required fields per kind
         assert!(extract_present_markdown(&json!({ "kind": "chart", "spec": {} })).is_none());
+        assert!(extract_present_markdown(&json!({ "kind": "board", "spec": { "items": [{ "text": "Logo" }] } })).is_some());
+        assert!(extract_present_markdown(&json!({ "kind": "cards", "spec": { "items": [{ "title": "Item" }] } })).is_some());
+        assert!(extract_present_markdown(&json!({ "kind": "svg", "spec": { "svg": "<svg viewBox=\"0 0 10 10\"/>" } })).is_some());
+        assert!(extract_present_markdown(&json!({ "kind": "widget", "spec": { "html": "<div>Hi</div>" } })).is_some());
+        assert!(extract_present_markdown(&json!({ "kind": "widget", "spec": {} })).is_none());
         assert!(extract_present_markdown(
             &json!({ "kind": "compare", "spec": { "columns": [{"label":"A"}] } })
         )

@@ -34,7 +34,8 @@ use crate::node_setup;
 use crate::nodes::{NodeBroker, NodeRecord};
 use crate::personal::{self, METHOD_HUB_PERSONAL};
 use crate::shelf_sync::{
-    self, SettingsSyncParams, ShelfParams, UsageSyncParams, VaultSyncParams, WipParams,
+    self, LiveSyncParams, SettingsSyncParams, ShelfParams, UsageSyncParams, VaultSyncParams,
+    WipParams, WorkspaceSyncParams,
 };
 
 pub const METHOD_NODES_LIST: &str = "clanker/nodes.list";
@@ -62,6 +63,10 @@ pub const METHOD_NODES_WIP: &str = "clanker/nodes.wip";
 pub const METHOD_NODES_USAGE: &str = "clanker/nodes.usage";
 /// Zero-knowledge end-to-end encrypted API key vault sync across computers sharing a hub.
 pub const METHOD_NODES_VAULT: &str = "clanker/nodes.vault";
+/// Ephemeral RAM-only live turn activity stream (thoughts, tool cards, viewed-image thumbs).
+pub const METHOD_NODES_LIVE: &str = "clanker/nodes.live";
+/// Real-time workspace state sync (prompt queues, drafts, scheduled prompts, live presence).
+pub const METHOD_NODES_WORKSPACE: &str = "clanker/nodes.workspace";
 pub const METHOD_HUB_INFO: &str = "clanker/hub.info";
 pub const METHOD_HUB_CHATS: &str = "clanker/hub.chats";
 pub const METHOD_HUB_CHAT: &str = "clanker/hub.chat";
@@ -477,6 +482,14 @@ impl RemoteServices {
             METHOD_NODES_VAULT => {
                 let p: VaultSyncParams = parse(params)?;
                 shelf_sync::handle_vault(&p, |work| broker.with_link(&p.node_id, work))
+            }
+            METHOD_NODES_LIVE => {
+                let p: LiveSyncParams = parse(params)?;
+                shelf_sync::handle_live(&p, |work| broker.with_link(&p.node_id, work))
+            }
+            METHOD_NODES_WORKSPACE => {
+                let p: WorkspaceSyncParams = parse(params)?;
+                shelf_sync::handle_workspace(&p, |work| broker.with_link(&p.node_id, work))
             }
             METHOD_NODES_PROJECTS => Ok(code_sync::project_keys(&parse(params)?)),
             METHOD_NODES_SEND_CODE => {

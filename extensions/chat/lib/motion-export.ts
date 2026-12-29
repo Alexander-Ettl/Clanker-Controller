@@ -28,6 +28,8 @@ interface ExporterDeps {
 const FORMATS: Record<string, { ext: string; label: string }> = {
   mp4: { ext: 'mp4', label: 'MP4 video' }, webm: { ext: 'webm', label: 'WebM video' }, gif: { ext: 'gif', label: 'GIF' },
   png: { ext: '', label: 'PNG frames' }, glb: { ext: 'glb', label: 'Animated GLB' }, json: { ext: 'json', label: 'Motion' },
+  stl: { ext: 'stl', label: 'STL mesh' }, '3mf': { ext: '3mf', label: '3MF print project' },
+  step: { ext: 'step', label: 'STEP CAD' }, svg: { ext: 'svg', label: '1:1 SVG template' },
 };
 const VIDEO = new Set(['mp4', 'webm', 'gif']);
 const MAX_FRAMES = 7200;
@@ -69,6 +71,7 @@ function createMotionExporter({ vscode, post, ffmpeg = 'ffmpeg', spawn = childPr
     if (frames < 1 || frames > MAX_FRAMES) throw new Error(`Up to ${MAX_FRAMES} frames can be exported at once.`);
     if (video && !(await hasFfmpeg())) throw new Error('Video needs ffmpeg, which is not installed. Animated GLB and PNG frames work without it.');
     const source = typeof msg.path === 'string' && path.isAbsolute(msg.path) && fs.existsSync(path.dirname(msg.path)) ? path.dirname(msg.path) : '';
+    const copySource = Boolean(msg.copySource) && typeof msg.path === 'string' && path.isAbsolute(msg.path) && fs.existsSync(msg.path);
     const base = safeName(msg.name), file = kind.ext ? `${base}.${format === 'json' ? 'clanker-motion.json' : kind.ext}` : `${base} frames`;
     const picked = await vscode.window.showSaveDialog({
       defaultUri: vscode.Uri.file(path.join(lastDir || source || os.homedir(), file)), saveLabel: 'Export', title: `Export ${kind.label}`,
@@ -77,6 +80,11 @@ function createMotionExporter({ vscode, post, ffmpeg = 'ffmpeg', spawn = childPr
     if (!picked?.fsPath) return { cancelled: true };
     const target: string = kind.ext && !path.extname(picked.fsPath) ? `${picked.fsPath}.${kind.ext}` : picked.fsPath;
     lastDir = path.dirname(target);
+    if (copySource) {
+      await fs.promises.copyFile(msg.path, target);
+      saved.set(id, target);
+      return { done: true, path: target, name: path.basename(target) };
+    }
     // Keep the extension last: ffmpeg picks its container from it.
     const partial = path.join(path.dirname(target), `.${process.pid}-${Date.now()}-${path.basename(target)}`);
     const job: Job = { format, target, partial, frames, written: 0, child: null, closed: null, stderr: '' };

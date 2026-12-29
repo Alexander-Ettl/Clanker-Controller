@@ -48,6 +48,8 @@ pub const WORKER_FORBIDDEN_OPS: &[&str] = &[
     "supervisor.stop",
     "supervisor.tick",
     "stage.close",
+    "builds.handoff",
+    "builds.stop",
 ];
 
 /// Constant-time string comparison (rejects empty strings and length mismatches).

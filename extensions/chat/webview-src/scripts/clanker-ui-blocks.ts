@@ -29,6 +29,10 @@
     'slider',
     'sequence',
     'heatmap',
+    'board',
+    'cards',
+    'svg',
+    'widget',
     'group',
     'secure',
   ]);
@@ -755,7 +759,9 @@
   function interpolateTemplate(template, state) {
     return String(template || '').replace(/\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}/g, (full, name) => {
       if (!state || !Object.prototype.hasOwnProperty.call(state, name)) return full;
-      const val = Number(state[name]);
+      const raw = state[name];
+      if (typeof raw === 'string') return raw;
+      const val = Number(raw);
       if (!Number.isFinite(val)) return full;
       return formatNumber(val);
     });
@@ -763,6 +769,7 @@
 
   function createNumericStore(initial = null) {
     const values = Object.create(null);
+    const textValues = Object.create(null);
     if (initial && typeof initial === 'object') {
       for (const [k, v] of Object.entries(initial)) {
         if (sanitizeIdent(k) && isFiniteValue(v)) values[k] = Number(v);
@@ -771,6 +778,7 @@
     const listeners = new Set<(name: string, val: number, source: any) => void>();
     return {
       get: () => values,
+      getTemplateVars: () => ({ ...values, ...textValues }),
       read: (name) => (Object.prototype.hasOwnProperty.call(values, name) ? values[name] : undefined),
       seed: (name, val) => {
         if (!sanitizeIdent(name) || !Number.isFinite(val)) return;
@@ -781,6 +789,12 @@
         if (values[name] === val) return;
         values[name] = val;
         for (const fn of listeners) fn(name, val, source);
+      },
+      setText: (name, val) => {
+        if (!sanitizeIdent(name)) return;
+        const clean = typeof val === 'string' ? val.slice(0, 600) : '';
+        if (clean) textValues[name] = clean;
+        else delete textValues[name];
       },
       subscribe: (fn) => {
         listeners.add(fn);
@@ -848,7 +862,8 @@
         });
       }
       if (!items.length) return { ok: false, error: 'Group block requires at least one valid child block.' };
-      return { ok: true, skipped, warnings, normalized: { ...spec, type, layout, state, items, actions } };
+      const seamless = Boolean(spec.seamless);
+      return { ok: true, skipped, warnings, normalized: { ...spec, type, layout, seamless, state, items, actions } };
     }
 
     if (type === 'chart') {
@@ -1049,6 +1064,13 @@
         }
       }
       if (!labels.length || !series.length) return { ok: false, error: 'Chart requires non-empty data or series.' };
+      const max = isFiniteValue(spec.max) && Number(spec.max) > 0 ? Number(spec.max) : null;
+      const tone = typeof spec.tone === 'string' ? spec.tone.trim().toLowerCase() : '';
+      const rawData = Array.isArray(spec.data) ? spec.data : [];
+      const rowLabels = rawData.length ? rawData.map((d: any) => (typeof d?.text === 'string' ? d.text.trim().slice(0, 24) : '')) : [];
+      const status = spec.status && typeof spec.status === 'object' && typeof spec.status.text === 'string' && spec.status.text.trim()
+        ? { text: spec.status.text.trim().slice(0, 140), tone: ['ok', 'warn', 'risk', 'info'].includes(String(spec.status.tone || '').toLowerCase()) ? String(spec.status.tone).toLowerCase() : 'ok' }
+        : null;
       return {
         ok: true,
         skipped,
@@ -1065,6 +1087,10 @@
           deltaTrend,
           badge,
           note,
+          max,
+          tone,
+          rowLabels,
+          status,
           highlightIndex,
           forecastFrom,
           target,
@@ -1223,17 +1249,36 @@
           !Array.isArray(spec.edges) || !spec.edges.length || spec.edges.length > 64 || containsForbiddenProtoKey(spec)) {
         return { ok: false, error: 'Flowchart requires 2–32 nodes and 1–64 edges.' };
       }
+      const VALID_TONES = new Set(['accent', 'blue', 'ok', 'green', 'warn', 'amber', 'risk', 'red', 'violet', 'neutral']);
+      const direction = String(spec.direction || 'TB').toUpperCase() === 'LR' ? 'LR' : 'TB';
       const ids = new Set<string>();
       const nodes = [];
       const edges = [];
       for (const n of spec.nodes) {
         if (typeof n?.id !== 'string' || !n.id.trim() || n.id.length > 64 || ids.has(n.id) ||
-            typeof n.label !== 'string' || !n.label.trim() || n.label.length > 100 ||
-            (n.detail != null && (typeof n.detail !== 'string' || n.detail.length > 200))) {
+            typeof n.label !== 'string' || !n.label.trim() || n.label.length > 100) {
           return { ok: false, error: 'Each flowchart step needs a unique id and a short label.' };
         }
+        const rawDetail = n.subtitle ?? n.detail;
+        if (rawDetail != null && (typeof rawDetail !== 'string' || rawDetail.length > 220)) {
+          return { ok: false, error: 'Flowchart step subtitle/detail must be a short string.' };
+        }
+        const rawTone = typeof n.tone === 'string' ? n.tone.trim().toLowerCase() : '';
+        const tone = VALID_TONES.has(rawTone) ? rawTone : '';
+        const svg = typeof n.svg === 'string' ? sanitizeBoardSvg(n.svg) : '';
+        const chips = Array.isArray(n.chips)
+          ? n.chips.slice(0, 8).map((c: any) => (typeof c === 'string' ? c.trim().slice(0, 24) : '')).filter(Boolean)
+          : [];
         ids.add(n.id);
-        nodes.push({ id: n.id, label: n.label.trim(), detail: n.detail?.trim() || '', decision: n.kind === 'decision' });
+        nodes.push({
+          id: n.id,
+          label: n.label.trim(),
+          detail: typeof rawDetail === 'string' ? rawDetail.trim() : '',
+          decision: n.kind === 'decision',
+          tone,
+          svg,
+          chips,
+        });
       }
       for (const e of spec.edges) {
         const [from, to, label = ''] = Array.isArray(e) ? e : [e?.from, e?.to, e?.label];
@@ -1243,7 +1288,7 @@
         }
         edges.push({ from, to, label: label.trim() });
       }
-      return { ok: true, skipped, warnings, normalized: { ...spec, type, nodes, edges, actions } };
+      return { ok: true, skipped, warnings, normalized: { ...spec, type, direction, nodes, edges, actions } };
     }
 
     if (type === 'compare') {
@@ -1833,6 +1878,366 @@
       };
     }
 
+    if (type === 'board') {
+      if (containsForbiddenProtoKey(spec)) {
+        return { ok: false, error: 'Board block contains a forbidden prototype key.' };
+      }
+      const rawItems = Array.isArray(spec.items) ? spec.items : (Array.isArray(spec.tiles) ? spec.tiles : []);
+      if (!rawItems.length) return { ok: false, error: 'Board block requires a non-empty "items" array.' };
+
+      const VALID_ASPECT = new Set(['wide', 'card', 'square', 'tall', 'auto']);
+      const aspect = VALID_ASPECT.has(String(spec.aspect || 'wide').toLowerCase())
+        ? String(spec.aspect || 'wide').toLowerCase()
+        : 'wide';
+      const VALID_GAP = new Set(['tight', 'normal', 'loose']);
+      const gap = VALID_GAP.has(String(spec.gap || 'tight').toLowerCase())
+        ? String(spec.gap || 'tight').toLowerCase()
+        : 'tight';
+      const VALID_META = new Set(['hover', 'always', 'none']);
+      const showMeta = VALID_META.has(String(spec.showMeta || 'hover').toLowerCase())
+        ? String(spec.showMeta || 'hover').toLowerCase()
+        : 'hover';
+      const selectable = spec.selectable !== false;
+      const note = typeof spec.note === 'string' ? spec.note.trim().slice(0, 240) : '';
+
+      const items: any[] = [];
+      for (const [idx, raw] of rawItems.slice(0, 36).entries()) {
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+          if (typeof raw === 'string' && raw.trim()) {
+            items.push({
+              id: `tile-${idx + 1}`,
+              text: raw.trim().slice(0, 120),
+              bg: '',
+              fg: '',
+              font: 'grotesk',
+              fontLabel: 'Grotesk',
+              weight: null,
+              italic: null,
+              uppercase: false,
+              lowercase: false,
+              tracking: null,
+              stretch: null,
+              size: null,
+              align: 'center',
+              eyebrow: '',
+              sub: '',
+              badge: '',
+              note: '',
+              svg: '',
+              selected: false,
+            });
+          } else {
+            skip(`Tile ${idx + 1} invalid`);
+          }
+          continue;
+        }
+        const text = typeof raw.text === 'string' ? raw.text.trim().slice(0, 120)
+          : (typeof raw.label === 'string' ? raw.label.trim().slice(0, 120) : '');
+        const svg = typeof raw.svg === 'string' ? sanitizeBoardSvg(raw.svg) : '';
+        if (!text && !svg) { skip(`Tile ${idx + 1} missing text`); continue; }
+        const bg = sanitizeBoardBg(raw.bg ?? raw.background ?? raw.fill ?? '');
+        const fg = sanitizeBoardColor(raw.fg ?? raw.color ?? raw.ink ?? '');
+        const rawFont = typeof raw.font === 'string' ? raw.font.trim().slice(0, 64) : '';
+        const weight = isFiniteValue(raw.weight) ? Math.max(100, Math.min(900, Math.round(Number(raw.weight) / 100) * 100)) : null;
+        const italic = typeof raw.italic === 'boolean' ? raw.italic : null;
+        const caseStr = String(raw.case || '').toLowerCase();
+        const uppercase = raw.uppercase === true || caseStr === 'upper' || caseStr === 'uppercase';
+        const lowercase = raw.lowercase === true || caseStr === 'lower' || caseStr === 'lowercase';
+        const tracking = parseBoardTracking(raw.tracking);
+        const stretch = isFiniteValue(raw.stretch) ? Math.max(0.7, Math.min(1.35, Number(raw.stretch))) : null;
+        const size = parseBoardSize(raw.size);
+        const align = String(raw.align || 'center').toLowerCase() === 'left' ? 'left' : 'center';
+        items.push({
+          id: sanitizeIdent(raw.id) || `tile-${idx + 1}`,
+          text,
+          bg,
+          fg,
+          font: rawFont,
+          weight,
+          italic,
+          uppercase,
+          lowercase,
+          tracking,
+          stretch,
+          size,
+          align,
+          eyebrow: typeof raw.eyebrow === 'string' ? raw.eyebrow.trim().slice(0, 32) : '',
+          sub: typeof raw.sub === 'string' ? raw.sub.trim().slice(0, 80) : (typeof raw.subtitle === 'string' ? raw.subtitle.trim().slice(0, 80) : ''),
+          badge: typeof raw.badge === 'string' ? raw.badge.trim().slice(0, 20) : '',
+          note: typeof raw.note === 'string' ? raw.note.trim().slice(0, 180) : '',
+          svg,
+          selected: Boolean(raw.selected),
+        });
+      }
+      if (!items.length) return { ok: false, error: 'Board block requires at least one valid tile.' };
+      const defaultCols = items.length <= 2 ? items.length : (items.length === 3 || items.length === 6 ? 3 : 4);
+      const columns = Number.isInteger(spec.columns) ? Math.max(1, Math.min(6, spec.columns)) : defaultCols;
+
+      return {
+        ok: true,
+        skipped,
+        warnings,
+        normalized: {
+          ...spec,
+          type,
+          items,
+          columns,
+          aspect,
+          gap,
+          showMeta,
+          selectable,
+          note,
+          actions,
+        },
+      };
+    }
+
+    if (type === 'cards') {
+      if (containsForbiddenProtoKey(spec)) {
+        return { ok: false, error: 'Cards block contains a forbidden prototype key.' };
+      }
+      const layout = String(spec.layout || 'list').toLowerCase() === 'grid' ? 'grid' : 'list';
+      const note = typeof spec.note === 'string' ? spec.note.trim().slice(0, 240) : '';
+      const rawItems = Array.isArray(spec.items) && spec.items.length
+        ? spec.items
+        : Array.isArray(spec.cards) && spec.cards.length
+          ? spec.cards
+          : (spec.title || spec.rating || spec.bars || spec.description || spec.body || spec.thumb || spec.image || spec.svg)
+            ? [spec]
+            : [];
+      const singleMode = !Array.isArray(spec.items) && !Array.isArray(spec.cards) && rawItems.length === 1;
+      const items: any[] = [];
+      const VALID_THUMB_STYLE = new Set(['photo', 'contain', 'badge']);
+      const VALID_TONES = new Set(['gold', 'amber', 'accent', 'ok', 'risk', 'info', 'neutral']);
+      const safeExternalUrl = (u: any) => {
+        const s = String(u || '').trim();
+        return /^https?:\/\/[^\s"'<>]+$/i.test(s) ? s.slice(0, 600) : '';
+      };
+
+      for (const [idx, raw] of rawItems.slice(0, 16).entries()) {
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) { skip(`Card ${idx + 1} invalid`); continue; }
+        const cardTitle = String(raw.title ?? raw.name ?? raw.label ?? '').trim().slice(0, 120);
+        const subtitle = String(raw.subtitle ?? raw.sub ?? raw.address ?? '').trim().slice(0, 160);
+        const description = String(raw.description ?? raw.body ?? raw.text ?? '').trim().slice(0, 420);
+        const meta = Array.isArray(raw.meta)
+          ? raw.meta.slice(0, 4).map((m: any) => String(m ?? '').trim().slice(0, 120)).filter(Boolean)
+          : (typeof raw.meta === 'string' && raw.meta.trim() ? [raw.meta.trim().slice(0, 120)] : []);
+        const badge = typeof raw.badge === 'string' ? raw.badge.trim().slice(0, 32) : '';
+
+        const thumbSrc = typeof (raw.thumb ?? raw.image) === 'string' ? String(raw.thumb ?? raw.image).trim().slice(0, 4096) : '';
+        const thumbSvg = typeof (raw.svg ?? raw.iconSvg) === 'string' ? sanitizeBoardSvg(raw.svg ?? raw.iconSvg) : '';
+        const thumbBg = sanitizeBoardBg(raw.thumbBg ?? raw.iconBg ?? '');
+        const rawTs = String(raw.thumbStyle || (thumbSvg ? 'contain' : 'photo')).toLowerCase();
+        const thumbStyle = VALID_THUMB_STYLE.has(rawTs) ? rawTs : 'photo';
+
+        let rating: any = null;
+        if (raw.rating && typeof raw.rating === 'object' && isFiniteValue(raw.rating.value)) {
+          const val = Number(raw.rating.value);
+          const maxR = isFiniteValue(raw.rating.max) && Number(raw.rating.max) > 0 ? Number(raw.rating.max) : 5;
+          rating = {
+            value: val,
+            max: maxR,
+            display: typeof raw.rating.display === 'string' && raw.rating.display.trim()
+              ? raw.rating.display.trim().slice(0, 24)
+              : `${val.toFixed(val % 1 === 0 ? 0 : 2)} / ${maxR}`,
+            stars: isFiniteValue(raw.rating.stars) ? Math.max(0, Math.min(5, Number(raw.rating.stars))) : Math.max(0, Math.min(5, (val / maxR) * 5)),
+            count: String(raw.rating.count ?? raw.rating.caption ?? raw.rating.sub ?? '').trim().slice(0, 120),
+          };
+        } else if (isFiniteValue(raw.rating)) {
+          const val = Number(raw.rating);
+          rating = {
+            value: val,
+            max: 5,
+            display: `${val.toFixed(val % 1 === 0 ? 0 : 2)} / 5`,
+            stars: Math.max(0, Math.min(5, val)),
+            count: String(raw.ratingCount ?? raw.reviews ?? '').trim().slice(0, 120),
+          };
+        }
+
+        const bars: any[] = [];
+        if (Array.isArray(raw.bars)) {
+          for (const b of raw.bars.slice(0, 10)) {
+            if (!b || typeof b !== 'object' || !isFiniteValue(b.value)) continue;
+            const bLabel = String(b.label ?? '').trim().slice(0, 48);
+            if (!bLabel) continue;
+            const bTone = VALID_TONES.has(String(b.tone || '').toLowerCase()) ? String(b.tone).toLowerCase() : 'gold';
+            bars.push({
+              label: bLabel,
+              value: Math.max(0, Number(b.value)),
+              max: isFiniteValue(b.max) && Number(b.max) > 0 ? Number(b.max) : null,
+              text: typeof b.text === 'string' && b.text.trim() ? b.text.trim().slice(0, 24) : `${Number(b.value)}%`,
+              tone: bTone,
+              color: sanitizeBoardColor(b.color ?? ''),
+            });
+          }
+        }
+
+        const rawStatus = raw.verified ?? raw.status;
+        const status = rawStatus && typeof rawStatus === 'object' && typeof rawStatus.text === 'string' && rawStatus.text.trim()
+          ? { text: rawStatus.text.trim().slice(0, 140), tone: VALID_TONES.has(String(rawStatus.tone || '').toLowerCase()) ? String(rawStatus.tone).toLowerCase() : 'ok' }
+          : (typeof rawStatus === 'string' && rawStatus.trim() ? { text: rawStatus.trim().slice(0, 140), tone: 'ok' } : null);
+
+        const rawSource = raw.source;
+        const source = rawSource && typeof rawSource === 'object' && typeof rawSource.label === 'string' && rawSource.label.trim()
+          ? { label: rawSource.label.trim().slice(0, 48), url: safeExternalUrl(rawSource.url) }
+          : (typeof rawSource === 'string' && rawSource.trim() ? { label: rawSource.trim().slice(0, 48), url: '' } : null);
+
+        const links: Array<{ kind: 'url' | 'file' | 'download' | 'prompt'; label: string; target: string }> = [];
+        const addLink = (kind: 'url' | 'file' | 'download' | 'prompt', obj: any, fallbackLabel: string) => {
+          if (!obj) return;
+          if (typeof obj === 'string' && obj.trim()) {
+            const target = kind === 'url' ? safeExternalUrl(obj) : obj.trim().slice(0, 600);
+            if (target) links.push({ kind, label: fallbackLabel, target });
+            return;
+          }
+          if (typeof obj === 'object') {
+            const rawTarget = obj.url ?? obj.path ?? obj.prompt ?? '';
+            const target = kind === 'url' ? safeExternalUrl(rawTarget) : String(rawTarget).trim().slice(0, 600);
+            const label = String(obj.label ?? fallbackLabel).trim().slice(0, 64) || fallbackLabel;
+            if (target) links.push({ kind, label, target });
+          }
+        };
+        addLink('url', raw.link ?? raw.url, 'Open link');
+        addLink('download', raw.download, 'Download');
+        addLink('file', raw.file, 'Open file');
+        addLink('prompt', raw.promptAction ?? raw.action, 'Explore');
+        if (Array.isArray(raw.links)) {
+          for (const l of raw.links.slice(0, 4)) {
+            if (!l || typeof l !== 'object') continue;
+            if (l.url) addLink('url', l, 'Open');
+            else if (l.download || l.kind === 'download') addLink('download', { label: l.label, path: l.path ?? l.download }, 'Download');
+            else if (l.path) addLink('file', l, 'Open file');
+            else if (l.prompt) addLink('prompt', l, 'Run');
+          }
+        }
+
+        if (!cardTitle && !description && !rating && !bars.length && !thumbSrc && !thumbSvg) {
+          skip(`Card ${idx + 1} empty`);
+          continue;
+        }
+        items.push({
+          title: cardTitle,
+          titleUrl: safeExternalUrl(raw.titleUrl ?? (typeof raw.url === 'string' ? raw.url : '')),
+          subtitle,
+          meta,
+          description,
+          badge,
+          thumbSrc,
+          thumbSvg,
+          thumbBg,
+          thumbStyle,
+          rating,
+          bars,
+          status,
+          source,
+          links,
+        });
+      }
+      if (!items.length) return { ok: false, error: 'Cards block requires at least one valid card item.' };
+      return {
+        ok: true,
+        skipped,
+        warnings,
+        normalized: {
+          ...spec,
+          type,
+          title: singleMode ? '' : (typeof spec.title === 'string' ? spec.title.trim().slice(0, 96) : ''),
+          layout,
+          items,
+          note,
+          actions,
+        },
+      };
+    }
+
+    if (type === 'svg') {
+      if (containsForbiddenProtoKey(spec)) {
+        return { ok: false, error: 'SVG block contains a forbidden prototype key.' };
+      }
+      const rawSvg = typeof spec.svg === 'string' ? spec.svg.trim() : (typeof spec.markup === 'string' ? spec.markup.trim() : '');
+      if (!rawSvg || rawSvg.length > 48 * 1024) {
+        return { ok: false, error: 'SVG block requires a non-empty "svg" markup string (<= 48 KiB).' };
+      }
+      if (/<script|on[a-z]+\s*=|javascript:|foreignObject|iframe|embed|object|xlink:href|href\s*=\s*["']\s*(?!#)/i.test(rawSvg)) {
+        return { ok: false, error: 'SVG block contains disallowed scripting or external link markup.' };
+      }
+      if (!/^<svg\b[^>]*>[\s\S]*<\/svg>$/i.test(rawSvg)) {
+        return { ok: false, error: 'SVG block markup must be a single <svg>…</svg> element.' };
+      }
+      const params: any[] = [];
+      if (Array.isArray(spec.params)) {
+        for (const [idx, p] of spec.params.slice(0, 6).entries()) {
+          if (!p || typeof p !== 'object') { skip(`Param ${idx + 1} invalid`); continue; }
+          const name = String(p.name || `p${params.length + 1}`).replace(/[^a-zA-Z0-9_]/g, '') || `p${params.length + 1}`;
+          if (FORBIDDEN_IDENT.has(name)) { skip(`Param "${name}" forbidden`); continue; }
+          const min = clampNum(p.min, -1e6, 1e6, 0);
+          const max = clampNum(p.max, -1e6, 1e6, 100);
+          const lo = Math.min(min, max);
+          const hi = Math.max(min, max);
+          const step = clampNum(p.step, 1e-6, Math.max(1e-6, hi - lo), (hi - lo) / 100 || 1);
+          const value = clampNum(p.value, lo, hi, (lo + hi) / 2);
+          params.push({ name, label: String(p.label || name), min: lo, max: hi, step, value, prefix: String(p.prefix || ''), unit: String(p.unit || '') });
+        }
+      }
+      const caption = typeof spec.caption === 'string' ? spec.caption.trim().slice(0, 240) : '';
+      const note = typeof spec.note === 'string' ? spec.note.trim().slice(0, 240) : '';
+      const maxHeight = isFiniteValue(spec.maxHeight) ? Math.max(120, Math.min(640, Math.round(Number(spec.maxHeight)))) : 440;
+      return {
+        ok: true,
+        skipped,
+        warnings,
+        normalized: {
+          ...spec,
+          type,
+          svg: rawSvg,
+          params,
+          caption,
+          note,
+          maxHeight,
+          actions,
+        },
+      };
+    }
+
+    if (type === 'widget') {
+      if (containsForbiddenProtoKey(spec)) {
+        return { ok: false, error: 'Widget block contains a forbidden prototype key.' };
+      }
+      let html = typeof spec.html === 'string' ? spec.html : '';
+      let css = typeof spec.css === 'string' ? spec.css : '';
+      let js = typeof spec.js === 'string' ? spec.js : (typeof spec.script === 'string' ? spec.script : '');
+      if (!html && typeof spec.code === 'string' && spec.code.trim()) {
+        // Support combined "<style>...</style><div>...</div><script>...</script>" shorthand.
+        let src = spec.code;
+        src = src.replace(/<style\b[^>]*>([\s\S]*?)<\/style>/gi, (_m, body) => { css += `\n${body}`; return ''; });
+        src = src.replace(/<script\b[^>]*>([\s\S]*?)<\/script>/gi, (_m, body) => { js += `\n${body}`; return ''; });
+        html = src.trim();
+      }
+      if (!html.trim() && !js.trim()) {
+        return { ok: false, error: 'Widget block requires non-empty "html" or "code".' };
+      }
+      if (html.length + css.length + js.length > 56 * 1024) {
+        return { ok: false, error: 'Widget source exceeds 56 KiB limit.' };
+      }
+      const height = isFiniteValue(spec.height) ? Math.max(80, Math.min(680, Math.round(Number(spec.height)))) : 260;
+      const note = typeof spec.note === 'string' ? spec.note.trim().slice(0, 240) : '';
+      return {
+        ok: true,
+        skipped,
+        warnings,
+        normalized: {
+          ...spec,
+          type,
+          html: html.trim(),
+          css: css.trim(),
+          js: js.trim(),
+          height,
+          note,
+          actions,
+        },
+      };
+    }
+
     return { ok: false, error: `Unsupported clanker-ui type "${type}".` };
   }
 
@@ -2138,7 +2543,17 @@
   function renderHbar(spec, fmt) {
     const { labels, series, highlightIndex } = spec;
     const multi = series.length > 1;
-    const maxVal = Math.max(1e-9, ...series.flatMap((s) => s.values).map((v) => Math.abs(v)));
+    const rawMax = Math.max(1e-9, ...series.flatMap((s) => s.values).map((v) => Math.abs(v)));
+    const maxVal = spec.max && spec.max > rawMax ? spec.max : rawMax;
+    const toneColorMap: Record<string, string> = {
+      gold: '#e5b324',
+      amber: 'var(--cui-amber, #d6984f)',
+      accent: 'var(--cui-blue, #2f81f7)',
+      ok: 'var(--cui-pos, #34c759)',
+      risk: 'var(--cui-neg, #ff453a)',
+      neutral: 'var(--cui-slate, #7d8592)',
+    };
+    const chartToneColor = spec.tone ? toneColorMap[spec.tone] || '' : '';
     const weight = (i) => series.reduce((a, s) => a + Math.abs(s.values[i] ?? 0), 0);
     const spotlight = highlightIndex !== null && highlightIndex >= 0 && highlightIndex < labels.length
       ? highlightIndex
@@ -2153,15 +2568,22 @@
         const bar = el('div', 'cui-hbar-bar-row');
         const track = el('div', 'cui-hbar-track');
         const fill = el('div', 'cui-hbar-fill');
-        fill.style.width = `${Math.max(2, (Math.abs(v) / maxVal) * 100).toFixed(1)}%`;
-        fill.style.background = s.itemColors?.[i] || (multi || isSpot ? s.color : 'var(--cui-bar-muted, #6a7280)');
+        const pct = Math.abs(v) <= 0 ? 0 : Math.max(1.8, Math.min(100, (Math.abs(v) / maxVal) * 100));
+        fill.style.width = `${pct.toFixed(1)}%`;
+        fill.style.background = s.itemColors?.[i] || chartToneColor || (multi || isSpot ? s.color : 'var(--cui-bar-muted, #6a7280)');
         track.appendChild(fill);
-        bar.append(track, el('span', 'cui-hbar-val', fmt(v)));
+        const displayVal = (!multi && spec.rowLabels?.[i]) ? spec.rowLabels[i] : fmt(v);
+        bar.append(track, el('span', 'cui-hbar-val', displayVal));
         bars.appendChild(bar);
       }
       row.append(el('span', 'cui-hbar-label', label), bars);
       list.appendChild(row);
     });
+    if (spec.status?.text) {
+      const st = el('div', `cui-hbar-status is-${spec.status.tone || 'ok'}`);
+      st.append(svgIcon(['M12 3a12 12 0 0 0 8.5 3a12 12 0 0 1 -8.5 15a12 12 0 0 1 -8.5 -15a12 12 0 0 0 8.5 -3', 'M9 12l2 2l4 -4']), el('span', '', spec.status.text));
+      list.appendChild(st);
+    }
     return list;
   }
 
@@ -2909,7 +3331,7 @@
   }
 
   function renderFlowchart(spec, { streaming = false } = {}) {
-    const wrap = el('div', 'cui-flow');
+    const wrap = el('div', `cui-flow${spec.direction === 'LR' ? ' is-lr' : ''}`);
     const board = el('div', 'cui-flow-board');
     wrap.append(board);
     board.setAttribute('role', 'group');
@@ -2938,26 +3360,82 @@
         if (e.source === n && !e.back) e.target.rank = Math.max(e.target.rank, n.rank + 1);
       }
     }
+    const isLR = spec.direction === 'LR';
     const returns = edges.filter(e => e.back);
     const gutter = returns.length ? 18 + returns.length * 18 : 0;
-    if (returns.length) board.style.paddingBlock = '18px';
-    board.style.paddingRight = gutter + 'px';
     const svg = svgEl('svg', { class: 'cui-flow-links', 'aria-hidden': 'true' });
     board.append(svg);
     const rows = Array.from({ length: Math.max(...nodes.map(n => n.rank)) + 1 }, (_, i) =>
       nodes.filter(n => n.rank === i));
+    // Barycenter sweep: order each rank by the average index of its incoming parents to minimize edge crossings.
+    for (let pass = 0; pass < 2; pass++) {
+      for (let r = 1; r < rows.length; r++) {
+        const prevPos = new Map<any, number>(rows[r - 1].map((n: any, idx: number) => [n, idx]));
+        const origIdx = new Map<any, number>(rows[r].map((n: any, idx: number) => [n, idx]));
+        rows[r].sort((a: any, b: any) => {
+          const score = (node: any): number => {
+            const parents = edges.filter(e => e.target === node && !e.back && prevPos.has(e.source));
+            if (!parents.length) return origIdx.get(node) ?? 0;
+            return parents.reduce((sum: number, e: any) => sum + (prevPos.get(e.source) ?? 0), 0) / parents.length;
+          };
+          const diff = score(a) - score(b);
+          return Math.abs(diff) > 0.001 ? diff : (origIdx.get(a) ?? 0) - (origIdx.get(b) ?? 0);
+        });
+      }
+    }
     // Reserve a slot through each intermediate rank so long arrows never run through a node.
     for (const edge of edges) {
+      if (edge.back) continue;
       let prev = edge.source;
       for (let r = prev.rank + 1; r < edge.target.rank; r++) {
         const slot = { element: el('span', 'cui-flow-slot') };
-        rows[r].splice(rows[r - 1].indexOf(prev), 0, slot);
+        const prevRow = rows[r - 1];
+        const prevIdx = Math.max(0, prevRow.indexOf(prev));
+        const insertAt = prevIdx <= (prevRow.length - 1) / 2 ? 0 : rows[r].length;
+        rows[r].splice(insertAt, 0, slot);
         edge.points.push(slot);
         prev = slot;
       }
     }
+    // Final barycenter alignment on the last rank(s) taking reserved skip-slots into account.
+    for (let r = 1; r < rows.length; r++) {
+      const prevPos = new Map<any, number>(rows[r - 1].map((n: any, idx: number) => [n, idx]));
+      const origIdx = new Map<any, number>(rows[r].map((n: any, idx: number) => [n, idx]));
+      rows[r].sort((a: any, b: any) => {
+        const score = (item: any): number => {
+          if (item.element) return origIdx.get(item) ?? 0;
+          const inc = edges.filter(e => e.target === item && !e.back);
+          if (!inc.length) return origIdx.get(item) ?? 0;
+          const vals: number[] = inc.map((e: any) => {
+            const via = e.points.length ? e.points[e.points.length - 1] : e.source;
+            return prevPos.has(via) ? (prevPos.get(via) ?? 0) : (origIdx.get(item) ?? 0);
+          });
+          return vals.reduce((s, v) => s + v, 0) / vals.length;
+        };
+        const diff = score(a) - score(b);
+        return Math.abs(diff) > 0.001 ? diff : (origIdx.get(a) ?? 0) - (origIdx.get(b) ?? 0);
+      });
+    }
     const columns = Math.max(...rows.map(row => row.length));
-    board.style.minWidth = (columns * 110 + gutter + 8) + 'px';
+    const tbMinWidth = columns * 110 + gutter + 8;
+    const lrNaturalWidth = rows.length * 168 + Math.max(0, rows.length - 1) * 44 + 24;
+    const applyLayoutMode = (useLR: boolean) => {
+      wrap.classList.toggle('is-lr', useLR);
+      board.style.paddingBlock = '';
+      board.style.paddingRight = '';
+      board.style.paddingBottom = '';
+      if (useLR) {
+        board.style.minWidth = '';
+        if (returns.length) board.style.paddingBottom = (gutter + 12) + 'px';
+      } else {
+        board.style.minWidth = tbMinWidth + 'px';
+        if (returns.length) {
+          board.style.paddingBlock = '18px';
+          board.style.paddingRight = gutter + 'px';
+        }
+      }
+    };
+    applyLayoutMode(isLR);
     let selected = null;
     function select(node) {
       selected = selected === node ? null : node;
@@ -2994,21 +3472,49 @@
         const incoming = edges.filter(e => e.target === n && !e.back);
         const outgoing = edges.filter(e => e.source === n);
         const end = !outgoing.length;
-        const btn = el('button', 'cui-flow-node');
+        const btn = el('button', `cui-flow-node${n.tone ? ` is-tone-${n.tone}` : ''}${n.svg || n.chips?.length ? ' has-visual' : ''}`);
         btn.type = 'button';
         btn.disabled = streaming;
-        btn.style.setProperty('--flow-tone', end ? 'var(--cui-sage-pos)' : n.decision ? 'var(--cui-amber)' : PALETTE[row.length === 1 ? 0 : [4, 1, 2, 5][j % 4]]);
+        const TONE_MAP: Record<string, string> = {
+          accent: 'var(--cui-blue, #2f81f7)',
+          blue: 'var(--cui-blue, #2f81f7)',
+          ok: 'var(--cui-pos, #34c759)',
+          green: 'var(--cui-pos, #34c759)',
+          warn: 'var(--cui-amber, #d6984f)',
+          amber: 'var(--cui-amber, #d6984f)',
+          risk: 'var(--cui-neg, #ff453a)',
+          red: 'var(--cui-neg, #ff453a)',
+          violet: 'var(--cui-violet, #8c7be8)',
+          neutral: 'var(--cui-slate, #7d8592)',
+        };
+        const autoTone = end ? 'var(--cui-sage-pos)' : n.decision ? 'var(--cui-amber)' : PALETTE[row.length === 1 ? 0 : [4, 1, 2, 5][j % 4]];
+        btn.style.setProperty('--flow-tone', (n.tone && TONE_MAP[n.tone]) || autoTone);
+        if (n.svg) {
+          const vis = buildSafeBoardSvg(n.svg);
+          if (vis) {
+            const art = el('span', 'cui-flow-art');
+            art.appendChild(vis);
+            btn.appendChild(art);
+          }
+        }
+        if (n.chips?.length) {
+          const strip = el('span', 'cui-flow-chips');
+          for (const ch of n.chips) strip.appendChild(el('span', 'cui-flow-chip', ch));
+          btn.appendChild(strip);
+        }
         const title = el('span', 'cui-flow-title', n.label);
-        const icon = n.decision
-          ? ['M12 3l9 9l-9 9l-9 -9l9 -9']
-          : end
-            ? ['M9 5h-2a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-12a2 2 0 0 0 -2 -2h-2', 'M9 5a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2a2 2 0 0 1 -2 2h-2a2 2 0 0 1 -2 -2', 'M9 14l2 2l4 -4']
-            : !incoming.length
-              ? ['M7 4v16l13 -8l-13 -8']
-              : incoming.length > 1
-                ? ['M6 4v3a5 5 0 0 0 5 5h2a5 5 0 0 0 5 -5v-3', 'M12 12v8']
-                : ['M5 12l14 0', 'M13 18l6 -6', 'M13 6l6 6'];
-        title.prepend(svgIcon(icon));
+        if (!n.svg && !n.chips?.length) {
+          const icon = n.decision
+            ? ['M12 3l9 9l-9 9l-9 -9l9 -9']
+            : end
+              ? ['M9 5h-2a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-12a2 2 0 0 0 -2 -2h-2', 'M9 5a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2a2 2 0 0 1 -2 2h-2a2 2 0 0 1 -2 -2', 'M9 14l2 2l4 -4']
+              : !incoming.length
+                ? ['M7 4v16l13 -8l-13 -8']
+                : incoming.length > 1
+                  ? ['M6 4v3a5 5 0 0 0 5 5h2a5 5 0 0 0 5 -5v-3', 'M12 12v8']
+                  : ['M5 12l14 0', 'M13 18l6 -6', 'M13 6l6 6'];
+          title.prepend(svgIcon(icon));
+        }
         btn.append(title);
         if (n.detail) btn.append(el('span', 'cui-flow-detail', n.detail));
         btn.setAttribute('aria-pressed', 'false');
@@ -3041,18 +3547,100 @@
     }
     function draw() {
       if (!board.offsetWidth) return;
+      // Self-healing responsive orientation: if an LR diagram would overflow a narrow pane/sidebar
+      // heavily, automatically reflow to clean vertical TB so every node fits without awkward scrolling.
+      const availW = wrap.clientWidth || board.parentElement?.clientWidth || 0;
+      const effectiveLR = isLR && (availW === 0 || (availW >= 540 && lrNaturalWidth <= availW + 24));
+      if (wrap.classList.contains('is-lr') !== effectiveLR) {
+        applyLayoutMode(effectiveLR);
+      }
       const center = n => n.element.offsetLeft + n.element.offsetWidth / 2;
       const top = n => n.element.offsetTop;
       const bottom = n => top(n) + n.element.offsetHeight;
-      const placedLabels: Array<{ e: any; x: number; y: number; w: number; h: number; minY: number; maxY: number; back: boolean }> = [];
+      const left = n => n.element.offsetLeft;
+      const rightEdge = n => left(n) + n.element.offsetWidth;
+      const midY = n => top(n) + n.element.offsetHeight / 2;
+      const nodeBoxes = nodes.map(n => ({ l: left(n) - 4, t: top(n) - 4, r: rightEdge(n) + 4, b: bottom(n) + 4 }));
+      const placedLabels: Array<{ e: any; x: number; y: number; w: number; h: number; minX: number; maxX: number; minY: number; maxY: number; back: boolean }> = [];
+      const boardW = board.clientWidth;
+      const boardH = board.clientHeight;
       for (const e of edges) {
+        e.text?.removeAttribute('transform');
+        e.labelBg?.removeAttribute('transform');
+        if (effectiveLR) {
+          let tx = 0;
+          let ty = 0;
+          let minX = 12;
+          let maxX = boardW - 12;
+          let minY = 10;
+          let maxY = boardH - 10;
+          if (e.back) {
+            const botY = boardH - 12 - returns.indexOf(e) * 18;
+            const d = `M${center(e.source)} ${bottom(e.source) + 4} V${botY} H${center(e.target)} V${bottom(e.target) + 5}`;
+            tx = (center(e.source) + center(e.target)) / 2;
+            ty = botY;
+            e.path.setAttribute('d', d);
+            e.tip.setAttribute('transform', `translate(${center(e.target)} ${bottom(e.target) + 5}) rotate(180)`);
+          } else {
+            let x = rightEdge(e.source);
+            let y = midY(e.source);
+            let d = `M${x + 4} ${y}`;
+            const steps = [...e.points, e.target];
+            for (const step of steps) {
+              const targetX = step === e.target ? left(step) - 5 : left(step);
+              const targetY = midY(step);
+              const dy = targetY - y;
+              const midX = Math.round((x + targetX) / 2);
+              const bend = Math.sign(dy) * Math.min(7, Math.abs(dy) / 2);
+              if (Math.abs(dy) >= 2) {
+                d += ` H${midX - 7} q7 0 7 ${bend} v${dy - 2 * bend} q0 ${bend} 7 ${bend}`;
+              }
+              if (e.points.length === 0) {
+                tx = midX;
+                ty = Math.round((y + targetY) / 2);
+                minX = x + 10;
+                maxX = targetX - 10;
+                minY = Math.max(10, Math.min(y, targetY) - 18);
+                maxY = Math.min(boardH - 10, Math.max(y, targetY) + 18);
+              }
+              x = step === e.target ? targetX : rightEdge(step);
+              y = targetY;
+              d += ` H${x}`;
+            }
+            if (e.points.length > 0) {
+              const slot = e.points[0];
+              tx = center(slot);
+              ty = midY(slot);
+              minX = left(slot) + 8;
+              maxX = rightEdge(slot) - 8;
+              minY = Math.max(10, top(slot) - 10);
+              maxY = Math.min(boardH - 10, bottom(slot) + 10);
+            }
+            e.path.setAttribute('d', d);
+            e.tip.setAttribute('transform', `translate(${x} ${y}) rotate(-90)`);
+          }
+          if (e.text) {
+            e.text.setAttribute('x', tx);
+            e.text.setAttribute('y', ty);
+            let bw = String(e.label || '').length * 7.2;
+            let bh = 16;
+            try {
+              const box = e.text.getBBox();
+              if (box && box.width > 0) { bw = box.width; bh = Math.max(14, box.height); }
+            } catch { /* hidden */ }
+            placedLabels.push({ e, x: tx, y: ty, w: bw + 10, h: bh + 4, minX, maxX, minY, maxY, back: Boolean(e.back) });
+          }
+          continue;
+        }
         let x = center(e.source), y = bottom(e.source);
         let d = 'M' + x + ' ' + (y + 4);
         let tx = x, ty = y;
+        let labelMinX = 12;
+        let labelMaxX = boardW - 12;
         let labelMinY = y + 8;
         let labelMaxY = top(e.target) - 10;
         if (e.back) {
-          const right = board.clientWidth - 12 - returns.indexOf(e) * 18;
+          const right = boardW - 12 - returns.indexOf(e) * 18;
           x = center(e.target);
           const endY = top(e.target) - 12;
           d += ' v12 H' + right + ' V' + endY + ' H' + x;
@@ -3084,6 +3672,8 @@
             const slot = e.points[0];
             tx = center(slot);
             ty = Math.round((top(slot) + bottom(slot)) / 2);
+            labelMinX = Math.max(12, left(slot) - 12);
+            labelMaxX = Math.min(boardW - 12, rightEdge(slot) + 12);
             labelMinY = top(slot) + 8;
             labelMaxY = bottom(slot) - 8;
           }
@@ -3100,20 +3690,39 @@
             const box = e.text.getBBox();
             if (box && box.width > 0) { bw = box.width; bh = Math.max(14, box.height); }
           } catch { /* hidden */ }
-          placedLabels.push({ e, x: tx, y: ty, w: bw + 10, h: bh + 4, minY: labelMinY, maxY: labelMaxY, back: Boolean(e.back) });
+          placedLabels.push({ e, x: tx, y: ty, w: bw + 10, h: bh + 4, minX: labelMinX, maxX: labelMaxX, minY: labelMinY, maxY: labelMaxY, back: Boolean(e.back) });
         }
       }
 
-      // Clamp labels inside board bounds and separate any colliding sibling labels cleanly.
-      const boardW = board.clientWidth;
+      // Clamp labels inside board bounds and separate any colliding labels or node overlaps automatically.
+      const overlapsNode = (x: number, y: number, w: number, h: number) =>
+        nodeBoxes.some((nb) => x - w / 2 < nb.r && x + w / 2 > nb.l && y - h / 2 < nb.b && y + h / 2 > nb.t);
+
       for (const cur of placedLabels) {
         if (cur.back) continue;
         cur.x = Math.max(cur.w / 2 + 4, Math.min(boardW - cur.w / 2 - 4, cur.x));
+        cur.y = Math.max(cur.h / 2 + 4, Math.min(boardH - cur.h / 2 - 4, cur.y));
+        if (overlapsNode(cur.x, cur.y, cur.w, cur.h)) {
+          const tries: Array<[number, number]> = [
+            [cur.x, (cur.minY + cur.maxY) / 2],
+            [cur.x, cur.minY],
+            [cur.x, cur.maxY],
+            [(cur.minX + cur.maxX) / 2, cur.y],
+            [cur.minX + cur.w / 2, cur.y],
+            [cur.maxX - cur.w / 2, cur.y],
+          ];
+          for (const [cx, cy] of tries) {
+            const nx = Math.max(cur.w / 2 + 4, Math.min(boardW - cur.w / 2 - 4, Math.round(cx)));
+            const ny = Math.max(cur.h / 2 + 4, Math.min(boardH - cur.h / 2 - 4, Math.round(cy)));
+            if (!overlapsNode(nx, ny, cur.w, cur.h)) { cur.x = nx; cur.y = ny; break; }
+          }
+        }
       }
       for (let i = 0; i < placedLabels.length; i++) {
         const cur = placedLabels[i];
         if (cur.back) continue;
         const firstHit = (x: number, y: number) => {
+          if (overlapsNode(x, y, cur.w, cur.h)) return { x, y, w: cur.w, h: cur.h, minY: cur.minY, maxY: cur.maxY, node: true } as any;
           for (let j = 0; j < i; j++) {
             const prev = placedLabels[j];
             if (prev.back) continue;
@@ -3143,7 +3752,7 @@
               if (!firstHit(cur.x, clamped)) { cur.y = clamped; resolved = true; break; }
             }
           }
-          if (!resolved) {
+          if (!resolved && !hit.node) {
             const step = Math.ceil((cur.h + 2) / 2);
             const up = Math.max(hit.minY, Math.round(hit.y - step));
             const down = Math.min(cur.maxY, Math.round(cur.y + step));
@@ -3169,8 +3778,10 @@
       }
     }
     const observer = new ResizeObserver(draw);
+    observer.observe(wrap);
     observer.observe(board);
     nodes.forEach(n => observer.observe(n.element));
+    requestAnimationFrame(draw);
     return wrap;
   }
 
@@ -3902,7 +4513,8 @@
       : 'Prefill prompt in composer (does not auto-send)';
     if (streaming) btn.disabled = true;
     btn.addEventListener('click', () => {
-      const text = interpolateTemplate(action.prompt, store ? store.get() : null);
+      const vars = store ? (typeof store.getTemplateVars === 'function' ? store.getTemplateVars() : store.get()) : null;
+      const text = interpolateTemplate(action.prompt, vars);
       if (!text) return;
       let outcome: any = null;
       if (typeof onActionPrompt === 'function') {
@@ -3997,6 +4609,10 @@
     slider: ['M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-12', 'M12 2v20', 'M8.5 10l-2 2l2 2', 'M15.5 10l2 2l-2 2'],
     sequence: ['M5 4v16', 'M12 4v16', 'M19 4v16', 'M5 9h7', 'M12 15h7'],
     heatmap: ['M4 5a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1v-4', 'M14 5a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1v-4', 'M4 15a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1v-4', 'M14 15a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1v-4'],
+    board: ['M3 5a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1v-3', 'M11 5a1 1 0 0 1 1 -1h8a1 1 0 0 1 1 1v3a1 1 0 0 1 -1 1h-8a1 1 0 0 1 -1 -1v-3', 'M3 13a1 1 0 0 1 1 -1h8a1 1 0 0 1 1 1v6a1 1 0 0 1 -1 1h-8a1 1 0 0 1 -1 -1v-6', 'M15 13a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v6a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1v-6'],
+    cards: ['M4 5a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z', 'M8 8h2v2h-2z', 'M13 8h3', 'M8 14h8', 'M8 17h5'],
+    svg: ['M12 3l8 4.5v9l-8 4.5l-8 -4.5v-9z', 'M12 12l8 -4.5', 'M12 12v9', 'M12 12l-8 -4.5'],
+    widget: ['M4 4m0 2a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z', 'M8 9l3 3l-3 3', 'M13 15h3'],
     secure: ['M11.5 21h-4.5a2 2 0 0 1 -2 -2v-6a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v.5', 'M11 16a1 1 0 1 0 2 0a1 1 0 0 0 -2 0', 'M8 11v-4a4 4 0 1 1 8 0v4', 'M15 19l2 2l4 -4'],
   };
   const headIcon = (spec) => HEAD_ICONS[spec.type === 'chart' ? spec.variant || 'bar' : spec.type];
@@ -4797,7 +5413,6 @@
       stage.classList.add('is-dragging');
       try { stage.setPointerCapture(ev.pointerId); } catch { /* ignore */ }
       updateFromClient(ev.clientX, ev.clientY);
-      if (viewMode === 'split') handle.focus({ preventScroll: true });
     });
     stage.addEventListener('pointermove', (ev) => {
       if (!dragging) return;
@@ -4824,12 +5439,26 @@
     // Resolve images (data URI directly, or host loadPreview bridge for local paths)
     let loadedCount = 0;
     let failedCount = 0;
+    let fitWidthPx = 0;
+    const applyFitWidth = () => {
+      if (fitWidthPx <= 0) return;
+      const val = `${fitWidthPx}px`;
+      wrap.style.setProperty('--cui-slider-fit-w', val);
+      const ownerCard = wrap.closest('.cui-card.cui-type-slider') as HTMLElement | null;
+      if (ownerCard) ownerCard.style.setProperty('--cui-slider-fit-w', val);
+    };
     const markDone = (ok, naturalW = 0, naturalH = 0) => {
       if (ok) {
         loadedCount += 1;
         if (naturalW > 0 && naturalH > 0 && !stage.style.aspectRatio) {
           const aspect = Math.max(0.45, Math.min(3.2, naturalW / naturalH));
-          stage.style.aspectRatio = String(aspect.toFixed(4));
+          const ratioStr = String(aspect.toFixed(4));
+          stage.style.aspectRatio = ratioStr;
+          pairBefore.img.style.aspectRatio = ratioStr;
+          pairAfter.img.style.aspectRatio = ratioStr;
+          fitWidthPx = Math.max(320, Math.min(naturalW, Math.round(460 * aspect)));
+          applyFitWidth();
+          queueMicrotask(applyFitWidth);
         }
       } else {
         failedCount += 1;
@@ -5386,7 +6015,1144 @@
     return wrap;
   }
 
-  function renderLeafBody(spec: any, { openExternal, onActionPrompt, onPrefillPrompt, onSecureSave, getSecureRecipients, fetchMapTile, loadImage, streaming = false, store = null, emitState = null }: { openExternal?: any; onActionPrompt?: any; onPrefillPrompt?: any; onSecureSave?: any; getSecureRecipients?: any; fetchMapTile?: any; loadImage?: any; streaming?: boolean; store?: any; emitState?: any } = {}) {
+  const SAFE_HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+  const SAFE_FUNC_COLOR = /^(?:rgba?|hsla?)\(\s*[\d.\s,%/-]+\)$/i;
+  const SAFE_GRADIENT = /^linear-gradient\(\s*(?:(?:-?\d+(?:\.\d+)?(?:deg|turn|rad)|to\s+(?:top|bottom|left|right)(?:\s+(?:top|bottom|left|right))?)\s*,\s*)?(?:(?:#(?:[0-9a-f]{3,8})|(?:rgba?|hsla?)\([\d.\s,%/-]+\))(?:\s+\d+(?:\.\d+)?%)?(?:\s*,\s*)?){2,6}\)$/i;
+
+  function sanitizeBoardColor(raw: any): string {
+    const s = String(raw || '').trim();
+    if (!s || s.length > 64) return '';
+    if (SAFE_HEX_COLOR.test(s) || SAFE_FUNC_COLOR.test(s)) return s;
+    return '';
+  }
+
+  function sanitizeBoardBg(raw: any): string {
+    const s = String(raw || '').trim();
+    if (!s || s.length > 220) return '';
+    if (SAFE_HEX_COLOR.test(s) || SAFE_FUNC_COLOR.test(s)) return s;
+    if (SAFE_GRADIENT.test(s) && !/url\s*\(|expression|;/i.test(s)) return s;
+    return '';
+  }
+
+  function parseBoardTracking(raw: any): string | null {
+    if (raw === null || raw === undefined || raw === '') return null;
+    if (isFiniteValue(raw)) {
+      const v = Math.max(-0.08, Math.min(0.35, Number(raw)));
+      return `${v.toFixed(3)}em`;
+    }
+    const k = String(raw).trim().toLowerCase();
+    if (k === 'tight') return '-0.035em';
+    if (k === 'normal') return '0em';
+    if (k === 'wide') return '0.07em';
+    if (k === 'wider') return '0.14em';
+    return null;
+  }
+
+  function parseBoardSize(raw: any): number | null {
+    if (raw === null || raw === undefined || raw === '') return null;
+    if (isFiniteValue(raw)) return Math.max(0.6, Math.min(1.6, Number(raw)));
+    const k = String(raw).trim().toLowerCase();
+    if (k === 'sm') return 0.82;
+    if (k === 'md') return 1;
+    if (k === 'lg') return 1.18;
+    if (k === 'xl') return 1.35;
+    return null;
+  }
+
+  function sanitizeBoardSvg(raw: string): string {
+    const s = String(raw || '').trim();
+    if (!s || s.length > 2400) return '';
+    if (/<script|on[a-z]+\s*=|javascript:|data:|xlink:|href|foreignObject|iframe|embed|object|style\s*=/i.test(s)) return '';
+    if (!/^<svg\b[^>]*>[\s\S]*<\/svg>$/i.test(s)) return '';
+    return s;
+  }
+
+  function buildSafeBoardSvg(rawSvg: string): SVGElement | null {
+    const clean = sanitizeBoardSvg(rawSvg);
+    if (!clean || typeof DOMParser === 'undefined') return null;
+    try {
+      const doc = new DOMParser().parseFromString(clean, 'image/svg+xml');
+      const srcRoot = doc.documentElement;
+      if (!srcRoot || srcRoot.nodeName.toLowerCase() !== 'svg' || doc.querySelector('parsererror')) return null;
+      const ALLOWED_TAGS = new Set(['svg', 'g', 'path', 'circle', 'rect', 'ellipse', 'line', 'polygon', 'polyline']);
+      const ALLOWED_ATTRS = new Set(['viewBox', 'd', 'cx', 'cy', 'r', 'rx', 'ry', 'x', 'y', 'width', 'height', 'x1', 'y1', 'x2', 'y2', 'points', 'fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-linecap', 'stroke-linejoin', 'fill-rule', 'clip-rule', 'opacity', 'transform']);
+      let nodeCount = 0;
+      const cloneNode = (src: Element): SVGElement | null => {
+        const tag = src.nodeName.toLowerCase();
+        if (!ALLOWED_TAGS.has(tag) || nodeCount > 48) return null;
+        nodeCount += 1;
+        const dst = document.createElementNS(SVG_NS, tag);
+        for (const attr of Array.from(src.attributes)) {
+          if (!ALLOWED_ATTRS.has(attr.name)) continue;
+          const val = attr.value.trim();
+          if (/url\s*\(|javascript:|expression/i.test(val)) continue;
+          dst.setAttribute(attr.name, val);
+        }
+        for (const child of Array.from(src.children)) {
+          const c = cloneNode(child);
+          if (c) dst.appendChild(c);
+        }
+        return dst;
+      };
+      const out = cloneNode(srcRoot);
+      if (!out) return null;
+      if (!out.getAttribute('viewBox')) out.setAttribute('viewBox', '0 0 24 24');
+      const vb = String(out.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
+      if (vb.length === 4 && vb[2] > 0 && vb[3] > 0) {
+        out.setAttribute('width', String(vb[2]));
+        out.setAttribute('height', String(vb[3]));
+      } else {
+        out.removeAttribute('width');
+        out.removeAttribute('height');
+      }
+      out.setAttribute('aria-hidden', 'true');
+      return out;
+    } catch {
+      return null;
+    }
+  }
+
+  function parseRgbColor(color: string): [number, number, number] | null {
+    const s = String(color || '').trim();
+    if (SAFE_HEX_COLOR.test(s)) {
+      const hex = s.slice(1);
+      if (hex.length === 3 || hex.length === 4) {
+        return [parseInt(hex[0] + hex[0], 16), parseInt(hex[1] + hex[1], 16), parseInt(hex[2] + hex[2], 16)];
+      }
+      if (hex.length === 6 || hex.length === 8) {
+        return [parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16)];
+      }
+    }
+    const rgb = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i.exec(s);
+    if (rgb) return [Math.min(255, Math.max(0, Number(rgb[1]))), Math.min(255, Math.max(0, Number(rgb[2]))), Math.min(255, Math.max(0, Number(rgb[3])))];
+    const hsl = /^hsla?\(\s*([\d.]+)[,\s]+([\d.]+)%[,\s]+([\d.]+)%/i.exec(s);
+    if (hsl) {
+      const h = ((Number(hsl[1]) % 360) + 360) % 360 / 360;
+      const sat = Math.min(1, Math.max(0, Number(hsl[2]) / 100));
+      const lig = Math.min(1, Math.max(0, Number(hsl[3]) / 100));
+      const q = lig < 0.5 ? lig * (1 + sat) : lig + sat - lig * sat;
+      const p = 2 * lig - q;
+      const hue2rgb = (t: number) => {
+        const tt = t < 0 ? t + 1 : (t > 1 ? t - 1 : t);
+        if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+        if (tt < 1 / 2) return q;
+        if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+        return p;
+      };
+      return [Math.round(hue2rgb(h + 1 / 3) * 255), Math.round(hue2rgb(h) * 255), Math.round(hue2rgb(h - 1 / 3) * 255)];
+    }
+    return null;
+  }
+
+  function relLuminance([r, g, b]: [number, number, number]): number {
+    const lin = (c: number) => {
+      const v = c / 255;
+      return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  }
+
+  function contrastRatio(bg: string, fg: string): number | null {
+    const a = parseRgbColor(bg);
+    const b = parseRgbColor(fg);
+    if (!a || !b) return null;
+    const l1 = relLuminance(a);
+    const l2 = relLuminance(b);
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  }
+
+  function pickAutoInk(bg: string): string {
+    const rgb = parseRgbColor(bg);
+    if (!rgb) return '';
+    return relLuminance(rgb) > 0.38 ? '#15161a' : '#f7f7fa';
+  }
+
+  interface BoardFontProfile {
+    label: string;
+    family: string;
+    weight?: number;
+    italic?: boolean;
+    tracking?: string;
+    stretch?: number;
+  }
+
+  const BOARD_FONT_PRESETS: Record<string, BoardFontProfile> = {
+    geometric: { label: 'Geometric', family: "'Century Gothic', 'Futura', 'Avenir Next', 'Tw Cen MT', 'Trebuchet MS', sans-serif", weight: 600, tracking: '0.03em' },
+    grotesk: { label: 'Grotesk', family: "'Helvetica Neue', 'Segoe UI', 'Inter', 'Liberation Sans', sans-serif", weight: 700, tracking: '-0.02em' },
+    heavy: { label: 'Heavy Display', family: "'Arial Black', 'Segoe UI Black', 'Avenir Next Heavy', 'DejaVu Sans', sans-serif", weight: 900, tracking: '-0.03em' },
+    display: { label: 'Display', family: "'Arial Black', 'Segoe UI Black', 'Avenir Next Heavy', 'DejaVu Sans', sans-serif", weight: 900, tracking: '-0.03em' },
+    condensed: { label: 'Condensed', family: "'Impact', 'Bahnschrift Condensed', 'DIN Condensed', 'Arial Narrow', 'Nimbus Sans Narrow', sans-serif", weight: 700, tracking: '0.01em' },
+    wide: { label: 'Wide Tech', family: "'Bahnschrift SemiBold', 'Verdana', 'Eurostile', 'DejaVu Sans', sans-serif", weight: 700, tracking: '0.06em', stretch: 1.18 },
+    tech: { label: 'Wide Tech', family: "'Bahnschrift SemiBold', 'Verdana', 'Eurostile', 'DejaVu Sans', sans-serif", weight: 700, tracking: '0.06em', stretch: 1.18 },
+    serif: { label: 'Editorial Serif', family: "'Bodoni MT', 'Didot', 'Palatino Linotype', 'Book Antiqua', 'Georgia', serif", weight: 600, tracking: '-0.01em' },
+    editorial: { label: 'Editorial Serif', family: "'Bodoni MT', 'Didot', 'Palatino Linotype', 'Book Antiqua', 'Georgia', serif", weight: 600, tracking: '-0.01em' },
+    'editorial-italic': { label: 'Editorial Italic', family: "'Palatino Linotype', 'Baskerville', 'Book Antiqua', 'Georgia', serif", weight: 500, italic: true, tracking: '0.005em' },
+    calligraphic: { label: 'Calligraphic', family: "'Palatino Linotype', 'Baskerville', 'Book Antiqua', 'Georgia', serif", weight: 500, italic: true, tracking: '0.01em' },
+    slab: { label: 'Slab Serif', family: "'Rockwell', 'Clarendon', 'Cambria', 'Georgia', serif", weight: 800, tracking: '-0.01em' },
+    script: { label: 'Brush Script', family: "'Segoe Script', 'Brush Script MT', 'Snell Roundhand', 'Bradley Hand', 'URW Chancery L', cursive", weight: 600, tracking: '0em' },
+    brush: { label: 'Brush Script', family: "'Segoe Script', 'Brush Script MT', 'Snell Roundhand', 'Bradley Hand', 'URW Chancery L', cursive", weight: 600, tracking: '0em' },
+    rounded: { label: 'Rounded', family: "'Arial Rounded MT Bold', 'Hiragino Maru Gothic ProN', 'Trebuchet MS', 'Segoe UI', sans-serif", weight: 700, tracking: '-0.01em' },
+    blackletter: { label: 'Blackletter', family: "'Old English Text MT', 'UnifrakturMaguntia', 'Copperplate', 'Palatino Linotype', serif", weight: 700, tracking: '0.01em' },
+    gothic: { label: 'Blackletter', family: "'Old English Text MT', 'UnifrakturMaguntia', 'Copperplate', 'Palatino Linotype', serif", weight: 700, tracking: '0.01em' },
+    mono: { label: 'Monospace', family: "var(--font-mono, ui-monospace, 'Cascadia Code', 'SF Mono', Consolas, monospace)", weight: 600, tracking: '-0.02em' },
+  };
+
+  function resolveBoardFont(rawFont: string): BoardFontProfile {
+    const clean = String(rawFont || '').trim();
+    if (!clean) return BOARD_FONT_PRESETS.grotesk;
+    const key = clean.toLowerCase().replace(/[_\s]+/g, '-');
+    if (BOARD_FONT_PRESETS[key]) return BOARD_FONT_PRESETS[key];
+    // Map common web/Google font names to close offline system equivalents while keeping the requested family first.
+    const safeName = clean.replace(/[^a-zA-Z0-9 ,'-]/g, '').trim();
+    let fallback: BoardFontProfile = BOARD_FONT_PRESETS.grotesk;
+    if (/playfair|bodoni|didot|cormorant|garamond|baskerville|fraunces|merriweather|lora|crimson|libre baskerville|times|georgia|palatino/i.test(clean)) {
+      fallback = /italic/i.test(clean) ? BOARD_FONT_PRESETS['editorial-italic'] : BOARD_FONT_PRESETS.serif;
+    } else if (/slab|rockwell|arvo|zilla|bitter|clarendon|courier/i.test(clean)) {
+      fallback = BOARD_FONT_PRESETS.slab;
+    } else if (/script|caveat|pacifico|dancing|lobster|hand|brush|cursive|satisfy|sacramento/i.test(clean)) {
+      fallback = BOARD_FONT_PRESETS.script;
+    } else if (/oswald|bebas|anton|impact|condensed|narrow|barlow condensed|league gothic/i.test(clean)) {
+      fallback = BOARD_FONT_PRESETS.condensed;
+    } else if (/syne|unbounded|eurostile|michroma|orbitron|wide|extended|syncopate/i.test(clean)) {
+      fallback = BOARD_FONT_PRESETS.wide;
+    } else if (/futura|montserrat|poppins|century|avenir|quicksand|outfit|plus jakarta|dm sans|space grotesk/i.test(clean)) {
+      fallback = BOARD_FONT_PRESETS.geometric;
+    } else if (/blackletter|fraktur|gothic|old english|unifraktur|cinzel/i.test(clean)) {
+      fallback = BOARD_FONT_PRESETS.blackletter;
+    } else if (/mono|code|consolas|menlo|jetbrains|fira code|ibm plex mono/i.test(clean)) {
+      fallback = BOARD_FONT_PRESETS.mono;
+    } else if (/round|nunito|fredoka|rubik|comfortaa|varela/i.test(clean)) {
+      fallback = BOARD_FONT_PRESETS.rounded;
+    } else if (/black|heavy|cooper|archivo black|bungee/i.test(clean)) {
+      fallback = BOARD_FONT_PRESETS.heavy;
+    }
+    if (!safeName) return fallback;
+    const quoted = safeName.includes(' ') && !/^['"]/.test(safeName) ? `'${safeName}'` : safeName;
+    return { ...fallback, label: safeName, family: `${quoted}, ${fallback.family}` };
+  }
+
+  function renderBoard(spec, { streaming = false, store = null, emitState = null } = {}) {
+    const wrap = el('div', `cui-board is-aspect-${spec.aspect} is-gap-${spec.gap} is-meta-${spec.showMeta}`);
+    const grid = el('div', 'cui-board-grid');
+    grid.style.setProperty('--cui-board-cols', String(spec.columns));
+
+    const selectedIds = new Set<string>();
+    const tileEntries: Array<{ item: any; btn: HTMLButtonElement; font: BoardFontProfile; fg: string; ratio: number | null }> = [];
+
+    const foot = spec.showMeta !== 'none' ? el('div', 'cui-board-foot') : null;
+    const readout = foot ? el('div', 'cui-board-readout') : null;
+    const footActions = foot ? el('div', 'cui-board-foot-actions') : null;
+    let copyBtn: HTMLButtonElement | null = null;
+    let clearBtn: HTMLButtonElement | null = null;
+    let activeEntry: { item: any; font: BoardFontProfile; fg: string; ratio: number | null } | null = null;
+
+    if (foot && readout && footActions) {
+      copyBtn = el('button', 'cui-board-tool', 'Copy') as HTMLButtonElement;
+      copyBtn.type = 'button';
+      copyBtn.hidden = true;
+      copyBtn.addEventListener('click', () => {
+        if (!activeEntry) return;
+        const { item, font, fg } = activeEntry;
+        const parts = [
+          item.text,
+          item.bg ? `background: ${item.bg}` : '',
+          fg ? `color: ${fg}` : '',
+          `font: ${font.label}`,
+        ].filter(Boolean);
+        try { void navigator.clipboard?.writeText(parts.join(' · ')); } catch { }
+        const prev = copyBtn!.textContent;
+        copyBtn!.textContent = 'Copied ✓';
+        setTimeout(() => { if (copyBtn) copyBtn.textContent = prev; }, 1200);
+      });
+
+      clearBtn = el('button', 'cui-board-tool', 'Clear') as HTMLButtonElement;
+      clearBtn.type = 'button';
+      clearBtn.hidden = true;
+      clearBtn.addEventListener('click', () => {
+        selectedIds.clear();
+        for (const t of tileEntries) {
+          t.btn.classList.remove('is-selected');
+          t.btn.setAttribute('aria-pressed', 'false');
+        }
+        syncSelection(true);
+      });
+
+      footActions.append(copyBtn, clearBtn);
+      foot.append(readout, footActions);
+    }
+
+    const renderReadout = (entry: { item: any; font: BoardFontProfile; fg: string; ratio: number | null } | null) => {
+      if (!readout) return;
+      activeEntry = entry;
+      readout.replaceChildren();
+      if (entry) {
+        readout.classList.add('is-active');
+        const { item, font, fg, ratio } = entry;
+        readout.appendChild(el('strong', 'cui-board-ro-title', item.text || item.eyebrow || 'Tile'));
+        if (item.font || item.weight || item.italic) {
+          readout.appendChild(el('span', 'cui-board-ro-sep', '·'));
+          readout.appendChild(el('span', 'cui-board-ro-meta', font.label));
+        }
+        if (item.bg && SAFE_HEX_COLOR.test(item.bg)) {
+          readout.appendChild(el('span', 'cui-board-ro-sep', '·'));
+          const chip = el('span', 'cui-board-swatch-pill');
+          const dot = el('i', 'cui-board-swatch-dot');
+          dot.style.background = item.bg;
+          chip.append(dot, el('span', '', item.bg.toUpperCase()));
+          readout.appendChild(chip);
+        }
+        if (fg && SAFE_HEX_COLOR.test(fg)) {
+          const chip = el('span', 'cui-board-swatch-pill');
+          const dot = el('i', 'cui-board-swatch-dot');
+          dot.style.background = fg;
+          chip.append(dot, el('span', '', fg.toUpperCase()));
+          readout.appendChild(chip);
+        }
+        if (ratio !== null) {
+          const grade = ratio >= 7 ? 'AAA' : (ratio >= 4.5 ? 'AA' : (ratio >= 3 ? 'AA+' : 'Low'));
+          readout.appendChild(el('span', `cui-board-contrast is-${grade.toLowerCase().replace('+', '')}`, `${ratio.toFixed(1)}:1 ${grade}`));
+        }
+        if (item.note) {
+          readout.appendChild(el('span', 'cui-board-ro-sep', '·'));
+          readout.appendChild(el('span', 'cui-board-ro-note', item.note));
+        }
+        if (copyBtn) copyBtn.hidden = false;
+        return;
+      }
+      readout.classList.remove('is-active');
+      if (copyBtn) copyBtn.hidden = true;
+      const picked = tileEntries.filter((t) => selectedIds.has(t.item.id));
+      if (picked.length) {
+        readout.classList.add('is-active');
+        const names = picked.map((t) => t.item.text || t.item.eyebrow || t.item.id);
+        readout.appendChild(el('span', 'cui-board-ro-meta', `Selected (${picked.length}): ${names.join(', ')}`));
+      } else {
+        readout.appendChild(el('span', 'cui-board-ro-hint', spec.selectable ? 'Hover to inspect · Click tiles to shortlist' : 'Hover a tile to inspect style & contrast'));
+      }
+    };
+
+    const syncSelection = (notify: boolean) => {
+      const picked = tileEntries.filter((t) => selectedIds.has(t.item.id));
+      const labels = picked.map((t) => t.item.text || t.item.eyebrow || t.item.id);
+      if (store && typeof store.setText === 'function') {
+        store.setText('selected', labels.join(', '));
+        store.setText('count', String(picked.length));
+      }
+      if (clearBtn) clearBtn.hidden = picked.length === 0;
+      if (!activeEntry) renderReadout(null);
+      if (notify && emitState) {
+        const summary = picked.length
+          ? `Selected ${picked.length}: ${labels.join(', ')}`
+          : 'Cleared selection';
+        emitState(summary, { selected: labels });
+      }
+    };
+
+    for (const item of spec.items) {
+      const font = resolveBoardFont(item.font);
+      const fg = item.fg || pickAutoInk(item.bg) || '';
+      const ratio = item.bg && fg ? contrastRatio(item.bg, fg) : null;
+      const btn = el('button', `cui-board-tile is-align-${item.align}${item.selected ? ' is-selected' : ''}${item.bg ? ' has-bg' : ''}${item.eyebrow ? ' has-eyebrow' : ''}`) as HTMLButtonElement;
+      btn.type = 'button';
+      btn.dataset.tileId = item.id;
+      if (spec.selectable) {
+        btn.setAttribute('aria-pressed', String(Boolean(item.selected)));
+      } else {
+        btn.classList.add('is-static');
+      }
+      if (streaming) btn.disabled = true;
+      if (item.bg) btn.style.background = item.bg;
+      if (fg) btn.style.color = fg;
+
+      if (item.eyebrow) btn.appendChild(el('span', 'cui-board-eyebrow', item.eyebrow));
+      if (item.badge) btn.appendChild(el('span', 'cui-board-badge', item.badge));
+
+      const body = el('div', 'cui-board-body');
+      if (item.svg) {
+        const svgNode = buildSafeBoardSvg(item.svg);
+        if (svgNode) {
+          const iconWrap = el('span', 'cui-board-svg');
+          iconWrap.appendChild(svgNode);
+          body.appendChild(iconWrap);
+        }
+      }
+      if (item.text) {
+        const textEl = el('span', 'cui-board-text', item.text);
+        textEl.style.fontFamily = font.family;
+        const weight = item.weight ?? font.weight;
+        if (weight) textEl.style.fontWeight = String(weight);
+        const isItalic = item.italic !== null ? item.italic : Boolean(font.italic);
+        if (isItalic) textEl.style.fontStyle = 'italic';
+        if (item.uppercase) textEl.style.textTransform = 'uppercase';
+        else if (item.lowercase) textEl.style.textTransform = 'lowercase';
+        const tracking = item.tracking ?? font.tracking;
+        if (tracking) {
+          textEl.style.letterSpacing = tracking;
+          textEl.style.setProperty('--tile-track', tracking);
+        }
+        const stretch = item.stretch ?? font.stretch;
+        if (stretch && Math.abs(stretch - 1) > 0.01) {
+          textEl.style.transform = `scaleX(${stretch})`;
+          textEl.classList.add('is-stretched');
+        }
+        // Smart optical font sizing based on character length and optional explicit size multiplier.
+        const visualLen = item.text.length * (item.uppercase ? 1.12 : 1) * (stretch && stretch > 1 ? stretch * 0.96 : 1);
+        const basePx = visualLen <= 5 ? 25
+          : visualLen <= 7 ? 22
+          : visualLen <= 10 ? 18.5
+          : visualLen <= 15 ? 15.5
+          : visualLen <= 24 ? 13.5
+          : 12;
+        const finalPx = Math.max(10.5, Math.min(34, basePx * (item.size || 1)));
+        textEl.style.setProperty('--tile-fs', `${finalPx.toFixed(1)}px`);
+        if (item.text.length > 14) textEl.classList.add('is-multiline');
+        body.appendChild(textEl);
+      }
+      btn.appendChild(body);
+
+      const subText = item.sub || (spec.showMeta === 'always'
+        ? [item.bg && SAFE_HEX_COLOR.test(item.bg) ? item.bg.toUpperCase() : '', item.font ? font.label : ''].filter(Boolean).join(' · ')
+        : '');
+      if (subText) btn.appendChild(el('span', 'cui-board-sub', subText));
+
+      if (spec.selectable) {
+        const check = el('span', 'cui-board-check');
+        check.setAttribute('aria-hidden', 'true');
+        check.appendChild(svgIcon(['M5 12l5 5l10 -10']));
+        btn.appendChild(check);
+      }
+
+      const entry = { item, btn, font, fg, ratio };
+      tileEntries.push(entry);
+      if (item.selected) selectedIds.add(item.id);
+
+      btn.addEventListener('pointerenter', () => renderReadout(entry));
+      btn.addEventListener('focus', () => renderReadout(entry));
+      if (spec.selectable && !streaming) {
+        btn.addEventListener('click', () => {
+          if (selectedIds.has(item.id)) selectedIds.delete(item.id);
+          else selectedIds.add(item.id);
+          const on = selectedIds.has(item.id);
+          btn.classList.toggle('is-selected', on);
+          btn.setAttribute('aria-pressed', String(on));
+          renderReadout(entry);
+          syncSelection(true);
+        });
+      }
+      grid.appendChild(btn);
+    }
+
+    grid.addEventListener('pointerleave', () => renderReadout(null));
+    syncSelection(false);
+    renderReadout(null);
+
+    wrap.appendChild(grid);
+    if (foot) wrap.appendChild(foot);
+    if (spec.note) wrap.appendChild(el('div', 'cui-card-note', spec.note));
+    return wrap;
+  }
+
+  const CARDS_TONE_COLORS: Record<string, string> = {
+    gold: '#e5b324',
+    amber: 'var(--cui-amber, #d6984f)',
+    accent: 'var(--cui-blue, #2f81f7)',
+    ok: 'var(--cui-pos, #34c759)',
+    risk: 'var(--cui-neg, #ff453a)',
+    info: 'var(--cui-blue, #2f81f7)',
+    neutral: 'var(--cui-slate, #7d8592)',
+  };
+
+  function renderStarStrip(starsVal: number) {
+    const row = el('span', 'cui-stars');
+    row.setAttribute('aria-label', `${starsVal.toFixed(1)} out of 5 stars`);
+    const gradPrefix = nextUid('star');
+    for (let i = 0; i < 5; i += 1) {
+      const fillAmt = Math.max(0, Math.min(1, starsVal - i));
+      const svg = svgEl('svg', { viewBox: '0 0 20 20', class: 'cui-star-ico', 'aria-hidden': 'true' });
+      const starD = 'M10 1.6l2.47 5.01 5.53.8-4 3.9.94 5.5L10 14.22 5.06 16.8l.94-5.5-4-3.9 5.53-.8L10 1.6z';
+      if (fillAmt >= 0.85) {
+        svg.appendChild(svgEl('path', { d: starD, fill: '#e5b324' }));
+      } else if (fillAmt <= 0.15) {
+        svg.appendChild(svgEl('path', { d: starD, fill: 'rgb(var(--ink) / 0.16)' }));
+      } else {
+        const gid = `${gradPrefix}-${i}`;
+        const defs = svgEl('defs');
+        const lg = svgEl('linearGradient', { id: gid, x1: '0', y1: '0', x2: '1', y2: '0' });
+        lg.appendChild(svgEl('stop', { offset: `${Math.round(fillAmt * 100)}%`, 'stop-color': '#e5b324' }));
+        lg.appendChild(svgEl('stop', { offset: `${Math.round(fillAmt * 100)}%`, 'stop-color': 'rgb(var(--ink) / 0.16)' }));
+        defs.appendChild(lg);
+        svg.appendChild(defs);
+        svg.appendChild(svgEl('path', { d: starD, fill: `url(#${gid})` }));
+      }
+      row.appendChild(svg);
+    }
+    return row;
+  }
+
+  function renderCards(
+    spec,
+    { openExternal = null, openFile = null, downloadFile = null, onActionPrompt = null, onPrefillPrompt = null, loadImage = null, streaming = false } = {},
+  ) {
+    const wrap = el('div', `cui-cards is-${spec.layout}${spec.items.length === 1 ? ' is-single' : ''}`);
+
+    for (const item of spec.items) {
+      const row = el('article', `cui-ecard${item.rating || item.bars.length ? ' has-breakdown' : ''}`);
+      const headRow = el('div', 'cui-ecard-top');
+
+      // Optional thumbnail / emblem / inline SVG
+      if (item.thumbSvg || item.thumbSrc) {
+        const thumb = el('div', `cui-ecard-thumb is-${item.thumbStyle}`);
+        if (item.thumbBg) thumb.style.background = item.thumbBg;
+        if (item.thumbSvg) {
+          const svgNode = buildSafeBoardSvg(item.thumbSvg);
+          if (svgNode) {
+            thumb.appendChild(svgNode);
+            headRow.appendChild(thumb);
+          }
+        } else if (item.thumbSrc) {
+          const img = document.createElement('img');
+          img.alt = item.title || '';
+          img.decoding = 'async';
+          img.loading = 'lazy';
+          img.addEventListener('error', () => { thumb.remove(); });
+          if (/^data:image\//i.test(item.thumbSrc)) {
+            img.src = item.thumbSrc;
+            thumb.appendChild(img);
+            headRow.appendChild(thumb);
+          } else if (typeof loadImage === 'function' && !/^https?:\/\//i.test(item.thumbSrc)) {
+            void Promise.resolve(loadImage(item.thumbSrc)).then((res: any) => {
+              const uri = typeof res === 'string' ? res : (res?.uri || '');
+              if (uri && !res?.error && headRow.isConnected) {
+                img.src = uri;
+                thumb.appendChild(img);
+                headRow.prepend(thumb);
+              }
+            }).catch(() => { });
+          }
+        }
+      }
+
+      const content = el('div', 'cui-ecard-content');
+      if (item.title || item.badge) {
+        const titleLine = el('div', 'cui-ecard-title-row');
+        if (item.title) {
+          if (item.titleUrl && typeof openExternal === 'function' && !streaming) {
+            const a = el('button', 'cui-ecard-title is-link', item.title) as HTMLButtonElement;
+            a.type = 'button';
+            a.addEventListener('click', () => openExternal(item.titleUrl));
+            titleLine.appendChild(a);
+          } else {
+            titleLine.appendChild(el('div', 'cui-ecard-title', item.title));
+          }
+        }
+        if (item.badge) titleLine.appendChild(el('span', 'cui-ecard-badge', item.badge));
+        content.appendChild(titleLine);
+      }
+
+      if (item.rating) {
+        const rWrap = el('div', 'cui-ecard-rating');
+        rWrap.appendChild(el('div', 'cui-ecard-score', item.rating.display));
+        rWrap.appendChild(renderStarStrip(item.rating.stars));
+        if (item.rating.count) rWrap.appendChild(el('div', 'cui-ecard-rating-count', item.rating.count));
+        content.appendChild(rWrap);
+      }
+
+      if (item.subtitle) content.appendChild(el('div', 'cui-ecard-sub', item.subtitle));
+      for (const line of item.meta) content.appendChild(el('div', 'cui-ecard-meta', line));
+
+      if (item.description) {
+        const desc = el('p', 'cui-ecard-desc', item.description);
+        if (item.source) {
+          const srcPill = item.source.url && typeof openExternal === 'function' && !streaming
+            ? el('button', 'cui-ecard-source is-clickable', item.source.label)
+            : el('span', 'cui-ecard-source', item.source.label);
+          if (srcPill.tagName === 'BUTTON') {
+            (srcPill as HTMLButtonElement).type = 'button';
+            srcPill.addEventListener('click', () => openExternal(item.source.url));
+          }
+          desc.append(' ', srcPill);
+        }
+        content.appendChild(desc);
+      } else if (item.source) {
+        const srcRow = el('div', 'cui-ecard-source-row');
+        const srcPill = item.source.url && typeof openExternal === 'function' && !streaming
+          ? el('button', 'cui-ecard-source is-clickable', item.source.label)
+          : el('span', 'cui-ecard-source', item.source.label);
+        if (srcPill.tagName === 'BUTTON') {
+          (srcPill as HTMLButtonElement).type = 'button';
+          srcPill.addEventListener('click', () => openExternal(item.source.url));
+        }
+        srcRow.appendChild(srcPill);
+        content.appendChild(srcRow);
+      }
+
+      const renderLinksRow = () => {
+        if (!item.links.length) return null;
+        const lRow = el('div', 'cui-ecard-links');
+        for (const l of item.links) {
+          const btn = el('button', 'cui-ecard-link', l.label) as HTMLButtonElement;
+          btn.type = 'button';
+          if (streaming) btn.disabled = true;
+          btn.addEventListener('click', () => {
+            if (l.kind === 'url' && typeof openExternal === 'function') openExternal(l.target);
+            else if (l.kind === 'download' && typeof downloadFile === 'function') downloadFile(l.target);
+            else if ((l.kind === 'file' || l.kind === 'download') && typeof openFile === 'function') openFile(l.target);
+            else if (l.kind === 'prompt') {
+              if (typeof onActionPrompt === 'function') onActionPrompt(l.target, { label: l.label, title: item.title || spec.title || '' });
+              else if (typeof onPrefillPrompt === 'function') onPrefillPrompt(l.target);
+            }
+          });
+          lRow.appendChild(btn);
+        }
+        return lRow;
+      };
+
+      const hasLower = item.bars.length > 0 || Boolean(item.status);
+      if (!hasLower) {
+        const lRow = renderLinksRow();
+        if (lRow) content.appendChild(lRow);
+      }
+
+      headRow.appendChild(content);
+      row.appendChild(headRow);
+
+      if (item.bars.length) {
+        const barsWrap = el('div', 'cui-ecard-bars');
+        const maxBarVal = Math.max(
+          1e-9,
+          ...item.bars.map((b: any) => (b.max ? b.max : b.value)),
+          item.bars.every((b: any) => b.value <= 100 && /%/.test(b.text)) ? 100 : 0,
+        );
+        for (const b of item.bars) {
+          const bRow = el('div', 'cui-ecard-bar-row');
+          const track = el('div', 'cui-ecard-bar-track');
+          const fill = el('div', 'cui-ecard-bar-fill');
+          const pct = b.value <= 0 ? 0 : Math.max(1.2, Math.min(100, (b.value / (b.max || maxBarVal)) * 100));
+          fill.style.width = `${pct.toFixed(1)}%`;
+          fill.style.background = b.color || CARDS_TONE_COLORS[b.tone] || '#e5b324';
+          track.appendChild(fill);
+          bRow.append(el('span', 'cui-ecard-bar-lbl', b.label), track, el('span', 'cui-ecard-bar-val', b.text));
+          barsWrap.appendChild(bRow);
+        }
+        row.appendChild(barsWrap);
+      }
+
+      if (item.status) {
+        const st = el('div', `cui-ecard-status is-${item.status.tone || 'ok'}`);
+        st.append(
+          svgIcon(['M12 3a12 12 0 0 0 8.5 3a12 12 0 0 1 -8.5 15a12 12 0 0 1 -8.5 -15a12 12 0 0 0 8.5 -3', 'M9 12l2 2l4 -4']),
+          el('span', '', item.status.text),
+        );
+        row.appendChild(st);
+      }
+
+      if (hasLower) {
+        const lRow = renderLinksRow();
+        if (lRow) {
+          lRow.classList.add('is-footer');
+          row.appendChild(lRow);
+        }
+      }
+
+      wrap.appendChild(row);
+    }
+
+    if (spec.note) wrap.appendChild(el('div', 'cui-card-note', spec.note));
+    return wrap;
+  }
+
+  function renderSvg(spec, { streaming = false, store = null, emitState = null } = {}) {
+    const wrap = el('div', 'cui-svg-block');
+    if (typeof DOMParser === 'undefined') return null;
+
+    const uid = nextUid('svg');
+    const numericStore = store || createNumericStore(null);
+    for (const p of spec.params || []) numericStore.seed(p.name, p.value);
+
+    const ALLOWED_TAGS = new Set([
+      'svg', 'g', 'defs', 'lineargradient', 'radialgradient', 'stop', 'clippath', 'marker',
+      'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'text', 'tspan',
+    ]);
+    const ALLOWED_ATTRS = new Set([
+      'viewBox', 'preserveAspectRatio', 'id', 'class', 'd', 'cx', 'cy', 'r', 'rx', 'ry',
+      'x', 'y', 'x1', 'y1', 'x2', 'y2', 'dx', 'dy', 'width', 'height', 'points', 'transform',
+      'fill', 'fill-opacity', 'fill-rule', 'clip-rule', 'stroke', 'stroke-width', 'stroke-opacity',
+      'stroke-linecap', 'stroke-linejoin', 'stroke-dasharray', 'stroke-dashoffset', 'opacity',
+      'font-size', 'font-weight', 'font-family', 'font-style', 'text-anchor', 'dominant-baseline', 'letter-spacing',
+      'offset', 'stop-color', 'stop-opacity', 'gradientUnits', 'gradientTransform', 'clip-path',
+      'marker-start', 'marker-mid', 'marker-end', 'markerWidth', 'markerHeight', 'refX', 'refY', 'orient', 'markerUnits',
+    ]);
+
+    const doc = new DOMParser().parseFromString(spec.svg, 'image/svg+xml');
+    const srcRoot = doc.documentElement;
+    if (!srcRoot || srcRoot.nodeName.toLowerCase() !== 'svg' || doc.querySelector('parsererror')) return null;
+
+    const bindings: Array<{ apply: (scope: Record<string, number>) => void }> = [];
+    const EXPR_RE = /\{\{\s*([^{}]+?)\s*\}\}/g;
+    const compileTemplate = (tpl: string): ((scope: Record<string, number>) => string) | null => {
+      if (!tpl.includes('{{')) return null;
+      const parts: Array<string | ((scope: Record<string, number>) => number)> = [];
+      let last = 0;
+      let hit = false;
+      for (const m of tpl.matchAll(EXPR_RE)) {
+        const idx = m.index ?? 0;
+        if (idx > last) parts.push(tpl.slice(last, idx));
+        try {
+          parts.push(compileMath(m[1]));
+          hit = true;
+        } catch {
+          parts.push(m[0]);
+        }
+        last = idx + m[0].length;
+      }
+      if (!hit) return null;
+      if (last < tpl.length) parts.push(tpl.slice(last));
+      return (scope) => parts.map((p) => {
+        if (typeof p === 'string') return p;
+        const v = p(scope);
+        return Number.isFinite(v) ? String(Math.round(v * 1000) / 1000) : '0';
+      }).join('');
+    };
+
+    const idMap = new Map<string, string>();
+    const collectIds = (node: Element) => {
+      const id = node.getAttribute('id');
+      if (id && /^[a-zA-Z_][\w-]{0,40}$/.test(id)) idMap.set(id, `${uid}-${id}`);
+      for (const ch of Array.from(node.children)) collectIds(ch);
+    };
+    collectIds(srcRoot);
+
+    const rewriteLocalRefs = (val: string) => val.replace(/url\(\s*#([a-zA-Z_][\w-]{0,40})\s*\)/g, (_full, id) => {
+      const mapped = idMap.get(id);
+      return mapped ? `url(#${mapped})` : 'none';
+    });
+
+    let nodeCount = 0;
+    const cloneSafe = (src: Element): SVGElement | null => {
+      const tagLower = src.nodeName.toLowerCase();
+      if (!ALLOWED_TAGS.has(tagLower) || nodeCount > 400) return null;
+      nodeCount += 1;
+      const tagActual = tagLower === 'lineargradient' ? 'linearGradient'
+        : tagLower === 'radialgradient' ? 'radialGradient'
+          : tagLower === 'clippath' ? 'clipPath'
+            : tagLower;
+      const dst = document.createElementNS(SVG_NS, tagActual);
+      for (const attr of Array.from(src.attributes)) {
+        if (!ALLOWED_ATTRS.has(attr.name)) continue;
+        let val = attr.value.trim();
+        if (/javascript:|expression\s*\(|url\(\s*['"]?(?!#)/i.test(val)) continue;
+        if (attr.name === 'id') {
+          const mapped = idMap.get(val);
+          if (mapped) dst.setAttribute('id', mapped);
+          continue;
+        }
+        val = rewriteLocalRefs(val);
+        const reactiveFn = compileTemplate(val);
+        if (reactiveFn) {
+          const attrName = attr.name;
+          bindings.push({ apply: (scope) => { dst.setAttribute(attrName, reactiveFn(scope)); } });
+        } else {
+          dst.setAttribute(attr.name, val);
+        }
+      }
+      for (const child of Array.from(src.childNodes)) {
+        if (child.nodeType === 3) {
+          const txt = child.textContent || '';
+          if (!txt) continue;
+          const tn = document.createTextNode(txt);
+          const reactiveFn = compileTemplate(txt);
+          if (reactiveFn) {
+            bindings.push({ apply: (scope) => { tn.textContent = reactiveFn(scope); } });
+          }
+          dst.appendChild(tn);
+        } else if (child.nodeType === 1) {
+          const cloned = cloneSafe(child as Element);
+          if (cloned) dst.appendChild(cloned);
+        }
+      }
+      return dst;
+    };
+
+    const svgElOut = cloneSafe(srcRoot);
+    if (!svgElOut) return null;
+    if (!svgElOut.getAttribute('viewBox')) {
+      const wAttr = parseFloat(srcRoot.getAttribute('width') || '');
+      const hAttr = parseFloat(srcRoot.getAttribute('height') || '');
+      const vw = Number.isFinite(wAttr) && wAttr > 0 ? wAttr : 600;
+      const vh = Number.isFinite(hAttr) && hAttr > 0 ? hAttr : 320;
+      svgElOut.setAttribute('viewBox', `0 0 ${vw} ${vh}`);
+    }
+    svgElOut.removeAttribute('width');
+    svgElOut.removeAttribute('height');
+    svgElOut.classList.add('cui-svg-canvas');
+    svgElOut.style.maxHeight = `${spec.maxHeight}px`;
+
+    const applyBindings = () => {
+      if (!bindings.length) return;
+      const scope = numericStore.get();
+      for (const b of bindings) b.apply(scope);
+    };
+    applyBindings();
+
+    const stage = el('div', 'cui-svg-stage');
+    stage.appendChild(svgElOut);
+    wrap.appendChild(stage);
+
+    if (Array.isArray(spec.params) && spec.params.length) {
+      const controls = el('div', 'cui-controls');
+      const paramRefs = new Map<string, { input: HTMLInputElement; valEl: HTMLElement; prefix: string; unit: string; min: number; max: number }>();
+      for (const p of spec.params) {
+        const curVal = numericStore.read(p.name) ?? p.value;
+        const row = el('label', 'cui-slider-row');
+        const valEl = el('span', 'cui-slider-val', formatNumber(curVal, { prefix: p.prefix, unit: p.unit }));
+        const input = document.createElement('input');
+        input.type = 'range';
+        input.className = 'cui-range';
+        input.min = String(p.min);
+        input.max = String(p.max);
+        input.step = String(p.step);
+        input.value = String(curVal);
+        setRangeFill(input, curVal, p.min, p.max);
+        if (streaming) input.disabled = true;
+        input.addEventListener('input', () => {
+          const v = Number(input.value);
+          if (!Number.isFinite(v)) return;
+          setRangeFill(input, v, p.min, p.max);
+          valEl.textContent = formatNumber(v, { prefix: p.prefix, unit: p.unit });
+          numericStore.set(p.name, v, input);
+          if (!store) applyBindings();
+          if (emitState) {
+            const values: Record<string, unknown> = {};
+            const parts: string[] = [];
+            for (const item of spec.params) {
+              const cv = numericStore.read(item.name) ?? item.value;
+              values[item.name] = cv;
+              parts.push(`${item.name}=${formatNumber(cv, { prefix: item.prefix, unit: item.unit })}`);
+            }
+            emitState(parts.join(', '), values);
+          }
+        });
+        paramRefs.set(p.name, { input, valEl, prefix: p.prefix, unit: p.unit, min: p.min, max: p.max });
+        row.append(el('span', 'cui-slider-name', p.label), input, valEl);
+        controls.appendChild(row);
+      }
+      wrap.appendChild(controls);
+      if (store) {
+        numericStore.subscribe((name, v, source) => {
+          const ref = paramRefs.get(name);
+          if (ref && source !== ref.input) {
+            ref.input.value = String(v);
+            setRangeFill(ref.input, v, ref.min, ref.max);
+            ref.valEl.textContent = formatNumber(v, { prefix: ref.prefix, unit: ref.unit });
+          }
+          applyBindings();
+        });
+      }
+    } else if (store && bindings.length) {
+      numericStore.subscribe(() => applyBindings());
+    }
+
+    if (spec.caption) wrap.appendChild(el('div', 'cui-svg-caption', spec.caption));
+    if (spec.note) wrap.appendChild(el('div', 'cui-card-note', spec.note));
+    return wrap;
+  }
+
+  function readHostThemeTokens(): Record<string, string> {
+    if (typeof document === 'undefined' || typeof getComputedStyle !== 'function') {
+      return {
+        scheme: 'dark', bg: 'transparent', surface: '#1c1e24', recessed: '#16181d',
+        ink: '#f5f5f7', muted: '#98989d', accent: '#2f81f7', pos: '#34c759',
+        amber: '#d6984f', neg: '#ff453a', border: 'rgba(255,255,255,0.1)',
+        cornerG3: 'superellipse(1.6)',
+      };
+    }
+    const cs = getComputedStyle(document.body);
+    const get = (prop: string, fb: string) => cs.getPropertyValue(prop).trim() || fb;
+    const isLight = document.body.classList.contains('vscode-light');
+    return {
+      scheme: isLight ? 'light' : 'dark',
+      bg: 'transparent',
+      surface: get('--cui-surface', isLight ? '#ffffff' : '#1c1e24'),
+      recessed: get('--cui-recessed', isLight ? '#f2f3f6' : '#15171c'),
+      ink: get('--text-primary', isLight ? '#18181b' : '#f5f5f7'),
+      muted: get('--text-secondary', isLight ? '#5f6470' : '#98989d'),
+      accent: get('--accent', '#2f81f7'),
+      pos: get('--cui-pos', '#34c759'),
+      amber: get('--cui-amber', '#d6984f'),
+      neg: get('--cui-neg', '#ff453a'),
+      border: get('--cui-hairline', isLight ? 'rgba(0,0,0,0.1)' : 'rgba(255,255,255,0.1)'),
+      cornerG3: get('--corner-g3', 'superellipse(1.6)'),
+    };
+  }
+
+  function readHostScriptNonce(): string {
+    if (typeof document === 'undefined') return '';
+    const s = document.querySelector('script[nonce]') as HTMLScriptElement | null;
+    const n = s?.nonce || s?.getAttribute('nonce') || '';
+    return /^[A-Za-z0-9+/=_-]{8,128}$/.test(n) ? n : '';
+  }
+
+  function buildWidgetDocument(widgetId: string, spec: any, tokens: Record<string, string>): string {
+    const nonce = readHostScriptNonce();
+    const nonceAttr = nonce ? ` nonce="${nonce}"` : '';
+    const scriptCsp = nonce ? `'nonce-${nonce}' 'unsafe-inline'` : `'unsafe-inline'`;
+    const safeHtml = String(spec.html || '').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
+    const safeJs = String(spec.js || '').replace(/<\/script/gi, '<\\/script');
+    const safeCss = String(spec.css || '').replace(/<\/style/gi, '<\\/style');
+    const tokenLines = [
+      `color-scheme:${tokens.scheme};`,
+      `--bg:${tokens.bg};`,
+      `--surface:${tokens.surface};`,
+      `--recessed:${tokens.recessed};`,
+      `--ink:${tokens.ink};`,
+      `--muted:${tokens.muted};`,
+      `--accent:${tokens.accent};`,
+      `--pos:${tokens.pos};`,
+      `--amber:${tokens.amber};`,
+      `--neg:${tokens.neg};`,
+      `--border:${tokens.border};`,
+      `--corner-g3:${tokens.cornerG3};`,
+      `--radius:12px;`,
+      `--font-sans:-apple-system,BlinkMacSystemFont,'SF Pro Text','Inter','Segoe UI',system-ui,sans-serif;`,
+      `--font-mono:ui-monospace,'SF Mono','Cascadia Code',Consolas,monospace;`,
+    ].join('');
+
+    const baseCss = `
+      :root{${tokenLines}}
+      *,*::before,*::after{box-sizing:border-box}
+      html,body{margin:0;padding:0;background:transparent;color:var(--ink);font:400 13px/1.45 var(--font-sans);-webkit-font-smoothing:antialiased;overflow-x:hidden}
+      body{padding:2px}
+      h1,h2,h3,h4{margin:0 0 6px;font-weight:620;letter-spacing:-0.015em;line-height:1.25}
+      p{margin:0 0 8px;color:var(--muted)}
+      button,select,input{font:inherit;color:inherit}
+      button{appearance:none;border:1px solid var(--border);border-radius:9px;corner-shape:var(--corner-g3);background:var(--recessed);color:var(--ink);padding:6px 12px;font-weight:560;cursor:pointer;transition:background .12s ease,border-color .12s ease,transform .1s ease}
+      button:hover{border-color:color-mix(in srgb,var(--ink) 26%,transparent)}
+      button:active{transform:scale(0.98)}
+      button.primary,button[data-primary]{background:var(--accent);border-color:transparent;color:#fff}
+      input[type=range]{accent-color:var(--accent);cursor:pointer;vertical-align:middle}
+      input[type=number],input[type=text],select{border:1px solid var(--border);border-radius:8px;background:var(--recessed);padding:5px 8px;outline:none}
+      input[type=number]:focus,input[type=text]:focus,select:focus{border-color:var(--accent)}
+      canvas,svg{max-width:100%;display:block}
+      table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+      th,td{padding:6px 8px;border-bottom:1px solid var(--border);text-align:left}
+      th{color:var(--muted);font-weight:560;font-size:11.5px}
+      .clanker-err{padding:8px 10px;border-radius:9px;border:1px solid color-mix(in srgb,var(--neg) 35%,transparent);background:color-mix(in srgb,var(--neg) 10%,transparent);color:var(--ink);font:12px/1.4 var(--font-mono)}
+    `;
+
+    const bridgeScript = `
+      (function(){
+        var ID=${JSON.stringify(widgetId)};
+        var post=function(msg){try{parent.postMessage(Object.assign({__clankerWidget:ID},msg),'*');}catch(e){}};
+        var lastH=0,raf=0,lastAudit='',runtimeErrors=[];
+        var checkSvgOverlaps=function(root){
+          var issues=[];
+          var svgs=root.querySelectorAll('svg');
+          for(var s=0;s<svgs.length&&issues.length<3;s++){
+            var svg=svgs[s];
+            var sr=svg.getBoundingClientRect();
+            if(sr.width>0&&sr.height>0&&(sr.width<8||sr.height<8)){
+              issues.push('SVG collapsed to '+Math.round(sr.width)+'x'+Math.round(sr.height)+'px');
+              continue;
+            }
+            var texts=Array.prototype.slice.call(svg.querySelectorAll('text')).map(function(t){
+              var r=t.getBoundingClientRect();
+              return {text:(t.textContent||'').trim().slice(0,28),l:r.left,t:r.top,r:r.right,b:r.bottom,w:r.width,h:r.height};
+            }).filter(function(b){return b.text&&b.w>2&&b.h>2;});
+            for(var i=0;i<texts.length&&issues.length<3;i++){
+              for(var j=i+1;j<texts.length&&issues.length<3;j++){
+                var a=texts[i],b=texts[j];
+                var ox=Math.min(a.r,b.r)-Math.max(a.l,b.l);
+                var oy=Math.min(a.b,b.b)-Math.max(a.t,b.t);
+                if(ox>4&&oy>4){
+                  issues.push('SVG labels overlap: "'+a.text+'" & "'+b.text+'"');
+                }
+              }
+            }
+          }
+          return issues;
+        };
+        var runAudit=function(allowEmpty){
+          var root=document.getElementById('clanker-widget-root')||document.body;
+          var issues=runtimeErrors.slice(0,2);
+          var cw=root.clientWidth||document.documentElement.clientWidth||0;
+          var sw=Math.max(root.scrollWidth,document.documentElement.scrollWidth);
+          var ovX=getComputedStyle(root).overflowX;
+          if(cw>40&&sw>cw+10&&ovX!=='auto'&&ovX!=='scroll'){
+            issues.push('Horizontal overflow: content is '+Math.round(sw-cw)+'px wider than container');
+          }
+          if(!allowEmpty){
+            var h=Math.ceil(Math.max(root.scrollHeight,document.body.scrollHeight));
+            var hasVisual=Boolean(root.querySelector('svg,canvas,img,table,input,button,select'))||Boolean((root.textContent||'').trim());
+            if(h<16||!hasVisual){
+              issues.push('Widget rendered empty or collapsed ('+h+'px)');
+            }
+          }
+          issues=issues.concat(checkSvgOverlaps(root));
+          var key=issues.join('|');
+          if(key!==lastAudit){lastAudit=key;post({type:'audit',issues:issues.slice(0,4)});}
+        };
+        var report=function(){
+          raf=0;
+          var root=document.getElementById('clanker-widget-root')||document.body;
+          var h=Math.ceil(Math.max(root.scrollHeight,document.body.scrollHeight));
+          if(h>0&&Math.abs(h-lastH)>=2){lastH=h;post({type:'resize',height:h});}
+          runAudit(document.readyState!=='complete');
+        };
+        var schedule=function(){if(!raf)raf=requestAnimationFrame(report);};
+        window.clanker={
+          resize:schedule,
+          setDelta:function(summary,values){post({type:'delta',summary:String(summary||''),values:values&&typeof values==='object'?values:{}});},
+          sendPrompt:function(prompt,label){post({type:'prompt',prompt:String(prompt||''),label:String(label||'')});},
+          openFile:function(p){post({type:'openFile',path:String(p||'')});}
+        };
+        window.addEventListener('message',function(ev){
+          var d=ev&&ev.data;
+          if(!d||d.__clankerHost!==ID||d.type!=='theme'||!d.tokens)return;
+          var r=document.documentElement.style;
+          if(d.tokens.scheme)r.colorScheme=d.tokens.scheme;
+          ['bg','surface','recessed','ink','muted','accent','pos','amber','neg','border','cornerG3'].forEach(function(k){
+            if(d.tokens[k])r.setProperty('--'+(k==='cornerG3'?'corner-g3':k),d.tokens[k]);
+          });
+        });
+        var showErr=function(msg){
+          var text=String(msg||'Runtime error').slice(0,180);
+          if(runtimeErrors.indexOf('Runtime error: '+text)<0)runtimeErrors.push('Runtime error: '+text);
+          var el=document.createElement('div');
+          el.className='clanker-err';
+          el.textContent='Widget error: '+text;
+          (document.getElementById('clanker-widget-root')||document.body).appendChild(el);
+          schedule();
+          runAudit(false);
+        };
+        window.addEventListener('error',function(e){showErr(e&&e.message);});
+        window.addEventListener('unhandledrejection',function(e){showErr(e&&e.reason&&e.reason.message||e&&e.reason);});
+        if(typeof ResizeObserver==='function'){new ResizeObserver(schedule).observe(document.documentElement);}
+        window.addEventListener('load',function(){report();setTimeout(function(){report();runAudit(false);},120);});
+        document.addEventListener('DOMContentLoaded',report);
+      })();
+    `;
+
+    return [
+      '<!doctype html><html><head><meta charset="utf-8">',
+      `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${scriptCsp}; style-src 'unsafe-inline'; img-src data: blob:; font-src data:;">`,
+      `<style>${baseCss}\n${safeCss}</style>`,
+      `<script${nonceAttr}>${bridgeScript}</script>`,
+      `</head><body><div id="clanker-widget-root">${safeHtml}</div>`,
+      safeJs ? `<script${nonceAttr}>(function(){try{document.querySelectorAll('script[nonce]').forEach(function(s){s.removeAttribute('nonce');s.nonce='';});\n${safeJs}\n}catch(e){window.dispatchEvent(new ErrorEvent('error',{message:e&&e.message||String(e)}));}})();</script>` : '',
+      '</body></html>',
+    ].join('');
+  }
+
+  function renderWidget(
+    spec,
+    { openFile = null, onActionPrompt = null, onPrefillPrompt = null, streaming = false, emitState = null } = {},
+  ) {
+    const wrap = el('div', 'cui-widget');
+    if (streaming) {
+      const pending = el('div', 'cui-pending');
+      pending.append(el('span', 'cui-pending-dot'), el('span', 'cui-pending-text', spec.title ? `Building ${spec.title}…` : 'Building interactive widget…'));
+      wrap.appendChild(pending);
+      return wrap;
+    }
+
+    const widgetId = nextUid('wgt');
+    const tokens = readHostThemeTokens();
+    const docHtml = buildWidgetDocument(widgetId, spec, tokens);
+    const iframe = document.createElement('iframe');
+    iframe.className = 'cui-widget-frame';
+    iframe.setAttribute('sandbox', 'allow-scripts');
+    iframe.setAttribute('referrerpolicy', 'no-referrer');
+    iframe.setAttribute('title', spec.title || 'Interactive widget');
+    iframe.style.height = `${spec.height}px`;
+
+    let blobUrl = '';
+    if (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      blobUrl = URL.createObjectURL(new Blob([docHtml], { type: 'text/html;charset=utf-8' }));
+      iframe.src = blobUrl;
+      iframe.addEventListener('load', () => {
+        if (blobUrl) {
+          const toRevoke = blobUrl;
+          blobUrl = '';
+          setTimeout(() => { try { URL.revokeObjectURL(toRevoke); } catch { } }, 500);
+        }
+      }, { once: true });
+    } else {
+      iframe.srcdoc = docHtml;
+    }
+
+    const onMessage = (event: MessageEvent) => {
+      if (!iframe.isConnected) {
+        window.removeEventListener('message', onMessage);
+        themeObs?.disconnect();
+        return;
+      }
+      if (event.source !== iframe.contentWindow) return;
+      const d = event.data;
+      if (!d || typeof d !== 'object' || d.__clankerWidget !== widgetId) return;
+      if (d.type === 'resize' && isFiniteValue(d.height)) {
+        const clamped = Math.max(80, Math.min(680, Math.ceil(Number(d.height)) + 4));
+        iframe.style.height = `${clamped}px`;
+      } else if (d.type === 'delta' && emitState && typeof d.summary === 'string' && d.summary.trim()) {
+        emitState(d.summary.trim().slice(0, 240), d.values && typeof d.values === 'object' ? d.values : {});
+      } else if (d.type === 'prompt' && typeof d.prompt === 'string' && d.prompt.trim()) {
+        const promptText = d.prompt.trim().slice(0, MAX_ACTION_PROMPT);
+        if (typeof onActionPrompt === 'function') onActionPrompt(promptText, { label: String(d.label || 'Widget action').slice(0, 48), title: spec.title || '' });
+        else if (typeof onPrefillPrompt === 'function') onPrefillPrompt(promptText);
+      } else if (d.type === 'openFile' && typeof openFile === 'function' && typeof d.path === 'string' && d.path.trim()) {
+        openFile(d.path.trim().slice(0, 600));
+      } else if (d.type === 'audit' && Array.isArray(d.issues)) {
+        const cleanIssues = d.issues
+          .map((item: unknown) => String(item || '').trim().slice(0, 200))
+          .filter(Boolean)
+          .slice(0, 4);
+        widgetAuditIssues.set(wrap, cleanIssues);
+        wrap.dispatchEvent(new CustomEvent('cui-audit-update', { bubbles: true }));
+      }
+    };
+    window.addEventListener('message', onMessage);
+
+    let themeObs: MutationObserver | null = null;
+    if (typeof MutationObserver === 'function' && typeof document !== 'undefined' && document.body) {
+      themeObs = new MutationObserver(() => {
+        if (!iframe.isConnected) { themeObs?.disconnect(); return; }
+        try {
+          iframe.contentWindow?.postMessage({ __clankerHost: widgetId, type: 'theme', tokens: readHostThemeTokens() }, '*');
+        } catch { }
+      });
+      themeObs.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    }
+
+    wrap.appendChild(iframe);
+    if (spec.note) wrap.appendChild(el('div', 'cui-card-note', spec.note));
+
+    // Attach subtle Lab pill + 1-click Promote button so great AI-invented renderers can be graduated into permanent Clanker blocks.
+    const headTools = el('span', 'cui-widget-head-tools');
+    headTools.appendChild(el('span', 'cui-widget-lab-pill', 'Lab'));
+    if (typeof onPrefillPrompt === 'function' || typeof onActionPrompt === 'function') {
+      const promoteBtn = el('button', 'cui-widget-promote', 'Promote') as HTMLButtonElement;
+      promoteBtn.type = 'button';
+      promoteBtn.title = 'Promote this invented generative UI into a reusable Clanker Controller block';
+      promoteBtn.addEventListener('click', () => {
+        const name = spec.title || 'Custom Generative UI';
+        const snippet = [
+          spec.css ? `<style>\n${spec.css}\n</style>` : '',
+          spec.html || '',
+          spec.js ? `<script>\n${spec.js}\n</script>` : '',
+        ].filter(Boolean).join('\n').slice(0, 6000);
+        const prompt = `I really like this invented generative UI ("${name}"). Let's promote this visual pattern into a permanent, reusable Clanker UI block across Clanker Controller, based on this prototype:\n\n\`\`\`html\n${snippet}\n\`\`\``;
+        if (typeof onPrefillPrompt === 'function') onPrefillPrompt(prompt);
+        else if (typeof onActionPrompt === 'function') onActionPrompt(prompt, { label: 'Promote UI', title: name });
+        const prev = promoteBtn.textContent;
+        promoteBtn.textContent = 'Ready in composer ✓';
+        setTimeout(() => { promoteBtn.textContent = prev; }, 1600);
+      });
+      headTools.appendChild(promoteBtn);
+    }
+    (wrap as any).cuiHeadTool = headTools;
+    return wrap;
+  }
+
+  function renderLeafBody(spec: any, { openExternal, openFile, downloadFile, onActionPrompt, onPrefillPrompt, onSecureSave, getSecureRecipients, fetchMapTile, loadImage, streaming = false, store = null, emitState = null }: { openExternal?: any; openFile?: any; downloadFile?: any; onActionPrompt?: any; onPrefillPrompt?: any; onSecureSave?: any; getSecureRecipients?: any; fetchMapTile?: any; loadImage?: any; streaming?: boolean; store?: any; emitState?: any } = {}) {
     if (spec.type === 'secure') return renderSecure(spec, { onSecureSave, getSecureRecipients, streaming });
     if (spec.type === 'chart') return renderChart(spec);
     if (spec.type === 'plot') return renderPlot(spec, { streaming, store, emitState });
@@ -5401,10 +7167,14 @@
     if (spec.type === 'slider') return renderSlider(spec, { loadImage, streaming });
     if (spec.type === 'sequence') return renderSequence(spec, { streaming, emitState });
     if (spec.type === 'heatmap') return renderHeatmap(spec, { streaming, emitState });
+    if (spec.type === 'board') return renderBoard(spec, { streaming, store, emitState });
+    if (spec.type === 'cards') return renderCards(spec, { openExternal, openFile, downloadFile, onActionPrompt, onPrefillPrompt, loadImage, streaming });
+    if (spec.type === 'svg') return renderSvg(spec, { streaming, store, emitState });
+    if (spec.type === 'widget') return renderWidget(spec, { openFile, onActionPrompt, onPrefillPrompt, streaming, emitState });
     return null;
   }
 
-  function renderGroup(spec: any, { openExternal, onActionPrompt, onPrefillPrompt, fetchMapTile, loadImage, streaming = false, store = null, onStateChange = null, blockId = '' }: { openExternal?: any; onActionPrompt?: any; onPrefillPrompt?: any; fetchMapTile?: any; loadImage?: any; streaming?: boolean; store?: any; onStateChange?: any; blockId?: string } = {}) {
+  function renderGroup(spec: any, { openExternal, openFile, downloadFile, onActionPrompt, onPrefillPrompt, fetchMapTile, loadImage, streaming = false, store = null, onStateChange = null, blockId = '' }: { openExternal?: any; openFile?: any; downloadFile?: any; onActionPrompt?: any; onPrefillPrompt?: any; fetchMapTile?: any; loadImage?: any; streaming?: boolean; store?: any; onStateChange?: any; blockId?: string } = {}) {
     const groupStore = store || createNumericStore(spec.state);
     for (const child of spec.items) {
       if (child.type === 'plot' && Array.isArray(child.params)) {
@@ -5414,7 +7184,7 @@
       }
     }
 
-    const wrap = el('div', `cui-group cui-group-${spec.layout}`);
+    const wrap = el('div', `cui-group cui-group-${spec.layout}${spec.seamless ? ' is-seamless' : ''}`);
 
     const buildSubcard = (child, { showTitle = true, childIndex = 0 } = {}) => {
       const sub = el('div', `cui-subcard cui-type-${child.type}${child.variant ? ` cui-variant-${child.variant}` : ''}`);
@@ -5462,7 +7232,7 @@
           } catch {   }
         }
         : null;
-      const childBody = renderLeafBody(child, { openExternal, onActionPrompt, onPrefillPrompt, fetchMapTile, loadImage, streaming, store: groupStore, emitState: childEmitState });
+      const childBody = renderLeafBody(child, { openExternal, openFile, downloadFile, onActionPrompt, onPrefillPrompt, fetchMapTile, loadImage, streaming, store: groupStore, emitState: childEmitState });
       if (childBody) sub.appendChild(childBody);
       if (child.type === 'chart' && child.note) sub.appendChild(el('div', 'cui-card-note', String(child.note)));
       const childActions = (childBody as any)?.cuiInlineActions
@@ -5546,6 +7316,179 @@
    */
   // Keep the original fence out of transcript selection and copy operations.
   const blockSources = new WeakMap<HTMLElement, string>();
+  const widgetAuditIssues = new WeakMap<HTMLElement, string[]>();
+
+  function rectsOverlap(a: { l: number; t: number; r: number; b: number }, b: { l: number; t: number; r: number; b: number }, minPx = 2): boolean {
+    const ox = Math.min(a.r, b.r) - Math.max(a.l, b.l);
+    const oy = Math.min(a.b, b.b) - Math.max(a.t, b.t);
+    return ox > minPx && oy > minPx;
+  }
+
+  /** Zero-token DOM layout self-check for any rendered clanker-ui card (flowchart, svg, widget, chart, compare, etc.). */
+  function auditCard(card: HTMLElement): string[] {
+    if (!card || !card.isConnected) return [];
+    const issues: string[] = [];
+    const type = card.dataset.cuiType || '';
+
+    // 1. Widget iframe audit messages (runtime errors, overflow, collapsed frame, overlapping SVG labels).
+    for (const w of Array.from(card.querySelectorAll<HTMLElement>('.cui-widget'))) {
+      const wIssues = widgetAuditIssues.get(w);
+      if (wIssues?.length) issues.push(...wIssues);
+    }
+
+    // 2. Flowchart invariants: zero label-vs-node / label-vs-label overlaps, zero NaN paths.
+    for (const flow of Array.from(card.querySelectorAll<HTMLElement>('.cui-flow'))) {
+      const board = flow.querySelector<HTMLElement>('.cui-flow-board');
+      if (!board) continue;
+      const br = board.getBoundingClientRect();
+      if (br.width < 10 || br.height < 10) continue;
+      const nodeRects = Array.from(board.querySelectorAll<HTMLElement>('.cui-flow-node')).map((n) => {
+        const r = n.getBoundingClientRect();
+        return { text: (n.textContent || '').trim().slice(0, 32), l: r.left, t: r.top, r: r.right, b: r.bottom };
+      });
+      const labelRects = Array.from(board.querySelectorAll<SVGGElement>('.cui-flow-label')).map((g) => {
+        const r = g.getBoundingClientRect();
+        return { text: (g.textContent || '').trim().slice(0, 24), l: r.left, t: r.top, r: r.right, b: r.bottom };
+      });
+      for (const lbl of labelRects) {
+        for (const nd of nodeRects) {
+          if (rectsOverlap(lbl, nd, 2)) {
+            issues.push(`Flowchart label "${lbl.text}" overlaps node "${nd.text}"`);
+            break;
+          }
+        }
+        if (issues.length >= 4) break;
+      }
+      for (let i = 0; i < labelRects.length && issues.length < 4; i += 1) {
+        for (let j = i + 1; j < labelRects.length && issues.length < 4; j += 1) {
+          if (rectsOverlap(labelRects[i], labelRects[j], 2)) {
+            issues.push(`Flowchart labels "${labelRects[i].text}" and "${labelRects[j].text}" overlap`);
+          }
+        }
+      }
+      if (board.querySelector('path[d*="NaN"]')) {
+        issues.push('Flowchart edge path contains NaN coordinates');
+      }
+    }
+
+    // 3. Inline SVG invariants: non-collapsed size + zero overlapping <text> labels.
+    for (const svgWrap of Array.from(card.querySelectorAll<HTMLElement>('.cui-svg-canvas'))) {
+      const svg = svgWrap.querySelector<SVGSVGElement>('svg');
+      if (!svg) continue;
+      const sr = svg.getBoundingClientRect();
+      if (sr.width > 0 && sr.height > 0 && (sr.width < 12 || sr.height < 12)) {
+        issues.push(`Inline SVG collapsed to ${Math.round(sr.width)}x${Math.round(sr.height)}px`);
+        continue;
+      }
+      const texts = Array.from(svg.querySelectorAll<SVGTextElement>('text'))
+        .map((t) => {
+          const r = t.getBoundingClientRect();
+          return { text: (t.textContent || '').trim().slice(0, 28), l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height };
+        })
+        .filter((b) => b.text && b.w > 2 && b.h > 2);
+      for (let i = 0; i < texts.length && issues.length < 4; i += 1) {
+        for (let j = i + 1; j < texts.length && issues.length < 4; j += 1) {
+          if (rectsOverlap(texts[i], texts[j], 4)) {
+            issues.push(`SVG labels overlap: "${texts[i].text}" & "${texts[j].text}"`);
+          }
+        }
+      }
+    }
+
+    // 4. General collapse / unintended horizontal clipping guard on completed non-widget cards.
+    if (type !== 'widget') {
+      const cr = card.getBoundingClientRect();
+      if (cr.width > 40 && cr.height > 0 && cr.height < 16) {
+        issues.push(`Block collapsed vertically (${Math.round(cr.height)}px)`);
+      }
+      const ovX = getComputedStyle(card).overflowX;
+      if (cr.width > 40 && card.scrollWidth > card.clientWidth + 14 && ovX === 'hidden') {
+        issues.push(`Horizontal clip: content is ${Math.round(card.scrollWidth - card.clientWidth)}px wider than block`);
+      }
+    }
+
+    return Array.from(new Set(issues)).slice(0, 4);
+  }
+
+  function attachLayoutGuardrail(
+    card: HTMLElement,
+    spec: any,
+    rawCode: string,
+    { head, tools, onActionPrompt, onPrefillPrompt }: { head: HTMLElement; tools: HTMLElement; onActionPrompt?: any; onPrefillPrompt?: any },
+  ) {
+    let fixBtn: HTMLButtonElement | null = null;
+    let currentIssues: string[] = [];
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const triggerFix = () => {
+      if (!currentIssues.length) return;
+      const title = spec.title ? ` ("${String(spec.title).trim()}")` : '';
+      const snippet = String(rawCode || '').trim().slice(0, 4500);
+      const lang = snippet.startsWith('{') ? 'clanker-ui' : 'clanker-widget';
+      const prompt = [
+        `Fix the layout issues detected in the ${spec.type}${title} visual block:`,
+        ...currentIssues.map((iss) => `- ${iss}`),
+        '',
+        'Original block:',
+        `\`\`\`${lang}`,
+        snippet,
+        '```',
+      ].join('\n');
+      if (typeof onActionPrompt === 'function') onActionPrompt(prompt, { label: 'Fix layout', title: String(spec.title || spec.type || 'Visual') });
+      else if (typeof onPrefillPrompt === 'function') onPrefillPrompt(prompt);
+    };
+
+    const syncUi = (issues: string[]) => {
+      currentIssues = issues;
+      if (!issues.length) {
+        if (fixBtn) {
+          fixBtn.remove();
+          fixBtn = null;
+        }
+        card.classList.remove('has-layout-issue');
+        delete card.dataset.cuiAuditIssues;
+        return;
+      }
+      card.classList.add('has-layout-issue');
+      card.dataset.cuiAuditIssues = issues.join(' | ');
+      if (!fixBtn) {
+        fixBtn = el('button', 'cui-audit-fix', 'Fix layout') as HTMLButtonElement;
+        fixBtn.type = 'button';
+        fixBtn.addEventListener('click', triggerFix);
+        if (head.isConnected) {
+          tools.appendChild(fixBtn);
+        } else {
+          fixBtn.classList.add('is-floating');
+          card.appendChild(fixBtn);
+        }
+      }
+      fixBtn.title = `Layout issue detected:\n${issues.map((i) => `• ${i}`).join('\n')}`;
+      fixBtn.disabled = typeof onActionPrompt !== 'function' && typeof onPrefillPrompt !== 'function';
+    };
+
+    const runCheck = () => {
+      if (!card.isConnected) return;
+      syncUi(auditCard(card));
+    };
+
+    const scheduleCheck = (delay = 160) => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        requestAnimationFrame(runCheck);
+      }, delay);
+    };
+
+    card.addEventListener('cui-audit-update', () => scheduleCheck(30));
+    if (typeof ResizeObserver === 'function') {
+      const obs = new ResizeObserver(() => {
+        if (!card.isConnected) { obs.disconnect(); return; }
+        scheduleCheck(180);
+      });
+      obs.observe(card);
+    }
+    scheduleCheck(220);
+  }
 
   // PowerPoint has no webview stylesheet or HTML layout engine. Keep paths and
   // gradients as vectors, and turn HTML labels, keys and tracks into SVG too.
@@ -5675,7 +7618,7 @@
   }
 
 
-  function render(rawCode, { complete = true, openExternal = null, onActionPrompt = null, onPrefillPrompt = null, onSecureSave = null, getSecureRecipients = null, fetchMapTile = null, loadImage = null, buildFallback = null, onStateChange = null, blockId = null } = {}) {
+  function render(rawCode, { complete = true, openExternal = null, openFile = null, downloadFile = null, onActionPrompt = null, onPrefillPrompt = null, onSecureSave = null, getSecureRecipients = null, fetchMapTile = null, loadImage = null, buildFallback = null, onStateChange = null, blockId = null } = {}) {
     const streaming = !complete;
     const parsed = streaming ? parsePartialSpec(rawCode) : parseSpec(rawCode);
     if (!parsed.ok) {
@@ -5723,8 +7666,8 @@
 
     let body;
     try {
-      if (spec.type === 'group') body = renderGroup(spec, { openExternal, onActionPrompt, onPrefillPrompt, fetchMapTile, loadImage, streaming, store: blockStore, onStateChange, blockId: resolvedBlockId });
-      else body = renderLeafBody(spec, { openExternal, onActionPrompt, onPrefillPrompt, onSecureSave, getSecureRecipients, fetchMapTile, loadImage, streaming, store: blockStore, emitState });
+      if (spec.type === 'group') body = renderGroup(spec, { openExternal, openFile, downloadFile, onActionPrompt, onPrefillPrompt, fetchMapTile, loadImage, streaming, store: blockStore, onStateChange, blockId: resolvedBlockId });
+      else body = renderLeafBody(spec, { openExternal, openFile, downloadFile, onActionPrompt, onPrefillPrompt, onSecureSave, getSecureRecipients, fetchMapTile, loadImage, streaming, store: blockStore, emitState });
       if (!body) return typeof buildFallback === 'function' ? buildFallback() : null;
     } catch {
       if (streaming) {
@@ -5744,13 +7687,6 @@
     if (spec.title || spec.delta) {
       const titleRow = el('div', 'cui-title-row');
       if (spec.title) {
-        const paths = headIcon(spec);
-        if (paths) {
-          const icoWrap = el('span', 'cui-title-icon');
-          icoWrap.setAttribute('aria-hidden', 'true');
-          icoWrap.appendChild(svgIcon(paths));
-          titleRow.appendChild(icoWrap);
-        }
         titleRow.appendChild(el('div', 'cui-title', String(spec.title)));
       }
       if (spec.delta) {
@@ -5800,7 +7736,17 @@
     card.appendChild(body);
     if (noteEl) card.appendChild(noteEl);
     if (actionsBar) card.appendChild(actionsBar);
+    if (!streaming) {
+      attachLayoutGuardrail(card, spec, rawCode, { head, tools, onActionPrompt, onPrefillPrompt });
+    }
     return card;
+  }
+
+  /** Convenience wrapper for raw fenced ```clanker-widget [title="..."] HTML/CSS/JS blocks (zero JSON escaping needed). */
+  function renderWidgetCode(rawHtml: string, opts: any = {}) {
+    const title = typeof opts?.title === 'string' && opts.title.trim() ? opts.title.trim().slice(0, 96) : '';
+    const payload = JSON.stringify({ type: 'widget', ...(title ? { title } : {}), code: String(rawHtml || '') });
+    return render(payload, opts);
   }
 
   return {
@@ -5820,7 +7766,9 @@
     computeWordDiff,
     createNumericStore,
     sourceFor: (card: HTMLElement) => blockSources.get(card),
+    auditCard,
     chartSvg,
     render,
+    renderWidgetCode,
   };
 });

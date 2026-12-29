@@ -67,6 +67,7 @@ pub mod state;
 pub mod transport;
 pub mod turn_journal;
 pub mod watchdog;
+pub mod workspace_sync;
 
 pub use acp_host::{is_acp_capability_method, resolve_workspace_path, AcpHostManager};
 pub use auth::{AuthOutcome, Token, TokenError, AUTH_METHOD};

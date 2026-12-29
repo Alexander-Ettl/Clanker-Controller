@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { StreamEngine } = require('./stream-engine.ts');
-const { SchedulerQueue, isDue, resetObserved, firstPrompt } = require('./scheduler-queue.ts');
+const { SchedulerQueue, isDue, ownedHere, resetObserved, firstPrompt } = require('./scheduler-queue.ts');
 const { ChatStore, scheduledChatHeld } = require('./chat-store.ts');
 const { ChatRecovery, recoveryDirectory } = require('./chat-recovery.ts');
 const { ProjectRegistry } = require('./projects.ts');
@@ -161,8 +161,10 @@ async function runDue({ settings = readSettings(), sessionDir = settings?.sessio
       if (lock.ideAppeared()) return { skipped: 'ide-opened', ran };
       const tasks = await queue.getQueue();
       const enabledList = enabled ? [...enabled] : providers.ids();
+      const localComp = queue.localComputerId?.() || '';
       const candidates = tasks.filter(task => {
         if (task.status !== 'pending') return false;
+        if (!ownedHere(task, localComp)) return false;
         if (task.model === 'auto' ? !enabledList.length : (enabled && !enabled.has(task.model))) return false;
         const early = task.dispatchTrigger === 'quota-reset' && Date.parse(task.notBefore) > Date.now();
         if (!isDue(early ? { ...task, notBefore: null } : task, Date.now())) return false;

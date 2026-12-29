@@ -4,18 +4,18 @@ Clanker Controller hands instructions to every AI turn across three layers: agen
 
 ## Baseline token budget
 
-Numbers below are measured from the current source tree using the same ~4 chars/token approximation as `prompt-injections.ts` (`Pure agent defaults` off, all default guidance notes and local MCP tools active, 2 optional modules available). As a compact-skill reference point, Google’s Deep Research skill is 21 lines total (~10 agent-facing instruction lines).
+Numbers below are measured from the current source tree using the same ~4 chars/token approximation as `prompt-injections.ts` (`Pure agent defaults` off, all default guidance notes and local MCP tools active, 3 optional modules available including `colab`). As a compact-skill reference point, Google’s Deep Research skill is 21 lines total (~10 agent-facing instruction lines).
 
 | Layer | Cadence | Items | Characters | Est. tokens | Share of resumed turn |
 | --- | --- | --- | ---: | ---: | ---: |
-| Local `clanker` MCP tool schemas | Every turn | 10 tools | 10,516 | ~2,633 | 73% |
-| Linked `SKILL.md` frontmatter index | Every turn | 7 skills | 2,082 | ~523 | 14% |
-| Always-on agent guidance notes | Every turn | 4 notes | 1,877 | ~471 | 13% |
-| **Resumed turn total (always-on)** | **Every turn** | **21 items** | **14,475** | **~3,627** | **100%** |
-| Turn-1 extra guidance (`capabilitiesHint` + `visualShapesHint`) | Turn 1 (+ every 8th turn for shapes) | 2 notes | 2,670 | ~668 | — |
-| **Turn 1 total** | **First turn** | **23 items** | **17,145** | **~4,295** | — |
-| **20-turn session cumulative overhead** | **Turn 1 + 19 resumed + 2 periodic** | — | **~295,000** | **~73,908** | — |
-| On-demand skill bodies + companions | Only when opened | 12 files (816 lines) | 54,133 | ~13,534 | On demand |
+| Local `clanker` MCP tool schemas | Every turn | 11 tools | 11,305 | ~2,830 | 73% |
+| Linked `SKILL.md` frontmatter index | Every turn | 8 skills | 2,398 | ~602 | 15% |
+| Always-on agent guidance notes | Every turn | 4 notes | 1,877 | ~471 | 12% |
+| **Resumed turn total (always-on)** | **Every turn** | **23 items** | **15,580** | **~3,903** | **100%** |
+| Turn-1 extra guidance (`capabilitiesHint` + `visualShapesHint`) | Turn 1 (+ every 8th turn for shapes) | 2 notes | 3,833 | ~959 | — |
+| **Turn 1 total** | **First turn** | **25 items** | **19,413** | **~4,862** | — |
+| **20-turn session cumulative overhead** | **Turn 1 + 19 resumed + 2 periodic** | — | **~320,000** | **~80,085** | — |
+| On-demand skill bodies + companions | Only when opened | 13 files (951 lines) | 64,221 | ~16,056 | On demand |
 
 Turning on **Settings → Models → Pure agent defaults** (`aiChatPanel.pureAgentDefaults`) zeroes out Clanker’s agent guidance and disconnects the local MCP server (only user-installed skills remain). [Agent guidance builder](../../../extensions/chat/lib/prompt-injections.ts#L180-L280) · [Live Atlas inventory generator](../../../scripts/atlas-agent-context.mts#L1-L110)
 
@@ -35,7 +35,7 @@ Targeted UI hints (`extensions/chat/lib/ui-intent.ts`) replace `visualReplyCue` 
 
 ## Local MCP tool schemas
 
-Every active chat attaches the local `clanker` stdio MCP server (`reaction-mcp.ts` + `clanker-ops.ts`), sending up to 10 tool schemas on every API call (~2,633 tokens/turn — nearly three-quarters of the recurring harness budget).
+Every active chat attaches the local `clanker` stdio MCP server (`reaction-mcp.ts` + `clanker-ops.ts`), sending up to 11 tool schemas on every API call (~2,830 tokens/turn — nearly three-quarters of the recurring harness budget).
 
 | Tool | Desc chars | Schema chars | ~Tokens/turn | Gating & compaction opportunity |
 | --- | ---: | ---: | ---: | --- |
@@ -47,19 +47,21 @@ Every active chat attaches the local `clanker` stdio MCP server (`reaction-mcp.t
 | `clanker_module_install` | 330 | 881 | 221 | Omit when all modules are installed or policy-blocked |
 | `clanker_vscode_command` | 223 | 855 | 214 | Omit when `allowedVscodeCommands` is empty (0 tok by default) |
 | `clanker_routine_control` | 156 | 808 | 202 | Omit when no routine run is active |
+| `clanker_3d_build` | 242 | 789 | 198 | Attach only in CAD/3D contexts or when Downloads watcher is active |
 | `react` | 400 | 761 | 191 | Shorten emoji examples to one sentence |
 | `clanker_worktree_create` | 130 | 651 | 163 | Omit outside git repositories |
 
-[MCP tool definitions](../../../extensions/chat/lib/clanker-ops.ts#L77-L234) · [Present and react MCP schemas](../../../extensions/chat/lib/reaction-mcp.ts#L50-L87)
+[MCP tool definitions](../../../extensions/chat/lib/clanker-ops.ts#L77-L280) · [Present and react MCP schemas](../../../extensions/chat/lib/reaction-mcp.ts#L50-L87)
 
 ## Bundled and optional module skills
 
-Clanker links its 5 bundled skills (plus up to 2 optional module skills when enabled) into `~/.agents/skills` and each agent CLI’s `skills/` directory. Every turn pays the frontmatter index cost (~523 tokens across all 7 `SKILL.md` files); the file bodies (~13,534 tokens across 12 files) load only when an agent reads them.
+Clanker links its 5 bundled skills (plus up to 3 optional module skills when enabled: `clanker-colab`, `clanker-drawings`, `clanker-simulation`) into `~/.agents/skills` and each agent CLI’s `skills/` directory. Every turn pays the frontmatter index cost (~602 tokens across all 8 `SKILL.md` files); the file bodies (~16,056 tokens across 13 files) load only when an agent reads them.
 
 | File | Kind | Total lines (body) | Index ~tok | Full ~tok | Source |
 | --- | --- | ---: | ---: | ---: | --- |
 | `clanker-ui-blocks/SKILL.md` | Bundled | 402 (398) | 129 | 4,588 | [SKILL.md](../../../extensions/chat/skills/clanker-ui-blocks/SKILL.md#L1-L60) |
 | `clanker-simulation/fea-studies.md` | Module companion | 94 (94) | — | 1,924 | [fea-studies.md](../../../modules/simulation/skills/clanker-simulation/fea-studies.md#L1-L60) |
+| `clanker-colab/SKILL.md` | Optional module | 59 (55) | 79 | 895 | [SKILL.md](../../../modules/colab/skills/clanker-colab/SKILL.md#L1-L59) |
 | `clanker-drawings/SKILL.md` | Optional module | 58 (54) | 75 | 1,086 | [SKILL.md](../../../modules/drawings/skills/clanker-drawings/SKILL.md#L1-L58) |
 | `clanker-controller/SKILL.md` | Bundled | 32 (28) | 88 | 1,068 | [SKILL.md](../../../extensions/chat/skills/clanker-controller/SKILL.md#L1-L31) |
 | `clanker-simulation/SKILL.md` | Optional module | 41 (37) | 85 | 1,014 | [SKILL.md](../../../modules/simulation/skills/clanker-simulation/SKILL.md#L1-L41) |

@@ -455,6 +455,59 @@ test('switching the account frees prompts waiting for the old account\'s reset w
   assert.equal(freedBySwitch({ dispatchTrigger: 'fixed-time', status: 'pending' }, { remaining: 100 }), false);
 });
 
+test('switching Gemini accounts removes scheduled-at-reset tasks into the normal queue (including after delayed quota arrival)', async t => {
+  const f = fixture(t), run = f.chat();
+  const queue = f.deps.schedulerQueue = run.deps.schedulerQueue = new SchedulerQueue({ workspaceDir: f.deps.workspaceDir, sessionDir: f.deps.sessionDir });
+  run.queuePaused = true; // inspect queue state cleanly before drain consumes the turn
+  const notBefore = new Date(Date.now() + 7200_000).toISOString();
+  const firstReset = await queue.enqueue({ model: 'gemini', modelId: 'gemini-3-pro', chatId: run.chat.id, prompt: 'First prompt at reset', promptTitle: 'First', dispatchTrigger: 'quota-reset', notBefore });
+  const undatedReset = await queue.enqueue({ model: 'gemini', modelId: 'gemini-3-pro', chatId: run.chat.id, prompt: 'Undated reset prompt', dispatchTrigger: 'quota-reset' });
+  const fixedTask = await queue.enqueue({ model: 'gemini', modelId: 'gemini-3-pro', chatId: run.chat.id, prompt: 'Fixed clock prompt', dispatchTrigger: 'fixed-time', dispatchTime: new Date(Date.now() + 3600_000).toISOString() });
+  run.queue.push({ id: 'q-existing', text: 'Follow-up queued prompt', modelId: 'gemini-3-pro', queued: true });
+  run.queueOrder = [`scheduled:${firstReset.id}`, `scheduled:${undatedReset.id}`, 'turn:q-existing', `scheduled:${fixedTask.id}`];
+
+  const drained: string[] = [];
+  const watcher = new SchedulerWatchdog({
+    queue,
+    workspaceDir: f.deps.workspaceDir,
+    getModels: () => ({}),
+    chatStore: f.deps.chatStore,
+    onQueueChange() {},
+    resumeInChat: () => false,
+    isChatBusy: () => false,
+    unscheduleTask: async (task, opts = {}) => {
+      if (opts.drainOnlyChatId) { drained.push(opts.drainOnlyChatId); return true; }
+      return f.manager.unscheduleTaskToQueue(task, { ...opts, fallbackRun: run });
+    },
+  });
+  t.after(() => watcher.engine.dispose());
+
+  // Right after switching to acct-2, quota is still null (hub warming up) or belongs to old acct-1: must stay armed!
+  quotaHook = () => ({ gemini: null, antigravityAccount: { id: 'acct-1', label: 'Old' } });
+  assert.equal(await watcher.noteAccountSwitched('gemini', 'acct-2'), 0);
+  assert.equal(watcher.pendingAccountSwitchRelease.has('gemini'), true, 'remains armed while quota for acct-2 is pending');
+  assert.equal((await queue.getQueue()).filter((item) => item.status === 'pending').length, 3, 'nothing moved before acct-2 usage arrives');
+
+  // Stale reading from acct-1 arriving via onDidChangeQuotas is ignored.
+  assert.equal(await watcher.releasePendingAccountSwitches({ gemini: { remaining: 90 }, antigravityAccount: { id: 'acct-1' } }, { antigravityAccount: 'acct-1' }), 0);
+  assert.equal(watcher.pendingAccountSwitchRelease.has('gemini'), true, 'stale acct-1 quota does not disarm acct-2 release');
+
+  // Fresh quota for acct-2 arrives with 85% remaining: both quota-reset tasks are unscheduled into run.queue in exact order!
+  const released = await watcher.releasePendingAccountSwitches({ gemini: { remaining: 85 }, antigravityAccount: { id: 'acct-2' } }, { antigravityAccount: 'acct-2' });
+  assert.equal(released, 2, 'both dated and undated quota-reset tasks unscheduled');
+  assert.equal(watcher.pendingAccountSwitchRelease.has('gemini'), false, 'disarmed once live acct-2 quota was evaluated');
+  assert.deepEqual(drained, [run.chat.id], 'drained affected chat once after batch unscheduling');
+
+  const remainingScheduled = (await queue.getQueue()).filter((item) => item.status === 'pending');
+  assert.deepEqual(remainingScheduled.map((item) => item.id), [fixedTask.id], 'only fixed-time task stays scheduled');
+
+  const orderedPrompts = run.queueOrder
+    .filter((k) => k.startsWith('turn:'))
+    .map((k) => run.queue.find((q) => `turn:${q.id}` === k)?.text);
+  assert.deepEqual(orderedPrompts, ['First prompt at reset', 'Undated reset prompt', 'Follow-up queued prompt'], 'unscheduled prompts keep their exact #1/#2 positions ahead of existing queued turns');
+  assert.equal(run.queue.find((q) => q.text === 'First prompt at reset')?.promptTitle, 'First');
+});
+
 test('a reset is recognised from a fresh undated window and for the weekly window', () => {
   const task = { dispatchTrigger: 'quota-reset', notBefore: new Date(Date.now() + 3600000).toISOString() };
   const end = Date.parse(task.notBefore) / 1000;

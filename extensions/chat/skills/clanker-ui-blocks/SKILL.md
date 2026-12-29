@@ -26,6 +26,7 @@ Emit a fenced ```` ```clanker-ui ```` block containing a single valid JSON objec
 | How parts of a system branch and merge | `flowchart` |
 | Before/after visual screenshots or renders | `slider` |
 | Test results, pass rates, latency matrices or activity over time | `heatmap` |
+| Brand names/wordmarks, color palettes, typography specimens, material/finish boards, shortcut walls or visual concepts | `board` |
 | Where time, tokens, money or disk space goes | `chart` · `donut` or `hbar`; `waterfall` if parts add up to a total |
 | Plan, roadmap, release history, incident or deadline chronology | `timeline` |
 | What the user still has to do or check by hand | `checklist` |
@@ -33,12 +34,15 @@ Emit a fenced ```` ```clanker-ui ```` block containing a single valid JSON objec
 | "What if" with a number the user may change | `calc`, or a `group` of `calc` + `plot` |
 | Physical behaviour: curves, tolerances, loads, filters | `plot` with `params` |
 | Two or more places | `map` |
+| Places, entities, downloadable deliverables, link rows, or review/rating breakdowns | `cards` |
+| Bespoke vector diagrams, schematics, or live slider-driven geometry | `svg` (with optional `params`) |
+| Custom interactive explanations, simulations, configurators, or bespoke mini-tools | `widget` (sandboxed HTML/CSS/JS) |
 
-Use real values from the work only. One good block beats three; if a sentence says it faster, write the sentence.
+Use real values from the work only. Prefer structured blocks for standard data, `cards`/`svg` for custom editorial layouts and illustrated diagrams, and `widget` whenever an interactive bespoke visual explains or surprises better than text or rigid templates. Keep every visual flat, calm, and unboxed (use `seamless: true` on `group` to fuse sections with hairlines instead of nested cards).
 
 ## Supported Types
 
-Every spec accepts optional `"title"` and `"subtitle"` strings.
+Every spec accepts optional `"title"` and `"subtitle"` strings — omit `"title"` whenever surrounding prose already introduces the visual.
 
 ### 1. `chart` — Executive Charts (`bar`, `hbar`, `line`, `area`, `donut`, `stacked`, `waterfall`, `dumbbell`)
 
@@ -174,9 +178,9 @@ Renders a local SVG coordinate map with graticule, scale, straight-line distance
 }
 ```
 
-### 7. `group` — Composable Layouts, Shared Numeric State & Quick-Pick Actions
+### 7. `group` — Composable Layouts, Seamless Fusion, Shared State & Quick-Pick Actions
 
-Compose up to 6 child blocks (`items`) in `"layout": "stack"` (default), `"grid"`, or `"tabs"` (set optional `"tabLabel"` per child). Declare `"state": { "d": 0.2, "w": 2.2 }` so sliders in a `calc` or `plot` dynamically update sibling `plot` curves, `calc` outputs, and live `metric` items (`"expr"`).
+Compose up to 6 child blocks (`items`) in `"layout": "stack"` (default), `"grid"`, or `"tabs"` (set optional `"tabLabel"` per child). Set `"seamless": true` to fuse stacked blocks onto one quiet surface separated by hairlines instead of nested sub-cards. Declare `"state": { "d": 0.2, "w": 2.2 }` so sliders in a `calc`, `plot`, or `svg` dynamically update sibling `plot` curves, `svg` bindings, `calc` outputs, and live `metric` items (`"expr"`).
 
 Any block or `group` can also declare up to 4 `"actions"` buttons (`{ "label", "prompt", "variant": "primary" | "secondary" }`) that interpolate `{{var}}` from live numeric state and send immediately when idle or queue automatically (tagged `1 pick`) when busy. On a `compare` block whose actions match its columns, the buttons sit directly inside their columns at the bottom of the table, with the `highlight` column's button emphasized as the recommended pick.
 
@@ -309,9 +313,9 @@ Use for clinical SOAP/triage gates, DFM pre-flight checks, contract sign-off, or
 }
 ```
 
-### 12. `flowchart` — Workflows and decisions
+### 12. `flowchart` — Illustrated Workflows & Architecture Pipelines
 
-Prefer a flowchart over a text diagram when steps branch, rejoin or loop. For trade-offs use `compare` instead. Keep the diagram small. Give each node a unique string `id`, a short `label` and optional `detail` or `kind: "decision"`. Use 2–32 nodes and 1–64 directed edges. Each edge is `[fromId, toId, optionalLabel]`. Use brief labels such as Yes and No. Reuse a source for forks and a destination for joins. Select a step to highlight its paths and press Escape to clear.
+Prefer a flowchart over a text diagram when steps branch, rejoin, loop, or form an architecture pipeline. Supports `"direction": "TB"` (default) or `"LR"`. Each node takes `id`, `label`, and optional `subtitle` (or `detail`), `tone` (`"accent" | "ok" | "warn" | "risk" | "violet" | "neutral"`), `kind: "decision"`, `chips: string[]`, or a custom miniature inline `svg` illustration rendered cleanly above the node title. Select a step to highlight its paths and press Escape to clear.
 
 ```clanker-ui
 {
@@ -388,6 +392,77 @@ Visualizes test results, pass rates, latency grids, or activity over time. Use e
   "scale": "positive"
 }
 ```
+
+### 16. `board` — Visual Exploration & Specimen Grid
+
+A flexible tile grid designed for visual exploration, creative direction, and scannable reference walls:
+- **Brand / wordmark & logo naming:** custom `bg`, `fg`, `font` presets, `weight`, `italic`, `uppercase`, `tracking`, `stretch`, and optional inline `svg` marks.
+- **Color palettes & design tokens:** auto-picks readable `fg` when omitted, computes live WCAG contrast (`AAA` / `AA` / `Low`) in the hover inspector, and offers 1-click Copy.
+- **Typography & font specimens:** compare families, weights, tracking, and light/dark pairings side by side.
+- **Material / finish / RAL / mood boards:** tile swatches with `eyebrow` codes, `sub` captions, and `note` readouts.
+- **Shortcut walls, flashcards & component/status boards:** scannable grids (`aspect`: `"wide" | "card" | "square" | "tall" | "auto"`, `showMeta`: `"hover" | "always" | "none"`).
+
+Click tiles to shortlist favorites (`selectable: true`, default) — selections emit a live UI state delta and populate `{{selected}}` in `"actions"`. Built-in offline font presets: `"geometric"`, `"grotesk"`, `"heavy"`, `"condensed"`, `"wide"`, `"serif"`, `"editorial-italic"`, `"slab"`, `"script"`, `"rounded"`, `"blackletter"`, `"mono"` (common Google Font names also map to matching local stacks).
+
+```clanker-ui
+{
+  "type": "board",
+  "title": "Brand Wordmark Exploration",
+  "columns": 4,
+  "aspect": "wide",
+  "gap": "tight",
+  "items": [
+    { "text": "YOVVO", "bg": "#FFCC33", "fg": "#18181B", "font": "geometric", "tracking": "wide" },
+    { "text": "Vusto", "bg": "#0F4C5C", "fg": "#F5D9A6", "font": "editorial-italic" },
+    { "text": "Mokvo", "bg": "#EAFF87", "fg": "#1C1F14", "font": "slab", "weight": 800 },
+    { "text": "Ploovi", "bg": "#243B2E", "fg": "#E6EFE9", "font": "script" }
+  ],
+  "actions": [
+    { "label": "Refine selected", "prompt": "Develop these directions further: {{selected}}", "variant": "primary" }
+  ]
+}
+```
+
+### 17. `cards` — Editorial Entities, Deliverables & Review Breakdowns
+
+Unboxed, hairline-separated media-object rows (`layout: "list"` or `"grid"`) for places, generated assets/downloads, products, links, or structured review cards. Supports `thumb` (local path or data URI) or sanitized inline `svg` (`thumbStyle: "photo" | "contain" | "badge"`, `thumbBg`), `title`, `subtitle`, `meta[]`, `description`, `source: { label, url? }`, `rating: { value, max?, count? }`, `bars: [{ label, value, text?, tone? }]`, `verified: { text, tone? }`, and direct `link` / `download` / `file` / `action` links. Missing images collapse cleanly without broken icons.
+
+```clanker-ui
+{
+  "type": "cards",
+  "items": [
+    {
+      "title": "Trusted Shops",
+      "thumbStyle": "badge",
+      "thumbBg": "#FFDC00",
+      "rating": { "value": 4.91, "max": 5, "count": "Over 2,360 reviews since May 2015" },
+      "bars": [
+        { "label": "5 Stars", "value": 91, "text": "91 %", "tone": "gold" },
+        { "label": "4 Stars", "value": 9, "text": "9 %", "tone": "gold" }
+      ],
+      "verified": { "text": "Valid trustmark since Dec 2016", "tone": "ok" },
+      "link": { "label": "Verify reviews", "url": "https://www.trustedshops.de" }
+    }
+  ]
+}
+```
+
+### 18. `svg` — Declarative & Reactive Inline Vector Canvas
+
+Sanitized inline `<svg viewBox="...">…</svg>` rendered natively in the DOM with Clanker theme CSS variables (`var(--cui-blue)`, `var(--cui-pos)`, `var(--cui-amber)`, `var(--cui-neg)`, `var(--text-primary)`, `var(--text-secondary)`). Add `"params"` sliders (or place inside a `group` with `state`) and write `{{expr}}` inside SVG attributes or `<text>` for smooth 60fps interactive schematics, ray diagrams, and mechanical drawings with zero iframe overhead.
+
+```clanker-ui
+{
+  "type": "svg",
+  "title": "Beam Deflection",
+  "svg": "<svg viewBox=\"0 0 360 120\"><line x1=\"30\" y1=\"40\" x2=\"330\" y2=\"40\" stroke=\"var(--cui-hairline)\" stroke-dasharray=\"4 4\"/><path d=\"M30 40 Q180 {{40 + load * 0.6}} 330 40\" fill=\"none\" stroke=\"var(--cui-blue)\" stroke-width=\"3\" stroke-linecap=\"round\"/><text x=\"180\" y=\"108\" text-anchor=\"middle\" fill=\"var(--text-secondary)\" font-size=\"12\">Deflection: {{load * 0.12}} mm</text></svg>",
+  "params": [{ "name": "load", "label": "Load (N)", "min": 10, "max": 100, "step": 5, "value": 45 }]
+}
+```
+
+### 19. `widget` — Sandboxed Generative HTML / CSS / JS
+
+When no preset fits and an interactive bespoke visual, simulation, configurator, or explainer will genuinely delight or clarify, emit `"type": "widget"` with `"html"`, optional `"css"`, `"js"` (or combined `"code"`). Runs inside a zero-network `<iframe sandbox="allow-scripts">` with Clanker's live dark/light design tokens pre-injected (`--bg`, `--surface`, `--recessed`, `--ink`, `--muted`, `--accent`, `--pos`, `--amber`, `--neg`, `--border`, `--corner-g3`), automatic height resizing, a runtime error boundary, and `window.clanker` (`setDelta(summary, values)`, `sendPrompt(prompt, label)`, `openFile(path)`). Keep widgets flat, calm, and responsive without nested-box clutter.
 
 ## Bidirectional UI State Deltas
 

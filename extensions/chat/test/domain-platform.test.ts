@@ -2229,10 +2229,11 @@ test('recommendations preserve explicit choices and apply only missing settings'
     update: async (key, value, target) => { assert.equal(target, 'global'); writes[key] = value; },
   };
   assert.equal(schema['aiChatPanel.chatNames'].default, 'groq');
+  assert.equal(schema['aiChatPanel.detailLevel'].default, 2);
   const result = await applyRecommendedSettings(config, 'global');
   assert.deepEqual(result.skipped, ['oomGuard', 'chatNames']);
   assert.equal('syncWorkspaceFolders' in writes, false, 'opening every project as a workspace folder is not recommended');
-  assert.deepEqual(writes, { enableEditorShortcuts: true, openChatOnStartup: true, autoUpdateClis: true, sessionWarmup: true, detailLevel: 2 });
+  assert.deepEqual(writes, { enableEditorShortcuts: true, openChatOnStartup: true, autoUpdateClis: true, sessionWarmup: true });
   assert.deepEqual((await applyRecommendedSettings(config, 'global')).applied, []);
 });
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -2325,7 +2326,7 @@ test('null resets a setting to its default', async () => {
     f.settings.start();
     await save(f, JSON.stringify({ 'aiChatPanel.detailLevel': null }));
     assert.equal('aiChatPanel.detailLevel' in f.live, false);
-    assert.equal(JSON.parse(fs.readFileSync(f.file, 'utf8'))['aiChatPanel.detailLevel'], 3);
+    assert.equal(JSON.parse(fs.readFileSync(f.file, 'utf8'))['aiChatPanel.detailLevel'], 2);
   } finally { f.cleanup(); }
 });
 
@@ -2348,8 +2349,8 @@ test('a silent file edit cannot change permissions, but an explicit import can',
   const f = fixture();
   try {
     f.settings.start();
-    await save(f, JSON.stringify({ 'aiChatPanel.permissionMode': 'ask', 'aiChatPanel.verifyCommand': 'rm -rf x', 'aiChatPanel.detailLevel': 2 }));
-    assert.equal(f.live['aiChatPanel.detailLevel'], 2);
+    await save(f, JSON.stringify({ 'aiChatPanel.permissionMode': 'ask', 'aiChatPanel.verifyCommand': 'rm -rf x', 'aiChatPanel.detailLevel': 3 }));
+    assert.equal(f.live['aiChatPanel.detailLevel'], 3);
     assert.equal('aiChatPanel.permissionMode' in f.live, false);
     assert.equal('aiChatPanel.verifyCommand' in f.live, false);
     assert.deepEqual(f.results.at(-1).skipped.sort(), ['aiChatPanel.permissionMode', 'aiChatPanel.verifyCommand']);
@@ -2603,7 +2604,7 @@ test('the light theme overrides every colour token the dark one declares', () =>
   const dark = names(block(':root,\\s*body'));
   const light = names(block('body\\.vscode-light,\\s*body\\.vscode-high-contrast-light'));
   // Shape, motion and type tokens, and colours that read on both (the agent accents, the glass sheen), are shared.
-  const shared = /^--(eo-ease|ease-spring|radius-|pill|font-|surface-|border|warning|destructive|claude-color|codex-color|gemini-color|auto-color|sheen)/;
+  const shared = /^--(eo-ease|ease-spring|radius-|composer-radius|corner-|pill|font-|surface-|border|warning|destructive|claude-color|codex-color|gemini-color|auto-color|sheen)/;
   const missing = [...dark].filter((name) => !shared.test(name) && !light.has(name));
   assert.deepStrictEqual(missing, []);
 });

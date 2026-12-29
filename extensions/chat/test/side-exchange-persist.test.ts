@@ -104,3 +104,66 @@ test('removeSideExchange deletes an escalated side_exchange without disturbing o
   assert.equal(remaining.length, 1);
   assert.equal(remaining[0].id, 'sx-keep');
 });
+
+test('escalateSideExchangeToInterrupt redirects silently inline and preserves manual stop semantics', async () => {
+  const Module = require('node:module');
+  const actualLoad = Module._load;
+  Module._load = function (request: string, ...rest: unknown[]) {
+    return request === 'vscode'
+      ? { env: { language: 'en' }, workspace: { getConfiguration: () => ({ get: (_k: string, fallback: unknown) => fallback }) } }
+      : actualLoad.call(this, request, ...rest);
+  };
+  let ChatRun: any;
+  try { ChatRun = require('../extension.ts').ChatRun; }
+  finally { Module._load = actualLoad; }
+
+  const posts: any[] = [];
+  const startedTurns: any[] = [];
+  const assistant = { role: 'assistant', agent: 'gemini', modelLabel: 'Gemini Neon High', text: 'Scanning domains…', inProgress: true };
+  const run = Object.assign(Object.create(ChatRun.prototype), {
+    chat: {
+      id: 'c-redirect',
+      messages: [
+        { role: 'user', text: 'Find domain names' },
+        assistant,
+        { role: 'side_exchange', id: 'sx-1', prompt: 'Focus on the name first', mode: 'side_question', status: 'running', offset: 17 },
+      ],
+    },
+    turn: { agentId: 'gemini', startedAt: Date.now() - 2000 },
+    turnAgent: 'gemini',
+    activeAssistantMessage: assistant,
+    _pendingInterruptReason: null,
+    _pendingInterruptReply: null,
+    queue: [],
+    startVersion: 0,
+    streamEngine: { interrupt: () => true },
+    post: (msg: any) => posts.push(msg),
+    saveSoon: () => {},
+    clearConnectionRetry: () => {},
+    pauseQueue: () => {},
+    startTurn: async (msg: any) => { startedTurns.push(msg); return true; },
+  });
+
+  await ChatRun.prototype.escalateSideExchangeToInterrupt.call(run, 'sx-1', { text: 'Focus on the name first' }, 'Focus on the name first');
+  assert.equal(run.chat.messages.some((m: any) => m.role === 'side_exchange'), false, 'temporary side_exchange removed');
+  assert.deepEqual(posts, [{ type: 'sideExchangeEscalating', id: 'sx-1' }], 'posts escalating instead of ripping out the bubble');
+  assert.equal(startedTurns.length, 1);
+  assert.equal(startedTurns[0].aiRedirect, true);
+  assert.equal(startedTurns[0].sideExchangeId, 'sx-1');
+  assert.equal(startedTurns[0].steer, true);
+
+  // Manual stop clears any pending silent redirect reason so explicit user stops still show "Interrupted by user".
+  run._pendingInterruptReason = 'ai_redirect';
+  run._pendingInterruptReply = assistant;
+  ChatRun.prototype.stop.call(run);
+  assert.equal(run._pendingInterruptReason, null);
+  assert.equal(run._pendingInterruptReply, null);
+
+  // Failed startTurn cleans up the bubble and settles busy cleanly without an "Interrupted by user" notice.
+  posts.length = 0;
+  run.turn = null;
+  run.startTurn = async () => false;
+  await ChatRun.prototype.escalateSideExchangeToInterrupt.call(run, 'sx-2', { text: 'Retry' }, 'Retry');
+  assert.equal(posts.some((m) => m.type === 'sideExchangeRemove' && m.id === 'sx-2'), true);
+  assert.equal(posts.some((m) => m.type === 'turn_complete' && m.interruptionReason === 'ai_redirect' && m.silentInterrupt === false), true);
+});

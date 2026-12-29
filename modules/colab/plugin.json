@@ -9,10 +9,10 @@
     "schema": 1,
     "id": "colab",
     "title": "Google Colab GPU",
-    "summary": "Runs Python and parallel multi-account Blender Cycles renders on Google Colab GPUs.",
-    "useWhen": "a task needs cloud GPUs/TPUs or parallel remote Blender animation rendering",
+    "summary": "Runs zero-local-install build123d CAD builds, Python GPU workloads, and parallel multi-account Blender Cycles renders on Google Colab.",
+    "useWhen": "a task needs zero-local-install build123d CAD builds on Colab, cloud GPUs/TPUs, or parallel remote Blender animation rendering",
     "commands": {
-      "colab": "Manage Google Colab accounts, check compute-unit balances, run remote GPU jobs, and shard Blender animations across multiple accounts"
+      "colab": "Manage Google Colab accounts, run zero-local-install build123d CAD builds (`colab cad`), run remote GPU jobs, and shard Blender animations"
     },
     "permissions": [
       "Runs google-colab-cli (colab) using isolated per-account OAuth credentials under ~/.clanker/colab",

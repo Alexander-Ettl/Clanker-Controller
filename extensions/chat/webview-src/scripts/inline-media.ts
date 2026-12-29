@@ -22,7 +22,8 @@
     pause: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="4" y="3.25" width="3" height="9.5" rx="1"/><rect x="9" y="3.25" width="3" height="9.5" rx="1"/></svg>',
     stepBack: svg('<path d="M9.75 4.25 6 8l3.75 3.75"/>'),
     stepFwd: svg('<path d="M6.25 4.25 10 8l-3.75 3.75"/>'),
-    volume: svg('<path d="M2.75 6.25h2.4L8.5 3.5v9l-3.35-2.75h-2.4z"/><path d="M11 5.6a3.4 3.4 0 0 1 0 4.8"/>'),
+    volume: svg('<path d="M2.75 6.25h2.4L8.5 3.5v9l-3.35-2.75h-2.4z"/><path d="M10.7 5.9a2.8 2.8 0 0 1 0 4.2"/><path d="M12.5 4.2a5.2 5.2 0 0 1 0 7.6"/>'),
+    volumeLow: svg('<path d="M2.75 6.25h2.4L8.5 3.5v9l-3.35-2.75h-2.4z"/><path d="M11 5.6a3.4 3.4 0 0 1 0 4.8"/>'),
     muted: svg('<path d="M2.75 6.25h2.4L8.5 3.5v9l-3.35-2.75h-2.4z"/><path d="m11 6 3 4m0-4-3 4"/>'),
     loop: svg('<path d="M11.5 3.5H5.25A2.75 2.75 0 0 0 2.5 6.25v.5"/><path d="m10 2 1.75 1.5L10 5"/><path d="M4.5 12.5h6.25a2.75 2.75 0 0 0 2.75-2.75v-.5"/><path d="m6 14-1.75-1.5L6 11"/>'),
     expand: svg('<path d="M9.75 2.75h3.5v3.5M6.25 13.25h-3.5v-3.5M13.25 2.75 9 7M2.75 13.25 7 9"/>'),
@@ -436,7 +437,7 @@
     slider.tabIndex = 0;
     slider.setAttribute('role', 'slider');
     slider.setAttribute('aria-label', 'Clanker Controller volume');
-    slider.setAttribute('aria-orientation', 'vertical');
+    slider.setAttribute('aria-orientation', 'horizontal');
     slider.setAttribute('aria-valuemin', '0');
     slider.setAttribute('aria-valuemax', '100');
     const track = el('div', 'media-vol-track');
@@ -444,9 +445,8 @@
     const thumb = el('div', 'media-vol-thumb');
     thumb.setAttribute('aria-hidden', 'true');
     track.append(fill, thumb);
-    const pctEl = el('span', 'media-vol-pct', '100%');
     slider.append(track);
-    pop.append(slider, pctEl);
+    pop.append(slider);
     wrap.append(muteBtn, pop);
 
     let localMuted = false;
@@ -456,20 +456,19 @@
       media.volume = v / 100;
       media.muted = effective === 0;
       const isMuted = media.muted;
-      muteBtn.innerHTML = isMuted ? ICONS.muted : ICONS.volume;
+      muteBtn.innerHTML = isMuted ? ICONS.muted : (effective < 50 ? ICONS.volumeLow : ICONS.volume);
       muteBtn.setAttribute('aria-pressed', String(isMuted));
       muteBtn.title = isMuted ? 'Unmute' : `Mute (${effective}%)`;
       muteBtn.classList.toggle('is-active', isMuted);
       slider.style.setProperty('--vol-pct', `${effective}%`);
       slider.setAttribute('aria-valuenow', String(effective));
       slider.setAttribute('aria-valuetext', `${effective}%`);
-      pctEl.textContent = `${effective}%`;
     };
 
-    const volFromPointer = (clientY) => {
+    const volFromPointer = (clientX) => {
       const rect = track.getBoundingClientRect();
-      if (!rect.height) return getGlobalVolume();
-      const ratio = 1 - Math.min(1, Math.max(0, (clientY - rect.top) / rect.height));
+      if (!rect.width) return getGlobalVolume();
+      const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
       return clampVol(ratio * 100);
     };
 
@@ -483,13 +482,13 @@
       wrap.classList.add('is-dragging');
       slider.setPointerCapture?.(event.pointerId);
       localMuted = false;
-      liveVol = volFromPointer(event.clientY);
+      liveVol = volFromPointer(event.clientX);
       setGlobalVolume(liveVol, { persist: false });
       sync(liveVol);
     });
     slider.addEventListener('pointermove', (event) => {
       if (!dragging) return;
-      const next = volFromPointer(event.clientY);
+      const next = volFromPointer(event.clientX);
       if (next !== liveVol) {
         liveVol = next;
         localMuted = false;
@@ -555,7 +554,7 @@
     return wrap;
   }
 
-  function wireMediaTransport(media, { playBtn, seek, timeEl, customTime = false, speedBtn, speeds, loopBtn, muteBtn, volumeWired = false, onPlayChange, onTimeSync }) {
+  function wireMediaTransport(media, { playBtn, seek, timeEl, customTime = false, speedBtn = null, speeds = null, loopBtn = null, muteBtn, volumeWired = false, onPlayChange, onTimeSync }) {
     activePlayers.add(media);
     let speedIdx = 0;
     let scrubbing = false;
@@ -600,21 +599,25 @@
       });
       seek.addEventListener('change', () => { scrubbing = false; syncTime(); });
     }
-    speedBtn.addEventListener('click', (event) => {
-      event.stopPropagation();
-      speedIdx = (speedIdx + 1) % speeds.length;
-      const rate = speeds[speedIdx];
-      media.playbackRate = rate;
-      speedBtn.textContent = `${rate}×`;
-      speedBtn.classList.toggle('is-active', rate !== 1);
-      speedBtn.title = `Playback speed (${rate}×)`;
-    });
-    loopBtn.addEventListener('click', (event) => {
-      event.stopPropagation();
-      media.loop = !media.loop;
-      loopBtn.setAttribute('aria-pressed', String(media.loop));
-      loopBtn.classList.toggle('is-active', media.loop);
-    });
+    if (speedBtn && speeds?.length) {
+      speedBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        speedIdx = (speedIdx + 1) % speeds.length;
+        const rate = speeds[speedIdx];
+        media.playbackRate = rate;
+        speedBtn.textContent = `${rate}×`;
+        speedBtn.classList.toggle('is-active', rate !== 1);
+        speedBtn.title = `Playback speed (${rate}×)`;
+      });
+    }
+    if (loopBtn) {
+      loopBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        media.loop = !media.loop;
+        loopBtn.setAttribute('aria-pressed', String(media.loop));
+        loopBtn.classList.toggle('is-active', media.loop);
+      });
+    }
     if (!volumeWired && muteBtn) {
       muteBtn.addEventListener('click', (event) => {
         event.stopPropagation();
@@ -1009,13 +1012,12 @@
     }
 
     const actions = el('div', 'chat-video-poster-actions');
-    if (onExpand) {
-      actions.append(iconBtn('media-icon-btn media-expand', `Expand ${name}`, ICONS.expand, () => onExpand()));
-    }
     if (onFullscreen) {
-      actions.append(iconBtn('media-icon-btn media-fullscreen', `Fullscreen ${name}`, ICONS.fullscreen, () => {
+      actions.append(iconBtn('media-icon-btn media-fullscreen', `Fullscreen ${name} (F)`, ICONS.fullscreen, () => {
         onFullscreen({ kind: 'video', path: filePath, name, uri: reply.uri || '', fps: Number(reply.fps || reply.probe?.fps) || 30 });
       }));
+    } else if (onExpand) {
+      actions.append(iconBtn('media-icon-btn media-expand', `Expand ${name}`, ICONS.expand, () => onExpand()));
     }
     if (actions.childElementCount) stage.append(actions);
 
@@ -1057,7 +1059,9 @@
     });
     stage.addEventListener('dblclick', (event) => {
       event.stopPropagation();
-      if (onExpand) onExpand();
+      if (onFullscreen) {
+        onFullscreen({ kind: 'video', path: filePath, name, uri: reply.uri || '', fps: Number(reply.fps || reply.probe?.fps) || 30 });
+      } else if (onExpand) onExpand();
       else openFile?.(filePath);
     });
 
@@ -1097,15 +1101,13 @@
     stage.append(video, overlay);
 
     const controls = el('div', 'media-controls');
-    const playBtn = iconBtn('media-icon-btn media-play-sm', 'Play', ICONS.play);
-    const stepBackBtn = iconBtn('media-icon-btn media-frame-step', 'Previous frame (,)', ICONS.stepBack);
-    const stepFwdBtn = iconBtn('media-icon-btn media-frame-step', 'Next frame (.)', ICONS.stepFwd);
+    const playBtn = iconBtn('media-icon-btn media-play-sm', 'Play (Space / K)', ICONS.play);
 
     const scrubWrap = el('div', 'media-video-scrub');
-    scrubWrap.title = 'Click to seek · Drag or Shift+Left/Right to quote a range · , / . step frame';
+    scrubWrap.title = 'Click to seek · Left/Right (±5s) · J/L (±10s) · , / . frame step · Shift+Drag to quote a range';
     const seek = document.createElement('input');
     seek.type = 'range'; seek.className = 'media-seek'; seek.min = '0'; seek.max = '1000'; seek.value = '0'; seek.step = '1';
-    seek.setAttribute('aria-label', `Seek ${name}. Use comma or period to step frames, Shift+Left or Right to select a range.`);
+    seek.setAttribute('aria-label', `Seek ${name}. Use arrow keys or J and L to seek, comma or period to step frames, Shift+Left or Right to select a range.`);
     const rangeHighlight = el('span', 'media-video-range-fill');
     rangeHighlight.hidden = true;
     scrubWrap.append(rangeHighlight, seek);
@@ -1117,22 +1119,13 @@
     timeSepEl.hidden = true;
     timeDurEl.hidden = true;
     timeEl.append(timeCurEl, timeSepEl, timeDurEl);
-    const speedBtn = el('button', 'media-pill media-speed', '1×');
-    speedBtn.type = 'button'; speedBtn.title = 'Playback speed'; speedBtn.setAttribute('aria-label', 'Playback speed');
-    const loopBtn = iconBtn('media-icon-btn media-loop', 'Loop', ICONS.loop);
-    loopBtn.setAttribute('aria-pressed', 'false');
-    const muteBtn = iconBtn('media-icon-btn media-mute', 'Mute', ICONS.volume);
+    const muteBtn = iconBtn('media-icon-btn media-mute', 'Mute (M)', ICONS.volume);
     muteBtn.setAttribute('aria-pressed', 'false');
     const volControl = buildVolumeControl(video, muteBtn);
-    controls.append(playBtn, stepBackBtn, stepFwdBtn, scrubWrap, timeEl, speedBtn, loopBtn, volControl);
-    if (onExpand) {
-      controls.append(iconBtn('media-icon-btn media-expand', `Expand ${name}`, ICONS.expand, () => {
-        video.pause();
-        onExpand();
-      }));
-    }
-    if (onFullscreen) {
-      const fsBtn = iconBtn('media-icon-btn media-fullscreen', `Fullscreen ${name}`, ICONS.fullscreen, () => {
+    controls.append(playBtn, scrubWrap, timeEl, volControl);
+
+    const openFullscreen = () => {
+      if (onFullscreen) {
         const wasPlaying = !video.paused;
         video.pause();
         onFullscreen({
@@ -1151,8 +1144,18 @@
             loop: video.loop,
           },
         });
-      });
+      } else if (onExpand) {
+        video.pause();
+        onExpand();
+      } else {
+        openFile(filePath);
+      }
+    };
+    if (onFullscreen) {
+      const fsBtn = iconBtn('media-icon-btn media-fullscreen', `Fullscreen ${name} (F)`, ICONS.fullscreen, openFullscreen);
       controls.append(fsBtn);
+    } else if (onExpand) {
+      controls.append(iconBtn('media-icon-btn media-expand', `Expand ${name}`, ICONS.expand, openFullscreen));
     }
 
     const rangeBar = el('div', 'media-range-bar');
@@ -1196,17 +1199,18 @@
       const dur = getDuration();
       video.currentTime = Math.max(0, Math.min(dur || Infinity, (video.currentTime || 0) + deltaFrames * frameStep));
     };
-    stepBackBtn.addEventListener('click', (e) => { e.stopPropagation(); stepBy(-1); });
-    stepFwdBtn.addEventListener('click', (e) => { e.stopPropagation(); stepBy(1); });
+    const seekBy = (deltaSec) => {
+      const dur = getDuration();
+      video.currentTime = Math.max(0, Math.min(dur || Infinity, (video.currentTime || 0) + deltaSec));
+    };
 
     seek.addEventListener('keydown', (event) => {
-      if (event.key === ',' || event.key === '<') { event.preventDefault(); stepBy(-1); return; }
-      if (event.key === '.' || event.key === '>') { event.preventDefault(); stepBy(1); return; }
       if (event.key === 'Escape' && getSelection()) { event.preventDefault(); clearSelection(); return; }
       if (event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
         const dur = getDuration();
         if (!dur) return;
         event.preventDefault();
+        event.stopPropagation();
         playingRange = false;
         const cur = (video.currentTime || 0) / dur;
         selA ??= cur;
@@ -1298,12 +1302,13 @@
     }
 
     card._videoEl = video;
+    card.tabIndex = 0;
     const children = [stage, controls, rangeBar];
     if (transcriptWrap) children.push(transcriptWrap);
     card.replaceChildren(...children);
 
     const { togglePlay } = wireMediaTransport(video, {
-      playBtn, seek, timeEl, customTime: true, speedBtn, speeds: VIDEO_SPEEDS, loopBtn, muteBtn, volumeWired: true,
+      playBtn, seek, timeEl, customTime: true, muteBtn, volumeWired: true,
       onPlayChange: (playing) => {
         card.classList.toggle('is-playing', playing);
         if (playing) card.classList.add('has-started');
@@ -1336,18 +1341,47 @@
     video.addEventListener('ended', () => {
       if (!video.loop) card.classList.remove('has-started');
     });
-    stage.addEventListener('click', (event) => { event.stopPropagation(); togglePlay(); });
+    stage.addEventListener('click', (event) => {
+      event.stopPropagation();
+      card.focus({ preventScroll: true });
+      togglePlay();
+    });
     stage.addEventListener('dblclick', (event) => {
       event.stopPropagation();
-      if (onExpand) { video.pause(); onExpand(); }
-      else openFile(filePath);
+      openFullscreen();
     });
+    if (card._videoKeyHandler) card.removeEventListener('keydown', card._videoKeyHandler);
+    card._videoKeyHandler = (event) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.('input:not([type="range"]), textarea, [contenteditable]')) return;
+      const inVolSlider = Boolean(target?.closest?.('.media-vol-slider'));
+      const key = event.key;
+      if ((key === ' ' && !target?.closest?.('button')) || key === 'k' || key === 'K') {
+        event.preventDefault();
+        togglePlay();
+        return;
+      }
+      if (key === 'j' || key === 'J') { event.preventDefault(); seekBy(-10); return; }
+      if (key === 'l' || key === 'L') { event.preventDefault(); seekBy(10); return; }
+      if (!inVolSlider && !event.shiftKey && key === 'ArrowLeft') { event.preventDefault(); seekBy(-5); return; }
+      if (!inVolSlider && !event.shiftKey && key === 'ArrowRight') { event.preventDefault(); seekBy(5); return; }
+      if (key === ',' || key === '<') { event.preventDefault(); stepBy(-1); return; }
+      if (key === '.' || key === '>') { event.preventDefault(); stepBy(1); return; }
+      if (key === 'm' || key === 'M') { event.preventDefault(); muteBtn.click(); return; }
+      if (key === 'f' || key === 'F') { event.preventDefault(); openFullscreen(); return; }
+    };
+    card.addEventListener('keydown', card._videoKeyHandler);
     video.addEventListener('error', () => {
       card.classList.add('is-error');
       timeEl.textContent = reply.needsFfmpeg ? 'Needs ffmpeg' : 'Unavailable';
       if (reply.needsFfmpeg) timeEl.title = 'Install ffmpeg so Clanker can convert this video into a format VS Code can play.';
     });
     card._unloadVideoToPoster = () => {
+      if (card._videoKeyHandler) {
+        card.removeEventListener('keydown', card._videoKeyHandler);
+        card._videoKeyHandler = null;
+      }
       cleanupCardMedia(card);
       renderVideoPoster(card, reply, hooks);
     };

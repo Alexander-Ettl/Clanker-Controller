@@ -36,6 +36,19 @@ $P colab jobs                        # list recent/running background render job
 - **GPU Cycles:** Each VM downloads headless Linux Blender matching the local version (or `--blender-version 5.0.1`), enables Cycles `OPTIX` (with `CUDA` fallback) + denoising, packs frames into one `.tar`, downloads them, and stops the VM immediately in `finally`.
 - Pass `--out frames/` (no video extension) to collect PNG frames without stitching, or add `--keep-frames` with `.mp4`/`.webm` output.
 
+## Zero-local-install build123d CAD on Colab
+
+Run any `build123d` Python script on a Colab CPU runtime with zero local Python/OpenCASCADE install — exported `.step`, `.3mf`, and `.stl` files download directly into your project and open inline in Clanker's 3D viewer:
+
+```bash
+P=~/.clanker/clanker-preview
+$P colab cad bracket.py --out models/bracket.step --formats step,3mf,stl --keep
+```
+
+- **Zero boilerplate:** Either export files explicitly inside `bracket.py` (to `CLANKER_OUT_DIR` or cwd) or assign a `build123d` `Part`/`Compound`/`BuildPart` to `result` (or `part`/`assembly`/`model`) and the worker auto-exports all requested `--formats`.
+- **Fast iterations with `--keep`:** Keeps the lightweight CPU runtime warm so `build123d` is installed once and follow-up edits rebuild in seconds. Stop when finished with `$P colab stop --all`.
+- **Extra packages & helpers:** Pass `--pip bd_warehouse` or `--include helpers.py`. Pass `--json` for machine-readable output paths and bounding-box dimensions.
+
 ## Running general GPU Python scripts
 
 ```bash

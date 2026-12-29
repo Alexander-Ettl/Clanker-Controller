@@ -74,7 +74,7 @@ body.rail-resizing .rail-resizer { z-index: 30; }
   left: 3px;
   width: 2px;
   border-radius: 2px;
-  corner-shape: squircle;
+  corner-shape: var(--corner-g3, superellipse(1.6));
   background: var(--accent);
   opacity: 0;
   transition: opacity 0.16s var(--eo-ease);
@@ -229,7 +229,7 @@ body.vscode-light:not(.vscode-high-contrast-light) .rail-bottom::after {
   cursor: pointer;
   transition: transform 0.18s var(--eo-ease);
 }
-.people-av[data-kind='agent'] { border-radius: 8px; corner-shape: squircle; }
+.people-av[data-kind='agent'] { border-radius: 8px; corner-shape: var(--corner-g3, superellipse(1.6)); }
 .people-av.is-dots-icon { background: transparent; border-radius: 50%; box-shadow: none; }
 .people-av.is-dots-icon svg { filter: drop-shadow(0 1px 2px rgb(30 25 60 / 0.3)); }
 .people-av.is-dots-icon svg { width: 26px; height: 26px; display: block; }
@@ -329,7 +329,7 @@ body.vscode-light:not(.vscode-high-contrast-light) .rail::before {
    button under it renames, relocates and lists. */
 .project-toolbar.is-rail { flex-direction: column; align-items: center; gap: 6px; margin: auto 0; max-width: none; pointer-events: none; }
 .project-toolbar.is-rail > * { pointer-events: auto; }
-.project-toolbar.is-rail .project-picker { width: 100%; box-sizing: border-box; padding: 5px 6px; border-radius: 12px; corner-shape: squircle; text-align: center; font-size: 10px; color: var(--text-secondary); }
+.project-toolbar.is-rail .project-picker { width: 100%; box-sizing: border-box; padding: 5px 6px; border-radius: 12px; corner-shape: var(--corner-g3, superellipse(1.6)); text-align: center; font-size: 10px; color: var(--text-secondary); }
 .project-pill { display: none; }
 .project-toolbar.is-rail .project-pill {
   --tile-r: 9px;
@@ -343,7 +343,7 @@ body.vscode-light:not(.vscode-high-contrast-light) .rail::before {
   padding: 4px 3px;
   border: 1px solid var(--passive-border, var(--eo-border));
   border-radius: calc(var(--tile-r) + var(--pad) + 2px);
-  corner-shape: squircle;
+  corner-shape: var(--corner-g3, superellipse(1.6));
   background: var(--passive-top, none), var(--rail-pill);
   box-shadow: var(--passive-shadow, inset 0 1px 0 rgb(var(--sheen) / 0.05));
   transition: border-color 0.2s var(--eo-ease), box-shadow 0.25s var(--eo-ease);
@@ -408,7 +408,7 @@ body.vscode-light:not(.vscode-high-contrast-light) .rail::before {
 .project-mark { position: relative; z-index: 1; display: grid; place-items: center; font: 700 12.5px var(--font-text); letter-spacing: -0.025em; color: hsl(var(--hue, 220) 72% var(--mark-l, 80%)); }
 .project-mark svg { width: 15px; height: 15px; }
 /* A favicon replaces the initials once it has loaded. */
-.project-icon { display: block; width: 23px; height: 23px; object-fit: contain; border-radius: 5.5px; corner-shape: squircle; pointer-events: none; user-select: none; }
+.project-icon { display: block; width: 23px; height: 23px; object-fit: contain; border-radius: 5.5px; corner-shape: var(--corner-g3, superellipse(1.6)); pointer-events: none; user-select: none; }
 /* Dark artwork needs a light backing in every IDE theme. */
 .project-icon.is-dark { box-sizing: border-box; padding: 2px; background: rgb(var(--sheen) / 0.9); }
 .is-add .project-tile { --rim: rgb(var(--ink) / 0.1); }
@@ -418,14 +418,19 @@ body.vscode-light:not(.vscode-high-contrast-light) .rail::before {
 .is-all .project-mark { color: var(--text-secondary); }
 .project-overflow-live { position: absolute; top: -2px; right: -2px; width: 7px; height: 7px; border-radius: 50%; background: var(--success, #34c759); border: 1.5px solid var(--rail-pill); pointer-events: none; translate: calc(var(--dock-x, 0px) + var(--dock-pad, 0px) * 0.5) calc(var(--dock-pad, 0px) * -1); }
 /* All projects — Split Directory (V1): left scope/folder rail + flat hairline-ruled directory table + inline create strip. */
+#projectsModal.pd-modal {
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
 #projectsModal.pd-modal .fs-modal-sheet {
-  width: min(1120px, calc(100vw - 32px));
+  width: min(1120px, 100%);
   max-width: 1120px;
-  height: min(720px, calc(100dvh - 40px));
-  max-height: calc(100dvh - 32px);
+  height: min(720px, 100%);
+  max-height: 100%;
   padding: 0;
   border-radius: 16px;
-  corner-shape: squircle;
+  corner-shape: var(--corner-g3, superellipse(1.6));
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -515,7 +520,7 @@ body.vscode-light .pd-rail {
   padding: 0 8px;
   border: 0;
   border-radius: 7px;
-  corner-shape: squircle;
+  corner-shape: var(--corner-g3, superellipse(1.6));
   background: transparent;
   color: var(--text-secondary);
   font: 450 12.5px/1.2 var(--font-text);
@@ -626,7 +631,7 @@ body.vscode-light .pd-topbar { border-bottom-color: rgba(15, 23, 42, 0.09); }
   height: 34px;
   padding: 0 10px 0 32px;
   border-radius: 9px;
-  corner-shape: squircle;
+  corner-shape: var(--corner-g3, superellipse(1.6));
   border: 1px solid rgb(var(--ink) / 0.09);
   background: rgb(var(--ink) / 0.035);
   color: var(--text-primary);
@@ -642,7 +647,7 @@ body.vscode-light .pd-topbar { border-bottom-color: rgba(15, 23, 42, 0.09); }
   height: 34px;
   padding: 0 12px;
   border-radius: 9px;
-  corner-shape: squircle;
+  corner-shape: var(--corner-g3, superellipse(1.6));
   border: 1px solid rgb(var(--ink) / 0.09);
   background: rgb(var(--ink) / 0.035);
   color: var(--text-primary);
@@ -710,7 +715,7 @@ body.vscode-light .pd-topbar { border-bottom-color: rgba(15, 23, 42, 0.09); }
   margin: 12px 18px 2px;
   padding: 10px 12px;
   border-radius: 10px;
-  corner-shape: squircle;
+  corner-shape: var(--corner-g3, superellipse(1.6));
   background: color-mix(in srgb, var(--accent, #2563eb) 9%, transparent);
   border: 1px solid color-mix(in srgb, var(--accent, #2563eb) 28%, transparent);
   display: flex;
@@ -730,7 +735,7 @@ body.vscode-light .pd-topbar { border-bottom-color: rgba(15, 23, 42, 0.09); }
   color: var(--text-primary);
   font: 550 13px/1 var(--font-text);
 }
-body.vscode-light .pd-qc-input { background: rgba(255, 255, 255, 0.8); }
+body.vscode-light .pd-qc-input { background: rgb(var(--sheen) / 0.8); }
 .pd-qc-input:focus { outline: none; border-color: var(--accent); }
 .pd-qc-path {
   padding-left: 2px;
@@ -827,7 +832,7 @@ body.vscode-light .project-gallery-card { border-bottom-color: rgba(15, 23, 42, 
   height: 28px;
   flex: none;
   border-radius: 8px;
-  corner-shape: squircle;
+  corner-shape: var(--corner-g3, superellipse(1.6));
   font: 700 11px/1 var(--font-text);
   letter-spacing: -0.02em;
   background: hsl(var(--hue, 220) 48% 36%);
@@ -942,7 +947,8 @@ body.vscode-light .project-gallery-card { border-bottom-color: rgba(15, 23, 42, 
   .pd-col-folder, .pd-col-scope { display: none; }
 }
 @media (max-width: 680px) {
-  #projectsModal.pd-modal .fs-modal-sheet { width: calc(100vw - 16px); height: calc(100dvh - 16px); }
+  #projectsModal.pd-modal { padding: 8px; }
+  #projectsModal.pd-modal .fs-modal-sheet { width: 100%; height: 100%; }
   .pd-shell { grid-template-columns: 1fr; }
   .pd-rail { display: none; }
   .pd-narrow-bar { display: flex; }
@@ -1041,13 +1047,13 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .rail .ring:h
 .project-peek-sub { flex: 0 0 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 400 10px/1.15 var(--font-text); color: var(--text-secondary); }
 .project-item:is(:hover, .is-editing) .project-peek-text { opacity: 1; translate: 0 0; transition: opacity 0.14s var(--eo-ease) 0.04s, translate 0.24s cubic-bezier(0.34, 1.4, 0.5, 1) 0.1s, background 0.15s var(--eo-ease), color 0.15s var(--eo-ease); }
 .project-peek-mark { position: absolute; top: 0; right: 0; width: 42px; height: 42px; display: grid; place-items: center; transition: scale 0.32s cubic-bezier(0.34, 1.56, 0.64, 1); }
-.project-peek-mark .project-icon { width: 26px; height: 26px; border-radius: 6.5px; corner-shape: squircle; }
+.project-peek-mark .project-icon { width: 26px; height: 26px; border-radius: 6.5px; corner-shape: var(--corner-g3, superellipse(1.6)); }
 .project-peek-mark .project-mark { font-size: 14px; }
 .project-peek-mark .project-mark svg { width: 17px; height: 17px; }
 .project-peek-mark .project-folder-grid { grid-template-columns: repeat(2, 11px); grid-template-rows: repeat(2, 11px); gap: 2.5px; }
-.project-peek-mark .project-folder-cell { width: 11px; height: 11px; border-radius: 3px; corner-shape: squircle; }
+.project-peek-mark .project-folder-cell { width: 11px; height: 11px; border-radius: 3px; corner-shape: var(--corner-g3, superellipse(1.6)); }
 .project-peek-mark .project-folder-cell .project-mark { font-size: 6px; }
-.project-peek-mark .project-folder-cell .project-icon { width: 9px; height: 9px; border-radius: 2px; corner-shape: squircle; }
+.project-peek-mark .project-folder-cell .project-icon { width: 9px; height: 9px; border-radius: 2px; corner-shape: var(--corner-g3, superellipse(1.6)); }
 .project-peek-mark .project-folder-open-mark svg,
 .project-peek-mark .project-folder-empty-mark svg { width: 16px; height: 16px; }
 .project-item:is(:hover, .is-editing) .project-peek-mark { scale: 1.06; }
@@ -1062,7 +1068,7 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .rail .ring:h
   box-sizing: border-box;
   padding: 0 3px;
   border-radius: 12px;
-  corner-shape: squircle;
+  corner-shape: var(--corner-g3, superellipse(1.6));
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1193,7 +1199,7 @@ body.vscode-light:not(.vscode-high-contrast-light) .project-chats-tray .history-
   padding: 0;
   border: 1px dashed rgb(var(--ink) / 0.22);
   border-radius: 6px;
-  corner-shape: squircle;
+  corner-shape: var(--corner-g3, superellipse(1.6));
   background: rgb(var(--ink) / 0.03);
   color: var(--text-secondary);
   cursor: pointer;
@@ -1223,7 +1229,7 @@ body.vscode-light:not(.vscode-high-contrast-light) .project-chats-tray .history-
   padding: 4px 1px 5px;
   margin: -2px -1px 2px;
   border-radius: 13px;
-  corner-shape: squircle;
+  corner-shape: var(--corner-g3, superellipse(1.6));
   background: rgb(var(--ink) / 0.055);
   box-shadow: inset 0 0 0 1px rgb(var(--ink) / 0.12);
 }
@@ -1251,12 +1257,12 @@ body.vscode-light:not(.vscode-high-contrast-light) .project-chats-tray .history-
   display: grid;
   place-items: center;
   border-radius: 3px;
-  corner-shape: squircle;
+  corner-shape: var(--corner-g3, superellipse(1.6));
   overflow: hidden;
   background: rgb(var(--ink) / 0.07);
 }
 .project-folder-cell .project-mark { font-size: 6px; line-height: 1; letter-spacing: -0.02em; }
-.project-folder-cell .project-icon { width: 9px; height: 9px; border-radius: 2px; corner-shape: squircle; padding: 0; }
+.project-folder-cell .project-icon { width: 9px; height: 9px; border-radius: 2px; corner-shape: var(--corner-g3, superellipse(1.6)); padding: 0; }
 .project-folder-empty-mark,
 .project-folder-open-mark { position: relative; z-index: 1; display: grid; place-items: center; width: 17px; height: 17px; color: var(--text-primary); }
 .project-folder-empty-mark { opacity: 0.72; }
@@ -1277,8 +1283,8 @@ html.is-rail-dragging, html.is-rail-dragging * { cursor: grabbing !important; us
 .project-item.is-drop-hold > .project-tile { --rim: color-mix(in srgb, var(--accent) 60%, transparent); scale: 1.05; }
 .project-item.is-drop-beside > .project-tile { --rim: color-mix(in srgb, var(--accent) 45%, rgb(var(--ink) / 0.2)); }
 /* The open folder taking the drop is tinted; the one being left gets a dashed outline. */
-.project-folder-group.is-drop-into { background: color-mix(in srgb, var(--accent) 10%, transparent); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 60%, transparent); border-radius: 14px; corner-shape: squircle; }
-.project-folder-group.is-drop-leaving { outline: 1.5px dashed rgb(var(--ink) / 0.32); outline-offset: -1.5px; border-radius: 14px; corner-shape: squircle; }
+.project-folder-group.is-drop-into { background: color-mix(in srgb, var(--accent) 10%, transparent); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 60%, transparent); border-radius: 14px; corner-shape: var(--corner-g3, superellipse(1.6)); }
+.project-folder-group.is-drop-leaving { outline: 1.5px dashed rgb(var(--ink) / 0.32); outline-offset: -1.5px; border-radius: 14px; corner-shape: var(--corner-g3, superellipse(1.6)); }
 .project-pill.is-drop-top { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 60%, transparent), var(--passive-shadow, none); }
 
 .rail-drag-ghost { position: fixed; left: 0; top: 0; z-index: 10000; width: 34px; height: 34px; pointer-events: none; will-change: transform; }
@@ -1289,7 +1295,7 @@ html.is-rail-dragging, html.is-rail-dragging * { cursor: grabbing !important; us
   rotate: -5deg; scale: 1.06;
   color: var(--text-primary);
 }
-.rail-drag-ghost::before { content: ''; position: absolute; inset: 3px; border-radius: 11px; corner-shape: squircle; box-shadow: 0 10px 22px rgb(0 0 0 / calc(0.38 * var(--shadow-k, 1))); rotate: -5deg; }
+.rail-drag-ghost::before { content: ''; position: absolute; inset: 3px; border-radius: 11px; corner-shape: var(--corner-g3, superellipse(1.6)); box-shadow: 0 10px 22px rgb(0 0 0 / calc(0.38 * var(--shadow-k, 1))); rotate: -5deg; }
 .rail-drag-chip::before { content: ''; position: absolute; inset: 1.5px; background: var(--rail-tile-hover); clip-path: url(#squircle); }
 .rail-drag-chip > * { position: relative; z-index: 1; }
 .rail-drag-chip .agent-logo { width: 18px; height: 18px; display: block; }
@@ -1297,14 +1303,14 @@ html.is-rail-dragging, html.is-rail-dragging * { cursor: grabbing !important; us
 .rail-drag-chip .slot-mark { width: 18px; height: 18px; }
 .rail-drag-ghost[data-kind='chat'] .rail-drag-chip {
   border-radius: 10px;
-  corner-shape: squircle;
+  corner-shape: var(--corner-g3, superellipse(1.6));
   clip-path: none;
   rotate: -3deg;
   scale: 1.02;
 }
 .rail-drag-ghost[data-kind='chat'] .rail-drag-chip::before {
   border-radius: 8.5px;
-  corner-shape: squircle;
+  corner-shape: var(--corner-g3, superellipse(1.6));
   clip-path: none;
 }
 .rail-drag-ghost[data-tone='none'] .rail-drag-chip { background: rgb(var(--ink) / 0.3); }
@@ -1314,12 +1320,12 @@ html.is-rail-dragging, html.is-rail-dragging * { cursor: grabbing !important; us
   display: flex; align-items: center; gap: 8px;
   max-width: 270px; padding: 7px 12px 7px 9px;
   border-radius: 13px;
-  corner-shape: squircle;
+  corner-shape: var(--corner-g3, superellipse(1.6));
   color: var(--text-primary);
   font: 600 12px/1.3 var(--font-text);
 }
 .rail-drag-ghost.is-flipped .rail-drag-caption { left: auto; right: 44px; }
-.rail-drag-icon { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 7px; corner-shape: squircle; color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.rail-drag-icon { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 7px; corner-shape: var(--corner-g3, superellipse(1.6)); color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
 .rail-drag-icon svg { width: 15px; height: 15px; display: block; }
 .rail-drag-caption[data-tone='none'] .rail-drag-icon { color: var(--text-secondary); background: rgb(var(--ink) / 0.08); }
 .rail-drag-caption[data-tone='none'] .rail-drag-title { color: var(--text-secondary); }
@@ -1368,7 +1374,7 @@ html.is-rail-dragging, html.is-rail-dragging * { cursor: grabbing !important; us
   padding: 12px;
   border: 1px solid rgb(var(--ink) / 0.1);
   border-radius: 10px;
-  corner-shape: squircle;
+  corner-shape: var(--corner-g3, superellipse(1.6));
   background: rgb(var(--ink) / 0.035);
   display: flex;
   flex-direction: column;
@@ -1393,7 +1399,7 @@ html.is-rail-dragging, html.is-rail-dragging * { cursor: grabbing !important; us
 }
 .project-folder-pick input { margin: 0; accent-color: var(--accent); }
 .project-folder-pick .project-mark { font-size: 10px; }
-.project-folder-pick .project-icon { width: 14px; height: 14px; border-radius: 3px; corner-shape: squircle; }
+.project-folder-pick .project-icon { width: 14px; height: 14px; border-radius: 3px; corner-shape: var(--corner-g3, superellipse(1.6)); }
 .project-folder-pick.is-picked {
   border-color: color-mix(in srgb, var(--accent) 55%, var(--eo-border));
   background: color-mix(in srgb, var(--accent) 12%, var(--rail-tile));
@@ -1425,7 +1431,7 @@ html.is-rail-dragging, html.is-rail-dragging * { cursor: grabbing !important; us
   display: grid;
   place-items: center;
   border-radius: 6px;
-  corner-shape: squircle;
+  corner-shape: var(--corner-g3, superellipse(1.6));
   background: rgb(var(--ink) / 0.06);
 }
 .project-folder-card-title { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
@@ -1442,7 +1448,7 @@ html.is-rail-dragging, html.is-rail-dragging * { cursor: grabbing !important; us
 }
 .project-rename {
   width: 100%; min-width: 0; box-sizing: border-box; padding: 4px 8px; border: 1px solid var(--accent, #64d2ff); border-radius: 8px;
- corner-shape: squircle;
+ corner-shape: var(--corner-g3, superellipse(1.6));
   background: rgb(var(--ink) / 0.07); color: var(--text-primary); font: inherit; letter-spacing: inherit; outline: 0;
 }
 .project-peek.is-active .project-peek-text { color: var(--text-primary); }
@@ -1502,7 +1508,7 @@ html.is-rail-dragging, html.is-rail-dragging * { cursor: grabbing !important; us
   height: auto;
   padding: 7px 2px 6px;
   border-radius: 16px;
-  corner-shape: squircle;
+  corner-shape: var(--corner-g3, superellipse(1.6));
 }
 .launcher-actions .round-btn-queue.is-pill .queue-countdown {
   display: grid;
@@ -1551,7 +1557,7 @@ html.is-rail-dragging, html.is-rail-dragging * { cursor: grabbing !important; us
   gap: 8px;
   padding: 4px 36px 4px 12px; /* the right padding keeps the icon clear */
   border-radius: 15px;
-  corner-shape: squircle; /* top-right arc shares the 30px button's centre */
+  corner-shape: var(--corner-g3, superellipse(1.6)); /* top-right arc shares the 30px button's centre */
   text-align: left;
   cursor: default;
   pointer-events: none;
@@ -2106,7 +2112,7 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .model-card.i
   padding: var(--pad);
   border: 1px solid var(--passive-border, var(--eo-border));
   border-radius: calc(var(--tile-r) + var(--pad) + 1px);
-  corner-shape: squircle;
+  corner-shape: var(--corner-g3, superellipse(1.6));
   background: var(--passive-top, none), var(--rail-pill);
   box-shadow: var(--passive-shadow, inset 0 1px 0 rgb(var(--sheen) / 0.05));
 }
@@ -2114,7 +2120,7 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .model-card.i
 
 /* Match the loaded project and recent tiles, using the chat/usage shimmer. */
 .rail-skeleton { pointer-events: none; }
-.rail-skeleton-tile { width: 34px; height: 34px; border-radius: 9px; corner-shape: squircle; clip-path: url(#squircle); }
+.rail-skeleton-tile { width: 34px; height: 34px; border-radius: 9px; corner-shape: var(--corner-g3, superellipse(1.6)); clip-path: url(#squircle); }
 .rail-skeleton .history-row.skeleton { height: 46px; border-radius: 0; background: var(--skeleton-bg); cursor: default; }
 .rail-skeleton .history-row::before { content: none; }
 
@@ -2216,7 +2222,7 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .model-card.i
   height: 14px;
   padding: 0 3px;
   border-radius: 99px;
-  corner-shape: squircle;
+  corner-shape: var(--corner-g3, superellipse(1.6));
   background: #f59e0b;
   color: #141416;
   font: 700 9.5px/14px var(--font-text);
@@ -2410,7 +2416,7 @@ body.vscode-light:not(.vscode-high-contrast-light) .history-item:is(:hover, :foc
   padding: 1px 6px;
   border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
   border-radius: 6px;
-  corner-shape: squircle;
+  corner-shape: var(--corner-g3, superellipse(1.6));
   background: rgb(var(--panel-deep) / 0.72);
   color: var(--text-primary);
   font: 600 12.5px/1.3 var(--font-text);
@@ -2423,7 +2429,7 @@ body.vscode-light:not(.vscode-high-contrast-light) .history-item:is(:hover, :foc
 }
 .clanker-confirm-dialog {
   width: min(320px, 100%); padding: 16px; border: 1px solid var(--eo-border, rgb(255 255 255 / 0.14)); border-radius: 16px;
- corner-shape: squircle;
+ corner-shape: var(--corner-g3, superellipse(1.6));
   background: rgb(var(--panel, 28 28 32) / 0.94); color: var(--text-primary, #f5f5f7);
   -webkit-backdrop-filter: blur(24px) saturate(180%); backdrop-filter: blur(24px) saturate(180%);
   box-shadow: 0 20px 48px rgb(0 0 0 / 0.52);
@@ -2453,15 +2459,15 @@ body.vscode-light:not(.vscode-high-contrast-light) .history-item:is(:hover, :foc
 .history-peek-meta { display: flex; align-items: baseline; gap: 6px; font: 400 11.5px/1.3 var(--font-text); white-space: nowrap; }
 .history-peek-icons { flex: none; align-self: center; display: inline-flex; margin-right: -1px; }
 .history-peek-icons:empty { display: none; }
-.history-peek-icons .history-project-icon { --card-fill: var(--charcoal); width: 16px; height: 16px; border-radius: 5px; corner-shape: squircle; }
+.history-peek-icons .history-project-icon { --card-fill: var(--charcoal); width: 16px; height: 16px; border-radius: 5px; corner-shape: var(--corner-g3, superellipse(1.6)); }
 .history-peek-icons .history-project-icon + .history-project-icon { margin-left: -6px; }
 .history-peek-icons .project-mark { font-size: 7px; }
-.history-peek-icons .project-icon { width: 12px; height: 12px; border-radius: 3px; corner-shape: squircle; }
+.history-peek-icons .project-icon { width: 12px; height: 12px; border-radius: 3px; corner-shape: var(--corner-g3, superellipse(1.6)); }
 .history-peek-icons .project-icon.is-dark { padding: 1.5px; }
 /* The project as a tile's main mark (and the peek's, at its right end): the same chip, at the size of a provider logo's footprint. */
-.history-project-icon.is-tile { --card-fill: transparent; width: 26px; height: 26px; border-radius: 8px; corner-shape: squircle; box-shadow: inset 0 0 0 1px rgb(var(--ink) / 0.12); }
+.history-project-icon.is-tile { --card-fill: transparent; width: 26px; height: 26px; border-radius: 8px; corner-shape: var(--corner-g3, superellipse(1.6)); box-shadow: inset 0 0 0 1px rgb(var(--ink) / 0.12); }
 .history-project-icon.is-tile .project-mark { font-size: 11px; }
-.history-project-icon.is-tile .project-icon { width: 20px; height: 20px; border-radius: 5px; corner-shape: squircle; }
+.history-project-icon.is-tile .project-icon { width: 20px; height: 20px; border-radius: 5px; corner-shape: var(--corner-g3, superellipse(1.6)); }
 .history-project-icon.is-tile .project-icon.is-dark { padding: 2.5px; }
 .history-peek-project { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; font-weight: 600; color: var(--text-primary); opacity: 0.88; }
 .history-peek-project:empty { display: none; }
@@ -2516,7 +2522,7 @@ body.vscode-light:not(.vscode-high-contrast-light) .history-item:is(:hover, :foc
   display: grid;
   place-items: center;
   border-radius: 3.5px;
-  corner-shape: squircle;
+  corner-shape: var(--corner-g3, superellipse(1.6));
   overflow: hidden;
   background: rgb(var(--ink) / 0.06);
 }
@@ -2524,11 +2530,11 @@ body.vscode-light:not(.vscode-high-contrast-light) .history-item:is(:hover, :foc
   width: 12px;
   height: 12px;
   border-radius: 3.5px;
-  corner-shape: squircle;
+  corner-shape: var(--corner-g3, superellipse(1.6));
   box-shadow: none;
 }
 .folder-mini-cell .history-project-icon.is-tile .project-mark { font-size: 6px; line-height: 1; }
-.folder-mini-cell .history-project-icon.is-tile .project-icon { width: 10px; height: 10px; border-radius: 2px; corner-shape: squircle; padding: 0; }
+.folder-mini-cell .history-project-icon.is-tile .project-icon { width: 10px; height: 10px; border-radius: 2px; corner-shape: var(--corner-g3, superellipse(1.6)); padding: 0; }
 .folder-mini-cell .agent-logo,
 .folder-mini-cell .agent-mark svg,
 .folder-mini-cell .context-mark svg { width: 10px; height: 10px; }
@@ -2555,7 +2561,7 @@ body.vscode-light:not(.vscode-high-contrast-light) .history-item:is(:hover, :foc
   padding: 4px 4px 8px;
   margin: -4px -4px 4px;
   border-radius: 13px;
-  corner-shape: squircle;
+  corner-shape: var(--corner-g3, superellipse(1.6));
   background: rgb(var(--ink) / 0.065);
   box-shadow: inset 0 0 0 1px rgb(var(--ink) / 0.13);
   overflow: visible;
@@ -2640,7 +2646,7 @@ body.vscode-light:not(.vscode-high-contrast-light) .history-item:is(:hover, :foc
   border-radius: 0;
   background: none;
 }
-.project-folder-card.is-sub.is-drop-target { outline-offset: 0; background: color-mix(in srgb, var(--accent) 8%, transparent); border-radius: 8px; corner-shape: squircle; }
+.project-folder-card.is-sub.is-drop-target { outline-offset: 0; background: color-mix(in srgb, var(--accent) 8%, transparent); border-radius: 8px; corner-shape: var(--corner-g3, superellipse(1.6)); }
 .project-folder-card.is-sub .project-folder-card-title strong { font-weight: 550; }
 .project-folder-parent.cs-select { flex: 0 1 190px; height: 32px; min-width: 0; }
 
@@ -2652,14 +2658,14 @@ body.has-rail .rail .rail-top .launcher-actions > button.round-btn {
   box-shadow: none;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
-  corner-shape: squircle;
+  corner-shape: var(--corner-g3, superellipse(1.6));
 }
 body.has-rail .rail .rail-top .launcher-actions > button.round-btn:is(:hover, :focus-visible, [aria-expanded='true']) {
   background: rgb(var(--ink) / 0.075);
 }
 .rail-more[aria-expanded='true'] .round-btn-tip { display: none; }
 body .rail .launcher-actions > .round-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.launcher-actions.is-drop-ready { outline: 1px dashed var(--accent); border-radius: 8px; corner-shape: squircle; }
+.launcher-actions.is-drop-ready { outline: 1px dashed var(--accent); border-radius: 8px; corner-shape: var(--corner-g3, superellipse(1.6)); }
 .rail-context-divider { width: 14px; height: 1px; background: var(--eo-border); }
 .rail .launcher-actions > :is(.needs-refresh, .has-replies) { color: var(--accent); }
 .rail-reply-badge {
@@ -2668,7 +2674,7 @@ body .rail .launcher-actions > .round-btn:focus-visible { outline: 2px solid var
   min-width: 13px;
   padding-inline: 2px;
   border-radius: 7px;
-  corner-shape: squircle;
+  corner-shape: var(--corner-g3, superellipse(1.6));
   background: var(--accent);
   color: var(--text-on-accent, white);
   text-align: center;
@@ -2688,7 +2694,7 @@ body .rail .launcher-actions > .round-btn:focus-visible { outline: 2px solid var
   padding: 5px;
   border: 1px solid var(--eo-border);
   border-radius: 12px;
-  corner-shape: squircle;
+  corner-shape: var(--corner-g3, superellipse(1.6));
   background: var(--popup-surface);
   color: var(--text-primary);
   box-shadow: var(--shadow-modal);
@@ -2700,13 +2706,13 @@ body .rail .launcher-actions > .round-btn:focus-visible { outline: 2px solid var
   color: var(--text-tertiary);
   font: 600 10.5px/1.3 var(--font-text);
 }
-.rail-menu-row { display: flex; align-items: stretch; min-height: 28px; border-radius: 6px; corner-shape: squircle; }
+.rail-menu-row { display: flex; align-items: stretch; min-height: 28px; border-radius: 6px; corner-shape: var(--corner-g3, superellipse(1.6)); }
 .rail-menu-row:is(:hover, .is-moving) { background: rgb(var(--ink) / 0.07); }
 .rail-menu-row.is-moving { outline: 1px solid var(--accent); }
 .rail-menu-action, .rail-menu-pin {
   border: 0;
   border-radius: 6px;
-  corner-shape: squircle;
+  corner-shape: var(--corner-g3, superellipse(1.6));
   background: transparent;
   color: inherit;
   font: inherit;

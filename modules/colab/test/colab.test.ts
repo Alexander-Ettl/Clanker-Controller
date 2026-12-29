@@ -6,10 +6,13 @@ const fs = require('node:fs') as typeof import('node:fs');
 const os = require('node:os') as typeof import('node:os');
 const path = require('node:path') as typeof import('node:path');
 const { EventEmitter } = require('node:events') as typeof import('node:events');
+const { PassThrough } = require('node:stream') as typeof import('node:stream');
 
 const accounts = require('../src/accounts.ts');
 const render = require('../src/blender-render.ts');
+const cadBuild = require('../src/cad-build.ts');
 const { main } = require('../src/main.ts');
+const cadLive = require('../../../extensions/chat/lib/cad-live-preview.ts');
 
 /** Minimal ustar writer for testing pure-Node tar extraction without external `tar`. */
 function makeTar(entries: Array<{ name: string; data: Buffer }>): Buffer {
@@ -243,6 +246,146 @@ test('CLI help and accounts JSON subcommands succeed', async () => {
     assert.equal(await main(['colab', '--help'], env), 0);
     assert.equal(await main(['colab', 'accounts', '--json'], env), 0);
     assert.equal(await main(['colab', 'jobs', '--json'], env), 0);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('colab cad runs build123d on Colab CPU, extracts .step/.3mf/.stl, supports warm --keep sessions, and triggers inline 3D preview', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-colab-cad-'));
+  try {
+    const env = { ...process.env, CLANKER_COLAB_HOME: path.join(root, 'colab') };
+    seedAccounts(env, ['acct1']);
+    const script = path.join(root, 'bracket.py');
+    const helper = path.join(root, 'dims.py');
+    fs.writeFileSync(script, 'from build123d import Box\nresult = Box(40, 30, 12)\n');
+    fs.writeFileSync(helper, 'W = 40\n');
+    const outDir = path.join(root, 'models');
+
+    const activeSessions = new Set<string>();
+    const newCalls: string[][] = [];
+    const uploadedFiles: string[] = [];
+
+    const fakeSpawn: any = (_bin: string, args: string[]) => {
+      const proc = new EventEmitter() as any;
+      proc.stdout = new PassThrough();
+      proc.stderr = new PassThrough();
+      proc.kill = () => {};
+
+      const subIdx = args.findIndex((a) => ['new', 'upload', 'exec', 'download', 'stop'].includes(a));
+      const sub = subIdx >= 0 ? args[subIdx] : '';
+      const sIdx = args.indexOf('-s');
+      const session = sIdx >= 0 ? args[sIdx + 1] : '';
+
+      setImmediate(() => {
+        if (sub === 'new') {
+          newCalls.push(args);
+          activeSessions.add(session);
+          proc.emit('close', 0);
+          return;
+        }
+        if (sub === 'upload') {
+          uploadedFiles.push(args[args.length - 1]);
+          proc.emit('close', 0);
+          return;
+        }
+        if (sub === 'exec') {
+          const codeIdx = args.indexOf('-c');
+          if (codeIdx >= 0 && args[codeIdx + 1].includes('CLANKER_ALIVE')) {
+            if (activeSessions.has(session)) {
+              proc.stdout.write('CLANKER_ALIVE\n');
+              proc.emit('close', 0);
+            } else {
+              proc.emit('close', 1);
+            }
+            return;
+          }
+          proc.stdout.write('CLANKER_STAGE Installing build123d on Colab\n');
+          proc.stdout.write('CLANKER_CAD_OUT bracket.step 32\n');
+          proc.stdout.write('CLANKER_CAD_OUT bracket.3mf 16\n');
+          proc.emit('close', 0);
+          return;
+        }
+        if (sub === 'download') {
+          const destTar = args[args.length - 1];
+          const manifest = JSON.stringify({
+            script: 'bracket.py',
+            elapsedSec: 2.1,
+            autoExportedVar: 'result',
+            boundsMm: { min: [0, 0, 0], max: [40, 30, 12], size: [40, 30, 12] },
+            solids: 1,
+            volumeMm3: 14400,
+          });
+          fs.writeFileSync(destTar, makeTar([
+            { name: 'bracket.step', data: Buffer.from('ISO-10303-21;\nEND-ISO-10303-21;\n') },
+            { name: 'bracket.3mf', data: Buffer.from('PK\x03\x04fake3mf') },
+            { name: '_clanker_cad_manifest.json', data: Buffer.from(manifest) },
+          ]));
+          proc.emit('close', 0);
+          return;
+        }
+        if (sub === 'stop') {
+          activeSessions.delete(session);
+          proc.emit('close', 0);
+          return;
+        }
+        proc.emit('close', 1);
+      });
+      return proc;
+    };
+
+    // 1. Default run: CPU runtime (no --gpu), uploads script + helper, extracts files, tears down VM
+    const stages: string[] = [];
+    const res1 = await cadBuild.runColabCad(
+      { script, out: outDir, formats: ['step', '3mf'], include: [helper] },
+      { env, colabBin: '/fake/colab', spawnImpl: fakeSpawn, onStage: (s: string) => stages.push(s) },
+    );
+    assert.equal(res1.ok, true);
+    assert.equal(res1.keptSession, false);
+    assert.equal(activeSessions.size, 0, 'VM stopped automatically when --keep is not set');
+    assert.equal(newCalls[0].includes('--gpu'), false, 'defaults to lightweight CPU runtime');
+    assert.deepEqual(uploadedFiles, ['/content/work/bracket.py', '/content/work/dims.py']);
+    assert.equal(path.basename(res1.primaryFile), 'bracket.step');
+    assert.equal(fs.existsSync(path.join(outDir, 'bracket.step')), true);
+    assert.equal(fs.existsSync(path.join(outDir, 'bracket.3mf')), true);
+    assert.deepEqual(res1.boundsMm?.size, [40, 30, 12]);
+    assert.ok(stages.some((s) => /Installing build123d/i.test(s)));
+
+    // 2. Warm session run (--keep): first call creates session and keeps it, second call reuses without colab new
+    const outFile = path.join(outDir, 'v2.step');
+    const res2 = await cadBuild.runColabCad(
+      { script, out: outFile, keep: true, session: 'warm-cad' },
+      { env, colabBin: '/fake/colab', spawnImpl: fakeSpawn },
+    );
+    assert.equal(res2.keptSession, true);
+    assert.equal(activeSessions.has('warm-cad'), true);
+    assert.equal(newCalls.length, 2);
+
+    const res3 = await cadBuild.runColabCad(
+      { script, out: outFile, keep: true, session: 'warm-cad' },
+      { env, colabBin: '/fake/colab', spawnImpl: fakeSpawn },
+    );
+    assert.equal(res3.ok, true);
+    assert.equal(newCalls.length, 2, 'second warm run reused live session without calling colab new');
+
+    // 3. cad-live-preview detects `clanker-preview colab cad` and opens exported .step inline in Clanker
+    const tracker = cadLive.createCadLiveTracker();
+    const start = cadLive.detectCadActivityStart(
+      { name: 'Bash', command: `clanker-preview colab cad "${script}" --out "${outFile}"`, toolId: 't1' },
+      tracker,
+    );
+    assert.ok(start);
+    assert.equal(start.engine, 'build123d');
+    assert.equal(start.stepLabel, 'Building CAD on Colab');
+
+    const artifact = cadLive.detectCadArtifact(
+      { name: 'Bash', command: `clanker-preview colab cad "${script}" --out "${outFile}"`, toolId: 't1', output: `Built on Colab:\n  ${outFile} (0.1 KB)\n` },
+      tracker,
+      root,
+    );
+    assert.ok(artifact);
+    assert.equal(artifact.kind, '3d');
+    assert.equal(path.resolve(artifact.filePath), path.resolve(outFile));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

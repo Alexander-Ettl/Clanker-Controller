@@ -194,7 +194,8 @@ function PhonePart({ node }: { node: Computer }) {
               </div>
             ) : (
               <div class="cs-actions">
-                <button class={`cs-btn${web.devices.length ? '' : ' is-primary'}`} type="button" disabled={phone!.busy || !web.running} onClick={() => send('phoneInvite', { nodeId: node.id, role: 'owner' })}>Add a phone or browser</button>
+                <button class="cs-btn is-primary" type="button" disabled={phone!.busy || !web.running || !web.url} onClick={() => send('phoneOpen', { nodeId: node.id })}>Open in browser</button>
+                <button class="cs-btn" type="button" disabled={phone!.busy || !web.running} onClick={() => send('phoneInvite', { nodeId: node.id, role: 'owner' })}>Add a phone or browser</button>
                 <button class="cs-btn is-quiet" type="button" disabled={phone!.busy || !web.running} onClick={() => send('phoneInvite', { nodeId: node.id, role: 'viewer' })}>Add one that only reads</button>
               </div>
             )}

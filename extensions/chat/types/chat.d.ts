@@ -41,6 +41,7 @@ export interface ChatMessage {
   hostPid?: number;
   interrupted?: boolean;
   interruptionReason?: string;
+  aiRedirect?: boolean;
   compact?: boolean;
   checkpoint?: boolean;
   contextResets?: { kind: 'native' | 'session' | 'resume' | 'drop'; title: string; detail: string; at: string }[];

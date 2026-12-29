@@ -4,7 +4,7 @@
 // or take them back, look at them, and answer a suggestion from somebody else.
 
 const { isUnreachable } = require('./remote-chat-run.ts');
-const { CLOUDS, cloudRow, isGitHub, cloudPage } = require('./cloud-place.ts');
+const { CLOUDS, cloudRow, pickPrivateCloudHub, isGitHub, cloudPage } = require('./cloud-place.ts');
 const { chatsOn, elsewhereRow, elsewhereOf, chatItem } = require('./remote-chats-elsewhere.ts');
 
 type Json = Record<string, any>;
@@ -36,11 +36,13 @@ const names = (list: string[]): string => list.slice(0, 5).join(', ') + (list.le
 function popover(host: any, panel: any, github: boolean, elsewhere: Json[] = []): Json {
   const run = host.run;
   const view = panel.view();
+  const nodes = view.nodes.map(({ id, label, host: address, platform, state, busy, problem }: Json) => ({ id, label, host: address, platform, state, busy, problem: problem?.text || '', code: problem?.code || '' }));
+  const privateHub = pickPrivateCloudHub(nodes, host.deps?.chatSync?.through?.() || '');
   return {
     type: 'placePopover', chatId: run.chat.id, current: run.placeMessage().place,
     available: view.available, error: view.error, busy: Boolean(run.turn || run.starting),
-    nodes: view.nodes.map(({ id, label, host: address, platform, state, busy, problem }: Json) => ({ id, label, host: address, platform, state, busy, problem: problem?.text || '', code: problem?.code || '' })),
-    cloud: cloudRow(github), clouds: Object.keys(CLOUDS),
+    nodes,
+    cloud: cloudRow(github, privateHub), clouds: Object.keys(CLOUDS),
     elsewhere,
   };
 }
@@ -202,14 +204,16 @@ async function queuePlaceMenu(host: any, tools: Tools): Promise<void> {
   const send = () => {
     if (host.run !== run) return;
     const view = panel.view();
+    const nodes = view.nodes.map(({ id, label, host: address, platform, state, busy, problem }: Json) => ({
+      id, label, host: address, platform, state, busy, problem: problem?.text || '', code: problem?.code || '',
+    }));
+    const privateHub = pickPrivateCloudHub(nodes, host.deps?.chatSync?.through?.() || '');
     host.panel.webview.postMessage({
       type: 'queuePlaceOptions',
       chatId: run.chat.id,
       current: run.placeMessage().place,
-      nodes: view.nodes.map(({ id, label, host: address, platform, state, busy, problem }: Json) => ({
-        id, label, host: address, platform, state, busy, problem: problem?.text || '', code: problem?.code || '',
-      })),
-      cloud: cloudRow(github),
+      nodes,
+      cloud: cloudRow(github, privateHub),
     });
   };
   send();

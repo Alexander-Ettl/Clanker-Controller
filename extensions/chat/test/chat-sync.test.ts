@@ -87,9 +87,13 @@ const scenes = [
     assert.equal(laptop.sync.status.problem, '');
     await desktop.sync.round();
     const got = desktop.store.load(made.id);
-    assert.deepEqual(texts(got), ['Build it', 'Built.']);
-    assert.deepEqual([got.messages[1].elsewhere.device, got.messages[1].elsewhere.steps, got.messages[1].agent], ['Laptop', 1, 'claude'], 'the steps stay there, and it says so');
-    assert.ok(!JSON.stringify(got).includes('xxxx'));
+    assert.deepEqual(got.messages.filter((m) => m.role === 'user' || m.role === 'assistant').map((m) => m.text), ['Build it', 'Built.']);
+    assert.deepEqual([got.messages[1].elsewhere.device, got.messages[1].elsewhere.steps, got.messages[1].agent], ['Laptop', 1, 'claude'], 'device and step metadata travel');
+    assert.equal(got.messages[2]?.role, 'tool', 'compact tool step syncs to the other computer');
+    assert.equal(got.messages[2]?.syncedFrom, 'Laptop');
+    assert.equal(got.messages[2]?.event?.name, 'Bash');
+    assert.equal(got.messages[2]?.event?.outputTruncated, 40_000);
+    assert.ok(!JSON.stringify(got).includes('xxxx'), 'heavy raw tool output never crosses the wire');
     assert.equal(got.messages[0].fromOthers, true, 'who wrote it goes along');
     assert.deepEqual([got.projectId, got.draft, got.cameFrom.device], ['p-Desktop', undefined, 'Laptop']);
     assert.match(arrivalNotice(got.cameFrom), /one changed file is only on Laptop/);
@@ -109,7 +113,7 @@ const scenes = [
     Object.assign(run.streamEngine, { start: (options) => { started = options; }, interrupt() {} });
     await run.startTurn({ text: 'Now paint it', modelId: MODEL_CATALOG.find((model) => model.agent === 'claude').id }, {});
     assert.ok(window.replays >= 1, 'the open page was brought up to date');
-    assert.deepEqual(texts(run.chat).slice(0, 5), ['Build it', 'Built.', 'And a switch', 'Added.', 'Now paint it']);
+    assert.deepEqual(run.chat.messages.filter((m) => m.role === 'user' || m.role === 'assistant').map((m) => m.text).slice(0, 5), ['Build it', 'Built.', 'And a switch', 'Added.', 'Now paint it']);
     assert.match(started.prompt, /continued from another computer \(Laptop\)/);
     assert.match(started.prompt, /Uncommitted changes from there are not here/);
     assert.match(started.prompt, /And a switch/, 'and what was said there');

@@ -319,9 +319,9 @@ const COMPETITOR_MATRIX_SEED: readonly CompetitorMatrixSeedRow[] = [
     verdict: 'Browse built-in CLIs, OpenCode and 32 ACP v1 presets in one searchable Accounts & onboarding flow with individual model discovery (explicit via OpenCode harness attribution), context/cost/quota rings, workspace-confined fs/* & terminal/* host callbacks in Rust and Node, 28-kind tool rendering and live plan checklists.',
   },
   {
-    id: 'intelligent-ui', name: 'Intelligent UI blocks (charts, calcs, sliders, sequences, heatmaps, maps)', category: 'Editor & Chat', status: 'edge', priority: '',
-    clanker: 'clanker-ui blocks · local ui-intent routing · offline lift',
-    verdict: 'Automatically detects chart, plot, calculator, metric, comparison, before/after slider, sequence diagram, heatmap, and map intent (EN/DE) and renders interactive sandboxed clanker-ui blocks inline in replies.',
+    id: 'intelligent-ui', name: 'Intelligent UI blocks & Freeform Generative UI Lab', category: 'Editor & Chat', status: 'edge', priority: '',
+    clanker: 'clanker-ui (board, cards, svg, dumbbell, calc, map) · clanker-widget Lab · DOM self-audit',
+    verdict: 'Detects chart, plot, calculator, metric, comparison, board, cards, sequence, heatmap and map intent (EN/DE), renders optional-title sandboxed clanker-ui blocks with Rust extract_present_markdown parity and zero-token DOM self-audit, and adds a Developer Freeform Lab (clanker-widget) with 1-click Promote.',
   },
   {
     id: 'status-wording', name: 'Bare status line, dot-matrix transitions & wording modes', category: 'Editor & Chat', status: 'edge', priority: '',
@@ -364,9 +364,14 @@ const COMPETITOR_MATRIX_SEED: readonly CompetitorMatrixSeedRow[] = [
     verdict: 'Renders inline Markdown formatting and clickable links (with a borderless GitHub icon for GitHub URLs) live inside the editable composer while revealing syntax markers whenever the caret enters a formatted span.',
   },
   {
-    id: 'cam-gcode-motion', name: '3D CAM / G-code simulation, CAD motion timelines & engine scenes', category: 'Editor & Chat', status: 'edge', priority: '',
-    clanker: 'Mill/lathe/laser/3D-print stock sim · motion timeline · Godot/Unity',
-    verdict: 'Simulates mill, lathe, laser, and FDM 3D-print G-code toolpaths and stock removal with real cutters, soft shadows, and collision checks alongside animated CAD motion timelines and Godot/Unity scene inspection.',
+    id: 'cam-gcode-motion', name: '3D Build & Export, offline Rapier3D physics, CAM/G-code & Cloud CAD', category: 'Editor & Chat', status: 'edge', priority: '',
+    clanker: 'Build BOM/SVG/3MF · 60 Hz Rapier3D WASM · /3d-build · colab cad · CAM/motion',
+    verdict: 'Exports BOM, 3MF/STL/STEP and 1:1 mm SVG templates, tests assemblies in an offline 60 Hz Rapier3D WASM physics sandbox, auto-imports Claude 3D Builds (/3d-build) and zero-local-install Colab build123d CAD builds inline, and simulates CAM G-code stock removal and CAD motion timelines.',
+  },
+  {
+    id: 'mid-turn-hung-recovery', name: 'Mid-turn steering & hung-command auto-recovery', category: 'Workflow & Safety', status: 'edge', priority: '',
+    clanker: 'Sidecar auto-abort · [RECOVERY DIRECTIVE] continuation',
+    verdict: 'Answers quick mid-turn questions via sidecar without stopping active work, and when asked to stop or skip a hung command auto-aborts immediately without redundant confirmation and injects a recovery directive so the resumed turn moves on instead of halting with "Stopped.".',
   },
   {
     id: 'live-voice-dictation', name: 'Live streaming voice dictation & queued replies', category: 'Editor & Chat', status: 'edge', priority: '',
@@ -374,10 +379,10 @@ const COMPETITOR_MATRIX_SEED: readonly CompetitorMatrixSeedRow[] = [
     verdict: 'Streams interim dictation straight into the composer with pause-settled punctuation (no post-LLM wait) alongside non-interrupting mid-turn reply queues.',
   },
   {
-    id: 'remote-computers-cloud', name: 'Run chats on SSH computers & provider clouds', category: 'Workflow & Safety', status: 'edge', priority: '',
-    clanker: 'Run this chat on popover · SSH hub · provider Cloud · phone & guest web',
+    id: 'remote-computers-cloud', name: 'Run chats on SSH computers, provider clouds & live workspace sync', category: 'Workflow & Safety', status: 'edge', priority: '',
+    clanker: 'Run this chat on · SSH hub · live queue/draft/presence sync · 1-click Hub Web UI',
     providers: { claude: ['yes', 'Local, Cloud & SSH'], codex: ['yes', 'Local, Worktree, Cloud & SSH'], gemini: ['part', 'Cloud / remote agent'], copilot: ['part', 'Cloud coding agent'] },
-    verdict: 'Switch any chat between This computer, provider Cloud (Claude, Codex, Antigravity, Copilot for GitHub repos), and your own Linux, Windows or macOS machines over SSH with OS tiles, inline diagnostics, diff bring-back, skill sync and phone/guest web access.',
+    verdict: 'Switch chats between This computer, provider Cloud, and SSH machines with OS tiles, inline diagnostics, diff bring-back, Rust clankerd live sync of prompt queues, drafts, active agent presence and scheduled prompts, and 1-click auto-paired Hub Web UI.',
   },
 ];
 

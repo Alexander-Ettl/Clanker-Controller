@@ -34,6 +34,7 @@ use sha2::{Digest, Sha256};
 use crate::agent_bridge_events::{b64_decode, b64_encode};
 use crate::hub::lock;
 use crate::hub_home::HubHome;
+use crate::workspace_sync::{WorkspacePut, WorkspaceStore, MAX_WORKSPACE_WAIT_MS};
 
 pub const METHOD_HUB_SHELF: &str = "clanker/hub.shelf";
 pub const ERR_SHELF: &str = "SHELF";
@@ -51,9 +52,23 @@ pub const SHELF_CAPS: &[&str] = &[
     "wip",
     "usage",
     "vault",
+    "steps",
+    "live",
+    "workspace",
 ];
 /// Maximum server-side wait for long-poll settings push (`op: "settings"` with `waitMs`).
 const MAX_SETTINGS_WAIT_MS: u64 = 25_000;
+/// Maximum server-side wait for ephemeral live-turn long-poll (`op: "livePoll"`).
+const MAX_LIVE_WAIT_MS: u64 = 25_000;
+/// Active live turns expire if the publisher stops heartbeating for 60s.
+const LIVE_TTL_MS: u64 = 60_000;
+/// Finished live turns stay briefly in RAM so viewers wake immediately and trigger permanent sync.
+const LIVE_DONE_TTL_MS: u64 = 15_000;
+const MAX_LIVE_CHATS: usize = 64;
+const MAX_LIVE_STEPS: usize = 64;
+const MAX_LIVE_TEXT_BYTES: usize = 64 * 1024;
+const MAX_LIVE_USER_BYTES: usize = 4 * 1024;
+const MAX_LIVE_STEP_BYTES: usize = 32 * 1024;
 /// Maximum raw Git bundle size accepted for ephemeral WIP handoff snapshots (6 MiB raw, ~8 MiB base64).
 pub const MAX_WIP_BUNDLE: usize = 6 * 1024 * 1024;
 const WIP_MAX_AGE: Duration = Duration::from_secs(14 * 24 * 60 * 60);
@@ -319,6 +334,11 @@ fn is_spoken_key(key: &str) -> bool {
     key.starts_with(['u', 'a']) && key[1..].starts_with(['|', '~'])
 }
 
+/// Compact tool/thought steps accompanying a spoken assistant entry (`s|<assistantKey>`).
+pub fn is_steps_key(key: &str) -> bool {
+    key.strip_prefix("s|").is_some_and(is_spoken_key)
+}
+
 impl Chat {
     fn hear(&mut self, entry: &Entry, offset: u64, len: usize) {
         self.n = self.n.max(entry.n);
@@ -502,6 +522,157 @@ pub struct VaultEnvelope {
     pub computer: String,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LiveThoughtDelta {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idx: Option<usize>,
+    #[serde(default)]
+    pub offset: usize,
+    #[serde(default)]
+    pub append: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncated: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interrupted: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LiveStepOp {
+    pub idx: usize,
+    pub step: Value,
+    /// When true, shallow-merges object fields into the existing step at `idx` instead of replacing it.
+    #[serde(default)]
+    pub patch: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LiveChatState {
+    pub id: String,
+    pub turn_id: String,
+    pub computer: String,
+    pub device: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_label: Option<String>,
+    pub started_at: u64,
+    pub updated_at: u64,
+    pub rev: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_text: Option<String>,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub steps: Vec<Value>,
+    #[serde(default)]
+    pub done: bool,
+}
+
+impl LiveChatState {
+    fn summary(&self) -> Value {
+        let mut phase = if self.done { "done" } else { "thinking" };
+        let mut tool_name: Option<&str> = None;
+        if !self.done {
+            if let Some(last) = self.steps.last() {
+                let kind = last["t"].as_str().unwrap_or("");
+                let step_done = last["dn"].as_bool().unwrap_or(true);
+                if kind == "tl" && !step_done {
+                    phase = "tool";
+                    tool_name = last["s"]
+                        .as_str()
+                        .or_else(|| last["ti"].as_str())
+                        .or_else(|| last["n"].as_str());
+                } else if kind == "th" && !step_done {
+                    phase = "thinking";
+                } else if !self.text.is_empty() {
+                    phase = "writing";
+                }
+            } else if !self.text.is_empty() {
+                phase = "writing";
+            }
+        }
+        json!({
+            "id": self.id,
+            "turnId": self.turn_id,
+            "device": self.device,
+            "agent": self.agent,
+            "modelLabel": self.model_label,
+            "startedAt": self.started_at,
+            "updatedAt": self.updated_at,
+            "rev": self.rev,
+            "phase": phase,
+            "toolName": tool_name,
+            "steps": self.steps.len(),
+            "done": self.done,
+        })
+    }
+}
+
+#[derive(Default)]
+struct LiveStore {
+    epoch: String,
+    rev: u64,
+    chats: HashMap<String, LiveChatState>,
+}
+
+impl LiveStore {
+    fn ensure_epoch(&mut self) {
+        if self.epoch.is_empty() {
+            self.epoch = crate::auth::Token::generate()
+                .map(|t| t.expose()[..12].to_owned())
+                .unwrap_or_else(|_| format!("{:x}", crate::state::now_unix_ms()));
+            self.rev = 1;
+        }
+    }
+
+    fn prune(&mut self, now: u64) -> bool {
+        let before = self.chats.len();
+        self.chats.retain(|_, entry| {
+            let ttl = if entry.done {
+                LIVE_DONE_TTL_MS
+            } else {
+                LIVE_TTL_MS
+            };
+            now.saturating_sub(entry.updated_at) <= ttl
+        });
+        let removed = self.chats.len() != before;
+        if removed {
+            self.rev += 1;
+        }
+        removed
+    }
+}
+
+fn cap_utf8_bytes(s: &mut String, max_bytes: usize) {
+    if s.len() <= max_bytes {
+        return;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s.truncate(end);
+}
+
+fn cap_thought_inline(s: &mut String, max_chars: usize) {
+    let count = s.chars().count();
+    if count <= max_chars {
+        return;
+    }
+    let head_n = (max_chars * 3) / 4;
+    let tail_n = max_chars.saturating_sub(head_n + 5);
+    let head: String = s.chars().take(head_n).collect();
+    let tail: String = s.chars().skip(count.saturating_sub(tail_n)).collect();
+    *s = format!("{}\n\n…\n\n{}", head.trim_end(), tail.trim_start());
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 enum Ask {
@@ -638,16 +809,85 @@ enum Ask {
         #[serde(default)]
         put: Option<VaultEnvelope>,
     },
+    /// Ephemeral RAM-only incremental live turn push (thoughts, tool cards, viewed-image thumbs, streaming text).
+    LivePut {
+        id: String,
+        #[serde(default, rename = "turnId")]
+        turn_id: String,
+        #[serde(default)]
+        computer: String,
+        #[serde(default)]
+        device: String,
+        #[serde(default)]
+        agent: Option<String>,
+        #[serde(default, rename = "modelLabel")]
+        model_label: Option<String>,
+        #[serde(default, rename = "startedAt")]
+        started_at: u64,
+        #[serde(default, rename = "userText")]
+        user_text: Option<String>,
+        #[serde(default)]
+        reset: bool,
+        #[serde(default, rename = "textAppend")]
+        text_append: Option<String>,
+        #[serde(default, rename = "thoughtAppend")]
+        thought_append: Option<LiveThoughtDelta>,
+        #[serde(default)]
+        steps: Vec<LiveStepOp>,
+        #[serde(default)]
+        done: bool,
+        #[serde(default)]
+        clear: bool,
+    },
+    /// Ephemeral RAM-only long-poll for live activity on other machines.
+    LivePoll {
+        #[serde(default)]
+        since: Option<u64>,
+        #[serde(default)]
+        epoch: Option<String>,
+        #[serde(default)]
+        computer: String,
+        #[serde(default, rename = "chatId")]
+        chat_id: Option<String>,
+        #[serde(default, rename = "chatRev")]
+        chat_rev: Option<u64>,
+        #[serde(default)]
+        z: bool,
+        #[serde(default, rename = "waitMs")]
+        wait_ms: u64,
+    },
+    /// Real-time workspace state push: prompt queues, drafts, scheduled prompts, and live presence.
+    WorkspacePut(WorkspacePut),
+    /// Real-time workspace long-poll: returns compact deltas for queues, drafts, scheduler, and presence.
+    WorkspacePoll {
+        #[serde(default)]
+        since: Option<u64>,
+        #[serde(default, rename = "presenceSince")]
+        presence_since: Option<u64>,
+        #[serde(default)]
+        epoch: Option<String>,
+        #[serde(default)]
+        computer: String,
+        #[serde(default)]
+        z: bool,
+        #[serde(default, rename = "waitMs")]
+        wait_ms: u64,
+    },
 }
 
 pub struct HubShelf {
     dir: PathBuf,
     settings_file: PathBuf,
     vault_file: PathBuf,
+    workspace_file: PathBuf,
     wip_dir: PathBuf,
     usage_dir: PathBuf,
     state: Mutex<Option<ShelfState>>,
     settings_changed: Condvar,
+    live: Mutex<LiveStore>,
+    live_changed: Condvar,
+    workspace: Mutex<Option<WorkspaceStore>>,
+    workspace_changed: Condvar,
 }
 
 fn wrong(text: &str) -> RpcError {
@@ -761,11 +1001,137 @@ impl HubShelf {
             dir: home.shelf().join("chats"),
             settings_file: home.shelf().join("settings.json"),
             vault_file: home.shelf().join("vault.json"),
+            workspace_file: home.shelf().join("workspace.json"),
             wip_dir: home.shelf().join("wip"),
             usage_dir: home.shelf().join("usage"),
             state: Mutex::new(None),
             settings_changed: Condvar::new(),
+            live: Mutex::new(LiveStore::default()),
+            live_changed: Condvar::new(),
+            workspace: Mutex::new(None),
+            workspace_changed: Condvar::new(),
         }
+    }
+
+    fn with_workspace<T>(&self, f: impl FnOnce(&mut WorkspaceStore) -> T) -> T {
+        let mut guard = lock(&self.workspace);
+        if guard.is_none() {
+            *guard = Some(WorkspaceStore::load(&self.workspace_file));
+        }
+        f(guard.as_mut().unwrap())
+    }
+
+    pub fn workspace_put(&self, put: WorkspacePut) -> Result<Value, RpcError> {
+        let now = crate::state::now_unix_ms();
+        let (rev, presence_rev, epoch, durable_changed, presence_changed) =
+            self.with_workspace(|store| {
+                let (durable_changed, presence_changed) =
+                    store.apply_put(put, now, &self.workspace_file)?;
+                Ok::<_, RpcError>((
+                    store.rev(),
+                    store.presence_rev(),
+                    store.epoch().to_owned(),
+                    durable_changed,
+                    presence_changed,
+                ))
+            })?;
+        if durable_changed || presence_changed {
+            self.workspace_changed.notify_all();
+        }
+        Ok(json!({
+            "rev": rev,
+            "presenceRev": presence_rev,
+            "epoch": epoch,
+            "changed": durable_changed || presence_changed,
+        }))
+    }
+
+    pub fn workspace_poll(
+        &self,
+        since: Option<u64>,
+        presence_since: Option<u64>,
+        epoch: Option<String>,
+        computer: &str,
+        z: bool,
+        wait_ms: u64,
+    ) -> Result<Value, RpcError> {
+        let now = crate::state::now_unix_ms();
+        let mut guard = lock(&self.workspace);
+        if guard.is_none() {
+            *guard = Some(WorkspaceStore::load(&self.workspace_file));
+        }
+        {
+            let store = guard.as_mut().unwrap();
+            store.ensure_epoch();
+            store.prune_presence(now);
+        }
+
+        let capped_wait = wait_ms.min(MAX_WORKSPACE_WAIT_MS);
+        let unchanged_now = |slot: &mut Option<WorkspaceStore>| -> bool {
+            let Some(store) = slot.as_ref() else {
+                return false;
+            };
+            epoch.as_deref() == Some(store.epoch())
+                && since == Some(store.rev())
+                && presence_since == Some(store.presence_rev())
+        };
+        if capped_wait > 0 && unchanged_now(&mut guard) {
+            let (resumed, _) = self
+                .workspace_changed
+                .wait_timeout_while(guard, Duration::from_millis(capped_wait), unchanged_now)
+                .unwrap_or_else(|e| e.into_inner());
+            guard = resumed;
+            if let Some(store) = guard.as_mut() {
+                store.prune_presence(crate::state::now_unix_ms());
+            }
+        }
+        guard.as_ref().unwrap().build_poll_response(
+            since,
+            presence_since,
+            epoch.as_deref(),
+            computer,
+            z,
+        )
+    }
+
+    pub fn workspace_web_snapshot(&self, active_chat: Option<&str>, self_computer: &str) -> Value {
+        let now = crate::state::now_unix_ms();
+        self.with_workspace(|store| {
+            store.prune_presence(now);
+            store.web_snapshot(active_chat, self_computer)
+        })
+    }
+
+    pub fn workspace_revs(&self) -> (u64, u64) {
+        self.with_workspace(|store| (store.rev(), store.presence_rev()))
+    }
+
+    pub fn wait_workspace_change(
+        &self,
+        since_rev: u64,
+        since_presence_rev: u64,
+        limit: Duration,
+    ) -> (u64, u64) {
+        let mut guard = lock(&self.workspace);
+        if guard.is_none() {
+            *guard = Some(WorkspaceStore::load(&self.workspace_file));
+        }
+        let unchanged = |slot: &mut Option<WorkspaceStore>| -> bool {
+            let Some(store) = slot.as_ref() else {
+                return false;
+            };
+            store.rev() == since_rev && store.presence_rev() == since_presence_rev
+        };
+        if unchanged(&mut guard) {
+            let (resumed, _) = self
+                .workspace_changed
+                .wait_timeout_while(guard, limit, unchanged)
+                .unwrap_or_else(|e| e.into_inner());
+            guard = resumed;
+        }
+        let store = guard.as_mut().unwrap();
+        store.prune_presence(crate::state::now_unix_ms());
+        (store.rev(), store.presence_rev())
     }
 
     fn file(&self, id: &str) -> PathBuf {
@@ -1016,6 +1382,7 @@ impl HubShelf {
             | Ask::PutWip { id, .. }
             | Ask::GetWip { id }
             | Ask::ClearWip { id }
+            | Ask::LivePut { id, .. }
                 if !is_chat_id(id) =>
             {
                 return Err(wrong("invalid chat id"));
@@ -1719,6 +2086,296 @@ impl HubShelf {
                     })
                 }
             }
+            Ask::LivePut {
+                id,
+                turn_id,
+                computer,
+                device,
+                agent,
+                model_label,
+                started_at,
+                user_text,
+                reset,
+                text_append,
+                thought_append,
+                steps,
+                done,
+                clear,
+            } => {
+                let now = crate::state::now_unix_ms();
+                let mut guard = lock(&self.live);
+                guard.ensure_epoch();
+                guard.prune(now);
+                if clear {
+                    if guard.chats.remove(&id).is_some() {
+                        guard.rev += 1;
+                        self.live_changed.notify_all();
+                    }
+                    return Ok(json!({
+                        "rev": guard.rev,
+                        "epoch": guard.epoch,
+                        "cleared": true,
+                    }));
+                }
+                if !guard.chats.contains_key(&id) && guard.chats.len() >= MAX_LIVE_CHATS {
+                    if let Some(oldest_id) = guard
+                        .chats
+                        .iter()
+                        .min_by_key(|(_, e)| e.updated_at)
+                        .map(|(k, _)| k.clone())
+                    {
+                        guard.chats.remove(&oldest_id);
+                    }
+                }
+                let next_rev = guard.rev + 1;
+                let entry = guard
+                    .chats
+                    .entry(id.clone())
+                    .or_insert_with(|| LiveChatState {
+                        id: id.clone(),
+                        turn_id: turn_id.clone(),
+                        computer: computer.clone(),
+                        device: device.clone(),
+                        started_at: if started_at > 0 { started_at } else { now },
+                        updated_at: now,
+                        ..LiveChatState::default()
+                    });
+                let new_turn = reset
+                    || (!turn_id.is_empty() && entry.turn_id != turn_id)
+                    || (!computer.is_empty() && entry.computer != computer);
+                if new_turn {
+                    entry.turn_id = turn_id;
+                    entry.computer = computer;
+                    entry.device = device;
+                    entry.started_at = if started_at > 0 { started_at } else { now };
+                    entry.text.clear();
+                    entry.steps.clear();
+                    entry.user_text = None;
+                    entry.done = false;
+                } else if !device.is_empty() {
+                    entry.device = device;
+                }
+                if let Some(a) = agent.filter(|s| !s.is_empty()) {
+                    entry.agent = Some(a);
+                }
+                if let Some(m) = model_label.filter(|s| !s.is_empty()) {
+                    entry.model_label = Some(m);
+                }
+                if let Some(mut u) = user_text {
+                    cap_utf8_bytes(&mut u, MAX_LIVE_USER_BYTES);
+                    entry.user_text = Some(u);
+                }
+                if let Some(delta) = text_append {
+                    if !delta.is_empty() && entry.text.len() < MAX_LIVE_TEXT_BYTES {
+                        entry.text.push_str(&delta);
+                        cap_utf8_bytes(&mut entry.text, MAX_LIVE_TEXT_BYTES);
+                    }
+                }
+                if let Some(td) = thought_append {
+                    let target_idx = td.idx.unwrap_or_else(|| {
+                        if let Some(last_idx) = entry.steps.len().checked_sub(1) {
+                            let last = &entry.steps[last_idx];
+                            if last["t"] == "th" && last["dn"] == false {
+                                return last_idx;
+                            }
+                        }
+                        entry.steps.len()
+                    });
+                    if target_idx < MAX_LIVE_STEPS {
+                        if target_idx >= entry.steps.len() {
+                            while entry.steps.len() < target_idx {
+                                entry.steps.push(Value::Null);
+                            }
+                            let mut x = td.append;
+                            cap_thought_inline(&mut x, 4096);
+                            let mut obj = serde_json::Map::new();
+                            obj.insert("t".into(), json!("th"));
+                            obj.insert("o".into(), json!(td.offset));
+                            obj.insert("x".into(), json!(x));
+                            obj.insert("dn".into(), json!(td.done.unwrap_or(false)));
+                            if let Some(d) = td.duration_ms {
+                                obj.insert("d".into(), json!(d));
+                            }
+                            if let Some(tr) = td.truncated {
+                                obj.insert("tr".into(), json!(tr));
+                            }
+                            if td.interrupted == Some(true) {
+                                obj.insert("i".into(), json!(true));
+                            }
+                            entry.steps.push(Value::Object(obj));
+                        } else if let Some(obj) = entry.steps[target_idx].as_object_mut() {
+                            if !td.append.is_empty() {
+                                let mut cur = obj
+                                    .get("x")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
+                                    .to_owned();
+                                cur.push_str(&td.append);
+                                cap_thought_inline(&mut cur, 4096);
+                                obj.insert("x".into(), json!(cur));
+                            }
+                            if let Some(dn) = td.done {
+                                obj.insert("dn".into(), json!(dn));
+                            }
+                            if let Some(d) = td.duration_ms {
+                                obj.insert("d".into(), json!(d));
+                            }
+                            if let Some(tr) = td.truncated {
+                                obj.insert("tr".into(), json!(tr));
+                            }
+                            if td.interrupted == Some(true) {
+                                obj.insert("i".into(), json!(true));
+                            }
+                        }
+                    }
+                }
+                for op in steps {
+                    if op.idx >= MAX_LIVE_STEPS || !op.step.is_object() {
+                        continue;
+                    }
+                    let encoded_len = serde_json::to_vec(&op.step)
+                        .map(|b| b.len())
+                        .unwrap_or(MAX_LIVE_STEP_BYTES + 1);
+                    if encoded_len > MAX_LIVE_STEP_BYTES {
+                        continue;
+                    }
+                    while entry.steps.len() <= op.idx {
+                        entry.steps.push(Value::Null);
+                    }
+                    if op.patch {
+                        if let (Some(dst), Some(src)) = (
+                            entry.steps[op.idx].as_object_mut(),
+                            op.step.as_object(),
+                        ) {
+                            for (k, v) in src {
+                                dst.insert(k.clone(), v.clone());
+                            }
+                        } else {
+                            entry.steps[op.idx] = op.step;
+                        }
+                    } else {
+                        entry.steps[op.idx] = op.step;
+                    }
+                }
+                if done {
+                    entry.done = true;
+                }
+                entry.updated_at = now;
+                entry.rev = next_rev;
+                let chat_rev = entry.rev;
+                guard.rev = next_rev;
+                let rev = guard.rev;
+                let epoch = guard.epoch.clone();
+                self.live_changed.notify_all();
+                Ok(json!({
+                    "rev": rev,
+                    "chatRev": chat_rev,
+                    "epoch": epoch,
+                }))
+            }
+            Ask::LivePoll {
+                since,
+                epoch,
+                computer,
+                chat_id,
+                chat_rev,
+                z,
+                wait_ms,
+            } => {
+                let now = crate::state::now_unix_ms();
+                let mut guard = lock(&self.live);
+                guard.ensure_epoch();
+                guard.prune(now);
+
+                let want_chat_now = |store: &LiveStore| -> bool {
+                    let Some(cid) = chat_id.as_deref().filter(|s| !s.is_empty()) else {
+                        return false;
+                    };
+                    store.chats.get(cid).is_some_and(|e| {
+                        (computer.is_empty() || e.computer != computer)
+                            && chat_rev != Some(e.rev)
+                    })
+                };
+
+                let capped_wait = wait_ms.min(MAX_LIVE_WAIT_MS);
+                if capped_wait > 0
+                    && epoch.as_deref() == Some(guard.epoch.as_str())
+                    && since == Some(guard.rev)
+                    && !want_chat_now(&guard)
+                {
+                    let target_epoch = guard.epoch.clone();
+                    let target_rev = guard.rev;
+                    let (resumed, _) = self
+                        .live_changed
+                        .wait_timeout_while(guard, Duration::from_millis(capped_wait), |store| {
+                            store.epoch == target_epoch && store.rev == target_rev
+                        })
+                        .unwrap_or_else(|e| e.into_inner());
+                    guard = resumed;
+                    guard.prune(crate::state::now_unix_ms());
+                }
+
+                let same_epoch = epoch.as_deref() == Some(guard.epoch.as_str());
+                let chat_entry = chat_id
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .and_then(|cid| guard.chats.get(cid))
+                    .filter(|e| computer.is_empty() || e.computer != computer);
+                let chat_needs_send =
+                    chat_entry.is_some_and(|e| chat_rev != Some(e.rev));
+                if same_epoch && since == Some(guard.rev) && !chat_needs_send {
+                    return Ok(json!({
+                        "rev": guard.rev,
+                        "epoch": guard.epoch,
+                        "unchanged": true,
+                    }));
+                }
+
+                let active: Vec<Value> = guard
+                    .chats
+                    .values()
+                    .filter(|e| computer.is_empty() || e.computer != computer)
+                    .map(LiveChatState::summary)
+                    .collect();
+
+                let mut out = json!({
+                    "rev": guard.rev,
+                    "epoch": guard.epoch,
+                    "unchanged": false,
+                    "active": active,
+                });
+                if let Some(entry) = chat_entry.filter(|e| chat_rev != Some(e.rev)) {
+                    let chat_val = serde_json::to_value(entry).map_err(failed)?;
+                    if z {
+                        if let Ok(raw) = serde_json::to_vec(&chat_val) {
+                            if let Some(packed) = compress_json(&raw) {
+                                out["chatZ"] = Value::String(packed);
+                            } else {
+                                out["chat"] = chat_val;
+                            }
+                        } else {
+                            out["chat"] = chat_val;
+                        }
+                    } else {
+                        out["chat"] = chat_val;
+                    }
+                }
+                Ok(out)
+            }
+            Ask::WorkspacePut(put) => {
+                if !put.queues.is_empty() || !put.drafts.is_empty() || put.scheduler.is_some() {
+                    room()?;
+                }
+                self.workspace_put(put)
+            }
+            Ask::WorkspacePoll {
+                since,
+                presence_since,
+                epoch,
+                computer,
+                z,
+                wait_ms,
+            } => self.workspace_poll(since, presence_since, epoch, &computer, z, wait_ms),
         }
     }
 
@@ -1821,10 +2478,15 @@ mod tests {
             dir: at.join("chats"),
             settings_file: at.join("settings.json"),
             vault_file: at.join("vault.json"),
+            workspace_file: at.join("workspace.json"),
             wip_dir: at.join("wip"),
             usage_dir: at.join("usage"),
             state: Mutex::new(None),
             settings_changed: Condvar::new(),
+            live: Mutex::new(LiveStore::default()),
+            live_changed: Condvar::new(),
+            workspace: Mutex::new(None),
+            workspace_changed: Condvar::new(),
         })
     }
 
@@ -2402,5 +3064,287 @@ mod tests {
         assert_eq!(second["vault"]["ciphertext"], "Y2lwaGVyMg==");
 
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn live_put_and_long_poll_stream_compact_deltas_without_disk_writes() {
+        let (dir, open) = world("live");
+        let shelf = std::sync::Arc::new(open());
+
+        // Initial poll returns empty active list and establishes epoch + rev.
+        let init = ask(
+            &shelf,
+            json!({ "op": "livePoll", "computer": "laptop", "waitMs": 0 }),
+        );
+        let epoch = init["epoch"].as_str().unwrap().to_owned();
+        let rev0 = init["rev"].as_u64().unwrap();
+        assert_eq!(init["active"].as_array().unwrap().len(), 0);
+
+        // Background long-poll from laptop watching chat `c-live`.
+        let waiter_shelf = std::sync::Arc::clone(&shelf);
+        let waiter_epoch = epoch.clone();
+        let waiter = std::thread::spawn(move || {
+            let started = std::time::Instant::now();
+            let res = waiter_shelf
+                .handle(
+                    json!({
+                        "op": "livePoll",
+                        "computer": "laptop",
+                        "since": rev0,
+                        "epoch": waiter_epoch,
+                        "chatId": "c-live",
+                        "z": true,
+                        "waitMs": 5_000,
+                    }),
+                    || Ok(()),
+                )
+                .unwrap();
+            (started.elapsed(), res)
+        });
+
+        std::thread::sleep(Duration::from_millis(60));
+
+        // Desktop starts a turn with a thought + viewed-image read tool.
+        let p1 = ask(
+            &shelf,
+            json!({
+                "op": "livePut",
+                "id": "c-live",
+                "turnId": "t1",
+                "computer": "desktop",
+                "device": "Desktop",
+                "agent": "gemini",
+                "modelLabel": "Gemini Neon High",
+                "startedAt": 1000,
+                "userText": "Check the screenshot",
+                "reset": true,
+                "thoughtAppend": { "idx": 0, "offset": 0, "append": "Opening screenshot...", "done": false },
+                "steps": [
+                    { "idx": 1, "step": { "t": "tl", "o": 0, "id": "call1", "n": "read_file", "c": "shot.png", "dn": false } }
+                ]
+            }),
+        );
+        assert!(p1["rev"].as_u64().unwrap() > rev0);
+
+        let (elapsed, woken) = waiter.join().unwrap();
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "livePoll should wake immediately on livePut, took {elapsed:?}"
+        );
+        assert_eq!(woken["unchanged"], false);
+        assert_eq!(woken["active"][0]["id"], "c-live");
+        assert_eq!(woken["active"][0]["phase"], "tool");
+        assert_eq!(woken["active"][0]["toolName"], "read_file");
+        let chat_val = if let Some(packed) = woken["chatZ"].as_str() {
+            let raw = decompress_json(packed).unwrap();
+            serde_json::from_slice::<Value>(&raw).unwrap()
+        } else {
+            woken["chat"].clone()
+        };
+        assert_eq!(chat_val["device"], "Desktop");
+        assert_eq!(chat_val["steps"].as_array().unwrap().len(), 2);
+        assert_eq!(chat_val["steps"][0]["x"], "Opening screenshot...");
+
+        // Publisher sees ZERO own-computer entries when polling.
+        let self_poll = ask(
+            &shelf,
+            json!({ "op": "livePoll", "computer": "desktop", "chatId": "c-live", "waitMs": 0 }),
+        );
+        assert_eq!(self_poll["active"].as_array().unwrap().len(), 0);
+        assert!(self_poll.get("chat").is_none());
+
+        // Incremental delta appends text, patches step 1 done + thumb, and marks turn done.
+        ask(
+            &shelf,
+            json!({
+                "op": "livePut",
+                "id": "c-live",
+                "turnId": "t1",
+                "computer": "desktop",
+                "device": "Desktop",
+                "thoughtAppend": { "idx": 0, "append": " looks clean!", "done": true, "durationMs": 420 },
+                "textAppend": "All good.",
+                "steps": [
+                    { "idx": 1, "patch": true, "step": { "dn": true, "d": 95, "im": [{ "m": "image/jpeg", "d": "AA==" }] } }
+                ],
+                "done": true
+            }),
+        );
+        let final_poll = ask(
+            &shelf,
+            json!({ "op": "livePoll", "computer": "laptop", "chatId": "c-live", "waitMs": 0 }),
+        );
+        assert_eq!(final_poll["chat"]["text"], "All good.");
+        assert_eq!(final_poll["chat"]["done"], true);
+        assert_eq!(final_poll["chat"]["steps"][0]["x"], "Opening screenshot... looks clean!");
+        assert_eq!(final_poll["chat"]["steps"][1]["dn"], true);
+        assert_eq!(final_poll["chat"]["steps"][1]["im"][0]["d"], "AA==");
+        // Pure RAM-only: no files created on disk at all.
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn workspace_sync_merges_queues_drafts_scheduler_and_presence_with_long_poll() {
+        let (dir, open) = world("workspace-sync");
+        let shelf = std::sync::Arc::new(open());
+        let init = ask(
+            &shelf,
+            json!({ "op": "workspacePoll", "computer": "laptop", "waitMs": 0 }),
+        );
+        let epoch = init["epoch"].as_str().unwrap().to_owned();
+        let rev0 = init["rev"].as_u64().unwrap();
+        let prev0 = init["presenceRev"].as_u64().unwrap();
+
+        // Spawn a blocking long-poll waiter on laptop.
+        let s2 = std::sync::Arc::clone(&shelf);
+        let e2 = epoch.clone();
+        let waiter = std::thread::spawn(move || {
+            let started = std::time::Instant::now();
+            let res = ask(
+                &s2,
+                json!({
+                    "op": "workspacePoll",
+                    "computer": "laptop",
+                    "epoch": e2,
+                    "since": rev0,
+                    "presenceSince": prev0,
+                    "waitMs": 5000,
+                    "z": true
+                }),
+            );
+            (started.elapsed(), res)
+        });
+        std::thread::sleep(Duration::from_millis(40));
+
+        // Desktop pushes a prompt queue (with an attachment), a draft, a scheduled prompt, and typing presence.
+        let t0 = crate::state::now_unix_ms();
+        let put1 = ask(
+            &shelf,
+            json!({
+                "op": "workspacePut",
+                "computer": "desktop",
+                "device": "Desktop PC",
+                "queues": [{
+                    "chatId": "c-work",
+                    "paused": false,
+                    "pausedAt": t0,
+                    "order": ["turn:q1", "turn:q2"],
+                    "orderAt": t0,
+                    "turns": [
+                        {
+                            "id": "q1",
+                            "text": "Run tests first",
+                            "updatedAt": t0,
+                            "attachments": [{ "name": "shot.png", "size": 4200, "mimeType": "image/png", "originDevice": "Desktop PC" }]
+                        },
+                        { "id": "q2", "text": "Fix typo later", "updatedAt": t0 + 1 }
+                    ]
+                }],
+                "drafts": [{ "chatId": "c-work", "text": "Half-typed prompt...", "updatedAt": t0 + 2 }],
+                "scheduler": {
+                    "order": ["sched_1"],
+                    "orderAt": t0 + 3,
+                    "tasks": [{
+                        "id": "sched_1",
+                        "model": "claude",
+                        "prompt": "Nightly audit",
+                        "dispatchTrigger": "fixed-time",
+                        "dispatchTime": "2026-12-30T03:00:00Z",
+                        "status": "pending",
+                        "createdAt": "2026-12-29T17:00:00Z",
+                        "ownerComputer": "desktop",
+                        "ownerDevice": "Desktop PC",
+                        "updatedAt": t0 + 3
+                    }]
+                },
+                "presence": { "platform": "win32", "chatId": "c-work", "typing": true }
+            }),
+        );
+        assert_eq!(put1["changed"], true);
+
+        let (elapsed, woken) = waiter.join().unwrap();
+        assert!(elapsed < Duration::from_secs(2), "long-poll woke in {elapsed:?}");
+        assert_eq!(woken["unchanged"], false);
+        let delta = if let Some(packed) = woken["deltaZ"].as_str() {
+            serde_json::from_slice::<Value>(&decompress_json(packed).unwrap()).unwrap()
+        } else {
+            woken["delta"].clone()
+        };
+        assert_eq!(delta["queues"]["c-work"]["turns"]["q1"]["text"], "Run tests first");
+        assert_eq!(delta["drafts"]["c-work"]["text"], "Half-typed prompt...");
+        assert_eq!(delta["scheduler"]["tasks"][0]["prompt"], "Nightly audit");
+        assert_eq!(delta["presence"][0]["device"], "Desktop PC");
+        assert_eq!(delta["presence"][0]["typing"], true);
+
+        // Phone edits q1 text WITHOUT attachments and cancels q2 (tombstone), plus edits sched_1 prompt.
+        ask(
+            &shelf,
+            json!({
+                "op": "workspacePut",
+                "computer": "phone-1",
+                "device": "iPhone",
+                "queues": [{
+                    "chatId": "c-work",
+                    "turns": [
+                        { "id": "q1", "text": "Run ONLY unit tests", "updatedAt": t0 + 1000 },
+                        { "id": "q2", "text": "", "deleted": true, "deletedAt": t0 + 1001, "updatedAt": t0 + 1001 }
+                    ]
+                }],
+                "scheduler": {
+                    "tasks": [{
+                        "id": "sched_1",
+                        "prompt": "Nightly audit (skip UI)",
+                        "updatedAt": t0 + 1002
+                    }]
+                }
+            }),
+        );
+
+        // Stale desktop resend of q2 (older timestamp) must NOT resurrect deleted q2!
+        ask(
+            &shelf,
+            json!({
+                "op": "workspacePut",
+                "computer": "desktop",
+                "device": "Desktop PC",
+                "queues": [{
+                    "chatId": "c-work",
+                    "turns": [{ "id": "q2", "text": "Stale zombie", "updatedAt": t0 + 500 }]
+                }]
+            }),
+        );
+
+        // Reload from disk to prove durable persistence and attachment + owner preservation!
+        let reloaded = open();
+        let snap = reloaded.workspace_web_snapshot(Some("c-work"), "");
+        let turns = snap["queues"]["c-work"]["turns"].as_array().unwrap();
+        assert_eq!(turns.len(), 1, "q2 stays tombstoned");
+        assert_eq!(turns[0]["id"], "q1");
+        assert_eq!(turns[0]["text"], "Run ONLY unit tests");
+        assert_eq!(
+            turns[0]["attachments"][0]["name"], "shot.png",
+            "phone text edit must preserve desktop attachment metadata"
+        );
+        let sched = snap["scheduler"]["tasks"].as_array().unwrap();
+        assert_eq!(sched.len(), 1);
+        assert_eq!(sched[0]["prompt"], "Nightly audit (skip UI)");
+        assert_eq!(
+            sched[0]["ownerComputer"], "desktop",
+            "phone edit must preserve execution ownerComputer"
+        );
+
+        // Presence-only update must NOT rewrite workspace.json or bump durable rev.
+        let rev_before_pres = reloaded.workspace_revs().0;
+        ask(
+            &reloaded,
+            json!({
+                "op": "workspacePut",
+                "computer": "laptop",
+                "device": "Laptop",
+                "presence": { "platform": "linux", "chatId": "c-work", "typing": false }
+            }),
+        );
+        assert_eq!(reloaded.workspace_revs().0, rev_before_pres);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -7,6 +7,10 @@
 //   2. Optional Cloudflare Workers AI Deepgram Nova-3 native WebSocket streaming when selected,
 //      falling back automatically to rolling chunks if the WebSocket handshake cannot connect.
 
+const { stitchLiveBoundary } = require('./voice-live-format.ts') as {
+  stitchLiveBoundary: (committed: string, addition: string) => { committed: string; addition: string };
+};
+
 const SAMPLE_RATE = 16000;
 const BYTES_PER_SAMPLE = 2;
 const BYTES_PER_MS = (SAMPLE_RATE * BYTES_PER_SAMPLE) / 1000; // 32 bytes/ms
@@ -90,7 +94,8 @@ function mergeLiveText(committed: string, addition: string): string {
   const tail = overlap > 0 ? nextWords.slice(overlap).join(' ') : next;
   if (!tail) return base;
   if (/^[,.;:!?)\]}]/.test(tail)) return `${base}${tail}`;
-  return `${base} ${tail}`;
+  const stitched = stitchLiveBoundary(base, tail);
+  return `${stitched.committed} ${stitched.addition}`;
 }
 
 function tailContextPrompt(basePrompt: string, committed: string): string {
@@ -101,6 +106,7 @@ function tailContextPrompt(basePrompt: string, committed: string): string {
 
 class LiveDictationSession {
   transcribeWav: (wav: Buffer, opts: { interim: boolean; prompt: string; signal: AbortSignal }) => Promise<string>;
+  postProcess: ((text: string, opts: { interim: boolean }) => string) | null;
   onUpdate: (payload: { committed: string; interim: string; state: 'streaming' | 'committed' | 'final' }) => void;
   onError: (err: Error) => void;
   vocabularyPrompt: string;
@@ -114,6 +120,7 @@ class LiveDictationSession {
   now: () => number;
 
   committed: string;
+  rawCommitted: string;
   interim: string;
   preRollChunks: Buffer[];
   preRollSize: number;
@@ -140,6 +147,7 @@ class LiveDictationSession {
 
   constructor({
     transcribeWav,
+    postProcess = null,
     onUpdate,
     onError = () => {},
     vocabularyPrompt = '',
@@ -155,6 +163,7 @@ class LiveDictationSession {
     cloudflareWs = null,
   }: Record<string, any>) {
     this.transcribeWav = transcribeWav;
+    this.postProcess = typeof postProcess === 'function' ? postProcess : null;
     this.onUpdate = onUpdate || (() => {});
     this.onError = onError;
     this.vocabularyPrompt = String(vocabularyPrompt || '').trim();
@@ -170,6 +179,7 @@ class LiveDictationSession {
     this.now = now;
 
     this.committed = '';
+    this.rawCommitted = '';
     this.interim = '';
     this.preRollChunks = [];
     this.preRollSize = 0;
@@ -235,11 +245,15 @@ class LiveDictationSession {
           const isFinal = Boolean(msg?.is_final || msg?.speech_final || msg?.type === 'final');
           if (!transcript && !isFinal) return;
           if (isFinal) {
-            if (transcript) this.committed = mergeLiveText(this.committed, transcript);
+            if (transcript) {
+              this.rawCommitted = mergeLiveText(this.rawCommitted, transcript);
+              const cleaned = this.applyPostProcess(transcript, false);
+              this.committed = this.applyPostProcess(mergeLiveText(this.committed, cleaned), false);
+            }
             this.interim = '';
             this.onUpdate({ committed: this.committed, interim: '', state: 'committed' });
           } else {
-            this.interim = transcript;
+            this.interim = this.applyPostProcess(transcript, true);
             this.onUpdate({ committed: this.committed, interim: this.interim, state: 'streaming' });
           }
         } catch { /* ignore non-JSON frames */ }
@@ -341,6 +355,24 @@ class LiveDictationSession {
     }
   }
 
+  applyPostProcess(text: string, interim: boolean): string {
+    const clean = String(text || '').trim();
+    if (!clean || !this.postProcess) return clean;
+    try { return String(this.postProcess(clean, { interim }) || clean).trim(); }
+    catch { return clean; }
+  }
+
+  /** Returns the current hovering transcription so it can move seamlessly to another chat or pop-out window. */
+  snapshot(): { committed: string; interim: string } {
+    return { committed: this.committed, interim: this.interim };
+  }
+
+  /** Applies a live user edit to the committed (white) portion while dictation keeps running. */
+  setCommitted(editedText: string) {
+    if (this.cancelled || this.finished) return;
+    this.committed = String(editedText || '').trim();
+  }
+
   requestInterim() {
     if (this.cancelled || this.finished || this.inFlightInterim || !this.utteranceChunks.length) return;
     const snapshot = Buffer.concat(this.utteranceChunks);
@@ -355,7 +387,7 @@ class LiveDictationSession {
     void this.transcribeWav(wav, { interim: true, prompt, signal: controller.signal })
       .then((text) => {
         if (this.cancelled || this.finished || controller.signal.aborted) return;
-        const clean = String(text || '').trim();
+        const clean = this.applyPostProcess(String(text || '').trim(), true);
         if (clean) {
           this.interim = clean;
           this.onUpdate({ committed: this.committed, interim: this.interim, state: 'streaming' });
@@ -386,8 +418,12 @@ class LiveDictationSession {
         const prompt = tailContextPrompt(this.vocabularyPrompt, this.committed);
         const text = await this.transcribeWav(wav, { interim: false, prompt, signal: controller.signal });
         if (this.cancelled) return;
-        const clean = String(text || '').trim();
-        if (clean) this.committed = mergeLiveText(this.committed, clean);
+        const rawClean = String(text || '').trim();
+        if (rawClean) {
+          this.rawCommitted = mergeLiveText(this.rawCommitted, rawClean);
+          const clean = this.applyPostProcess(rawClean, false);
+          this.committed = this.applyPostProcess(mergeLiveText(this.committed, clean), false);
+        }
         this.interim = '';
         this.onUpdate({ committed: this.committed, interim: '', state: 'committed' });
       } catch (err: any) {
@@ -441,11 +477,12 @@ class LiveDictationSession {
         }
       });
       if (this.interim) {
-        this.committed = mergeLiveText(this.committed, this.interim);
+        this.rawCommitted = mergeLiveText(this.rawCommitted, this.interim);
+        this.committed = this.applyPostProcess(mergeLiveText(this.committed, this.interim), false);
         this.interim = '';
       }
       this.onUpdate({ committed: this.committed, interim: '', state: 'final' });
-      return { text: this.committed, rawTranscript: this.committed };
+      return { text: this.committed, rawTranscript: this.rawCommitted || this.committed };
     }
 
     // Flush any remaining audio captured since the last pause commit.
@@ -457,11 +494,12 @@ class LiveDictationSession {
     }
     await this.commitQueue;
     if (this.interim) {
-      this.committed = mergeLiveText(this.committed, this.interim);
+      this.rawCommitted = mergeLiveText(this.rawCommitted, this.interim);
+      this.committed = this.applyPostProcess(mergeLiveText(this.committed, this.interim), false);
       this.interim = '';
     }
     this.onUpdate({ committed: this.committed, interim: '', state: 'final' });
-    return { text: this.committed, rawTranscript: this.committed };
+    return { text: this.committed, rawTranscript: this.rawCommitted || this.committed };
   }
 
   cancel() {
@@ -483,6 +521,7 @@ class LiveDictationSession {
     this.preRollChunks = [];
     this.preRollSize = 0;
     this.committed = '';
+    this.rawCommitted = '';
     this.interim = '';
   }
 }

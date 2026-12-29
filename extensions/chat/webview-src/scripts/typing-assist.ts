@@ -296,7 +296,10 @@
       const focused = document.activeElement === input;
       const selStart = focused ? (input.selectionStart ?? -1) : -1;
       const selEnd = focused ? (input.selectionEnd ?? selStart) : -1;
-      if (!focused || !md) return `${focused ? 1 : 0}`;
+      const decSig = decorations.length
+        ? decorations.map((d) => `${d.kind || ''}:${d.start}-${d.end}`).join(',')
+        : '';
+      if (!focused || !md) return `${focused ? 1 : 0}::${decSig}`;
       const hits: string[] = [];
       for (let i = 0; i < md.lines.length; i++) {
         const l = md.lines[i];
@@ -306,7 +309,7 @@
         const t = md.inline[i];
         if (selEnd >= t.start && selStart <= t.end) hits.push(`I${i}`);
       }
-      return `${focused ? 1 : 0}:${hits.join(',')}:${decorations.length}`;
+      return `${focused ? 1 : 0}:${hits.join(',')}:${decSig}`;
     }
     function paint(force = true) {
       const value = input.value;
@@ -408,10 +411,14 @@
               if (seg.start > at) appendTextWithIssues(container, value, at, seg.start, draw);
 
               if (seg.type === 'mention') {
-                const mark = element('span', `typing-mention is-${seg.dec.kind || 'file'}`, value.slice(seg.start, seg.end)) as TypingAssistMarkEl;
-                mark.dataset.kind = seg.dec.kind || 'file';
-                mark.mentionSpan = seg.dec;
-                container.append(mark);
+                if (seg.dec.kind === 'voice-interim') {
+                  container.append(element('span', 'typing-voice-interim', value.slice(seg.start, seg.end)));
+                } else {
+                  const mark = element('span', `typing-mention is-${seg.dec.kind || 'file'}`, value.slice(seg.start, seg.end)) as TypingAssistMarkEl;
+                  mark.dataset.kind = seg.dec.kind || 'file';
+                  mark.mentionSpan = seg.dec;
+                  container.append(mark);
+                }
               } else {
                 const tok = seg.tok;
                 const tokActive = caretIn(tok.start, tok.end);

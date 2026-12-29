@@ -7,6 +7,7 @@ const path = require('node:path') as typeof import('node:path');
 const { spawn } = require('node:child_process') as typeof import('node:child_process');
 const accounts = require('./accounts.ts');
 const render = require('./blender-render.ts');
+const cadBuild = require('./cad-build.ts');
 
 const HELP = `clanker-preview colab accounts [--usage] [--json]
   List configured Google Colab accounts (add --usage for live compute-unit balances)
@@ -22,6 +23,20 @@ clanker-preview colab usage [--account <name>] [--json]
 
 clanker-preview colab exec [--account <name>] [--gpu T4|L4|G4|A100|H100] [--tpu V5E1|V6E1] [--high-mem] [--timeout <sec>] [--keep] [--session <name>] <script.py> [-- <args...>]
   Run a Python script on a Colab GPU/TPU runtime using an isolated account profile
+
+clanker-preview colab cad <script.py> [--out <model.step|model.3mf|model.stl|dir>] [options]
+  Run a build123d CAD script on Google Colab (zero local Python/OCP install) and download .step/.3mf/.stl locally
+  --out, -o <path>            Output file (.step/.3mf/.stl/.glb) or folder (default: current folder)
+  --formats <step,3mf,stl>    Auto-export formats when script exposes result/part/assembly (default: from --out or step,3mf,stl)
+  --include <file>            Upload helper file beside the script (repeatable)
+  --pip <pkg1,pkg2>           Extra pip packages installed alongside build123d
+  --account <name>            Colab account name (default: first configured account)
+  --session, -s <name>        Named Colab session to reuse across fast CAD iterations
+  --keep                      Keep the Colab CPU session warm for ~3s follow-up rebuilds
+  --gpu <T4|L4|G4|A100|H100>  Optional GPU (default: CPU runtime — build123d needs no GPU)
+  --high-mem                  Request high-RAM runtime shape
+  --timeout <sec>             Build timeout in seconds (default: 600)
+  --json                      Machine-readable JSON output with absolute exported file paths
 
 clanker-preview colab render <scene.blend> --out <video.mp4|frames-dir> [options]
   Shard a Blender animation across multiple Colab GPU accounts in parallel
@@ -199,6 +214,78 @@ async function cmdExec(rest: string[], env: NodeJS.ProcessEnv): Promise<number> 
   return res.code;
 }
 
+async function cmdCad(rest: string[], env: NodeJS.ProcessEnv): Promise<number> {
+  let script = '';
+  let out = '';
+  let formats: string[] | undefined;
+  let account: string | undefined;
+  let session: string | undefined;
+  let keep = false;
+  let gpu: string | undefined;
+  let highMem = false;
+  let timeoutSec = 600;
+  let json = false;
+  const extraPip: string[] = [];
+  const include: string[] = [];
+  const scriptArgs: string[] = [];
+
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i] === '-o' ? '--out' : rest[i];
+    if (a === '--') { scriptArgs.push(...rest.slice(i + 1)); break; }
+    if (a === '--out') { out = takeValue(rest, i, a); i++; continue; }
+    if (a === '--formats' || a === '--format') {
+      formats = takeValue(rest, i, a).split(',').map((s) => s.trim()).filter(Boolean);
+      i++;
+      continue;
+    }
+    if (a === '--account') { account = takeValue(rest, i, a); i++; continue; }
+    if (a === '--session' || a === '-s') { session = takeValue(rest, i, a); i++; continue; }
+    if (a === '--keep') { keep = true; continue; }
+    if (a === '--gpu') { gpu = render.normalizeGpu(takeValue(rest, i, a)); i++; continue; }
+    if (a === '--high-mem') { highMem = true; continue; }
+    if (a === '--pip') {
+      extraPip.push(...takeValue(rest, i, a).split(',').map((s) => s.trim()).filter(Boolean));
+      i++;
+      continue;
+    }
+    if (a === '--include') { include.push(takeValue(rest, i, a)); i++; continue; }
+    if (a === '--timeout') {
+      const n = Number(takeValue(rest, i, a));
+      if (!(n > 0)) throw new Error('--timeout must be a positive number of seconds.');
+      timeoutSec = n;
+      i++;
+      continue;
+    }
+    if (a === '--json') { json = true; continue; }
+    if (a.startsWith('-')) throw new Error(`Unknown cad option "${a}". Run \`clanker-preview colab --help\`.`);
+    if (script) throw new Error(`Unexpected argument "${a}". Pass script arguments after \`--\`.`);
+    script = a;
+  }
+
+  if (!script) throw new Error('Usage: clanker-preview colab cad <script.py> [--out <model.step|model.3mf|model.stl|dir>] [--keep] [--json]');
+
+  const result = await cadBuild.runColabCad(
+    { script, out, formats, account, session, keep, gpu, highMem, extraPip, include, scriptArgs, timeoutSec },
+    {
+      env,
+      onStage: (msg: string) => { if (!json) console.error(`[colab-cad] ${msg}`); },
+      onLog: (line: string) => { if (!json) console.error(line); },
+    },
+  );
+
+  if (json) {
+    console.log(JSON.stringify(result, null, 2));
+  } else {
+    const dims = result.boundsMm?.size ? ` (${result.boundsMm.size.join(' × ')} mm)` : '';
+    console.log(`Built on Colab (${result.account}${result.keptSession ? `, warm session ${result.session}` : ''}) in ${result.elapsedSec}s${dims}:`);
+    for (const f of result.files) {
+      const kb = f.size >= 1024 ? `${(f.size / 1024).toFixed(1)} KB` : `${f.size} B`;
+      console.log(`  ${f.path} (${kb})`);
+    }
+  }
+  return 0;
+}
+
 async function cmdRender(rest: string[], env: NodeJS.ProcessEnv): Promise<number> {
   let scene = '';
   let out = '';
@@ -366,6 +453,7 @@ async function main(argv: string[], env: NodeJS.ProcessEnv = process.env): Promi
     case 'logout': return cmdLogout(rest, env);
     case 'usage': return cmdUsage(rest, env);
     case 'exec': return cmdExec(rest, env);
+    case 'cad': return cmdCad(rest, env);
     case 'render': return cmdRender(rest, env);
     case 'jobs': return cmdJobs(rest, env);
     case 'status': return cmdStatus(rest, env);

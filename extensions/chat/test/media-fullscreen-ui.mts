@@ -167,7 +167,11 @@ try {
   await videoCard.locator('.media-play-sm').click();
   await page.waitForTimeout(160);
 
-  // Hover volume button and verify popover opens upward, stays 100% inside card & viewport, and never breaks rounded corners.
+  // Verify volume slider starts collapsed, expands horizontally inline on hover (YouTube-style),
+  // scrubs left/right to adjust volume, and clicking the speaker toggles mute.
+  const collapsedWidth = await videoCard.locator('.media-vol-pop').evaluate((el: HTMLElement) => el.getBoundingClientRect().width);
+  assert.ok(collapsedWidth <= 1, `volume bar starts collapsed (width=${collapsedWidth})`);
+
   await videoCard.locator('.media-mute').hover();
   await page.waitForTimeout(260);
   await checkVideoGeometry('sidebar-520-vol-hover');
@@ -179,17 +183,43 @@ try {
     const mr = mute.getBoundingClientRect();
     return {
       opacity: parseFloat(getComputedStyle(pop).opacity),
-      popTop: pr.top,
-      popBottom: pr.bottom,
-      muteTop: mr.top,
+      popWidth: pr.width,
+      popLeft: pr.left,
+      popRight: pr.right,
+      popMidY: (pr.top + pr.bottom) / 2,
+      muteRight: mr.right,
+      muteMidY: (mr.top + mr.bottom) / 2,
+      cardLeft: cr.left,
+      cardRight: cr.right,
       cardTop: cr.top,
       cardBottom: cr.bottom,
+      orientation: card.querySelector('.media-vol-slider')?.getAttribute('aria-orientation'),
     };
   });
-  assert.ok(volGeom.opacity > 0.9, `volume popover visible on hover (opacity=${volGeom.opacity})`);
-  assert.ok(volGeom.popBottom <= volGeom.muteTop + 2, `volume popover opens upward above mute button (${volGeom.popBottom} <= ${volGeom.muteTop})`);
-  assert.ok(volGeom.popTop >= volGeom.cardTop && volGeom.popBottom <= volGeom.cardBottom, `volume popover stays unclipped inside video card (${volGeom.popTop}..${volGeom.popBottom} within ${volGeom.cardTop}..${volGeom.cardBottom})`);
+  assert.equal(volGeom.orientation, 'horizontal', 'volume slider uses horizontal orientation');
+  assert.ok(volGeom.opacity > 0.9, `volume slider visible on hover (opacity=${volGeom.opacity})`);
+  assert.ok(volGeom.popWidth >= 60, `volume slider expands horizontally (width=${volGeom.popWidth})`);
+  assert.ok(volGeom.popLeft >= volGeom.muteRight - 2, `volume slider sits inline to the right of mute icon (${volGeom.popLeft} >= ${volGeom.muteRight})`);
+  assert.ok(Math.abs(volGeom.popMidY - volGeom.muteMidY) <= 4, `volume slider aligns vertically with mute icon (${volGeom.popMidY} vs ${volGeom.muteMidY})`);
+  assert.ok(volGeom.popRight <= volGeom.cardRight + 1, `volume slider stays unclipped inside video card (${volGeom.popRight} <= ${volGeom.cardRight})`);
+
+  // Scrub horizontally on the track to ~30%, then verify click-to-mute and click-to-unmute.
+  const trackBox = (await videoCard.locator('.media-vol-track').boundingBox())!;
+  await page.mouse.click(trackBox.x + trackBox.width * 0.3, trackBox.y + trackBox.height / 2);
+  await page.waitForTimeout(80);
+  const scrubbedVol = Number(await videoCard.locator('.media-vol-slider').getAttribute('aria-valuenow'));
+  assert.ok(scrubbedVol >= 20 && scrubbedVol <= 40, `horizontal click sets volume around 30% (got ${scrubbedVol}%)`);
   await videoCard.screenshot({ path: path.join(outDir, 'chat-video-vol-hover-dark.png') });
+
+  await videoCard.locator('.media-mute').click();
+  await page.waitForTimeout(80);
+  assert.equal(await videoCard.locator('.media-mute').getAttribute('aria-pressed'), 'true', 'clicking speaker mutes audio');
+  assert.equal(await videoCard.locator('.media-vol-slider').getAttribute('aria-valuenow'), '0', 'muted slider reads 0%');
+  await videoCard.locator('.media-mute').click();
+  await page.waitForTimeout(80);
+  assert.equal(await videoCard.locator('.media-mute').getAttribute('aria-pressed'), 'false', 'clicking speaker again unmutes');
+  assert.equal(Number(await videoCard.locator('.media-vol-slider').getAttribute('aria-valuenow')), scrubbedVol, 'unmuting restores prior volume');
+
   await page.mouse.move(4, 4);
   await page.waitForTimeout(220);
 
@@ -204,7 +234,11 @@ try {
   await page.mouse.move(4, 4);
   await page.waitForTimeout(250);
 
-  // Verify video fullscreen button is visible & non-overlapping in controls bar once playing.
+  // Verify inline video controls are streamlined: no frame-step arrows, no 1× speed, no loop, and only a single Fullscreen button.
+  assert.equal(await videoCard.locator('.media-frame-step').count(), 0, 'inline video removes left/right step buttons');
+  assert.equal(await videoCard.locator('.media-speed').count(), 0, 'inline video hides 1× speed (enlarged preview only)');
+  assert.equal(await videoCard.locator('.media-loop').count(), 0, 'inline video hides loop (enlarged preview only)');
+  assert.equal(await videoCard.locator('.media-expand').count(), 0, 'inline video removes duplicate expand button');
   const vidFsBtn = videoCard.locator('.media-fullscreen');
   await vidFsBtn.waitFor({ state: 'visible' });
   const vidFsBox = (await vidFsBtn.boundingBox())!;
@@ -316,7 +350,6 @@ try {
     const cr = card.getBoundingClientRect();
     const ctrl = card.querySelector('.media-controls')!.getBoundingClientRect();
     const fsBtn = card.querySelector('.media-fullscreen')!.getBoundingClientRect();
-    const step = card.querySelector('.media-frame-step')!.getBoundingClientRect();
     const overlay = card.querySelector('.chat-video-overlay')!.getBoundingClientRect();
     const overlaySvg = card.querySelector('.chat-video-overlay svg')!.getBoundingClientRect();
     const timeEl = card.querySelector('.media-time') as HTMLElement;
@@ -327,7 +360,6 @@ try {
       height: Math.round(cr.height),
       fsRightOver: fsBtn.right - ctrl.right,
       fsVisible: fsBtn.width > 0 && fsBtn.height > 0,
-      stepCenterDeltaY: Math.abs((step.top + step.height / 2) - (ctrl.top + ctrl.height / 2)),
       playSvgDeltaX: Math.abs((overlaySvg.left + overlaySvg.width / 2) - (overlay.left + overlay.width / 2)),
       playSvgDeltaY: Math.abs((overlaySvg.top + overlaySvg.height / 2) - (overlay.top + overlay.height / 2)),
       timeText,
@@ -340,7 +372,6 @@ try {
   for (const [i, m] of metrics.entries()) {
     assert.equal(m.fsVisible, true, `card ${i}: fullscreen button visible`);
     assert.ok(m.fsRightOver <= 1, `card ${i}: fullscreen button inside controls pill (over=${m.fsRightOver}px)`);
-    assert.ok(m.stepCenterDeltaY <= 1.5, `card ${i}: frame-step arrows vertically centered (dy=${m.stepCenterDeltaY}px)`);
     assert.ok(m.playSvgDeltaX <= 1 && m.playSvgDeltaY <= 1, `card ${i}: center play SVG centered (dx=${m.playSvgDeltaX}, dy=${m.playSvgDeltaY})`);
     assert.ok(!/\.\d/.test(m.timeText), `card ${i}: clean YouTube/Apple m:ss timecode without tenths (got "${m.timeText}")`);
   }

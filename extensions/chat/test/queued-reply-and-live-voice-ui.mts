@@ -106,15 +106,27 @@ try {
   });
 
   await send({ type: 'micState', state: 'recording', device: 'Test Mic', live: true, cue: false });
+  await send({ type: 'micVolume', level: 0.72 });
   await send({ type: 'voiceLiveDelta', committed: 'Build the live transcription mode.', interim: 'Make it super responsive', state: 'streaming' });
 
   const liveVal = await page.locator('#promptInput').inputValue();
   assert.equal(liveVal, 'Build the live transcription mode. Make it super responsive');
-  const statusText = (await page.locator('.voice-status').textContent()) || '';
-  assert.match(statusText, /^Live · Make it super responsive/);
+  // No bottom "Live · ..." status bar; interim text renders muted gray inline inside .typing-mirror and waves live in the mic pill.
+  assert.equal(await page.locator('#composerVoiceOverlay').isVisible(), false, 'voice overlay must stay hidden in live mode');
+  assert.equal(await page.locator('.composer').evaluate((el) => el.classList.contains('has-voice-row')), false, 'no extra voice row under live text');
+  const interimText = (await page.locator('.typing-voice-interim').textContent()) || '';
+  assert.equal(interimText, 'Make it super responsive', 'only the newest interim portion is grayed out');
+  assert.equal(await page.locator('#micBtn .mic-live-waves').isVisible(), true, 'live waveform bars appear inside the recording mic pill');
+  assert.equal(await page.locator('#micBtn > svg').isVisible(), false, 'mic icon hides while live waves are showing');
+  assert.equal(await page.locator('#micBtn .mic-wave-bar').count(), 9);
+  for (const level of [0.5, 0.9, 0.35, 0.8, 0.45, 0.95, 0.7]) {
+    await send({ type: 'micVolume', level });
+    await page.waitForTimeout(60);
+  }
+  const centreScale = await page.locator('#micBtn .mic-wave-bar').nth(4).evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).d);
+  assert.ok(centreScale > 0.4, `the waves follow the voice level (got ${centreScale})`);
 
   if (out) {
-    await page.waitForTimeout(320);
     const composer = page.locator('.composer');
     const box = (await composer.boundingBox())!;
     await page.screenshot({
@@ -123,9 +135,16 @@ try {
     });
   }
 
+  // Committing the same words changes no text, only their colour.
+  await send({ type: 'voiceLiveDelta', committed: 'Build the live transcription mode. Make it super responsive', interim: '', state: 'committed' });
+  assert.equal(await page.locator('.typing-voice-interim').count(), 0, 'committed words lose the gray');
+  await send({ type: 'voiceLiveDelta', committed: 'Build the live transcription mode.', interim: 'Make it super responsive', state: 'streaming' });
   await send({ type: 'voiceLiveComplete', text: 'Build the live transcription mode. Make it super responsive.' });
   await send({ type: 'micState', state: 'idle' });
   assert.equal(await page.locator('#promptInput').inputValue(), 'Build the live transcription mode. Make it super responsive.');
+  assert.equal(await page.locator('.typing-voice-interim').count(), 0, 'interim gray span clears once committed/completed');
+  assert.equal(await page.locator('#micBtn .mic-live-waves').isVisible(), false, 'mic pill collapses back to circle when idle');
+  assert.equal(await page.locator('#micBtn > svg').isVisible(), true, 'mic icon returns when recording ends');
 
   // 3. Test right-clicking the mic button toggles dictation mode
   await page.locator('#micBtn').click({ button: 'right' });

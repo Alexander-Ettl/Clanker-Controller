@@ -26,6 +26,22 @@ const HUB_TOKEN = 'jetski-standalone-oauth-token';
 const CLI_TOKEN = 'antigravity-cli/antigravity-oauth-token';
 // Sign-in files of the default account must never be linked into an added account's home.
 const isToken = (name) => /oauth-token/i.test(name);
+const modified = (file) => { try { return fs.statSync(file).mtimeMs; } catch { return 0; } };
+
+/**
+ * Gives the hub this account's sign-in. Windows only lets elevated or developer-mode processes create file symlinks, so the token
+ * is copied there: again after a newer sign-in, never over a token the hub refreshed itself, and removed after a sign-out.
+ */
+function shareTokenWithHub(gemini, platform = process.platform) {
+  const hub = path.join(gemini, HUB_TOKEN);
+  if (platform !== 'win32') { linkPath(CLI_TOKEN, hub); return; }
+  const cli = path.join(gemini, CLI_TOKEN);
+  const signedIn = modified(cli);
+  try {
+    if (!signedIn) fs.rmSync(hub, { force: true });
+    else if (signedIn > modified(hub)) fs.copyFileSync(cli, hub);
+  } catch (error) { console.error(`[clanker] Gemini usage: the account's sign-in could not be shared with the agy hub: ${error.message}`); }
+}
 const names = (dir) => { try { return fs.readdirSync(dir); } catch { return []; } };
 
 class GeminiAccounts extends ProviderAccounts {
@@ -43,7 +59,7 @@ class GeminiAccounts extends ProviderAccounts {
       fs.mkdirSync(path.join(dir, folder), { recursive: true });
       for (const name of files) if (fs.existsSync(path.join(this.home, folder, name))) linkPath(path.join(this.home, folder, name), path.join(dir, folder, name));
     }
-    linkPath(CLI_TOKEN, path.join(dir, '.gemini', HUB_TOKEN));
+    shareTokenWithHub(path.join(dir, '.gemini'));
     const db = path.join(dir, '.gemini/antigravity-cli/conversation_summaries.db');
     try { if (fs.lstatSync(db).isSymbolicLink()) fs.unlinkSync(db); } catch {}
     for (const rel of SEEDED) {
@@ -81,4 +97,4 @@ function verifyUrl(id = accountId('gemini')) {
 
 const setCurrent = (instance) => setAccountManager('gemini', instance);
 
-module.exports = { GeminiAccounts, DEFAULT, setCurrent, accountEnv, accountId, accountLabel, verifyUrl };
+module.exports = { GeminiAccounts, shareTokenWithHub, DEFAULT, setCurrent, accountEnv, accountId, accountLabel, verifyUrl };

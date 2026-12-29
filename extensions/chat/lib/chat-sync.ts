@@ -270,7 +270,7 @@ function wentOn(chat: Json): boolean {
 }
 
 /** What a message is made of elsewhere (`body` in shelf_sync.rs). */
-const TRAVELS = ['agent', 'modelId', 'modelLabel', 'roleName', 'auto', 'background', 'scheduled', 'from', 'fromOthers', 'interrupted', 'interruptionReason'];
+const TRAVELS = ['agent', 'modelId', 'modelLabel', 'roleName', 'auto', 'background', 'scheduled', 'from', 'fromOthers', 'interrupted', 'interruptionReason', 'aiRedirect'];
 const CHECKPOINT_NEWS_CHARS = 20_000;
 
 /** A briefing starts at the last compaction. What was said before it on another computer would be missing there. */
@@ -295,6 +295,26 @@ function insertWords(chat: Json, news: Json): Json {
   }
   const places: number[] = [...added, ...(news.change || [])].map(({ at }: Json) => at).sort((a, b) => a - b);
   for (const { at, message } of added) chat.messages.splice(at, 0, message);
+  // Compact synced tool/thought steps arriving for already-stored assistant messages.
+  const stepsFor: Json[] = Array.isArray(news.stepsFor) ? news.stepsFor : [];
+  for (const patch of stepsFor) {
+    const steps: Json[] = Array.isArray(patch?.steps) ? patch.steps : [];
+    if (!steps.length) continue;
+    const key = typeof patch.key === 'string' ? patch.key : '';
+    let parentIdx = key ? chat.messages.findIndex((m: Json) => m?.role === 'assistant' && m?.elsewhere?.key === key) : -1;
+    if (parentIdx < 0 && Number.isInteger(patch.at) && chat.messages[patch.at]?.role === 'assistant') {
+      parentIdx = patch.at;
+    }
+    if (parentIdx < 0) continue;
+    let end = parentIdx + 1;
+    while (end < chat.messages.length && (chat.messages[end]?.role === 'tool' || chat.messages[end]?.role === 'thought')) {
+      end++;
+    }
+    const existingBlock = chat.messages.slice(parentIdx + 1, end);
+    // Never overwrite local native steps on the originating computer; only populate empty blocks or replace previously synced steps.
+    if (existingBlock.length && existingBlock.some((entry: Json) => !entry?.syncedFrom)) continue;
+    chat.messages.splice(parentIdx + 1, end - parentIdx - 1, ...steps);
+  }
   // Sent again here it still is what a guest wrote.
   const guests = [...changed, ...added.map(({ message }) => message)].filter((message) => message.role === 'user' && message.fromOthers).map((message) => String(message.text || '').trim());
   if (guests.length) chat.othersWrote = [...new Set([...(chat.othersWrote || []), ...guests])].slice(-50);

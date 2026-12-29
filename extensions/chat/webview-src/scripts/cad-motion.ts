@@ -675,10 +675,30 @@
    * Hands frames or a finished file to the extension host, which owns the save dialog, the disk and ffmpeg.
    * Resolves to null when the user closes the dialog.
    */
-  async function openSink(job: { name: string; format: string; fps?: number; width?: number; height?: number; frames?: number; path?: string }) {
+  async function openSink(job: { name: string; format: string; fps?: number; width?: number; height?: number; frames?: number; path?: string; copySource?: boolean }) {
     let api: any = null;
     try { api = (window as any).acquireVsCodeApi?.(); } catch { api = null; }
-    if (!api?.postMessage) throw new Error('Export needs the editor window.');
+    if (!api?.postMessage) {
+      if (job.copySource) throw new Error('Source copy needs the editor window.');
+      const ext = job.format === 'json' ? 'clanker-motion.json' : job.format;
+      const fileName = `${String(job.name || 'export').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_') || 'export'}.${ext}`;
+      const chunks: BlobPart[] = [];
+      return {
+        frame: async (data: ArrayBuffer) => { chunks.push(data.slice(0)); },
+        end: async (): Promise<{ path: string; name: string }> => {
+          const mime = job.format === 'svg' ? 'image/svg+xml' : job.format === 'json' ? 'application/json' : 'application/octet-stream';
+          const blob = new Blob(chunks, { type: mime });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url; a.download = fileName; a.style.display = 'none';
+          document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          return { path: fileName, name: fileName };
+        },
+        reveal: () => {},
+        cancel: () => { chunks.length = 0; },
+      };
+    }
     const requestId = `motion-${Date.now()}-${++exportSeq}`, waiting: ((reply: any) => void)[] = [], inbox: any[] = [];
     const listen = (event: MessageEvent) => {
       if (event.data?.type !== 'motionExport' || event.data.requestId !== requestId) return;
@@ -695,6 +715,15 @@
     api.postMessage({ type: 'motionExport', step: 'open', requestId, ...job });
     const opened = await reply();
     if (opened.cancelled) { close(); return null; }
+    if (opened.done) {
+      close();
+      return {
+        frame: async () => {},
+        end: async (): Promise<{ path: string; name: string }> => opened,
+        reveal: () => api.postMessage({ type: 'motionExport', step: 'reveal', requestId }),
+        cancel: () => {},
+      };
+    }
     let ahead = 0;
     return {
       /** Keeps at most three frames in flight, so a slow disk or encoder cannot fill the memory. */

@@ -45,7 +45,12 @@ test('an added account gets its own home with file token storage and shared chat
   const folder = path.join(env.HOME, '.gemini/antigravity-cli');
   assert.equal(fs.readFileSync(path.join(folder, 'conversations/chat.pb'), 'utf8'), 'chat', 'chats are shared');
   assert.ok(fs.lstatSync(path.join(env.HOME, '.ssh')).isSymbolicLink(), 'git and ssh keep working');
-  assert.ok(fs.lstatSync(path.join(env.HOME, '.gitconfig')).isSymbolicLink());
+  const gitconfigPath = path.join(env.HOME, '.gitconfig');
+  if (process.platform === 'win32') {
+    assert.equal(fs.readFileSync(gitconfigPath, 'utf8'), '[user]', '.gitconfig is linked or copied on Windows');
+  } else {
+    assert.ok(fs.lstatSync(gitconfigPath).isSymbolicLink());
+  }
   assert.ok(!fs.existsSync(path.join(folder, 'cache.token')), 'nothing outside the shared list is carried over');
   fs.writeFileSync(path.join(folder, 'new.token'), 'account B');
   assert.ok(!fs.existsSync(path.join(home, '.gemini/antigravity-cli/new.token')), 'a new file stays inside the account');
@@ -116,6 +121,32 @@ test('agy 1.5.32 hubs find an added account\'s token, and the default sign-in ne
   assert.match(fs.readFileSync(hubToken, 'utf8'), /work@example\.com/);
 });
 
+test('Windows hubs get an added account\'s token as a copy that follows sign-in, hub refresh and sign-out', () => {
+  const { shareTokenWithHub } = require('../lib/gemini-accounts.ts');
+  const gemini = path.join(fixture().base, 'profile/.gemini');
+  const cli = path.join(gemini, 'antigravity-cli/antigravity-oauth-token');
+  const hub = path.join(gemini, 'jetski-standalone-oauth-token');
+  fs.mkdirSync(path.dirname(cli), { recursive: true });
+  const write = (file, text, at) => { fs.writeFileSync(file, text); fs.utimesSync(file, at, at); };
+  const share = () => shareTokenWithHub(gemini, 'win32');
+
+  share();
+  assert.equal(fs.existsSync(hub), false);
+  write(cli, 'first sign-in', 1000);
+  share();
+  assert.equal(fs.readFileSync(hub, 'utf8'), 'first sign-in');
+  assert.equal(fs.lstatSync(hub).isSymbolicLink(), false);
+  write(hub, 'refreshed by the hub', 2000);
+  share();
+  assert.equal(fs.readFileSync(hub, 'utf8'), 'refreshed by the hub');
+  write(cli, 'second sign-in', 3000);
+  share();
+  assert.equal(fs.readFileSync(hub, 'utf8'), 'second sign-in');
+  fs.rmSync(cli);
+  share();
+  assert.equal(fs.existsSync(hub), false);
+});
+
 test('sqlite db is never symlinked and settings.json is copied', async () => {
   const f = fixture();
   fs.writeFileSync(path.join(f.home, '.gemini/antigravity-cli/conversation_summaries.db'), 'sqlite');
@@ -123,9 +154,15 @@ test('sqlite db is never symlinked and settings.json is copied', async () => {
   const dir = path.join(f.accounts.homeOf(f.accounts.active), '.gemini/antigravity-cli');
   assert.equal(fs.lstatSync(path.join(dir, 'settings.json')).isSymbolicLink(), false);
   assert.equal(fs.existsSync(path.join(dir, 'conversation_summaries.db')), false);
-  fs.symlinkSync(path.join(f.home, '.gemini/antigravity-cli/conversation_summaries.db'), path.join(dir, 'conversation_summaries.db'));
+  let linkedDb = false;
+  try {
+    fs.symlinkSync(path.join(f.home, '.gemini/antigravity-cli/conversation_summaries.db'), path.join(dir, 'conversation_summaries.db'));
+    linkedDb = true;
+  } catch (err) {
+    if (process.platform !== 'win32' || (err?.code !== 'EPERM' && err?.code !== 'EACCES')) throw err;
+  }
   f.accounts.prepare(f.accounts.active);
-  assert.equal(fs.existsSync(path.join(dir, 'conversation_summaries.db')), false);
+  if (linkedDb) assert.equal(fs.existsSync(path.join(dir, 'conversation_summaries.db')), false);
 
   setCurrent(f.accounts);
   const { commandFor } = require('../lib/session-warmup.ts');

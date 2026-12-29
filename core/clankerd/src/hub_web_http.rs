@@ -35,6 +35,9 @@ use crate::hub_code::{AttachParams, ChatParams};
 use crate::hub_web::{Device, HubWeb, Role};
 use crate::remote_gateway::{parse_query, percent_decode, read_line_capped};
 use crate::state::now_unix_ms;
+use crate::workspace_sync::{
+    DraftPatch, PresencePatch, QueuePatch, SchedulerPatch, WorkspacePut,
+};
 
 include!(concat!(env!("OUT_DIR"), "/web_assets.rs"));
 
@@ -84,6 +87,8 @@ enum Note {
     Chat(String),
     /// The running reply grew; `true` when it now waits for an answer, or no longer does.
     Live(String, bool),
+    /// Prompt queue, draft, scheduled prompt, or live presence changed on the hub shelf.
+    Workspace,
     /// Anything may have changed.
     All,
 }
@@ -118,6 +123,12 @@ impl WebServer {
                 .name("clankerd-web-feed".into())
                 .spawn(move || feed(&web, &notes, &stopping))?
         };
+        let workspace_feed = {
+            let (web, notes, stopping) = (Arc::clone(&web), notes.clone(), Arc::clone(&stopping));
+            thread::Builder::new()
+                .name("clankerd-web-workspace".into())
+                .spawn(move || workspace_feed(&web, &notes, &stopping))?
+        };
         let server = {
             let (status, notes) = (Arc::clone(&status), notes.clone());
             thread::Builder::new()
@@ -137,7 +148,7 @@ impl WebServer {
             notes,
             stopping,
             stop: Some(stop),
-            threads: vec![server, feed],
+            threads: vec![server, feed, workspace_feed],
         })
     }
 
@@ -173,6 +184,22 @@ impl Drop for WebServer {
         }
         for thread in self.threads.drain(..) {
             let _ = thread.join();
+        }
+    }
+}
+
+/// Wakes open `hub-web` SSE pages in <5ms whenever synced queues, drafts, scheduler, or presence change.
+fn workspace_feed(web: &HubWeb, notes: &broadcast::Sender<Note>, stopping: &AtomicBool) {
+    let (mut rev, mut prev) = web.code.shelf.workspace_revs();
+    while !stopping.load(Ordering::SeqCst) {
+        let (next_rev, next_prev) =
+            web.code
+                .shelf
+                .wait_workspace_change(rev, prev, Duration::from_millis(500));
+        if next_rev != rev || next_prev != prev {
+            rev = next_rev;
+            prev = next_prev;
+            let _ = notes.send(Note::Workspace);
         }
     }
 }
@@ -978,6 +1005,81 @@ fn api(web: &HubWeb, device: &Device, request: &Request, body: Vec<u8>) -> Resul
             owner()?;
             return new_chat(web, device, read(&body)?);
         }
+        (false, "/api/workspace") => {
+            owner()?;
+            let chat = request.query.get("chat").map(String::as_str);
+            return Ok(Reply::json(
+                200,
+                &web.code.shelf.workspace_web_snapshot(chat, &device.id),
+            ));
+        }
+        (true, "/api/workspace/queue") => {
+            owner()?;
+            let patch: QueuePatch = read(&body)?;
+            let mirror_chat = patch.chat_id.clone();
+            let mirror_paused = patch.paused;
+            let mirror_remove: Vec<String> = patch
+                .turns
+                .iter()
+                .filter(|t| t.deleted)
+                .map(|t| t.id.clone())
+                .collect();
+            let mirror_edit: BTreeMap<String, String> = patch
+                .turns
+                .iter()
+                .filter(|t| !t.deleted && !t.text.is_empty())
+                .map(|t| (t.id.clone(), t.text.clone()))
+                .collect();
+            let out = web.code.shelf.workspace_put(WorkspacePut {
+                computer: device.id.clone(),
+                device: device.name.clone(),
+                queues: vec![patch],
+                ..WorkspacePut::default()
+            })?;
+            // Also mirror queue mutations onto hub-hosted chats when present.
+            if web.chats.exists(&mirror_chat).unwrap_or(false)
+                && (mirror_paused.is_some() || !mirror_remove.is_empty() || !mirror_edit.is_empty())
+            {
+                let _ = web.chats.update(UpdateParams {
+                    chat_id: mirror_chat,
+                    paused: mirror_paused,
+                    remove: (!mirror_remove.is_empty()).then_some(mirror_remove),
+                    edit: (!mirror_edit.is_empty()).then_some(mirror_edit),
+                    ..UpdateParams::default()
+                });
+            }
+            return Ok(Reply::json(200, &out));
+        }
+        (true, "/api/workspace/draft") => {
+            owner()?;
+            let patch: DraftPatch = read(&body)?;
+            return done(web.code.shelf.workspace_put(WorkspacePut {
+                computer: device.id.clone(),
+                device: device.name.clone(),
+                drafts: vec![patch],
+                ..WorkspacePut::default()
+            }));
+        }
+        (true, "/api/workspace/scheduler") => {
+            owner()?;
+            let patch: SchedulerPatch = read(&body)?;
+            return done(web.code.shelf.workspace_put(WorkspacePut {
+                computer: device.id.clone(),
+                device: device.name.clone(),
+                scheduler: Some(patch),
+                ..WorkspacePut::default()
+            }));
+        }
+        (true, "/api/workspace/presence") => {
+            owner()?;
+            let patch: PresencePatch = read(&body)?;
+            return done(web.code.shelf.workspace_put(WorkspacePut {
+                computer: device.id.clone(),
+                device: device.name.clone(),
+                presence: Some(patch),
+                ..WorkspacePut::default()
+            }));
+        }
         _ => {}
     }
     let rest = request
@@ -1494,6 +1596,7 @@ struct Page {
     shown: Option<Value>,
     list: Option<Value>,
     now: Option<Value>,
+    workspace: Option<Value>,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -1503,6 +1606,7 @@ struct Due {
     now: bool,
     chat: bool,
     live: bool,
+    workspace: bool,
 }
 
 impl Page {
@@ -1513,6 +1617,16 @@ impl Page {
             out.push_str(&format!("event: {name}\ndata: {value}\n\n"));
         };
         self.device = web.still_there(&self.device.id)?;
+        if due.workspace && self.device.is_owner() {
+            let ws = web
+                .code
+                .shelf
+                .workspace_web_snapshot(self.chat.as_deref(), &self.device.id);
+            if self.workspace.as_ref() != Some(&ws) {
+                add("workspace", &ws);
+                self.workspace = Some(ws);
+            }
+        }
         if due.list {
             let list = list_view(web, &self.device);
             if self.list.as_ref() != Some(&list) {
@@ -1591,12 +1705,14 @@ async fn follow(
         shown: None,
         list: None,
         now: None,
+        workspace: None,
     };
     let mut due = Due {
         list: true,
         now: true,
         chat: true,
         live: true,
+        workspace: true,
     };
     let mut last = Instant::now();
     let mut looked = Instant::now();
@@ -1619,12 +1735,15 @@ async fn follow(
                         due.now |= page.chat.is_none();
                         due.live |= page.chat.as_deref() == Some(&*id);
                     }
+                    Ok(Note::Workspace) => {
+                        due.workspace = true;
+                    }
                     Ok(Note::All) | Err(broadcast::error::RecvError::Lagged(_)) => {
-                        due = Due { list: true, now: true, chat: true, live: true };
+                        due = Due { list: true, now: true, chat: true, live: true, workspace: true };
                     }
                     Err(broadcast::error::RecvError::Closed) => return Ok(()),
                 }
-                wait = if due.chat || due.live {
+                wait = if due.chat || due.live || due.workspace {
                     FLUSH.saturating_sub(looked.elapsed())
                 } else if due.list || due.now {
                     last_list.map_or(Duration::ZERO, |at| LIST_FLUSH.saturating_sub(at.elapsed()))

@@ -285,6 +285,25 @@ class RemotePanel extends EventEmitter {
     return made;
   }
 
+  /** Mints a single-use owner invite and opens it in the system browser so it auto-pairs in 1 click. */
+  async openPhoneInBrowser(id: string): Promise<void> {
+    if (!this.channelTools?.openPage) throw new Error('This editor cannot open browser links directly.');
+    let targetUrl = '';
+    await this.phone(id, async (link, phone) => {
+      const made = await link.call('clanker/hub.web', { action: 'invite', role: 'owner', name: '' }) as Json;
+      phone.web = await link.call('clanker/hub.web', { action: 'status' });
+      const rawUrl = String(made?.url || '');
+      if (!rawUrl) throw new Error('This computer has no browser address yet. Set “Address for your devices” first.');
+      targetUrl = rawUrl.includes('#pair=') ? `${rawUrl}&auto=1` : rawUrl;
+      phone.invite = null;
+    });
+    if (targetUrl) {
+      await this.channelTools.openPage(targetUrl);
+      const refresh = setTimeout(() => { void this.loadPhone(id).catch(() => {}); }, 3500);
+      refresh.unref?.();
+    }
+  }
+
   /** Asks every few seconds whether the code was used, only while it is on the screen. */
   watchInvite(id: string, invite: string): void {
     const { phone } = this.statusOf(id);
@@ -337,6 +356,7 @@ class RemotePanel extends EventEmitter {
         }
         case 'phone': await this.loadPhone(id); break;
         case 'phoneSet': await this.setPhone(id, message.change || {}); break;
+        case 'phoneOpen': await this.openPhoneInBrowser(id); break;
         case 'phoneInvite': await this.invite(id, { role: message.role === 'viewer' ? 'viewer' : 'owner' }); break;
         case 'phoneInviteClose': await this.closeInvite(id); break;
         case 'phoneRemove': await this.phone(id, async (link, phone) => { phone.web = await link.call('clanker/hub.web', { action: 'remove', id: String(message.device || '') }); }); break;

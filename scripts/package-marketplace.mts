@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
 import { generateManifest, verifyManifestDir } from './build-rust-core.mts';
 import { readPdfjsPackageInfo, syncPdfjs } from './sync-pdfjs.mts';
+import { syncRapier } from './sync-rapier.mts';
 import { bundleStagedChatExtension } from './bundle-extension.mts';
 import { stageFastOcct } from './stage-fast-occt.mts';
 import { buildModules } from './build-modules.mts';
@@ -329,6 +330,7 @@ const EXTENSIONS = [
 ];
 
 syncPdfjs();
+syncRapier();
 const npx = process.platform === 'win32' ? 'npx.cmd' : 'npx';
 const env = { ...process.env, npm_config_cache: process.env.npm_config_cache || path.join(path.dirname(stage), 'tools', 'npm-cache') };
 

@@ -50,6 +50,13 @@
        map:  each pixel inside the bezel points along the inward normal, scaled by the lens profile; 128 = no shift.
        spec: white, with alpha = highlight. opts.spec is its peak alpha (0 turns it off); opts.px is how many map
              pixels make one CSS pixel (2 for a map built for a 2x screen), so the hairline keeps its CSS width. */
+  // Matches CSS --corner-g3: superellipse(1.6) (n = 2^1.6 ≈ 3.0314 > 3, true G3 continuity with softer corner bend).
+  const SQUIRCLE_K = 1.6;
+  const SQUIRCLE_N = Math.pow(2, SQUIRCLE_K);
+  const SQUIRCLE_INV_N = 1 / SQUIRCLE_N;
+  const SQUIRCLE_GRAD_EXP = 1 - SQUIRCLE_INV_N;
+  const SQUIRCLE_NM1 = SQUIRCLE_N - 1;
+
   function buildLens(w, h, r, bezel, opts) {
     const o = opts || {};
     const peak = o.spec == null ? 0.8 : o.spec, px = o.px || 1;
@@ -80,14 +87,14 @@
         const ox = Math.max(qx, 0), oy = Math.max(qy, 0);
         let sdf, nx, ny; // sdf < 0 inside; (nx, ny) outward normal
         if (squircle && ox > 0 && oy > 0) {
-          // Exact superellipse(2) (|x/r|^4 + |y/r|^4 = 1), matching CSS corner-shape: squircle.
-          const ox2 = ox * ox, oy2 = oy * oy, ox3 = ox2 * ox, oy3 = oy2 * oy;
-          const o4 = ox2 * ox2 + oy2 * oy2;
-          const outside = Math.pow(o4, 0.25);
-          const g = Math.hypot(ox3, oy3);
-          sdf = g > 0 ? ((outside - r) * Math.pow(o4, 0.75)) / g : -r;
-          nx = g > 0 ? (ox3 / g) * Math.sign(pxx || 1) : Math.sign(pxx || 1);
-          ny = g > 0 ? (oy3 / g) * Math.sign(pyy || 1) : 0;
+          // Exact superellipse(1.6) (|x/r|^n + |y/r|^n = 1, n = 2^1.6 ≈ 3.03), matching CSS --corner-g3.
+          const oxNm1 = Math.pow(ox, SQUIRCLE_NM1), oyNm1 = Math.pow(oy, SQUIRCLE_NM1);
+          const on = oxNm1 * ox + oyNm1 * oy;
+          const outside = Math.pow(on, SQUIRCLE_INV_N);
+          const g = Math.hypot(oxNm1, oyNm1);
+          sdf = g > 0 ? ((outside - r) * Math.pow(on, SQUIRCLE_GRAD_EXP)) / g : -r;
+          nx = g > 0 ? (oxNm1 / g) * Math.sign(pxx || 1) : Math.sign(pxx || 1);
+          ny = g > 0 ? (oyNm1 / g) * Math.sign(pyy || 1) : 0;
         } else {
           const outside = ox === 0 ? oy : oy === 0 ? ox : Math.hypot(ox, oy);
           sdf = outside + Math.min(Math.max(qx, qy), 0) - r; // < 0 inside
@@ -206,7 +213,7 @@
      brightness = the glass body. Sized to the element, not the viewport: strong on small buttons, gentle on menus,
      almost none on big panels. */
   const KINDS = [
-    { sel: '.round-btn:not(.launcher-actions > .round-btn, .rail .round-btn)', bezel: 22, depth: 20, chroma: 0, spec: 0.9, blur: 0.4, saturate: 1.7, brightness: 1.1 },
+    { sel: '.round-btn:not(.launcher-actions > .round-btn, .rail .round-btn, .topbar-actions .round-btn)', bezel: 22, depth: 20, chroma: 0, spec: 0.9, blur: 0.4, saturate: 1.7, brightness: 1.1 },
     { sel: '.project-pill', bezel: 22, depth: 12, chroma: 0, spec: 0.28, blur: 0.6, saturate: 1.35, brightness: 1.01 },
     { sel: '.image-context-menu', bezel: 20, depth: 12, chroma: 0, spec: 0.6, blur: 2, saturate: 1.6, brightness: 1.06 },
     // "Show more" on a long prompt: a small clear pill over the faded text, so the lines under it bend through its rim.
@@ -246,8 +253,8 @@
      A shape is { x, y, w, h, rx, ry, o } in px relative to the glass layer; o is its opacity (a bud fading in). */
   const GOO = '<feGaussianBlur in="SourceGraphic" stdDeviation="5" result="blur"/><feColorMatrix in="blur" type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 18 -7" result="S"/>';
   const num = (v) => (Math.round(v * 100) / 100).toString();
-  // Cubic Bezier inset from corner vertex for CSS corner-shape: squircle (superellipse(2), |x/r|^4 + |y/r|^4 = 1).
-  const SQUIRCLE_C = 1 - (8 * Math.pow(2, -0.25) - 4) / 3;
+  // Cubic Bezier inset from corner vertex for CSS --corner-g3 (superellipse(1.6), |x/r|^n + |y/r|^n = 1).
+  const SQUIRCLE_C = (7 - 8 * Math.pow(2, -SQUIRCLE_INV_N)) / 3;
   function squirclePath(x, y, w, h, rxIn, ryIn, flat = false) {
     const rx = Math.max(0, Math.min(rxIn, w / 2));
     const ry = Math.max(0, Math.min(ryIn, flat ? h : h / 2));
@@ -506,7 +513,7 @@
       const old = tracked.get(el);
       if (w < 8 || h < 8 || !old) return Promise.resolve(false); // hidden or collapsed: keep what it had
       const r = cornerRadius(el, w, h);
-      const squircle = /squircle|superellipse\(2(?:\.0+)?\)/.test(String((getComputedStyle(el) as any).cornerShape || ''));
+      const squircle = /squircle|superellipse\((?!1(?:\.0+)?\))/.test(String((getComputedStyle(el) as any).cornerShape || ''));
       const { px, dark, key } = filterKey(kind, w, h, r, squircle);
       if (old.key === key) { old.pendingKey = key; return Promise.resolve(true); }
       old.pendingKey = key;
