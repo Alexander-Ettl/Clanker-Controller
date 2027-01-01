@@ -658,40 +658,99 @@ fn civil_from_days(z: i64) -> (i64, u8, u8) {
     (y + i64::from(m <= 2), m as u8, d as u8)
 }
 
-fn local_tm_from_secs(secs: i64) -> Option<libc::tm> {
-    let t = secs as libc::time_t;
+#[derive(Clone, Copy)]
+struct LocalTm {
+    year: i32,
+    month: u8,
+    day: u8,
+    hour: u8,
+    minute: u8,
+}
+
+#[cfg(windows)]
+#[repr(C)]
+struct CrtTm {
+    tm_sec: i32,
+    tm_min: i32,
+    tm_hour: i32,
+    tm_mday: i32,
+    tm_mon: i32,
+    tm_year: i32,
+    tm_wday: i32,
+    tm_yday: i32,
+    tm_isdst: i32,
+}
+
+#[cfg(windows)]
+extern "C" {
+    fn _localtime64_s(tm: *mut CrtTm, time: *const i64) -> i32;
+    fn _mktime64(tm: *mut CrtTm) -> i64;
+}
+
+fn local_tm_from_secs(secs: i64) -> Option<LocalTm> {
     #[cfg(unix)]
-    unsafe {
-        let mut out: libc::tm = std::mem::zeroed();
-        if libc::localtime_r(&t, &mut out).is_null() {
-            return None;
-        }
-        Some(out)
+    {
+        #[allow(deprecated)]
+        let t = secs as libc::time_t;
+        let out = unsafe {
+            let mut tm: libc::tm = std::mem::zeroed();
+            if libc::localtime_r(&t, &mut tm).is_null() {
+                return None;
+            }
+            tm
+        };
+        Some(LocalTm {
+            year: out.tm_year + 1900,
+            month: (out.tm_mon + 1) as u8,
+            day: out.tm_mday as u8,
+            hour: out.tm_hour as u8,
+            minute: out.tm_min as u8,
+        })
     }
     #[cfg(windows)]
     {
-        static LOCALTIME_LOCK: Mutex<()> = Mutex::new(());
-        let _guard = lock(&LOCALTIME_LOCK);
-        unsafe {
-            let ptr = libc::localtime(&t);
-            if ptr.is_null() {
+        let out = unsafe {
+            let mut tm: CrtTm = std::mem::zeroed();
+            if _localtime64_s(&mut tm, &secs) != 0 {
                 return None;
             }
-            Some(*ptr)
-        }
+            tm
+        };
+        Some(LocalTm {
+            year: out.tm_year + 1900,
+            month: (out.tm_mon + 1) as u8,
+            day: out.tm_mday as u8,
+            hour: out.tm_hour as u8,
+            minute: out.tm_min as u8,
+        })
     }
 }
 
-fn local_to_unix_ms(year: i32, month: u8, day: u8, hour: u8, minute: u8) -> Option<u64> {
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    tm.tm_year = year - 1900;
-    tm.tm_mon = i32::from(month) - 1;
-    tm.tm_mday = i32::from(day);
-    tm.tm_hour = i32::from(hour);
-    tm.tm_min = i32::from(minute);
-    tm.tm_sec = 0;
-    tm.tm_isdst = -1;
-    let secs = unsafe { libc::mktime(&mut tm) };
+fn local_to_unix_ms(year: i32, month: u8, day: i32, hour: u8, minute: u8) -> Option<u64> {
+    #[cfg(unix)]
+    let secs = {
+        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+        tm.tm_year = year - 1900;
+        tm.tm_mon = i32::from(month) - 1;
+        tm.tm_mday = day;
+        tm.tm_hour = i32::from(hour);
+        tm.tm_min = i32::from(minute);
+        tm.tm_sec = 0;
+        tm.tm_isdst = -1;
+        unsafe { libc::mktime(&mut tm) as i64 }
+    };
+    #[cfg(windows)]
+    let secs = {
+        let mut tm: CrtTm = unsafe { std::mem::zeroed() };
+        tm.tm_year = year - 1900;
+        tm.tm_mon = i32::from(month) - 1;
+        tm.tm_mday = day;
+        tm.tm_hour = i32::from(hour);
+        tm.tm_min = i32::from(minute);
+        tm.tm_sec = 0;
+        tm.tm_isdst = -1;
+        unsafe { _mktime64(&mut tm) }
+    };
     if secs < 0 {
         return None;
     }
@@ -736,31 +795,29 @@ fn resolve_limit_reset_ms(raw: &str, now_ms: u64) -> Option<u64> {
                 }
             } else {
                 let ref_tm = local_tm_from_secs(now_secs)?;
-                let ref_year = ref_tm.tm_year + 1900;
-                let ref_mon = (ref_tm.tm_mon + 1) as u8;
-                let ref_day = ref_tm.tm_mday as u8;
                 if let (Some(m), Some(d)) = (month, day) {
-                    let mut t = local_to_unix_ms(ref_year, m, d, hour, minute)?;
+                    let mut t = local_to_unix_ms(ref_tm.year, m, i32::from(d), hour, minute)?;
                     if t <= now_ms.saturating_sub(86_400_000) {
-                        t = local_to_unix_ms(ref_year + 1, m, d, hour, minute)?;
+                        t = local_to_unix_ms(ref_tm.year + 1, m, i32::from(d), hour, minute)?;
                     }
                     t
                 } else {
-                    let mut t = local_to_unix_ms(ref_year, ref_mon, ref_day, hour, minute)?;
+                    let mut t = local_to_unix_ms(
+                        ref_tm.year,
+                        ref_tm.month,
+                        i32::from(ref_tm.day),
+                        hour,
+                        minute,
+                    )?;
                     if t <= now_ms.saturating_sub(MINUTE_ROLLOVER_MS) {
                         // Bump by calendar day via mktime so DST transitions stay accurate.
-                        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-                        tm.tm_year = ref_year - 1900;
-                        tm.tm_mon = i32::from(ref_mon) - 1;
-                        tm.tm_mday = i32::from(ref_day) + 1;
-                        tm.tm_hour = i32::from(hour);
-                        tm.tm_min = i32::from(minute);
-                        tm.tm_isdst = -1;
-                        let secs = unsafe { libc::mktime(&mut tm) };
-                        if secs < 0 {
-                            return None;
-                        }
-                        t = u64::try_from(secs).ok()?.saturating_mul(1_000);
+                        t = local_to_unix_ms(
+                            ref_tm.year,
+                            ref_tm.month,
+                            i32::from(ref_tm.day) + 1,
+                            hour,
+                            minute,
+                        )?;
                     }
                     t
                 }
@@ -783,7 +840,7 @@ fn reset_wait_note(agent: Option<&str>, not_before_ms: u64) -> String {
     if let Some(tm) = local_tm_from_secs((not_before_ms / 1_000) as i64) {
         format!(
             "{WAIT_RESET_PREFIX} for {:02}:{:02} when {label} resets.",
-            tm.tm_hour, tm.tm_min
+            tm.hour, tm.minute
         )
     } else {
         format!("{WAIT_RESET_PREFIX} for when {label} resets.")
