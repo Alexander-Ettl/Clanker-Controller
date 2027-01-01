@@ -335,12 +335,14 @@ const scenes = [
     // Deleted without a connection, and by an editor that is closed before there is one.
     const third = laptop.store.save({ ...laptop.store.create(), title: 'Third', messages: [user('Third')] }).id;
     world.up();
+    await world.nodes.call('clanker/nodes.check', { nodeId: world.node.id });
     await laptop.sync.round();
     await desktop.sync.round();
     world.cut({ down: true });
     await desktop.manager.deleteChat(third);
     await desktop.sync.round();
     world.up();
+    await world.nodes.call('clanker/nodes.check', { nodeId: world.node.id });
     await desktop.sync.round();
     await laptop.sync.round();
     assert.deepEqual([laptop.ids().includes(third), desktop.ids().includes(third)], [false, false]);

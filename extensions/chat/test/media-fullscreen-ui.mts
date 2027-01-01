@@ -67,7 +67,8 @@ await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
 const { port } = server.address() as { port: number };
 const videoUrl = `http://127.0.0.1:${port}/demo-reel.mp4`;
 
-const browser = await chromium.launch({ channel: process.platform === 'win32' ? 'msedge' : undefined });
+// Use a matching browser scale for the sandboxed out-of-process player frame.
+const browser = await chromium.launch({ channel: process.platform === 'win32' ? 'msedge' : undefined, args: ['--force-device-scale-factor=2'] });
 try {
   // 1. Test real chat webview: video card fullscreen button, photo card fullscreen button, lightbox fullscreen + F hotkey, playback sync.
   const { page, problems } = await openChat(browser, { width: 520, height: 820, scale: 2, realTime: true });
@@ -261,7 +262,7 @@ try {
   assert.ok(Math.abs((fsMessages1[0].playback?.currentTime || 0) - 0.75) < 0.25, 'handoff includes currentTime');
 
   // Simulate closing fullscreen at t=1.2s and verify inline video syncs its timestamp back.
-  await emit({ type: 'mediaFullscreenClosed', playback: { path: mp4Path, currentTime: 1.2 } });
+  await emit({ type: 'mediaFullscreenClosed', requestId: fsMessages1[0].requestId, playback: { path: mp4Path, currentTime: 1.2 } });
   const syncedTime = await videoCard.locator('video').evaluate((v: HTMLVideoElement) => v.currentTime);
   assert.ok(Math.abs(syncedTime - 1.2) < 0.2, `inline video synced back to 1.2s (got ${syncedTime})`);
 
@@ -273,6 +274,36 @@ try {
   const fsMessages2 = await page.evaluate(() => (window as any).sent.filter((m: any) => m.type === 'openMediaFullscreen'));
   assert.equal(fsMessages2.length, 2, 'photo fullscreen button emits openMediaFullscreen');
   assert.equal(fsMessages2[1].items[fsMessages2[1].index].kind, 'image');
+  // VS Code denies the browser Fullscreen API to extension frames. Exercise
+  // the in-chat player under the chat CSP with no native window available.
+  const nonce = await page.evaluate(() => document.querySelector<HTMLScriptElement>('script[nonce]')!.nonce);
+  const html = renderFullscreenHtml('http://127.0.0.1', { items: [], index: 0, playback: {} }, nonce);
+  await page.evaluate(() => Object.defineProperty(document, 'fullscreenEnabled', { value: false, configurable: true }));
+  const inline = page.frameLocator('.media-viewer-dialog iframe');
+  const fallback = { type: 'mediaFullscreenInline', requestId: fsMessages2[1].requestId, html };
+  await page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data, source: window, origin: 'null' })), fallback);
+  assert.equal(await page.locator('.media-viewer-dialog').count(), 0, 'sandboxed messages cannot install a player');
+  await page.evaluate(data => window.postMessage(data, window.origin), fallback);
+  await inline.locator('.fs-image').waitFor({ timeout: 5000 });
+  await page.setViewportSize({ width: 864, height: 486 });
+  assert.equal(await inline.locator('#root').evaluate(el => el.clientWidth), 864);
+  await page.locator('.media-viewer-dialog').screenshot({ path: path.join(outDir, 'chat-fullscreen.png'), scale: 'css' });
+  await inline.locator('#btnNext').click();
+  await inline.locator('video').evaluate(async (video: HTMLVideoElement) => {
+    if (!video.readyState) await new Promise(resolve => video.addEventListener('loadedmetadata', resolve, { once: true }));
+    video.pause();
+    video.currentTime = 0.6;
+  });
+  await page.setViewportSize({ width: 340, height: 760 });
+  const narrowControls = await inline.locator('.fs-controls').evaluate(el => ({
+    viewport: window.innerWidth, width: el.clientWidth, scroll: el.scrollWidth,
+    children: [...el.children].map(c => [c.className, c.getBoundingClientRect().width]),
+  }));
+  assert.ok(narrowControls.scroll <= narrowControls.width, JSON.stringify(narrowControls));
+  await inline.locator('#btnExit').click();
+  await page.setViewportSize({ width: 520, height: 820 });
+  await page.locator('.media-viewer-dialog').waitFor({ state: 'detached' });
+  assert.ok(Math.abs(await videoCard.locator('video').evaluate((v: HTMLVideoElement) => v.currentTime) - 0.6) < 0.1);
 
   // Open photo lightbox, verify Fullscreen button, press F hotkey -> closes lightbox and launches fullscreen.
   await photoCard.locator('.chat-image-stage').click();
@@ -284,6 +315,10 @@ try {
   assert.equal(await page.locator('.image-lightbox.is-open').count(), 0, 'pressing F closes sidebar lightbox');
   const fsMessages3 = await page.evaluate(() => (window as any).sent.filter((m: any) => m.type === 'openMediaFullscreen'));
   assert.equal(fsMessages3.length, 3, 'pressing F in lightbox emits openMediaFullscreen');
+  await emit({ type: 'mediaFullscreenInline', requestId: fsMessages3[2].requestId, html });
+  await inline.locator('.fs-image').waitFor({ timeout: 5000 });
+  await page.keyboard.press('Escape');
+  await page.locator('.media-viewer-dialog').waitFor({ state: 'detached', timeout: 3000 });
 
   assert.deepEqual(problems, []);
   await page.close();
@@ -319,6 +354,8 @@ try {
       kind: 'video',
       mime: 'video/mp4',
       uri: isWhite ? v2DataUrl : mp4DataUrl,
+      posterUri: isWhite ? undefined : pngDataUrl,
+      deferredVideo: !isWhite,
       size: mp4Bytes.length,
       fps: 30,
       probe: { fps: 30, duration: 67.5 },
@@ -343,17 +380,31 @@ try {
     },
   });
   const gridCards = gridTest.page.locator('.chat-media-card[data-media-kind="video"]');
-  await gridCards.nth(2).locator('video').waitFor();
+  await gridCards.nth(1).locator('video').waitFor();
+  await gridCards.nth(2).locator('.chat-video-poster-actions').waitFor();
   await gridTest.page.waitForTimeout(550);
+  const posterFs = gridCards.first().locator('.chat-video-poster-actions .media-fullscreen');
+  assert.ok(await gridTest.page.evaluate(() => (window as any).sent.some((m: any) => m.type === 'warmMediaFullscreen')), 'warm before the first click');
+  await posterFs.click();
+  const request = await gridTest.page.evaluate(() => (window as any).sent.find((m: any) => m.type === 'openMediaFullscreen'));
+  assert.equal(request.items[request.index].path, v1);
+  await gridTest.page.keyboard.press('Escape');
+  assert.ok(await gridTest.page.evaluate(id => (window as any).sent.some((m: any) => m.type === 'cancelMediaFullscreen' && m.requestId === id), request.requestId));
+  await emitGrid({ type: 'mediaFullscreenInline', requestId: request.requestId, html });
+  assert.equal(await gridTest.page.locator('.media-viewer-dialog').count(), 0, 'late fallback cannot reopen a cancelled viewer');
+  await posterFs.click();
+  const reopened = await gridTest.page.evaluate(() => (window as any).sent.filter((m: any) => m.type === 'openMediaFullscreen').at(-1));
+  assert.notEqual(reopened.requestId, request.requestId);
+  await emitGrid({ type: 'mediaFullscreenClosed', requestId: reopened.requestId });
 
   const metrics = await gridCards.evaluateAll((cards: HTMLElement[]) => cards.map((card) => {
     const cr = card.getBoundingClientRect();
-    const ctrl = card.querySelector('.media-controls')!.getBoundingClientRect();
+    const ctrl = card.querySelector('.media-controls, .chat-video-poster-actions')!.getBoundingClientRect();
     const fsBtn = card.querySelector('.media-fullscreen')!.getBoundingClientRect();
     const overlay = card.querySelector('.chat-video-overlay')!.getBoundingClientRect();
     const overlaySvg = card.querySelector('.chat-video-overlay svg')!.getBoundingClientRect();
-    const timeEl = card.querySelector('.media-time') as HTMLElement;
-    const timeText = timeEl.textContent?.trim() || '';
+    const timeEl = card.querySelector('.media-time, .chat-video-dur-badge') as HTMLElement;
+    const timeText = timeEl.textContent?.split(' · ')[0].trim() || '';
     const timeFont = getComputedStyle(timeEl).fontFamily;
     return {
       width: Math.round(cr.width),
@@ -382,7 +433,7 @@ try {
   await gridTest.page.setViewportSize({ width: 340, height: 760 });
   await gridTest.page.waitForTimeout(350);
   const narrowFsOver = await gridCards.first().evaluate((card: HTMLElement) => {
-    const ctrl = card.querySelector('.media-controls')!.getBoundingClientRect();
+    const ctrl = card.querySelector('.media-controls, .chat-video-poster-actions')!.getBoundingClientRect();
     const fsBtn = card.querySelector('.media-fullscreen')!.getBoundingClientRect();
     return { w: fsBtn.width, over: fsBtn.right - ctrl.right };
   });

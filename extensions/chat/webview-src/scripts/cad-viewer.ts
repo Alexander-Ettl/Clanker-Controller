@@ -9291,6 +9291,12 @@
       toolDrawer.append(el('div', 'cad-drawer-hint', `${G.active.toLocaleString('en-US')} ${G.byShell ? 'shells' : 'parts'} · measurements use assembled positions.`));
     };
 
+    const syncDrawerTop = () => {
+      // Compact .cad-hud spans the full stage (inset: 10px) to anchor its bottom pill, so let CSS position the drawer.
+      if (root.classList.contains('is-compact')) toolDrawer.style.removeProperty('--cad-drawer-top');
+      else toolDrawer.style.setProperty('--cad-drawer-top', `${Math.max(44, hud.offsetTop + hud.offsetHeight + 6)}px`);
+    };
+
     const buildToolDrawer = () => {
       toolDrawer.replaceChildren();
       const allow2dMeasure = scene?.mode === '2d' && state.tool === 'measure';
@@ -9299,7 +9305,7 @@
         return;
       }
       toolDrawer.hidden = false;
-      toolDrawer.style.top = `${Math.max(44, (hud.offsetTop || 10) + (hud.offsetHeight || 28) + 6)}px`;
+      syncDrawerTop();
       toolDrawer.dataset.panel = state.panel || state.tool;
       if (state.panel) {
         buildViewPanel();
@@ -11082,6 +11088,7 @@
     const ro = typeof ResizeObserver === 'function' ? new ResizeObserver((entries) => {
       const cr = entries[0]?.contentRect;
       if (cr) { canvasSize.w = cr.width; canvasSize.h = cr.height; }
+      if (!toolDrawer.hidden) syncDrawerTop();
       timeline?.relayout();
       clearBar();
       schedule();
@@ -11293,6 +11300,7 @@
       closePartContextMenu();
       root.classList.toggle('is-compact', Boolean(flag));
       syncCompactHud();
+      if (!toolDrawer.hidden) syncDrawerTop();
       timeline?.relayout();
       last2DStaticKey = '';
       schedule();

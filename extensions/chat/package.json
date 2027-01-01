@@ -951,7 +951,7 @@
                         "spelling": { "type": "boolean" },
                         "suggestions": { "type": "boolean" },
                         "prediction": { "type": "string", "enum": ["off", "pills", "ghost", "both"] },
-                        "model": { "type": "string", "enum": ["off", "qwen3-0.6b", "qwen3-1.7b"] },
+                        "model": { "type": "string", "enum": ["off", "qwen3-0.6b", "qwen3-1.7b", "qwen3.5-2b", "qwen3.5-4b", "qwen3.5-9b"] },
                         "fallback": { "type": "string", "enum": ["off", "groq", "cloudflare-chat"] },
                         "grammar": { "type": "boolean" },
                         "grammarLanguage": { "type": "string", "enum": ["auto", "en-US", "de-DE"] }

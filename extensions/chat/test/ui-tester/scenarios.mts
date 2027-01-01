@@ -2422,12 +2422,16 @@ export const scenarios = [
     assert.equal(await page.locator('#settingsModal .fs-modal-head h2').textContent(), 'Settings');
     const layout = await page.locator('#settingsModal .fs-modal-sheet').evaluate(sheet => {
       const nav = sheet.querySelector('.cs-tabs').getBoundingClientRect();
-      const card = sheet.querySelector('[data-role="providers"]').getBoundingClientRect();
-      return { wide: sheet.clientWidth >= 600, navTop: nav.top, cardTop: card.top, sideBySide: nav.right < card.left, fill: getComputedStyle(sheet).backgroundColor };
+      const card = sheet.querySelector('.cs-pane-title').getBoundingClientRect();
+      const search = sheet.querySelector('.cs-settings-search').getBoundingClientRect();
+      return { searchAbove: search.bottom < card.top, aligned: Math.abs(search.left - card.left) < 1,
+        wide: sheet.clientWidth >= 600, navTop: nav.top, cardTop: card.top, sideBySide: nav.right < card.left, fill: getComputedStyle(sheet).backgroundColor };
     });
+    assert.ok(layout.searchAbove, 'search sits above the page');
     if (layout.wide) {
+      assert.ok(layout.aligned, 'search aligns with the right column');
       assert.equal(layout.sideBySide, true);
-      assert.ok(Math.abs(layout.navTop - layout.cardTop) < 1, 'Accounts navigation and the provider card start on the same row');
+      assert.ok(Math.abs(layout.navTop - layout.cardTop) <= 5, 'navigation starts beside the page title');
     }
     if (theme === 'dark') assert.equal(layout.fill, 'rgb(29, 29, 29)');
   } })),
@@ -2438,6 +2442,7 @@ export const scenarios = [
     await post({ type: 'cliConnections', setupNeeded: false, checking: false,
       profiles: { gemini: { active: 'a1', switching: true, accounts: [{ id: 'default', label: 'ettl' }, { id: 'a1', label: 'ettl3' }] } },
       providers: { gemini: { enabled: true, installed: true, auth: 'connected', note: '' } } });
+    await page.locator('[data-inspect="gemini"]').click();
     const state = page.locator('.cs-provider[data-agent="gemini"] .cs-state');
     assert.equal(await state.textContent(), 'Checking account…');
     assert.match(await state.getAttribute('class'), /\bis-busy\b/);
@@ -2450,6 +2455,7 @@ export const scenarios = [
     await post({ type: 'cliConnections', setupNeeded: false, checking: false,
       profiles: { gemini: { active: 'a1', accounts: [{ id: 'default', label: 'ettl' }, { id: 'a1', label: 'ettl3' }] } },
       providers: { gemini: { enabled: true, installed: true, auth: 'connected', note: '', unavailable: { kind: 'verify', reason: 'ettl3 needs verifying at Google.', detail: 'Google refuses every Antigravity request from ettl3 until it is verified.', url: 'https://accounts.google.com/x' } } } });
+    await page.locator('[data-inspect="gemini"]').click();
     const card = page.locator('.cs-provider[data-agent="gemini"]');
     assert.equal(await card.getByText('Try again').count(), 0);
     await page.evaluate(() => { window.sent.length = 0; });
@@ -2464,6 +2470,7 @@ export const scenarios = [
     const profiles = active => ({ gemini: { active, accounts: [{ id: 'default', label: 'Default' }, { id: 'a1', label: 'Personal' }, { id: 'a2', label: 'Work' }] } });
     const connections = active => post({ type: 'cliConnections', setupNeeded: false, checking: false, profiles: profiles(active), providers: { gemini: { enabled: true, installed: true, auth: 'connected', note: '' } } });
     await connections('a2');
+    await page.locator('[data-inspect="gemini"]').click();
     const strip = page.locator('.cs-provider[data-agent="gemini"] .cs-accounts');
     assert.deepEqual(await strip.locator('.cs-company:not(.is-add)').allInnerTexts(), ['Default', 'Personal', 'Work']);
     assert.equal(await strip.locator('[aria-pressed="true"]').innerText(), 'Work');
@@ -2482,9 +2489,10 @@ export const scenarios = [
     assert.deepEqual((await page.evaluate(() => window.sent.filter(m => m.type === 'geminiAccount'))).at(-1), { type: 'geminiAccount', op: 'add', label: 'Side project' });
     await connections('a2');
     await strip.getByText('Remove', { exact: true }).click();
-    await strip.getByText('Confirm: sign this account out here').waitFor();
+    await strip.getByText('Remove Work and its sign-in?').waitFor();
     await connections('default');
-    assert.equal(await strip.getByText('Remove').count(), 0, 'the default sign-in has nothing to remove');
+    await strip.getByText('Remove', { exact: true }).click();
+    await strip.getByText(/Its sign-in stays on this computer/).waitFor();
     await connections('a2');
     if (view === 'add') await strip.getByText('+ Add account').click();
     if (view === 'rename') await strip.getByText('Work').dispatchEvent('dblclick');
@@ -2717,9 +2725,10 @@ export const scenarios = [
       codex: { enabled: true, installed: true, auth: 'broken', note: 'Codex cannot start: Antigravity crashed on launch: its language server did not start.' },
       gemini: { enabled: false, installed: false, auth: 'missing', note: '' },
     } } })));
+    await page.locator('[data-inspect="codex"]').click();
     const card = page.locator('[data-role=providers] .cs-provider[data-agent=codex]');
     await card.waitFor();
-    assert.match(await card.innerText(), /Missing optional dependency/);
+    assert.match(await card.innerText(), /Codex cannot start: Antigravity crashed on launch/);
     await page.getByRole('button', { name: 'Repair & sign in' }).click();
     assert.deepEqual(await page.evaluate(() => window.sent.at(-1)), { type: 'connectCli', agent: 'codex' });
   } },

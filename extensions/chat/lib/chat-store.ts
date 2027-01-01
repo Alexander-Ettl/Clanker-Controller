@@ -130,6 +130,7 @@ interface ScheduleStateRecord {
   held: boolean;
   projectId: string | null;
   worktree: Chat['worktree'] | null;
+  place?: { nodeId?: string; cloud?: boolean } | null;
   turnQueue: { paused?: boolean; order?: string[]; turns?: { id: string }[] };
 }
 
@@ -1883,12 +1884,14 @@ function scheduledChatHeld(chat: Chat | null): boolean {
 }
 
 function extractScheduleState(chat: Chat | null): Omit<ScheduleStateRecord, 'stamp'> {
-  if (!chat) return { held: true, projectId: null, worktree: null, turnQueue: {} };
+  if (!chat) return { held: true, projectId: null, worktree: null, place: null, turnQueue: {} };
   const tq = chat.turnQueue;
+  const place = chat.place as { nodeId?: string; cloud?: boolean } | null | undefined;
   return {
     held: Boolean(scheduledChatHeld(chat)),
     projectId: chat.projectId || null,
     worktree: chat.worktree ? { ...chat.worktree } : null,
+    place: place ? { nodeId: place.nodeId, cloud: Boolean(place.cloud) } : null,
     turnQueue: tq ? {
       paused: Boolean(tq.paused),
       ...(Array.isArray(tq.order) ? { order: tq.order.slice() } : {}),

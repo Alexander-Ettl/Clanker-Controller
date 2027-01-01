@@ -19,6 +19,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::process::env::current_cli_env;
 
+mod verified;
+pub use verified::MergePreview;
+
 /// Generous: the first transfer of a large repository packs its whole history.
 const GIT_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// A new untracked file above this stays behind: it is almost always a build product or a dataset.
@@ -194,6 +197,11 @@ fn git(cwd: &Path, args: &[&str]) -> Result<String> {
 
 fn git_ok(cwd: &Path, args: &[&str]) -> bool {
     run(cwd, args, &[], None).is_ok_and(|o| o.code == 0)
+}
+
+/// Git returns 1 for a file that is tracked or not ignored. Fail closed on Git errors.
+pub fn included_in_workspace(dir: &Path, relative: &str) -> bool {
+    run(dir, &["check-ignore", "-q", "--", relative], &[], None).is_ok_and(|o| o.code == 1)
 }
 
 fn nul_list(raw: &str) -> Vec<String> {
@@ -471,25 +479,79 @@ pub fn snapshot(dir: &Path, message: &str) -> Result<Snapshot> {
 
 /// Same as [`snapshot`], when the caller already resolved `root` via [`repo_root`].
 pub fn snapshot_in_root(root: &Path, message: &str) -> Result<Snapshot> {
-    snapshot_inner(root, message, None, true, false)
+    snapshot_inner(root, message, None, SnapshotScope::Local)
 }
 
 /// For sending to another computer: like [`snapshot_in_root`], but changes that are not committed yet stay here when
 /// the file looks like a secret, also when Git knows the file already. Its committed content goes along. Fails
 /// immediately on an unborn repository without writing objects.
 pub fn snapshot_to_send(root: &Path, message: &str) -> Result<Snapshot> {
-    snapshot_inner(root, message, None, false, true)
+    snapshot_inner(root, message, None, SnapshotScope::Handoff)
 }
 
-/// Captures the working tree in `root`. When `reuse_if_same` is `Some((head, tree))` and the
+#[derive(PartialEq)]
+enum SnapshotScope {
+    Local,
+    Handoff,
+    RemoteChat,
+}
+
+/// Only untracked render outputs in top-level scratch folders. Staged and tracked
+/// assets, source files, explicit attachments and on-demand reads stay intact.
+pub fn temporary_media(path: &str) -> bool {
+    let Some((folder, rest)) = path.split_once('/') else {
+        return false;
+    };
+    if !folder.eq_ignore_ascii_case("tmp") && !folder.eq_ignore_ascii_case("temp") {
+        return false;
+    }
+    rest.rsplit_once('.').is_some_and(|(_, ext)| {
+        matches!(
+            ext.to_ascii_lowercase().as_str(),
+            "jpg"
+                | "jpeg"
+                | "png"
+                | "gif"
+                | "webp"
+                | "avif"
+                | "bmp"
+                | "exr"
+                | "mp4"
+                | "mov"
+                | "webm"
+                | "mkv"
+                | "wav"
+                | "mp3"
+                | "f32"
+                | "flac"
+                | "ogg"
+                | "m4a"
+        )
+    })
+}
+
+/// Recheck the actual files even after a background upload. Reuse an identical
+/// snapshot only when its sole parent is still HEAD, including across restarts.
+pub fn remote_snapshot(root: &Path, message: &str, previous: Option<&str>) -> Result<Snapshot> {
+    let prior = previous
+        .filter(|id| is_commit_id(id))
+        .and_then(|id| git(root, &["show", "-s", "--format=%T %P", id]).ok());
+    let reuse = previous.zip(prior.as_deref()).and_then(|(id, meta)| {
+        let (tree, parent) = meta.split_once(' ')?;
+        Some((Some(parent), tree, id))
+    });
+    snapshot_inner(root, message, reuse, SnapshotScope::RemoteChat)
+}
+
+/// Captures the working tree in `root`. When `reuse_if_same` is `Some((head, tree, commit))` and the
 /// resulting tree and `HEAD` match, skips creating a redundant loose commit.
 fn snapshot_inner(
     root: &Path,
     message: &str,
-    reuse_if_same: Option<(Option<&str>, &str)>,
-    allow_unborn: bool,
-    hold_secrets: bool,
+    reuse_if_same: Option<(Option<&str>, &str, &str)>,
+    scope: SnapshotScope,
 ) -> Result<Snapshot> {
+    let hold_secrets = scope != SnapshotScope::Local;
     let meta = git_with(
         root,
         &[
@@ -523,7 +585,7 @@ fn snapshot_inner(
             (index_rel, branch, head, head_tree)
         }
         Err(_) => {
-            if !allow_unborn {
+            if scope != SnapshotScope::Local {
                 return fail("This repository has no commits yet. Commit once, then try again.");
             }
             // Unborn repository (no commits yet).
@@ -561,6 +623,9 @@ fn snapshot_inner(
             let (x, y) = (bytes[0], bytes[1]);
             let path = &entry[3..];
             if x == b'?' && y == b'?' {
+                if scope == SnapshotScope::RemoteChat && temporary_media(path) {
+                    continue;
+                }
                 let reason = if path.ends_with('/') {
                     Some("nested_repo")
                 } else if looks_secret(path) {
@@ -749,10 +814,10 @@ fn snapshot_inner(
                 skipped,
             });
         }
-        if let Some((prev_head, prev_tree)) = reuse_if_same {
+        if let Some((prev_head, prev_tree, prev_commit)) = reuse_if_same {
             if prev_head == Some(head.as_str()) && prev_tree == tree {
                 return Ok(Snapshot {
-                    commit: String::new(),
+                    commit: prev_commit.to_owned(),
                     tree,
                     head: Some(head.clone()),
                     branch,
@@ -959,6 +1024,17 @@ pub fn recent_commits(repo: &Path, tip: &str, limit: usize) -> Result<Vec<String
 
 /// Packs `commits` and everything the receiver lacks. `None`: it already has all of them.
 pub fn create_bundle(repo: &Path, commits: &[&str], have: &[String]) -> Result<Option<PathBuf>> {
+    incremental_bundle(repo, commits, have, None)
+}
+
+/// Uncommitted snapshots are sibling commits. Excluding a sibling commit alone
+/// does not make Git walk its tree, so explicitly exclude the confirmed tree too.
+pub fn incremental_bundle(
+    repo: &Path,
+    commits: &[&str],
+    have: &[String],
+    previous: Option<&str>,
+) -> Result<Option<PathBuf>> {
     let have = known_commits(repo, have);
     let mut names = Vec::new();
     for commit in commits {
@@ -983,6 +1059,9 @@ pub fn create_bundle(repo: &Path, commits: &[&str], have: &[String]) -> Result<O
     let file = temp_file("bundle");
     for id in &have {
         list.push_str(&format!("^{id}\n"));
+    }
+    if let Some(id) = previous.filter(|id| have.iter().any(|known| known == id)) {
+        list.push_str(&format!("^{id}^{{tree}}\n"));
     }
     let made = git_with(
         repo,
@@ -1777,6 +1856,17 @@ pub fn apply_result_in_root(
     undo_ref: &str,
     marks: bool,
 ) -> Result<ApplyOutcome> {
+    apply_inner(root, base, result, undo_ref, marks, None)
+}
+
+fn apply_inner(
+    root: &Path,
+    base: &str,
+    result: &str,
+    undo_ref: &str,
+    marks: bool,
+    verified: Option<&Snapshot>,
+) -> Result<ApplyOutcome> {
     check_commit(base)?;
     check_commit(result)?;
     check_ref(undo_ref)?;
@@ -1785,7 +1875,16 @@ pub fn apply_result_in_root(
     let earlier = resolve_ref(root, undo_ref).ok();
     let mut here = snapshot_in_root(root, "Clanker: folder before remote changes")?;
     for _ in 0..APPLY_TRIES {
-        let (merged, conflicts) = merged_tree(root, base, &here.commit, result)?;
+        let (merged, conflicts) = if let Some(expected) = verified {
+            if expected.head != here.head || expected.tree != here.tree {
+                return fail(
+                    "Local files changed during verification. Bring the changes here again.",
+                );
+            }
+            (result.to_owned(), Vec::new())
+        } else {
+            merged_tree(root, base, &here.commit, result)?
+        };
         if !conflicts.is_empty() && !marks {
             return Ok(in_the_way(conflicts));
         }
@@ -1942,9 +2041,8 @@ fn still_the_same(root: &Path, here: &Snapshot) -> Result<Option<Snapshot>> {
     let now = snapshot_inner(
         root,
         "Clanker: folder before remote changes",
-        Some((here.head.as_deref(), &here.tree)),
-        true,
-        false,
+        Some((here.head.as_deref(), &here.tree, &here.commit)),
+        SnapshotScope::Local,
     )?;
     Ok((now.tree != here.tree || now.head != here.head).then_some(now))
 }
@@ -2122,6 +2220,56 @@ mod tests {
         ] {
             assert_eq!(git_path(Path::new(path)), plain);
         }
+    }
+
+    #[test]
+    fn verification_keeps_conflicts_private_and_applies_only_the_checked_tree() {
+        let dir = laptop();
+        let root = &dir.0;
+        let base = head_commit(root).unwrap();
+        dir.write("a.txt", "server\ntwo\nthree\nfour\nfive\n");
+        dir.write("new.txt", "remote");
+        // An incoming doc with a literal conflict marker example must not abort MergePreview.
+        dir.write(
+            "docs.md",
+            "Example:\n<<<<<<< HEAD\nno closing marker here\n",
+        );
+        let result = snapshot(root, "remote").unwrap().commit;
+        fs::remove_file(root.join("new.txt")).unwrap();
+        fs::remove_file(root.join("docs.md")).unwrap();
+        dir.write("a.txt", "local\ntwo\nthree\nfour\nfive\n");
+        let plan = || MergePreview::new(root, &base, &result).unwrap();
+        let undo = "refs/clanker/example/undo";
+        let mut bad = plan();
+        assert!(bad.resolve(&["<<<<<<< still broken".into()]).is_err());
+        assert!(bad.apply(undo).is_err());
+        let mut p = plan();
+        assert_eq!(p.describe().unwrap()["hunks"][0]["path"], "a.txt");
+        let merged = ["local and server".to_owned()];
+        p.resolve(&merged).unwrap();
+        fs::write(
+            Path::new(p.describe().unwrap()["dir"].as_str().unwrap()).join("new.txt"),
+            "altered",
+        )
+        .unwrap();
+        assert!(p.apply(undo).is_err());
+        let mut p = plan();
+        p.resolve(&merged).unwrap();
+        dir.write("late.txt", "saved while testing");
+        assert!(p.apply(undo).is_err());
+        assert!(!dir.has("new.txt"));
+        let mut p = plan();
+        p.resolve(&merged).unwrap();
+        let checked = p.apply(undo).unwrap();
+        assert_eq!(
+            dir.read("a.txt"),
+            "local and server\ntwo\nthree\nfour\nfive\n"
+        );
+        assert_eq!(dir.read("new.txt"), "remote");
+        assert!(undo_apply(root, &checked.undo.unwrap()).unwrap().applied);
+        assert_eq!(dir.read("a.txt"), "local\ntwo\nthree\nfour\nfive\n");
+        assert_eq!(dir.read("late.txt"), "saved while testing");
+        assert!(!dir.has("new.txt"));
     }
 
     fn laptop() -> Dir {

@@ -14,7 +14,7 @@ const { ChatRecovery } = require('../lib/chat-recovery.ts');
 const { mergeMessages, showSnapshot, messagesForHub, planQueue, queueFromHub, queueKey } = require('../lib/remote-chat.ts');
 
 const load = Module._load;
-let ChatWindowManager;
+let ChatWindowManager, ChatWindowHost;
 /** What the stand-in for Claude's terminal prints. */
 let terminalSession = '';
 /** Terminals whose program is the tool itself, and what the person types when asked. */
@@ -34,7 +34,7 @@ try {
       },
     };
   };
-  ({ ChatWindowManager } = require('../extension.ts'));
+  ({ ChatWindowManager, ChatWindowHost } = require('../extension.ts'));
 } finally { Module._load = load; }
 
 const roles = (chat) => chat.messages.map((entry) => entry.role);
@@ -198,6 +198,87 @@ scene('a chat moves to another computer, works there and brings its changes home
   assert.equal(back.chat.place, undefined);
   assert.equal(window.run, back);
   assert.equal(fs.existsSync(path.join(repo, 'agent.txt')), true, 'coming home brings the changes along');
+});
+
+scene('typing stages project files once and Send rechecks the final edits', async (t) => {
+  const { world, repo, run, window, idle } = await chatOnServer(t);
+  await run.startTurn({ text: 'make the thing', modelId: claude() }, { origin: window });
+  await idle();
+  const host = Object.assign(Object.create(ChatWindowHost.prototype), { run, deps: run.deps, panel: window.panel });
+  const file = path.join(repo, 'edit.txt');
+  const remote = path.join(run.place.cwd, 'edit.txt');
+  const stages = [];
+  const call = world.nodes.call.bind(world.nodes);
+  world.nodes.call = async (method, params) => {
+    if (method === 'clanker/nodes.stageCode') stages.push(params);
+    return call(method, params);
+  };
+  const type = (text) => host.handleMessage({ type: 'saveDraft', chatId: run.chat.id, text, userInput: Boolean(text) });
+  fs.writeFileSync(file, 'draft');
+  run.chat.private = true;
+  await type('private');
+  assert.equal(run.stageTimer, null);
+  delete run.chat.private;
+  await type('cancel');
+  await type('');
+  assert.equal(run.stageTimer, null);
+  await type('first');
+  await type('second');
+  await until(() => stages.length && !run.staging, 'the background transfer');
+  assert.deepEqual(stages, [run.codeParams()]);
+  assert.equal(fs.existsSync(remote), false);
+  await run.sendCode();
+  assert.equal(run.seenCode.bytes, 0);
+  assert.equal(fs.readFileSync(remote, 'utf8'), 'draft');
+  fs.writeFileSync(file, 'final');
+  await run.sendCode();
+  assert.equal(fs.readFileSync(remote, 'utf8'), 'final');
+});
+
+scene('project files travel both ways without applying code', async (t) => {
+  const { world, repo, run, window, posts, idle } = await chatOnServer(t);
+  fs.writeFileSync(path.join(repo, '.gitignore'), 'out/\n');
+  fs.mkdirSync(path.join(repo, 'out'));
+  const image = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(4 * 1024 * 1024, 17)]);
+  fs.writeFileSync(path.join(repo, 'out', 'original image.png'), image);
+  fs.mkdirSync(path.join(repo, 'tmp'));
+  fs.writeFileSync(path.join(repo, 'tmp', 'frame.jpg'), 'scratch frame');
+  await run.startTurn({ text: 'please-wait', modelId: claude() }, { origin: window });
+  await until(() => world.read('input.log').includes('please-wait') && run.turnId, 'the remote agent');
+  const pull = (name) => require('node:util').promisify(require('node:child_process').execFile)(
+    binary, ['pull-file', run.chat.id, run.turnId, name, require('node:os').hostname()],
+    { env: { ...process.env, CLANKER_HUB_HOME: path.join(world.home, '.clanker', 'hub') }, timeout: 15000 });
+  try {
+    assert.match(world.read('input.log'), /pull-file/);
+    const { stdout } = await pull('out/original image.png');
+    const copy = JSON.parse(stdout).path;
+    assert.deepEqual(fs.readFileSync(copy), image);
+    assert.equal(fs.existsSync(path.join(run.place.cwd, 'tmp', 'frame.jpg')), false);
+    const frame = JSON.parse((await pull('tmp/frame.jpg')).stdout).path;
+    assert.equal(fs.readFileSync(frame, 'utf8'), 'scratch frame');
+    await assert.rejects(pull('../outside.png'), /relative/);
+    await assert.rejects(pull('.env'), /relative/);
+    fs.writeFileSync(path.join(repo, 'out', 'db.sqlite'), 'private');
+    await assert.rejects(pull('out/db.sqlite'), /No connected editor/);
+    const remote = path.join(run.place.cwd, 'out', 'inspector.png');
+    fs.mkdirSync(path.dirname(remote), { recursive: true });
+    fs.writeFileSync(remote, image);
+    const host = Object.assign(Object.create(ChatWindowHost.prototype), { run, deps: run.deps, panel: window.panel, watchDocumentPreview() {} });
+    for (const ref of [remote, 'out/inspector.png', copy]) {
+      await host.previewFile(ref, 'preview');
+      const result = posts.findLast(m => m.type === 'filePreview');
+      assert.equal(result.error, undefined);
+      assert.equal(result.kind, 'image');
+      assert.deepEqual(fs.readFileSync(result.path), image);
+      assert.ok(result.path.startsWith(run.deps.attachmentsDir));
+    }
+    assert.equal(fs.existsSync(path.join(repo, 'out', 'inspector.png')), false);
+    await assert.rejects(run.link.call('clanker/code.readFile', { chatId: run.chat.id, path: '../outside.png' }));
+    fs.symlinkSync(path.join(repo, 'a.txt'), path.join(run.place.cwd, 'out', 'link.png'));
+    await assert.rejects(run.link.call('clanker/code.readFile', { chatId: run.chat.id, path: 'out/link.png' }));
+  } finally { world.go(); }
+  await idle();
+  await assert.rejects(run.link.call('clanker/hub.requestFile', { chatId: run.chat.id, path: 'a.txt', turnId: 'stale' }), /active owner/);
 });
 
 scene('changes that cannot be fetched keep the chat where it is', async (t) => {
@@ -521,6 +602,163 @@ scene('the queue stops at a spent limit instead of knocking again', async (t) =>
   run.pauseQueue(false);
   await until(() => world.read('input.log').includes('changed words'), 'the resumed queue');
   await idle();
+});
+
+scene('remote usage limit schedules continue on the hub and dispatches it after reset', async (t) => {
+  const { SchedulerQueue } = require('../lib/scheduler-queue.ts');
+  const { world, repo, run, idle } = await chatOnServer(t);
+  const scheduler = new SchedulerQueue({ workspaceDir: repo, sessionDir: path.join(world.dir, 'session') });
+  t.after(() => scheduler.dispose());
+  run.deps.schedulerQueue = scheduler;
+  const model = claude();
+  const startedAt = Date.now();
+  await run.startTurn({ text: 'hit-limit-soon', modelId: model });
+  await until(() => run.chat.messages.some((m) => m.role === 'user' && m.text === 'continue'), 'hub auto-continue user message', 15_000);
+  assert.ok(Date.now() - startedAt >= 800, 'hub waited until reset before dispatching continue');
+  await until(() => {
+    const idx = run.chat.messages.findIndex((m) => m.role === 'user' && m.text === 'continue');
+    return idx >= 0 && run.chat.messages.slice(idx + 1).some((m) => m.role === 'assistant' && !m.inProgress && m.text.includes('Second.'));
+  }, 'hub auto-continue reply to complete', 15_000);
+  await idle();
+  assert.match(world.read('input.log'), /"continue/);
+});
+
+scene('verified AI auto-merge retries a bad seal, rejects failed verification, and applies cleanly with undo', async (t) => {
+  const { resolveRemoteMerge, parseMergeReplacements, buildMergePrompt } = require('../lib/remote-merge.ts');
+  const { repo, run, idle } = await chatOnServer(t);
+  await run.startTurn({ text: 'make the thing', modelId: claude() });
+  await idle();
+  // Create conflicting edits on hub vs local
+  fs.writeFileSync(path.join(run.place.cwd, 'a.txt'), 'server version\n');
+  fs.writeFileSync(path.join(repo, 'a.txt'), 'local version\n');
+  const fetched = await run.fetchResult();
+  assert.ok(fetched.result?.commit);
+
+  // 1) Failed verification leaves active file untouched
+  await assert.rejects(
+    resolveRemoteMerge({
+      remoteNodes: run.deps.remoteNodes,
+      codeParams: run.codeParams(),
+      resultCommit: fetched.result.commit,
+      resolveHunks: async () => ['merged both'],
+      verify: async () => { throw new Error('typecheck failed'); },
+    }),
+    /typecheck failed/,
+  );
+  assert.equal(fs.readFileSync(path.join(repo, 'a.txt'), 'utf8'), 'local version\n');
+
+  // 2) First seal attempt fails with a conflict marker; ticket stays alive for attempt 2 and applies cleanly
+  let attempts = 0;
+  run.deps.resolveMergeOverride = async (r, commit) => resolveRemoteMerge({
+    remoteNodes: r.deps.remoteNodes,
+    codeParams: r.codeParams(),
+    resultCommit: commit,
+    resolveHunks: async (hunks, { previousError }) => {
+      attempts++;
+      assert.match(buildMergePrompt(hunks, previousError), /a\.txt/);
+      if (attempts === 1) return ['<<<<<<< leftover marker'];
+      assert.match(previousError, /conflict markers/i);
+      return parseMergeReplacements('```json\n{"replacements":["local + server merged"]}\n```', hunks.length);
+    },
+    verify: async (dir) => {
+      assert.equal(fs.readFileSync(path.join(dir, 'a.txt'), 'utf8'), 'local + server merged\n');
+    },
+  });
+  const done = await run.applyResult();
+  assert.equal(done.applied, true);
+  assert.equal(done.autoMerged, true);
+  assert.equal(attempts, 2);
+  assert.equal(fs.readFileSync(path.join(repo, 'a.txt'), 'utf8'), 'local + server merged\n');
+  const undone = await run.undoApplied();
+  assert.equal(undone.applied, true);
+  assert.equal(fs.readFileSync(path.join(repo, 'a.txt'), 'utf8'), 'local version\n');
+});
+
+test('remote fallback auto-continue schedules at Codex wall-clock reset without touching local quotas', async (t) => {
+  const { SchedulerQueue } = require('../lib/scheduler-queue.ts');
+  const { SchedulerWatchdog } = require('../extension.ts');
+  const { makeRemoteChatRun } = require('../lib/remote-chat-run.ts');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'clanker-remote-auto-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const scheduler = new SchedulerQueue({ workspaceDir: dir, sessionDir: dir });
+  t.after(() => scheduler.dispose());
+  await scheduler.load();
+
+  class FakeBase {
+    chat: any; deps: any; queue: any[] = []; queueOrder: string[] = []; queuePaused = false;
+    schedulingReset = 0; startVersion = 0; disposed = false; hosts = new Set(); pending = new Map();
+    runningTools = new Map(); activeAssistantMessage: any = null; activeThought: any = null;
+    turn: any = null; turnAgent: any = null; turnModelId: any = null; streamEngine = { dispose() {} };
+    constructor(chat: any, deps: any) { this.chat = chat; this.deps = deps; }
+    post() {}
+    postEvent() {}
+    save() {}
+    flushDelta() {}
+    queueChanged() {}
+    handleStreamEvent(e: any) { if (e.type === 'delta' && this.activeAssistantMessage) this.activeAssistantMessage.text += e.text; }
+  }
+  const RemoteRun = makeRemoteChatRun(FakeBase, {
+    workspaceTrusted: () => true,
+    autoContinueOnLimit: () => true,
+    isFromOthers: () => false,
+    chatModelFor: () => ({ id: 'codex-gpt-5-3-high', agent: 'codex' }),
+    modelOption: (id: string) => ({ id, agent: 'codex' }),
+    defaultModel: () => ({ id: 'codex-gpt-5-3-high', agent: 'codex' }),
+    favoriteAgents: () => ['codex'],
+    promptFor: (_r: any, text: string) => text,
+    permissionFor: () => 'fullAccess',
+    promptAllowed: async () => ({ blocked: false }),
+    attachments: () => [],
+    agentName: () => 'Codex',
+    lastText: (r: any) => r.text,
+    taskState: () => null,
+    startClaudeSession: async () => '',
+    geminiProject: () => '',
+    startGemini: async () => {},
+    allowPublic: async () => false,
+    finishThought: () => null,
+    log: { warn() {} },
+  });
+  const chat = { id: 'c-remote', projectId: 'p1', place: { nodeId: 'unraid', label: 'Unraid', opened: true }, messages: [] as any[] };
+  const link = { client: { welcome: { hub: {} } }, watch() {}, unwatch() {}, call: async () => ({}) };
+  const run = new RemoteRun(chat, { workspaceDir: dir, schedulerQueue: scheduler, remoteNodes: { link: () => link, get: () => ({ id: 'unraid', label: 'Unraid' }) }, chatStore: { checkpoint() {} } });
+  const futureTime = new Date(Date.now() + 2 * 3600_000);
+  const hh12 = ((futureTime.getHours() + 11) % 12) + 1;
+  const mm = String(futureTime.getMinutes()).padStart(2, '0');
+  const ampm = futureTime.getHours() >= 12 ? 'PM' : 'AM';
+  run.openTurn('t-codex', { agent: 'codex', modelId: 'codex-gpt-5-3-high', modelLabel: 'Codex' });
+  run.handleStreamEvent({ type: 'error', agent: 'codex', message: `You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at ${hh12}:${mm} ${ampm}.` });
+  run.turnEnded({ type: 'turn_complete', agent: 'codex' });
+  await until(async () => (await scheduler.getQueue()).length === 1, 'remote continue task to be scheduled', 5000);
+  const [task] = await scheduler.getQueue();
+  assert.equal(task.prompt, 'continue');
+  assert.equal(task.model, 'codex');
+  assert.equal(task.dispatchTrigger, 'quota-reset');
+  assert.equal(task.fromLimit, true);
+  assert.ok(Date.parse(task.notBefore) > Date.now() + 3600_000, `expected future reset time, got ${task.notBefore}`);
+
+  // Watchdog must NOT release a remote chat's task early on local quota reset / account switch,
+  // and MUST dispatch it when notBefore passes even if local codex is disabled/signed out.
+  const resumed: any[] = [];
+  const watchdog = new SchedulerWatchdog({
+    queue: scheduler,
+    workspaceDir: dir,
+    getModels: () => ({}),
+    isAgentEnabled: () => false, // local codex disabled
+    authGate: { check: async () => true }, // local codex signed out
+    getChatMeta: () => ({ held: false, projectId: 'p1', place: { nodeId: 'unraid', cloud: false }, turnQueue: {} }),
+    getQueueState: () => ({ paused: false, turns: [], order: [] }),
+    resumeInChat: (t: any) => { resumed.push(t); return true; },
+  });
+  t.after(() => watchdog.stop());
+  await watchdog.releaseObservedResets();
+  await watchdog.releaseOnAccountSwitch('codex', { codex: { remaining: 100 } });
+  const stillWaiting = (await scheduler.getQueue())[0];
+  assert.ok(Date.parse(stillWaiting.notBefore) > Date.now() + 3600_000, 'local quota must not release remote continue early');
+  await scheduler.update(task.id, (item: any) => { item.notBefore = new Date(Date.now() - 1000).toISOString(); });
+  await watchdog.tick();
+  assert.equal(resumed.length, 1, 'remote continue dispatches once notBefore arrives even when local codex is disabled');
+  assert.equal(resumed[0].id, task.id);
 });
 
 scene('a tool that does not start says so in the reply', async (t) => {

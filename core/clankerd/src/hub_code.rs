@@ -457,12 +457,28 @@ impl HubCode {
     }
 
     pub fn prepare(&self, params: PrepareParams) -> Result<PrepareResult, RpcError> {
+        self.receive(params, false)
+    }
+
+    /// Keep a single speculative snapshot outside the agent's worktree. Only an
+    /// explicit prepare, under the chat hold, may change files or the merge base.
+    pub fn stage(&self, params: PrepareParams) -> Result<PrepareResult, RpcError> {
+        self.receive(params, true)
+    }
+
+    fn receive(&self, params: PrepareParams, stage_only: bool) -> Result<PrepareResult, RpcError> {
         check_key(&params.project)?;
         check_chat(&params.chat_id)?;
         self.check_space(&self.rules.now()?)?;
         let guard = self.project_lock(&params.project);
         let _guard = lock(&guard);
         let repo = self.repo(&params.project);
+        let existing = self
+            .place(&params.chat_id)
+            .filter(|p| p.project == params.project && Path::new(&p.dir).join(".git").exists());
+        if stage_only && existing.is_none() {
+            return Err(bad("No shared project to stage files for."));
+        }
         self.ensure_bare(&repo)?;
         let mut inline_file = None;
         let bundle = if let Some(encoded) = params.bundle.as_deref().filter(|s| !s.is_empty()) {
@@ -485,10 +501,6 @@ impl HubCode {
                 .map(|id| self.upload_path(id))
                 .transpose()?
         };
-
-        let existing = self
-            .place(&params.chat_id)
-            .filter(|p| p.project == params.project && Path::new(&p.dir).join(".git").exists());
 
         let base = format!("refs/clanker/{}/base", params.chat_id);
         let next = format!("refs/clanker/{}/next", params.chat_id);
@@ -526,6 +538,13 @@ impl HubCode {
         };
 
         if let Some(mut place) = existing {
+            if stage_only {
+                return Ok(PrepareResult {
+                    place,
+                    created: false,
+                    conflicts: Vec::new(),
+                });
+            }
             let identity_changed = place.user_name != wanted_name
                 || place.user_email != wanted_email
                 || place.origin != wanted_origin;
@@ -562,7 +581,11 @@ impl HubCode {
                 place.updated_at = now_unix_ms();
                 self.save_place(&place)?;
             }
-            let _ = code::delete_ref(&repo, &next);
+            // A rejected merge is still a successful transfer. Retain the
+            // received objects for the next delta without advancing the base.
+            if done.applied {
+                let _ = code::delete_ref(&repo, &next);
+            }
             return Ok(PrepareResult {
                 place,
                 created: false,
@@ -630,6 +653,11 @@ impl HubCode {
         let place = self
             .place(&params.chat_id)
             .ok_or_else(|| RpcError::new(ERR_CODE, "This chat has no code on this computer."))?;
+        let previous_result = code::resolve_ref(
+            &self.repo(&place.project),
+            &format!("refs/clanker/{}/result", place.chat_id),
+        )
+        .ok();
         let snap = self.keep_result(&place)?;
         let guard = self.project_lock(&place.project);
         let _guard = lock(&guard);
@@ -646,7 +674,19 @@ impl HubCode {
         };
         // Another computer than the one that sent the code may not have the state it is compared with.
         let wanted = [snap.commit.as_str(), info.place.base.as_str()];
-        if let Some(file) = code::create_bundle(&repo, &wanted, &params.have).map_err(code_err)? {
+        let prior = previous_result
+            .as_deref()
+            .filter(|id| params.have.iter().any(|h| h == id))
+            .or_else(|| {
+                params
+                    .have
+                    .iter()
+                    .any(|h| h == &info.place.base)
+                    .then_some(info.place.base.as_str())
+            });
+        if let Some(file) =
+            code::incremental_bundle(&repo, &wanted, &params.have, prior).map_err(code_err)?
+        {
             let size = fs::metadata(&file).map_err(code_err)?.len();
             if params.inline && size <= INLINE_BUNDLE_MAX {
                 let bytes = fs::read(&file).map_err(code_err)?;

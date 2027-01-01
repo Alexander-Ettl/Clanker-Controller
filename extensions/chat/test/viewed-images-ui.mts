@@ -93,6 +93,12 @@ async function installPreviewMock(page: any) {
   }, FIXTURES);
 }
 
+async function openImageSteps(page) {
+  const parents = page.locator('details.work-summary:not([open])').filter({ has: page.locator('.tool-viewed-images') });
+  while (await parents.count()) await parents.first().locator(':scope > summary').click({ timeout: 3000 });
+  await page.locator('.tool-viewed-images > summary').click({ timeout: 3000 });
+}
+
 const browser = await chromium.launch({
   headless: true,
   args: ['--disable-dev-shm-usage', '--disable-gpu'],
@@ -140,10 +146,11 @@ try {
     await page.waitForFunction(() => document.querySelectorAll('.viewed-images-tile.is-loaded img').length === 3);
     await page.waitForTimeout(120);
 
-    // Strip stays visible & open right above the assistant reply at Detail Level 3 even after turnComplete/foldSteps.
+    // The completed turn folds its older images. Open them as a reader would.
     const group = page.locator('.tool-viewed-images');
     assert.equal(await group.count(), 1);
-    assert.equal(await group.evaluate((el) => (el as HTMLDetailsElement).open), true, 'open by default');
+    assert.equal(await group.evaluate((el) => (el as HTMLDetailsElement).open), false, 'folded after the final answer');
+    await openImageSteps(page);
     assert.equal(await group.isVisible(), true, 'visible at detail level 3 after turnComplete');
 
     // Verify natural aspect ratios: tile 1 & 2 square (~88x88), tile 3 wide (~154x88).
@@ -252,6 +259,8 @@ try {
     await page.waitForTimeout(100);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, 'no page horizontal overflow at 360px');
 
+    await openImageSteps(page);
+    await page.locator('.viewed-images-tile.is-missing').waitFor();
     const groupBox = await page.locator('.tool-viewed-images').boundingBox();
     assert.ok(groupBox);
     await page.screenshot({

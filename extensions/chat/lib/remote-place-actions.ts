@@ -105,7 +105,8 @@ async function setPlace(host: any, nodeId: string | null, tools: Tools): Promise
     if (codeOf(error) === 'CONFLICTS') {
       const both = 'Bring both versions';
       const without = 'Move without the changes';
-      const choice = await tools.ask(textOf(error), `Bring both versions: the files get conflict marks, so you or the agent can choose. Move without the changes: they stay ${run.where}.`, both, without);
+      const why = (error as { autoMergeError?: string })?.autoMergeError ? `Automatic merge could not finish: ${(error as { autoMergeError?: string }).autoMergeError}\n\n` : '';
+      const choice = await tools.ask(textOf(error), `${why}Bring both versions: the files get conflict marks, so you or the agent can choose. Move without the changes: they stay ${run.where}.`, both, without);
       if (choice) await move(choice === both ? { marks: true } : { withoutChanges: true });
       return;
     }
@@ -121,12 +122,12 @@ async function setPlace(host: any, nodeId: string | null, tools: Tools): Promise
 }
 
 async function apply(run: any, tools: Tools): Promise<void> {
-  const label = run.label;
   let done = await run.applyResult();
   if (!done.applied && done.conflicts?.length) {
     const both = 'Bring both versions';
-    if (await tools.ask(`${done.conflicts.length === 1 ? 'One file was' : `${done.conflicts.length} files were`} changed both here and ${run.where}.`, `${names(done.conflicts)}\n\nBring both versions: these files get conflict marks, so you or the agent can choose. You can undo it.`, both) !== both) return;
-    done = await run.applyResult({ marks: true });
+    const why = done.autoMergeError ? `Automatic merge could not finish: ${done.autoMergeError}\n\n` : '';
+    if (await tools.ask(`${done.conflicts.length === 1 ? 'One file was' : `${done.conflicts.length} files were`} changed both here and ${run.where}.`, `${names(done.conflicts)}\n\n${why}Bring both versions: these files get conflict marks, so you or the agent can choose. You can undo it.`, both) !== both) return;
+    done = await run.applyResult({ marks: true, autoMerge: false });
   }
   if (done.message) run.post({ type: 'notice', text: done.message });
   else if (!done.applied) run.post({ type: 'notice', text: `Nothing was changed here: ${names(done.conflicts || [])} would be overwritten.` });

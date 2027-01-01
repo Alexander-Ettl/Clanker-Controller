@@ -3253,7 +3253,11 @@ impl Round<'_> {
         let Ok(root) = code::repo_root(Path::new(dir)) else {
             return;
         };
-        let Ok(snap) = code::snapshot_to_send(&root, "Clanker: WIP handoff") else {
+        let previous = crate::hub::lock(&UPLOADED_WIP)
+            .as_ref()
+            .and_then(|m| m.get(&cache_key).cloned());
+        let Ok(snap) = code::remote_snapshot(&root, "Clanker: WIP handoff", previous.as_deref())
+        else {
             return;
         };
         let Some(head) = snap.head.as_deref().filter(|h| code::is_commit_id(h)) else {
@@ -3265,14 +3269,7 @@ impl Round<'_> {
             }
             return;
         }
-        let already = {
-            let guard = crate::hub::lock(&UPLOADED_WIP);
-            guard
-                .as_ref()
-                .and_then(|m| m.get(&cache_key))
-                .is_some_and(|c| c == &snap.commit)
-        };
-        if already {
+        if previous.as_deref() == Some(&snap.commit) {
             code_state["wip"] = json!({
                 "commit": snap.commit,
                 "base": head,
@@ -4597,7 +4594,8 @@ pub fn handle_wip(
                 };
                 return with_link(&mut run);
             }
-            let snap = code::snapshot_to_send(&root, "Clanker: WIP handoff").map_err(failed)?;
+            let snap =
+                code::remote_snapshot(&root, "Clanker: WIP handoff", None).map_err(failed)?;
             let Some(head) = snap.head.as_deref().filter(|h| code::is_commit_id(h)) else {
                 return Ok(json!({ "stored": false, "reason": "no_head" }));
             };

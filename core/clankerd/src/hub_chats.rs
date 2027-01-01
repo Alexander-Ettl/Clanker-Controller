@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 
 use clanker_core::chat_store::{is_valid_chat_id, write_json_atomic_ref};
 use clanker_core::code_transfer as code_git;
-use clanker_core::is_limit_notice;
 use clanker_core::process::locate;
+use clanker_core::{is_limit_notice, parse_limit_reset, LimitReset};
 use clanker_protocol::{
     AnswerValue, Command, PermissionMode, RespondApprovalCommand, RpcError, StartTurnCommand,
     SteerMode, StopMode, StopReason, StreamEvent,
@@ -81,6 +81,7 @@ const IN_FRONT: &str = "inFront";
 const STAYS: [&str; 5] = ["at", "from", "fromOthers", NEXT, IN_FRONT];
 const NO_ROOM: &str =
     "As many agents as this computer may run are at work. This one starts when another is done.";
+const WAIT_RESET_PREFIX: &str = "Continue scheduled";
 
 /// One message to an agent, and how to run it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -140,6 +141,15 @@ pub struct SendParams {
     /// Work in this provider's own cloud. The messages after it stay in the clouds: in that of their agent, or the last one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cloud: Option<Cloud>,
+    /// Automatically schedule a delayed "continue" in this chat when this turn hits a usage limit.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto_continue: bool,
+    /// Do not start this queued message before this Unix timestamp in milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_before: Option<u64>,
+    /// Marks a queued continuation scheduled automatically after a provider usage limit.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_limit: bool,
 }
 
 /// `join`: go on in a session that was started in a terminal. `look`: see now whether an answer has arrived.
@@ -352,8 +362,17 @@ pub struct Live {
 }
 
 struct Turn {
+    file_requests: Option<HashMap<String, SyncSender<Value>>>,
     id: String,
     agent: String,
+    model: Option<String>,
+    model_id: Option<String>,
+    model_label: Option<String>,
+    effort: Option<String>,
+    permission_mode: PermissionMode,
+    cwd: String,
+    from_others: bool,
+    auto_continue: bool,
     started_at: u64,
     acc: TurnAccumulator,
     questions: BTreeMap<String, Value>,
@@ -440,6 +459,8 @@ pub struct HubChats {
     fetching: Arc<()>,
     /// Chats with a message that waits until fewer agents work, the longest waiting first.
     line: Mutex<VecDeque<String>>,
+    /// Chats whose head queue item waits until a Unix timestamp (ms), e.g. after a usage limit.
+    waits: Mutex<HashMap<String, u64>>,
     held: Mutex<HashMap<String, usize>>,
 }
 
@@ -606,6 +627,169 @@ fn retell<'a>(messages: impl Iterator<Item = &'a Value>, limit: usize) -> Option
     Some(parts.join("\n\n"))
 }
 
+fn is_continue_text(text: &str) -> bool {
+    text.trim()
+        .trim_end_matches(['.', '!'])
+        .trim_end()
+        .eq_ignore_ascii_case("continue")
+}
+
+/// Howard Hinnant's civil-date to Unix days algorithm (works identically on Unix & Windows).
+fn days_from_civil(year: i64, month: u8, day: u8) -> i64 {
+    let y = year - i64::from(month <= 2);
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let m = i64::from(month);
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + i64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+fn civil_from_days(z: i64) -> (i64, u8, u8) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = mp + if mp < 10 { 3 } else { -9 };
+    (y + i64::from(m <= 2), m as u8, d as u8)
+}
+
+fn local_tm_from_secs(secs: i64) -> Option<libc::tm> {
+    let t = secs as libc::time_t;
+    #[cfg(unix)]
+    unsafe {
+        let mut out: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&t, &mut out).is_null() {
+            return None;
+        }
+        Some(out)
+    }
+    #[cfg(windows)]
+    {
+        static LOCALTIME_LOCK: Mutex<()> = Mutex::new(());
+        let _guard = lock(&LOCALTIME_LOCK);
+        unsafe {
+            let ptr = libc::localtime(&t);
+            if ptr.is_null() {
+                return None;
+            }
+            Some(*ptr)
+        }
+    }
+}
+
+fn local_to_unix_ms(year: i32, month: u8, day: u8, hour: u8, minute: u8) -> Option<u64> {
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    tm.tm_year = year - 1900;
+    tm.tm_mon = i32::from(month) - 1;
+    tm.tm_mday = i32::from(day);
+    tm.tm_hour = i32::from(hour);
+    tm.tm_min = i32::from(minute);
+    tm.tm_sec = 0;
+    tm.tm_isdst = -1;
+    let secs = unsafe { libc::mktime(&mut tm) };
+    if secs < 0 {
+        return None;
+    }
+    u64::try_from(secs).ok().map(|s| s.saturating_mul(1_000))
+}
+
+fn utc_to_unix_ms(year: i64, month: u8, day: u8, hour: u8, minute: u8) -> Option<u64> {
+    let days = days_from_civil(year, month, day);
+    let secs = days
+        .checked_mul(86_400)?
+        .checked_add(i64::from(hour) * 3_600 + i64::from(minute) * 60)?;
+    u64::try_from(secs).ok().map(|s| s.saturating_mul(1_000))
+}
+
+/// Resolves a limit notice's reset time into an absolute Unix timestamp in ms in this hub's timezone.
+fn resolve_limit_reset_ms(raw: &str, now_ms: u64) -> Option<u64> {
+    const MINUTE_ROLLOVER_MS: u64 = 60_000;
+    match parse_limit_reset(raw)? {
+        LimitReset::InMs(ms) => Some(now_ms.saturating_add(ms)),
+        LimitReset::WallClock {
+            month,
+            day,
+            hour,
+            minute,
+            utc,
+        } => {
+            let now_secs = (now_ms / 1_000) as i64;
+            let ts = if utc {
+                let (ref_year, ref_mon, ref_day) = civil_from_days(now_secs.div_euclid(86_400));
+                if let (Some(m), Some(d)) = (month, day) {
+                    let mut t = utc_to_unix_ms(ref_year, m, d, hour, minute)?;
+                    if t <= now_ms.saturating_sub(86_400_000) {
+                        t = utc_to_unix_ms(ref_year + 1, m, d, hour, minute)?;
+                    }
+                    t
+                } else {
+                    let mut t = utc_to_unix_ms(ref_year, ref_mon, ref_day, hour, minute)?;
+                    if t <= now_ms.saturating_sub(MINUTE_ROLLOVER_MS) {
+                        t = t.saturating_add(86_400_000);
+                    }
+                    t
+                }
+            } else {
+                let ref_tm = local_tm_from_secs(now_secs)?;
+                let ref_year = ref_tm.tm_year + 1900;
+                let ref_mon = (ref_tm.tm_mon + 1) as u8;
+                let ref_day = ref_tm.tm_mday as u8;
+                if let (Some(m), Some(d)) = (month, day) {
+                    let mut t = local_to_unix_ms(ref_year, m, d, hour, minute)?;
+                    if t <= now_ms.saturating_sub(86_400_000) {
+                        t = local_to_unix_ms(ref_year + 1, m, d, hour, minute)?;
+                    }
+                    t
+                } else {
+                    let mut t = local_to_unix_ms(ref_year, ref_mon, ref_day, hour, minute)?;
+                    if t <= now_ms.saturating_sub(MINUTE_ROLLOVER_MS) {
+                        // Bump by calendar day via mktime so DST transitions stay accurate.
+                        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+                        tm.tm_year = ref_year - 1900;
+                        tm.tm_mon = i32::from(ref_mon) - 1;
+                        tm.tm_mday = i32::from(ref_day) + 1;
+                        tm.tm_hour = i32::from(hour);
+                        tm.tm_min = i32::from(minute);
+                        tm.tm_isdst = -1;
+                        let secs = unsafe { libc::mktime(&mut tm) };
+                        if secs < 0 {
+                            return None;
+                        }
+                        t = u64::try_from(secs).ok()?.saturating_mul(1_000);
+                    }
+                    t
+                }
+            };
+            Some(ts.saturating_add(MINUTE_ROLLOVER_MS))
+        }
+    }
+}
+
+fn reset_wait_note(agent: Option<&str>, not_before_ms: u64) -> String {
+    let label = match agent {
+        Some("codex") => "Codex",
+        Some("claude") => "Claude",
+        Some("gemini") => "Gemini",
+        Some("copilot") => "Copilot",
+        Some("grok") => "Grok",
+        Some(other) if !other.is_empty() => other,
+        _ => "usage",
+    };
+    if let Some(tm) = local_tm_from_secs((not_before_ms / 1_000) as i64) {
+        format!(
+            "{WAIT_RESET_PREFIX} for {:02}:{:02} when {label} resets.",
+            tm.tm_hour, tm.tm_min
+        )
+    } else {
+        format!("{WAIT_RESET_PREFIX} for when {label} resets.")
+    }
+}
+
 /// Whether a reply ends in the provider's own refusal: a spent limit, a lost sign-in, a blocked account. The tools report
 /// these as an ordinary answer. Sending the next message anyway would hammer an account that was just told to stop.
 fn refused_by_provider(text: &str) -> bool {
@@ -651,6 +835,7 @@ impl HubChats {
         let this = Arc::new_cyclic(|me| Self {
             dir: code.home().chats(),
             line: Mutex::default(),
+            waits: Mutex::default(),
             held: Mutex::default(),
             closed: AtomicBool::new(false),
             code,
@@ -892,6 +1077,118 @@ impl HubChats {
 
     pub fn is_running(&self, chat_id: &str) -> bool {
         lock(&self.turns).contains_key(chat_id)
+    }
+
+    /// Deliver only to editors watching this chat. The first successful copy wins.
+    /// No turn lock is held during the transfer, and ending the turn drops the senders.
+    pub fn request_file(&self, params: Value) -> Result<Value, RpcError> {
+        let chat = params["chatId"]
+            .as_str()
+            .ok_or_else(|| bad("Missing chat."))?;
+        let path = crate::project_files::relative(params["path"].as_str().unwrap_or_default())?;
+        let place = self
+            .code
+            .place(chat)
+            .ok_or_else(|| bad("No shared project."))?;
+        let hub = self
+            .hub
+            .upgrade()
+            .ok_or_else(|| io_err("Hub is closing."))?;
+        let (tx, rx) = mpsc::sync_channel(16);
+        let id = self.seq.fetch_add(1, Ordering::Relaxed).to_string();
+        let expected = {
+            let mut turns = lock(&self.turns);
+            // Exclude active `pull-file` RPC callers (including this one), which also
+            // register as connected hub clients while awaiting `clanker/hub.requestFile`.
+            let active_requesters: usize = turns
+                .values()
+                .filter_map(|t| t.file_requests.as_ref())
+                .map(HashMap::len)
+                .sum();
+            let expected = hub.client_count().saturating_sub(active_requesters + 1);
+            if expected == 0 {
+                return Err(io_err("No connected editor returned this project file. Check the path, computer and file sharing rules."));
+            }
+            let requests = turns
+                .get_mut(chat)
+                .filter(|t| params["turnId"] == t.id)
+                .and_then(|t| t.file_requests.as_mut())
+                .ok_or_else(|| bad("File requests require an active owner turn."))?;
+            if requests.len() >= 4 {
+                return Err(bad("Too many concurrent file requests."));
+            }
+            requests.insert(id.clone(), tx);
+            expected
+        };
+        hub.broadcast_notification(Some(chat.to_owned()), METHOD_CHANGED, json!({
+            "chatId":chat, "turnId":params["turnId"], "fileRequest": {
+                "id":id,"path":path,"project":place.project,"origin":place.origin.as_deref().map(code_git::origin_key),"computer":params["computer"].as_str()
+            }
+        }));
+        let deadline = Instant::now() + Duration::from_secs(45);
+        let mut misses = 0usize;
+        let mut result = Err(io_err("No connected editor returned this project file. Check the path, computer and file sharing rules."));
+        while let Ok(answer) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            if answer["path"].is_string() {
+                result = Ok(answer);
+                break;
+            }
+            misses += 1;
+            if params["computer"].is_string() || misses >= expected {
+                break;
+            }
+        }
+        if let Some(requests) = lock(&self.turns)
+            .get_mut(chat)
+            .and_then(|t| t.file_requests.as_mut())
+        {
+            requests.remove(&id);
+        }
+        // Clean up any losing concurrent upload that arrived just after the winner.
+        while let Ok(extra) = rx.try_recv() {
+            if let Some(path) = extra["path"].as_str() {
+                let _ = fs::remove_file(path);
+            }
+        }
+        result
+    }
+
+    pub fn file_answer(&self, params: Value) -> Result<Value, RpcError> {
+        let id = params["id"].as_str().unwrap_or_default();
+        let chat = params["chatId"].as_str().unwrap_or_default();
+        let attachments_dir = self.code.home().attachments().join(chat);
+        let validated_file = match params["path"].as_str() {
+            Some(file) => {
+                if Path::new(file).parent() != Some(attachments_dir.as_path())
+                    || !Path::new(file).is_file()
+                {
+                    return Err(bad("Expected a chat attachment."));
+                }
+                Some(file)
+            }
+            None => None,
+        };
+        let tx = lock(&self.turns)
+            .get(chat)
+            .filter(|t| params["turnId"] == t.id)
+            .and_then(|t| t.file_requests.as_ref()?.get(id).cloned());
+        let Some(tx) = tx else {
+            if let Some(file) = validated_file {
+                let _ = fs::remove_file(file);
+            }
+            return Err(bad("File request expired."));
+        };
+        let mut reply = json!({"computer":params["computer"].as_str()});
+        if let Some(file) = validated_file {
+            reply["path"] = json!(file);
+        }
+        if tx.try_send(reply).is_err() {
+            if let Some(file) = validated_file {
+                let _ = fs::remove_file(file);
+            }
+            return Err(bad("File request expired."));
+        }
+        Ok(json!({}))
     }
 
     fn card(&self, doc: &Map<String, Value>) -> Option<ChatCard> {
@@ -1597,6 +1894,15 @@ impl HubChats {
         let seq = self.seq.fetch_add(1, Ordering::Relaxed);
         let started_at = now_unix_ms();
         let turn_id = format!("turn-{started_at}-{seq}");
+        let can_pull = task.is_none() && !params.from_others && self.code.place(&chat_id).is_some();
+        let hint = if can_pull {
+            let bin = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("clankerd"));
+            format!("\n\nTo fetch a missing project file, including an ignored screenshot, run \"{}\" pull-file {chat_id} {turn_id} \"relative/path\". Append a hostname to choose a connected editor sharing this project. Use the returned attachment path. Do not request secrets.", bin.display())
+        } else {
+            String::new()
+        };
+        let prompt = prompt + &hint;
+        let fresh_prompt = fresh_prompt.map(|s| s + &hint);
         let mut command = json!({
             "agent": if task.is_some() { "codex-cloud" } else { agent.as_str() },
             "prompt": prompt,
@@ -1671,11 +1977,21 @@ impl HubChats {
             doc.insert("permissionMode".into(), json!(permission_mode));
         }
         doc.remove("queueNote");
+        if is_continue_text(&params.text) {
+            list_mut(doc, "queue").retain(|item| {
+                !(item.get("fromLimit").and_then(Value::as_bool) == Some(true)
+                    && item.get("agent").and_then(Value::as_str) == Some(agent.as_str())
+                    && item
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .is_some_and(is_continue_text))
+            });
+        }
         for (key, value) in [
-            ("model", model),
-            ("modelId", model_id),
-            ("modelLabel", model_label),
-            ("effort", effort),
+            ("model", &model),
+            ("modelId", &model_id),
+            ("modelLabel", &model_label),
+            ("effort", &effort),
         ] {
             match value {
                 Some(value) => doc.insert(key.into(), json!(value)),
@@ -1704,8 +2020,17 @@ impl HubChats {
         lock(&self.turns).insert(
             chat_id.clone(),
             Turn {
+                file_requests: can_pull.then(HashMap::new),
                 id: turn_id.clone(),
                 agent,
+                model,
+                model_id,
+                model_label,
+                effort,
+                permission_mode,
+                cwd,
+                from_others: params.from_others,
+                auto_continue: params.auto_continue,
                 started_at,
                 acc,
                 questions: BTreeMap::new(),
@@ -1935,6 +2260,21 @@ impl HubChats {
         if let Some(paused) = params.paused {
             doc.insert("queuePaused".into(), json!(paused));
         }
+        let head_wait = list(doc, "queue")
+            .first()
+            .and_then(|m| m.get("notBefore"))
+            .and_then(Value::as_u64)
+            .filter(|at| *at > now_unix_ms());
+        if head_wait.is_none() {
+            lock(&self.waits).remove(&params.chat_id);
+            if doc
+                .get("queueNote")
+                .and_then(Value::as_str)
+                .is_some_and(|n| n.starts_with(WAIT_RESET_PREFIX))
+            {
+                doc.remove("queueNote");
+            }
+        }
         self.write(&params.chat_id, doc).map(|_| left)
     }
 
@@ -1950,6 +2290,7 @@ impl HubChats {
         lock(&self.cards).remove(chat_id);
         let _ = fs::remove_file(self.running_file(chat_id));
         lock(&self.line).retain(|id| id != chat_id);
+        lock(&self.waits).remove(chat_id);
         drop(chats);
         self.code
             .record
@@ -2518,6 +2859,22 @@ impl HubChats {
                     if woke.is_some_and(|at| now.duration_since(at) > slept()) {
                         this.end_silent_turns(woke.take());
                     }
+                    let now_ms = now_unix_ms();
+                    let ready: Vec<String> = {
+                        let mut waits = lock(&this.waits);
+                        let due: Vec<String> = waits
+                            .iter()
+                            .filter(|(_, at)| **at <= now_ms)
+                            .map(|(id, _)| id.clone())
+                            .collect();
+                        for id in &due {
+                            waits.remove(id);
+                        }
+                        due
+                    };
+                    for chat_id in ready {
+                        this.go_on(&chat_id);
+                    }
                     let due: Vec<String> = lock(&this.looks)
                         .iter()
                         .filter(|(_, at)| **at <= now)
@@ -2887,7 +3244,15 @@ impl HubChats {
         };
         let Some(turn) = turn else { return };
         let mut snapshot = turn.acc.snapshot();
-        let refused = refused_by_provider(&snapshot.text);
+        let limit_notice: Option<String> = snapshot
+            .error
+            .as_deref()
+            .filter(|e| is_limit_notice(e))
+            .or_else(|| is_limit_notice(&snapshot.text).then_some(snapshot.text.as_str()))
+            .map(str::to_owned);
+        let refused = limit_notice.is_some()
+            || refused_by_provider(&snapshot.text)
+            || snapshot.error.as_deref().is_some_and(refused_by_provider);
         let lost = turn.cloud == Some(Cloud::Codex)
             && !refused
             && (turn.lost
@@ -2943,7 +3308,50 @@ impl HubChats {
             // The other agents have not seen this turn, so their sessions are out of date.
             *sessions = json!({ turn.agent.clone(): { "id": session } });
         }
-        if (!clean || refused) && !lost && !list(doc, "queue").is_empty() {
+        let mut scheduled_continue = false;
+        if let Some(notice) = limit_notice.as_deref() {
+            if turn.auto_continue
+                && !turn.from_others
+                && turn.cloud.is_none()
+                && snapshot.interrupted != Some(true)
+            {
+                if let Some(not_before) = resolve_limit_reset_ms(notice, now_unix_ms()) {
+                    let already = list(doc, "queue").iter().any(|item| {
+                        item.get("agent").and_then(Value::as_str) == Some(turn.agent.as_str())
+                            && item
+                                .get("text")
+                                .and_then(Value::as_str)
+                                .is_some_and(is_continue_text)
+                    });
+                    if !already {
+                        let cont = SendParams {
+                            chat_id: chat_id.to_owned(),
+                            id: format!("continue-{turn_id}"),
+                            text: "continue".to_owned(),
+                            agent: Some(turn.agent.clone()),
+                            model: turn.model.clone(),
+                            model_id: turn.model_id.clone(),
+                            model_label: turn.model_label.clone(),
+                            effort: turn.effort.clone(),
+                            permission_mode: Some(turn.permission_mode),
+                            cwd: Some(turn.cwd.clone()),
+                            auto_continue: true,
+                            not_before: Some(not_before),
+                            from_limit: true,
+                            ..SendParams::default()
+                        };
+                        if let Ok(mut entry) = serde_json::to_value(&cont) {
+                            entry["at"] = json!(now_iso_utc());
+                            list_mut(doc, "queue").insert(0, entry);
+                            scheduled_continue = true;
+                        }
+                    } else {
+                        scheduled_continue = true;
+                    }
+                }
+            }
+        }
+        if (!clean || refused) && !lost && !scheduled_continue && !list(doc, "queue").is_empty() {
             doc.insert("queuePaused".into(), json!(true));
         }
         self.code.record.add(
@@ -3013,6 +3421,23 @@ impl HubChats {
             doc.insert("queuePaused".into(), json!(true));
             return self.write(chat_id, doc).map(|_| ());
         }
+        if let Some(not_before) = list(doc, "queue")[0]
+            .get("notBefore")
+            .and_then(Value::as_u64)
+            .filter(|at| *at > now_unix_ms())
+        {
+            lock(&self.waits).insert(chat_id.to_owned(), not_before);
+            let note = reset_wait_note(
+                list(doc, "queue")[0].get("agent").and_then(Value::as_str),
+                not_before,
+            );
+            if doc.get("queueNote").and_then(Value::as_str) != Some(note.as_str()) {
+                doc.insert("queueNote".into(), json!(note));
+                return self.write(chat_id, doc).map(|_| ());
+            }
+            return Ok(());
+        }
+        lock(&self.waits).remove(chat_id);
         let cloud = list(doc, "queue")[0].get("cloud").is_some() || task_of(doc).is_some();
         // Rules that cannot be read are an error that `begin` reports.
         if !self.has_room(chat_id, cloud).unwrap_or(true) {
@@ -3293,6 +3718,31 @@ fn close_interrupted(doc: &mut Map<String, Value>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolve_limit_reset_ms_computes_utc_rollover_and_relative_deadlines() {
+        // 2026-12-31T13:57:00Z
+        let ref_ms = utc_to_unix_ms(2026, 12, 31, 13, 57).unwrap();
+        assert_eq!(
+            resolve_limit_reset_ms("Resets in 4h43m1s.", ref_ms),
+            Some(ref_ms + (4 * 3600 + 43 * 60 + 1) * 1000)
+        );
+        // Same-day UTC + 60s minute-rollover margin
+        assert_eq!(
+            resolve_limit_reset_ms("try again at 6:13 PM (UTC)", ref_ms),
+            Some(utc_to_unix_ms(2026, 12, 31, 18, 14).unwrap())
+        );
+        // Past time rolls to next day (2027-01-01 01:58 UTC)
+        assert_eq!(
+            resolve_limit_reset_ms("try again at 1:57 AM (UTC)", ref_ms),
+            Some(utc_to_unix_ms(2027, 1, 1, 1, 58).unwrap())
+        );
+        // Explicit Jan 2 on Dec 31 rolls into next year
+        assert_eq!(
+            resolve_limit_reset_ms("resets Jan 2 at 3:00 PM (UTC)", ref_ms),
+            Some(utc_to_unix_ms(2027, 1, 2, 15, 1).unwrap())
+        );
+    }
 
     #[test]
     fn a_refusal_by_the_provider_is_not_mistaken_for_an_answer() {

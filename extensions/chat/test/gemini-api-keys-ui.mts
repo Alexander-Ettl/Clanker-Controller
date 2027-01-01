@@ -44,6 +44,7 @@ try {
       },
       providers: { gemini: { enabled: true, installed: true, auth: 'ready', note: '' } },
     });
+    await page.locator('[data-inspect="gemini"]').click();
     const provider = page.locator('.cs-card.cs-provider[data-agent="gemini"]').first();
     const box = provider.locator('.cs-apikeys');
     await box.locator('.cs-apikey').nth(3).waitFor(); // the pane draws on the next frame, later on a busy machine

@@ -1555,9 +1555,16 @@
             <div class="cs-info"><span class="cs-title">Suggestion style</span><span class="cs-desc">Instant local word completions use your dictionary, open file identifiers, and recent prompts — even with models off. Tab accepts the first suggestion.</span></div>
             <select class="cs-select" data-role="typingPrediction" aria-label="Suggestion style"><option value="ghost">Ghost text</option><option value="pills">Pills</option><option value="both">Both</option></select>
           </div>
-          <div class="cs-row cs-row-wrap" data-typing-sub>
-            <div class="cs-info"><span class="cs-title">Local phrase model</span><span class="cs-desc">Optional model that runs on your CPU and suggests longer phrases.</span><span class="cs-typing-model" data-role="typingModelActions" hidden><span class="cs-tag" data-role="typingModelStatus" role="status"></span><button type="button" class="cs-btn is-small" data-role="typingInstall">Download</button></span></div>
-            <select class="cs-select" data-role="typingModel" aria-label="Local phrase model"><option value="off">Off</option><option value="qwen3-0.6b">Qwen3 0.6B · Recommended</option><option value="qwen3-1.7b">Qwen3 1.7B</option></select>
+          <div class="cs-row cs-row-wrap cs-phrase-row" data-typing-sub>
+            <div class="cs-phrase-choice">
+              <label class="cs-title" for="cs-phrase-model">Local phrase model</label>
+              <select id="cs-phrase-model" class="cs-select" data-role="typingModel" aria-describedby="cs-phrase-hint"><option value="off">Off</option></select>
+            </div>
+            <span id="cs-phrase-hint" class="cs-desc" data-role="typingModelHint">Suggest longer phrases on this device.</span>
+            <span class="cs-typing-model" data-role="typingModelActions" hidden>
+              <span class="cs-tag" data-role="typingModelStatus" role="status"></span>
+              <button type="button" class="cs-btn is-small" data-role="typingInstall">Download</button>
+            </span>
           </div>
           <div class="cs-row cs-row-wrap" data-typing-sub>
             <div class="cs-info"><span class="cs-title">Cloud fallback</span><span class="cs-desc">Sends the end of your draft when the local model has no phrase. Private projects stay local.</span></div>
@@ -2116,7 +2123,7 @@
     </div>
     <div class="cs-pane" data-pane="models" role="tabpanel" hidden>
       <div class="cs-pane-head"><h3 class="cs-pane-title">Models</h3><p class="cs-pane-sub">Browse available models, manage favorites, and edit the shared system prompt.</p></div>
-      <div class="cs-cli-heading"><div class="cs-info"><span class="cs-title">Your CLIs</span><span class="cs-desc">Removing one only disconnects it from Clanker.</span></div><div class="cs-actions"><button class="cs-btn is-small" data-role="connectAllClis" type="button">${ICON.plug}<span>Set up all</span></button><button class="cs-btn is-small is-quiet" data-role="checkCliConnections" type="button">${ICON.refresh}<span>Check</span></button></div></div>
+      <div class="cs-cli-heading"><div class="cs-info"><span class="cs-title">Providers</span><span class="cs-desc">Removing one only disconnects it from Clanker.</span></div><div class="cs-actions"><button class="cs-btn is-small" data-role="connectAllClis" type="button">${ICON.plug}<span>Set up all</span></button><button class="cs-btn is-small is-quiet" data-role="checkCliConnections" type="button">${ICON.refresh}<span>Check</span></button></div></div>
       <div class="cs-providers" data-role="providers"></div>
       <div class="cs-pane-body" data-role="modelsBody">
       <div class="cs-grp" data-role="acpAgentsGroup">
@@ -2657,7 +2664,8 @@
         const [a, b] = row.querySelectorAll('.cs-usage-head span'); a.textContent = name; b.textContent = `${Math.round(used).toLocaleString()} of ${cap.toLocaleString()}`; return row;
       };
       const usageCard = el('section', 'cs-card cs-route-usage', `<div class="cs-usage-title"><span class="cs-title">Used today</span><span class="cs-desc"></span></div>`);
-      usageCard.querySelector('.cs-desc').textContent = `Counted on this computer. Resets at ${window.chatTime.clockTime(snapshot.reset)}`;
+      usageCard.querySelector('.cs-desc').textContent = snapshot.reset
+        ? `Counted on this computer. Resets at ${window.chatTime.clockTime(snapshot.reset)}` : 'Counted on this computer.';
       const groqRpdCap = usage.groq_rpd_limit > 0 ? Math.min(cfg.groq_rpd, usage.groq_rpd_limit) : cfg.groq_rpd;
       const bars = el('div', 'cs-usage'); bars.append(bar('Cloudflare Neurons', usage.neurons || 0, cfg.cloudflare_neurons), bar('Groq requests', usage.groq_requests || 0, groqRpdCap), bar('Groq tokens', usage.groq_tokens || 0, cfg.groq_tpd));
       usageCard.append(bars);
@@ -3023,7 +3031,7 @@
       </div>
       <section class="cs-card cs-up-card" data-role="unifiedProvidersCard">
         <div class="cs-up-toolbar">
-          <label class="cs-model-search cs-up-search">${ICON.search}<input data-role="unifiedProviderSearch" type="search" placeholder="Search providers (OpenCode, Goose, Kimi, Cline, 30+ ACP)…" aria-label="Search providers" autocomplete="off" spellcheck="false"></label>
+          <label class="cs-model-search cs-up-search">${ICON.search}<input data-role="unifiedProviderSearch" type="search" placeholder="Search providers" aria-label="Search providers" autocomplete="off" spellcheck="false"></label>
           <div class="cs-up-filters" role="group" aria-label="Filter providers" data-role="unifiedProviderFilters">
             <button class="cs-skill-chip" type="button" data-up-filter="all" aria-pressed="true">All</button>
             <button class="cs-skill-chip" type="button" data-up-filter="configured" aria-pressed="false">Configured</button>
@@ -3064,7 +3072,12 @@
     indexRoles(apiGroup);
     indexRoles(unifiedProvidersGroup);
     roleIndex.set('unifiedProvidersGroup', unifiedProvidersGroup);
-    accountsSlot.append($('providers'), unifiedProvidersGroup, apiGroup, $('accountsUpdatesGrp'), stage.querySelector('.cs-footer'));
+    const inspector = el('div', 'cs-inspector');
+    const choices = el('div', 'cs-provider-choices');
+    choices.setAttribute('role', 'group');
+    choices.setAttribute('aria-label', 'CLI providers');
+    inspector.append(choices, $('providers'));
+    accountsSlot.append(inspector, unifiedProvidersGroup, apiGroup, $('accountsUpdatesGrp'), stage.querySelector('.cs-footer'));
     const apiHome = document.createComment('text and speech models');
     apiGroup.before(apiHome);
     const inModelSetup = () => apiGroup.parentElement?.dataset.role === 'setupAuxiliaryModels';
@@ -3656,8 +3669,10 @@
     }
     function selectSearchResult(index) {
       const match = searchMatches[index];
-      if (!match?.target.isConnected) { renderSettingsSearch(); return; }
+      if (!match || !paneMap.get(match.tab)?.contains(match.target)) { renderSettingsSearch(); return; }
       showTab(match.tab);
+      const provider = match.target.closest('.cs-provider[data-agent]');
+      if (provider) inspectProvider(provider.dataset.agent);
       if (match.target.matches('.cs-prompt-head')) {
         const det = match.target.closest('details.cs-prompt-row');
         if (det) det.open = true;
@@ -3694,13 +3709,15 @@
         for (const label of pane.querySelectorAll<HTMLElement>(searchSelector)) {
           const target = label.closest('.cs-set, .cs-row, .cs-skill-row, summary, .cs-prompt-head, .cs-section, .cs-cli-heading, .cs-usage-title') || label;
           let unavailable = label.hidden;
-          for (let n = label.parentElement; n && n !== pane; n = n.parentElement) if (n.hidden && !n.classList.contains('cs-prompt-editor')) unavailable = true;
+          for (let n = label.parentElement; n && n !== pane; n = n.parentElement) if (n.hidden && !n.matches('.cs-prompt-editor, .cs-provider[data-agent]')) unavailable = true;
           if (seen.has(target) || unavailable) continue;
           const name = (label.matches('[aria-label]') ? label.getAttribute('aria-label') : label.textContent).trim();
           if (!name) continue;
           seen.add(target);
           const tab = pane.dataset.pane;
           const path = [body.querySelector(`.cs-tab[data-tab="${tab}"]`)?.getAttribute('aria-label') || tab];
+          const providerName = target.closest('.cs-provider[data-agent]')?.querySelector('.cs-title')?.textContent;
+          if (providerName && providerName !== name) path.push(providerName);
           const modelName = target.closest('.cs-prompt-row')?.querySelector('.cs-model-label')?.textContent.trim();
           if (modelName && modelName !== name) path.push(modelName);
           for (let n = target.parentElement; n && n !== pane; n = n.parentElement) {
@@ -3734,8 +3751,8 @@
       else if (['ArrowDown', 'ArrowUp'].includes(event.key) && searchMatches.length && !searchResults.hidden) { event.preventDefault(); activateSearchResult((searchActive + (event.key === 'ArrowDown' ? 1 : -1) + searchMatches.length) % searchMatches.length); }
     });
     $('settingsSearchClear').addEventListener('click', () => { searchInput.value = ''; renderSettingsSearch(); searchInput.focus(); });
-    body.addEventListener('focusout', event => { if (!$('settingsSearchBox').contains(event.relatedTarget)) closeSettingsSearch(); });
-    body.addEventListener('click', event => { if (!$('settingsSearchBox').contains(event.target)) closeSettingsSearch(); });
+    $('settingsSearchBox').addEventListener('focusout', event => { if (!$('settingsSearchBox').contains(event.relatedTarget)) closeSettingsSearch(); });
+    (settingsModal || body).addEventListener('click', event => { if (!$('settingsSearchBox').contains(event.target)) closeSettingsSearch(); });
     new MutationObserver(changes => {
       if (document.activeElement === searchInput && searchInput.value && changes.some(change => change.target.parentElement?.closest('.cs-pane'))) renderSettingsSearch();
     }).observe(body, { childList: true, subtree: true, characterData: true });
@@ -4580,6 +4597,9 @@
         for (const account of accounts) {
           if (ui.renaming === account.id) { strip.append(nameForm('Save', (label) => send({ op: 'rename', id: account.id, label }))); continue; }
           const button = pill(account.label);
+          const words = account.label.trim().split(/[\s._@-]+/u).filter(Boolean);
+          const initials = words.length > 1 ? words.slice(0, 2).map(word => Array.from(word)[0]) : Array.from(account.label).slice(0, 2);
+          button.dataset.initials = initials.join('').toUpperCase();
           button.setAttribute('aria-pressed', String(account.id === active));
           button.title = `${account.id === 'default' ? `The ${providerName} sign-in already on this computer` : `Use ${account.label}`}. Double-click to rename.`;
           const shownAs = shownIdentity(account);
@@ -5078,9 +5098,47 @@
       renderAvailable();
     }
 
+    // Keep the controls mounted so switching providers preserves drafts and search can
+    // still find a setting in an inactive provider. Fleet updates refresh the details only.
+    let inspectedAgent = '';
+    function inspectProvider(agent: string) {
+      if (!PROVIDERS.includes(agent)) return;
+      inspectedAgent = agent;
+      for (const button of choices.querySelectorAll('button')) {
+        button.setAttribute('aria-pressed', String(button.dataset.inspect === agent));
+      }
+      for (const card of $('providers').children) card.hidden = card.dataset.agent !== agent;
+    }
+
+    const providerButtons = PROVIDERS.map((agent) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.inspect = agent;
+      button.innerHTML = `<span aria-hidden="true">${ICONS[agent] || ICON.plug}</span><b></b><small></small>`;
+      button.querySelector('b').textContent = names[agent] || agent;
+      button.addEventListener('click', () => inspectProvider(agent));
+      choices.append(button);
+      return button;
+    });
+
     function renderProviders() {
       if (!lastFleet) return;
-      $('providers').replaceChildren(...PROVIDERS.map((agent) => providerCard(agent, lastFleet.models.filter((m) => m.agent === agent), lastFleet.clis[agent], lastFleet.pinged, lastFleet.permission)));
+      $('providers').replaceChildren(...PROVIDERS.map((agent, index) => {
+        const cli = lastFleet.clis[agent];
+        const card = providerCard(agent, lastFleet.models.filter((m) => m.agent === agent), cli, lastFleet.pinged, lastFleet.permission);
+        const connection = connections?.providers?.[agent];
+        const details = connection && connectionDetails(connection);
+        const button = providerButtons[index];
+        const state = card.querySelector('.cs-state');
+        const attention = Boolean(state?.matches('.is-warn, .is-busy'));
+        button.querySelector('small').textContent = attention ? state?.textContent || 'Update available'
+          : !cli?.path ? 'Not installed' : details?.tag || 'Installed';
+        button.classList.toggle('is-ready', Boolean(connection?.enabled && details?.ready && !attention));
+        button.classList.toggle('is-warn', Boolean(state?.matches('.is-warn') && connection?.enabled));
+        return card;
+      }));
+      const preferred = PROVIDERS.find(agent => connections?.providers?.[agent]?.enabled);
+      inspectProvider(inspectedAgent || preferred || PROVIDERS[0]);
     }
 
     // --- Custom ACP v1 Agents (Settings > Models) ---
@@ -5601,7 +5659,8 @@
           jumpBtn.textContent = entry.configured ? 'Manage above' : 'Connect';
           jumpBtn.addEventListener('click', () => {
             if (!entry.configured) vscode.postMessage({ type: 'connectCli', agent: entry.id });
-            else $('providers')?.querySelector(`[data-agent="${entry.id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            inspectProvider(entry.id);
+            inspector.scrollIntoView({ block: 'nearest' });
           });
           actions.append(jumpBtn);
         } else if (!entry.installed && !entry.configured) {
@@ -5839,6 +5898,10 @@
     deferPaneRender('models', 'acpAgents', renderAcpAgents);
 
     function cliConnections(next) {
+      // A sign-in started outside Settings must reveal the code field as soon as it arrives.
+      const waiting = PROVIDERS.find(agent => next.providers?.[agent]?.login?.stage === 'waiting'
+        && connections?.providers?.[agent]?.login?.stage !== 'waiting');
+      if (waiting) inspectedAgent = waiting;
       connections = next;
       syncCheckButton();
       $('connectAllClis').disabled = next.checking;
@@ -8079,6 +8142,15 @@
     const typingControls = { spelling: 'typingSpelling', suggestions: 'typingSuggestions', prediction: 'typingPrediction', model: 'typingModel',
       fallback: 'typingFallback', grammar: 'typingGrammar', grammarLanguage: 'typingGrammarLanguage' };
     const typingSubRows = [...stage.querySelectorAll('[data-typing-sub]')];
+    const phraseModel = $('typingModel');
+    let phraseModels = [];
+    function showPhraseModel(id) {
+      const model = phraseModels.find(item => item.id === id);
+      $('typingModelActions').hidden = !model;
+      $('typingModelHint').textContent = model
+        ? `Needs ${model.ramGb} GB of free RAM. ${model.description}`
+        : 'Suggest longer phrases on this device.';
+    }
     const syncTypingSubState = (on) => {
       for (const row of typingSubRows) row.classList.toggle('is-muted', !on);
     };
@@ -8093,7 +8165,7 @@
         vscode.postMessage({ type: 'typingPreference', key, value: on });
       });
       else input.addEventListener('change', () => {
-        if (key === 'model') $('typingModelActions').hidden = input.value === 'off';
+        if (key === 'model') showPhraseModel(input.value);
         vscode.postMessage({ type: 'typingPreference', key, value: input.value });
       });
     }
@@ -8105,6 +8177,14 @@
     });
     $('typingInstall').addEventListener('click', () => vscode.postMessage({ type: 'typingInstall' }));
     function typingPrefs({ prefs, local }) {
+      if (local?.models?.length && !phraseModels.length) {
+        phraseModels = local.models;
+        for (const model of phraseModels) {
+          const mb = model.sizeMb * 1024 ** 2 / 1e6;
+          const size = mb < 1000 ? Math.round(mb) + ' MB' : (mb / 1000).toFixed(1) + ' GB';
+          phraseModel.add(new Option(model.label.replace(/ Base$/, '') + ' · ' + size, model.id));
+        }
+      }
       const suggestionsOn = typeof prefs.suggestions === 'boolean'
         ? prefs.suggestions && prefs.prediction !== 'off'
         : Boolean(prefs.prediction && prefs.prediction !== 'off');
@@ -8117,8 +8197,9 @@
       }
       syncTypingSubState(suggestionsOn);
       $('typingLanguageRow').hidden = !prefs.grammar;
-      $('typingModelActions').hidden = prefs.model === 'off';
+      showPhraseModel(prefs.model);
       const ready = Boolean(local?.ready);
+      phraseModel.disabled = Boolean(local?.busy);
       $('typingInstall').disabled = Boolean(local?.busy);
       $('typingInstall').hidden = ready;
       $('typingModelStatus').textContent = local?.error || (local?.busy ? local.progress?.message || 'Downloading…' : ready ? 'Installed' : 'Not downloaded');
@@ -12448,6 +12529,8 @@
       pane.hidden = true;
       pane.remove();
     }
+    // Keep global search outside the scrolling pages, beside the dialog title.
+    settingsModal?.querySelector('.fs-modal-close')?.before($('settingsSearchBox'));
     body.replaceChildren(...stage.childNodes);
     showTab(initialTab || 'accounts');
     const hotkeyConflicts = (msg) => { hotkeyConflictsState = msg; renderVoice(); };

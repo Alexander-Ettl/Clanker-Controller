@@ -118,7 +118,7 @@ function messagesForHub(chat: Json, newId: () => string): Json[] {
 interface QueuePlan { send: Json[]; put: Json[]; remove: string[]; order: string[] | null; paused: boolean | null }
 
 /** What a waiting message says, without what only this computer's list needs. */
-const queueKey = (turn: Json): string => JSON.stringify([turn.text, turn.modelId || '', Boolean(turn.planMode), (turn.attachments || []).length, Boolean(turn.editing || turn.scheduling), Boolean(turn.pauseBefore)]);
+const queueKey = (turn: Json): string => JSON.stringify([turn.text, turn.modelId || '', Boolean(turn.planMode), (turn.attachments || []).length, Boolean(turn.editing || turn.scheduling), Boolean(turn.pauseBefore), Number(turn.notBefore) || 0]);
 
 /** Whether a queued turn should run in `currentPlaceKey` (`null` = this computer, `'cloud'`, or a node id). */
 const turnMatchesPlace = (turn: Json, currentPlaceKey: string | null | undefined): boolean => {
@@ -162,13 +162,13 @@ function queueFromHub(items: Json[], mine: Json[], sent: Map<string, string>): J
     if (!turn && sent.has(item.id)) continue; // taken back here a moment ago
     const settled = !turn || !sent.has(item.id) || sent.get(item.id) === queueKey(turn);
     if (!turn) {
-      turn = { id: item.id, text: item.text, modelId: item.modelId, attachments: [], planMode: Boolean(item.planMode), queued: true, ...(item.from ? { from: item.from } : {}), ...(item.fromOthers ? { fromOthers: true } : {}) };
+      turn = { id: item.id, text: item.text, modelId: item.modelId, attachments: [], planMode: Boolean(item.planMode), queued: true, ...(item.from ? { from: item.from } : {}), ...(item.fromOthers ? { fromOthers: true } : {}), ...(Number.isFinite(item.notBefore) ? { notBefore: item.notBefore } : {}), ...(item.fromLimit ? { fromLimit: true } : {}) };
       if (item.pauseBefore) turn.pauseBefore = true;
       // Sent from a phone, so the files are over there and not here.
       if (item.attachments?.length) turn.hubAttachments = item.attachments;
-    } else if (settled && turn.text !== item.text) {
+    } else if (settled && (turn.text !== item.text || (Number(turn.notBefore) || 0) !== (Number(item.notBefore) || 0))) {
       // Changed on another device.
-      turn = { ...turn, text: item.text };
+      turn = { ...turn, text: item.text, ...(Number.isFinite(item.notBefore) ? { notBefore: item.notBefore } : { notBefore: undefined }), ...(item.fromLimit ? { fromLimit: true } : {}) };
     }
     if (settled) { turn.hubKey = queueKey(turn); sent.set(item.id, turn.hubKey); }
     list.push(turn);

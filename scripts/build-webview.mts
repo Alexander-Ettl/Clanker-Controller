@@ -45,7 +45,7 @@ const foundationOptions = {
 };
 
 // Islands only Settings needs. The bundle becomes part of settings.js, which loads when Settings opens first.
-const SETTINGS_PARTS = ['settings-computers'];
+const SETTINGS_PARTS = ['api-value', 'model-prompts', 'voice-hotkey', 'settings-computers'];
 const settingsIslandOptions = {
   ...foundationOptions,
   entryPoints: [path.join(extRoot, 'webview-src', 'islands', 'settings-computers.tsx')],

@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { Worker } = require('node:worker_threads');
-const { LocalDecisionManager, resolveLocalDecisionDir } = require('./local-decision.ts');
+const { LocalDecisionManager, LOCAL_TYPING_MODELS, resolveLocalDecisionDir } = require('./local-decision.ts');
 const { mask, words, fold, seed, predictionTarget } = require('../webview-src/scripts/prose-mask.ts');
 const { buildAllowedSet, isKnownWord, suggestFromVocabulary } = require('./tech-dictionary.ts');
 const { extensionRoot } = require('./paths.ts');
@@ -12,6 +12,19 @@ const { extensionRoot } = require('./paths.ts');
 const DEFAULTS = Object.freeze({ spelling: false, suggestions: false, prediction: 'off', model: 'off', fallback: 'off', grammar: false, grammarLanguage: 'auto' });
 const GRAMMAR_RETRY_MS = 60_000;
 const PROMPT_EXAMPLES = 'User: Fix the layout of the settings panel.\nUser: Prüfe die Reihenfolge der Projekte.\nUser: ';
+function availableMemoryBytes(
+  platform: NodeJS.Platform = process.platform,
+  readMeminfo: () => string = () => fs.readFileSync('/proc/meminfo', 'utf8'),
+): number {
+  if (platform === 'linux') {
+    try {
+      const m = /^MemAvailable:\s*(\d+)\s*kB/m.exec(readMeminfo());
+      if (m) return Number(m[1]) * 1024;
+    } catch { /* fall back to os.freemem() */ }
+  }
+  return os.freemem();
+}
+
 function preferences(value: Record<string, any> = {}) {
   const prediction = ['off', 'pills', 'ghost', 'both'].includes(value?.prediction) ? value.prediction : DEFAULTS.prediction;
   const suggestions = typeof value?.suggestions === 'boolean' ? value.suggestions : prediction !== 'off';
@@ -19,7 +32,7 @@ function preferences(value: Record<string, any> = {}) {
     spelling: value?.spelling === true,
     suggestions,
     prediction,
-    model: ['qwen3-0.6b', 'qwen3-1.7b'].includes(value?.model) ? value.model : 'off',
+    model: LOCAL_TYPING_MODELS.some(entry => entry.id === value?.model) ? value.model : 'off',
     fallback: ['groq', 'cloudflare-chat'].includes(value?.fallback) ? value.fallback : 'off',
     grammar: value?.grammar === true,
     grammarLanguage: ['en-US', 'de-DE'].includes(value?.grammarLanguage) ? value.grammarLanguage : 'auto',
@@ -73,7 +86,7 @@ function phrase(content, prefix) {
   return result.length > prefix.length && /\p{L}/u.test(result) ? result : '';
 }
 
-function localPhrase(content, prefix, prompt) {
+function localPhrase(content, prefix, prompt, preferClause) {
   // After a typed space, require the model to start a new word in its continuation.
   if ((!prefix && !/^[ \t]/.test(content)) || !/^\p{L}/u.test(content.trimStart())) return '';
   const result = phrase(content.split(/(?<=[.!?])\s/, 1)[0], prefix);
@@ -87,7 +100,13 @@ function localPhrase(content, prefix, prompt) {
     if (source.includes(` ${part} `) || seen.has(part)) return '';
     seen.add(part);
   }
-  return result.split(/\s+/, 6).join(' ');
+  const parts = result.split(/\s+/);
+  // Prefer a complete short clause to cutting off the next one after six words.
+  if (preferClause && parts.length > 6) {
+    const boundary = parts.findIndex((word, i) => i > 0 && /^(?:and|but|und|aber)$/i.test(word));
+    if (boundary > 0 && boundary <= 6) return parts.slice(0, boundary).join(' ');
+  }
+  return parts.slice(0, 6).join(' ');
 }
 
 class TypingAssist {
@@ -168,14 +187,23 @@ class TypingAssist {
       throw error;
     }
   }
-  async complete(text, target, prefs, signal, remote) {
+  availableMemory() {
+    return availableMemoryBytes();
+  }
+  async complete(text, target, prefs, signal, remote, bestWord = '') {
     const suffix = text.slice(-1200);
-    const minimumFree = prefs.model === 'qwen3-1.7b' ? 2048 : 1024;
-    if (prefs.model !== 'off' && Date.now() >= (this.pauseUntil || 0) && os.freemem() >= minimumFree * 1024 ** 2 && this.model.isModelInstalled(prefs.model)) {
+    // Reserve room for loading the weights once. A resident model already occupies that memory.
+    const minimumFree = this.model.server?.modelId === prefs.model ? 1 : this.model.modelById(prefs.model).ramGb;
+    if (prefs.model !== 'off' && Date.now() >= (this.pauseUntil || 0) && this.availableMemory() >= minimumFree * 1024 ** 3 && this.model.isModelInstalled(prefs.model)) {
       try {
-        // A trailing standalone space biases the base model toward numbers. Let it generate the word boundary.
-        const prompt = PROMPT_EXAMPLES + suffix.trimEnd();
-        const result = localPhrase(await this.model.complete(prompt, { modelId: prefs.model, signal }), target.prefix, prompt);
+        // Qwen3.5 copied topics from the old examples. Anchor partial words
+        // with a project term and let the model generate its own word boundary.
+        const modern = prefs.model.startsWith('qwen3.5-');
+        const tail = modern && target.prefix && bestWord.startsWith(target.prefix) ? bestWord.slice(target.prefix.length) : '';
+        const prompt = (modern ? '' : PROMPT_EXAMPLES) + suffix.trimEnd() + tail;
+        const content = await this.model.complete(prompt, { modelId: prefs.model, signal });
+        if (tail && !/^[ \t]/.test(content)) return bestWord;
+        const result = localPhrase(tail + content, target.prefix, prompt, modern);
         if (result) return result;
       } catch { signal.throwIfAborted(); }
     }
@@ -207,4 +235,4 @@ class TypingAssist {
   }
 }
 
-module.exports = { DEFAULTS, preferences, suggestionsEnabled, predictions, spellTargets, suggestFromVocabulary, allowsRemoteTyping, TypingAssist };
+module.exports = { DEFAULTS, preferences, availableMemoryBytes, suggestionsEnabled, predictions, spellTargets, suggestFromVocabulary, allowsRemoteTyping, TypingAssist };
