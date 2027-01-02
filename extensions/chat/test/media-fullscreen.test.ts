@@ -80,7 +80,78 @@ test('mediaKindForPath classifies videos and images and rejects code files', () 
   assert.equal(mediaKindForPath('/tmp/index.ts'), null);
 });
 
-test('createMediaFullscreenManager detaches to compact auxiliary window and enters OS fullscreen', async () => {
+test('native chat viewer resolves only visited files, ignores late replies and returns playback to the owner', async () => {
+  const { vscode, executed, panels } = createMockVscode();
+  const sent: any[] = [];
+  const visited: string[] = [];
+  const closed: any[] = [];
+  let receive;
+  const owner = {};
+  const manager = createMediaFullscreenManager(vscode, {
+    nativeWindow: {
+      warm: async () => true,
+      listen: fn => { receive = fn; },
+      send: message => { sent.push(message); return true; },
+      dispose() {},
+    },
+    resolveFile: async file => { visited.push(file); return __filename; },
+  });
+  const request = {
+    owner, requestId: 'first', items: [{ kind: 'image', path: 'image.png' }, { kind: 'video', path: 'video.mp4' }],
+    index: 1, onClosed: (pb) => closed.push(pb),
+  };
+  await manager.open(request);
+  const { session } = sent[0];
+  assert.deepEqual(visited, []);
+  assert.equal(sent[0].index, 1);
+  await receive({ type: 'resolveItem', session, index: 1 });
+  assert.match(sent[1].item.uri, /^file:/);
+  assert.deepEqual(visited, ['video.mp4']);
+  manager.cancel({}, 'first');
+  manager.cancel(owner, 'old');
+  assert.equal(manager.isOpen(), true);
+  const pending = receive({ type: 'resolveItem', session, index: 0 });
+  const playback = { currentTime: 1.25, playing: true };
+  await receive({ type: 'close', session, playback });
+  await pending;
+  assert.deepEqual(closed, [playback]);
+  assert.equal(sent.length, 2);
+  assert.equal(manager.isOpen(), false);
+  assert.deepEqual([executed, panels], [[], []]);
+  manager.dispose();
+});
+
+test('cancel during warmup prevents opening, and unavailable or crashed native viewer falls back inside chat', async () => {
+  const { vscode, executed, panels } = createMockVscode();
+  let available = true;
+  let receive;
+  let fallbacks = 0;
+  const sent: any[] = [];
+  const manager = createMediaFullscreenManager(vscode, {
+    nativeWindow: {
+      warm: async () => available,
+      listen: fn => { receive = fn; },
+      send: message => { sent.push(message); return true; },
+      dispose() {},
+    },
+  });
+  const request = { owner: {}, items: [{ path: 'image.png' }], onFallback() { fallbacks++; } };
+  const pending = manager.open(request);
+  manager.cancel(request.owner);
+  await pending;
+  assert.deepEqual(sent, []);
+  assert.equal(fallbacks, 0);
+  await manager.open(request);
+  await receive({ type: 'closed' });
+  assert.equal(fallbacks, 1);
+  available = false;
+  await manager.open(request);
+  assert.equal(fallbacks, 2);
+  assert.deepEqual([executed, panels], [[], []]);
+  manager.dispose();
+});
+
+test('Explorer without a chat or native player detaches to compact auxiliary window and enters OS fullscreen', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-fs-test-'));
   const vid = path.join(dir, 'render.mp4');
   const img = path.join(dir, 'frame.png');
@@ -191,6 +262,31 @@ test('openFileWithSiblings resolves only the active video upfront and lazily res
     assert.equal(msg.item.name, 'clip-10.mp4');
     assert.equal(msg.item.fps, 24);
     assert.match(msg.item.uri, /clip-10\.mp4\?preview=/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('per-request resolveFile resolves remote sibling images and panel dispose notifies request.onClosed', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-fs-remote-'));
+  const cached = path.join(dir, 'remote-shot.png');
+  fs.writeFileSync(cached, Buffer.from('png-bytes'));
+  const { vscode, panels } = createMockVscode();
+  let closedCalled = false;
+  try {
+    const manager = createMediaFullscreenManager(vscode, {
+      resolveFile: async () => null, // local lookup fails for remote path
+    });
+    const ok = await manager.open({
+      items: [{ kind: 'image', path: '/hub/work/chat/out/remote-shot.png', name: 'remote-shot.png' }],
+      index: 0,
+      resolveFile: async (ref) => ref.endsWith('remote-shot.png') ? cached : null,
+      onClosed: () => { closedCalled = true; },
+    });
+    assert.equal(ok, true);
+    assert.equal(panels.length, 1);
+    panels[0].dispose();
+    assert.equal(closedCalled, true);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

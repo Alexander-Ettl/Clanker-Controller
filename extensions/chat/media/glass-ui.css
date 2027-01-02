@@ -191,7 +191,7 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   & :is(.cs-card, .cs-providers) { background: var(--gc-sheen-soft), var(--gc-card); }
   & .cs-providers { border-color: transparent; box-shadow: var(--gc-hair), var(--gc-lit-soft), 0 8px 20px -12px rgb(0 0 0 / calc(0.38 * var(--shadow-k))); }
   & .cs-providers > .cs-provider.cs-card { border-radius: 0; background: transparent; box-shadow: none; }
-  & #settingsModal :is(.cs-card, .cs-providers):not(.cs-providers > .cs-provider) {
+  & #settingsModal :is(.cs-card, .cs-providers):where(:not(.cs-providers > .cs-provider)) {
     border-color: rgb(var(--ink) / 0.10);
     background: rgb(var(--ink) / 0.035);
     box-shadow: none;
@@ -259,15 +259,6 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
     border-color: rgb(234 111 111 / 0.5);
     background: rgb(234 111 111 / 0.24);
   }
-  & #settingsModal .cs-btn.is-primary {
-    border-color: transparent;
-    background: var(--strong);
-    box-shadow: 0 1px 3px rgb(0 0 0 / 0.22);
-  }
-  & #settingsModal .cs-btn.is-primary:hover:not(:disabled) {
-    background: var(--strong-hover);
-    box-shadow: 0 2px 5px rgb(0 0 0 / 0.28);
-  }
   &.vscode-light #settingsModal .cs-btn:not(.is-primary, .is-quiet, .is-danger) {
     border-color: rgb(18 22 33 / 0.16);
     background: var(--eo-surface-solid, #ffffff);
@@ -284,9 +275,6 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   &.vscode-light #settingsModal .cs-btn.is-danger:not(.is-quiet):hover:not(:disabled) {
     border-color: rgb(197 57 57 / 0.48);
     background: rgb(197 57 57 / 0.18);
-  }
-  &.vscode-light #settingsModal .cs-btn.is-primary {
-    box-shadow: 0 1px 3px rgb(15 23 42 / 0.18);
   }
   & :is(.cs-icon-btn, .history-icon-btn) {
     border-color: transparent;
@@ -401,7 +389,7 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
 body.lg-on:not(.vscode-light):not(.vscode-high-contrast, .vscode-high-contrast-light) { --user-bubble-sheen: 0.035; }
 
 body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) #settingsModal {
-  & :is(.cs-card, .cs-providers):not(.cs-providers > .cs-provider) { border-radius: 12px; corner-shape: var(--corner-g3, superellipse(1.6)); }
+  & :is(.cs-card, .cs-providers):where(:not(.cs-providers > .cs-provider)) { border-radius: 12px; corner-shape: var(--corner-g3, superellipse(1.6)); }
   & .cs-providers > .cs-provider { border-radius: 0; }
   & :is(.cs-btn, .cs-icon-btn, .fs-modal-close, .cs-switch):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   & .cs-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }

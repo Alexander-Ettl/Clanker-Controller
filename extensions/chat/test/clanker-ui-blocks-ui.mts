@@ -212,8 +212,10 @@ try {
         writeText: async text => { window.copiedJson = text; },
       } });
     });
-    await inspector.getByText('Copy JSON').click();
-    assert.equal(await page.evaluate(() => JSON.parse(window.copiedJson).type), 'plot');
+    await inspector.getByText('Copy code block').click();
+    const copied = await page.evaluate(() => window.copiedJson);
+    assert.match(copied, /^`{3,}clanker-ui\n/, 'it pastes as a block');
+    assert.equal(JSON.parse(copied.replace(/^`+clanker-ui\n|\n`+\s*$/g, '')).type, 'plot');
     await page.evaluate(() => { delete navigator.clipboard; });
     await inspector.getByText('Close').click();
     await plotCard.locator('.cui-plot-svg').click({ button: 'right' });

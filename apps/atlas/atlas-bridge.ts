@@ -234,8 +234,8 @@
       { id: 'playwright', name: 'Playwright', category: 'dev', description: 'Inspect a browser preview.', accent: '#2e8660', badge: 'Local', transport: 'stdio', command: 'atlas-fixture-browser' },
       { id: 'context7', name: 'Context7', category: 'dev', description: 'Look up library documentation.', accent: '#0e7c86', badge: 'Remote', transport: 'http', url: 'https://mcp.example.invalid/context7' },
     ],
-    mcps: [{ name: 'github', displayName: 'GitHub', transport: 'http', summary: 'Synthetic GitHub connection', supportsOAuth: true, instances: [{ target: 'claude', file: 'fixture/settings.json' }] }],
-    plugins: [{ id: 'design-fixture', displayName: 'Design review', provider: 'claude', description: 'Synthetic installed plugin', version: '1.0', enabled: true, toggleable: false }],
+    mcps: [{ id: 'github', name: 'github', displayName: 'GitHub', transport: 'http', summary: 'Synthetic GitHub connection', supportsOAuth: true, instances: [{ target: 'claude', file: 'fixture/settings.json', enabled: true }] }],
+    plugins: [{ id: 'design-fixture', name: 'design-fixture', displayName: 'Design review', provider: 'claude', description: 'Synthetic installed plugin', version: '1.0', enabled: true, toggleable: false }],
   };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   function answerReviewSurface(m: Record<string, any>): boolean {

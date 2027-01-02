@@ -1,17 +1,13 @@
 'use strict';
 
-// Fullscreen Media Viewer (true OS monitor fullscreen inside a compact VS Code auxiliary window).
-// VS Code webview iframes omit `fullscreen` from their Permissions-Policy `allow` list, so
-// Element.requestFullscreen() is blocked everywhere inside a sidebar or editor webview.
-// Moving a dedicated Media WebviewPanel into an auxiliary window, enabling compact mode
-// (hides titlebar, tabs, and status bar), and toggling OS fullscreen on that auxiliary window
-// gives true edge-to-edge fullscreen across Linux, Windows, and macOS while leaving the main
-// VS Code workspace untouched. Disposing the panel closes the auxiliary window automatically.
+// One player for the native monitor window, the in-chat fallback, and Explorer.
 
 const { randomBytes } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const { createMediaWindow } = require('./media-window.ts');
 
 const VIDEO_EXTS = new Set(['.mp4', '.m4v', '.webm', '.mov', '.ogv', '.mkv', '.avi', '.m2ts']);
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.avif', '.ico', '.svg']);
@@ -67,8 +63,13 @@ interface MediaFullscreenPlayback {
 
 interface MediaFullscreenOpenRequest {
   items: MediaFullscreenInputItem[];
+  owner?: object;
+  requestId?: string;
   index?: number;
   playback?: MediaFullscreenPlayback;
+  resolveFile?: (ref: string, fallbackPaths?: string[]) => Promise<string | null>;
+  onClosed?: (playback: MediaFullscreenPlayback | null) => void;
+  onFallback?: () => void;
 }
 
 interface ResolvedFullscreenItem {
@@ -85,6 +86,12 @@ interface ResolvedFullscreenItem {
 }
 
 interface MediaFullscreenManagerOptions {
+  nativeWindow?: {
+    warm(): Promise<boolean>;
+    send(msg: any): boolean;
+    listen(fn: ((msg: any) => void) | null): void;
+    dispose(): void;
+  };
   extensionUri?: any;
   sessionDir?: string;
   resolveFile?: (ref: string, fallbackPaths?: string[]) => Promise<string | null>;
@@ -119,13 +126,12 @@ function renderFullscreenHtml(cspSource: string, payload: {
   items: ResolvedFullscreenItem[];
   index: number;
   playback: MediaFullscreenPlayback;
-}): string {
-  const nonce = randomBytes(18).toString('base64');
+}, nonce = randomBytes(18).toString('base64')): string {
   const initialJson = safeJsonForScript(payload);
   const csp = [
     "default-src 'none'",
-    `img-src ${cspSource} data: blob: https:`,
-    `media-src ${cspSource} data: blob: https:`,
+    `img-src ${cspSource} data: blob:`,
+    `media-src ${cspSource} data: blob:`,
     `style-src 'nonce-${nonce}'`,
     `script-src 'nonce-${nonce}'`,
   ].join('; ');
@@ -453,6 +459,15 @@ function renderFullscreenHtml(cspSource: string, payload: {
   .fs-vol-slider:hover .fs-vol-thumb {
     transform: translate(-50%, -50%) scale(1.15);
   }
+  @media (max-width: 600px) {
+    .fs-bottom { width: calc(100vw - 16px); bottom: 8px; }
+    .fs-controls { gap: 2px; padding: 5px 6px; }
+    .fs-scrub-wrap, .fs-seek { min-width: 0; }
+    .fs-time { padding: 0 2px; }
+    .fs-controls .fs-sep, .fs-controls .fs-sep + button { display: none; }
+    .fs-vol-wrap .fs-vol-pop { position: absolute; right: 0; bottom: 100%; background: var(--glass); border-radius: 999px; }
+    .fs-pill { max-width: 100%; gap: 2px; }
+  }
   @media (prefers-reduced-motion: reduce) {
     .fs-vol-wrap, .fs-vol-pop, .fs-vol-thumb { transition: none; }
   }
@@ -498,7 +513,12 @@ function renderFullscreenHtml(cspSource: string, payload: {
 <script nonce="${nonce}">
 (() => {
   'use strict';
-  const vscode = typeof acquireVsCodeApi === 'function' ? acquireVsCodeApi() : { postMessage: () => {} };
+  const native = window.chrome?.webview;
+  const embedded = !native && typeof acquireVsCodeApi !== 'function' && parent !== window;
+  let session = 0;
+  const vscode = native ? { postMessage: msg => native.postMessage({ ...msg, session }) }
+    : embedded ? { postMessage: msg => parent.postMessage({ type: 'clankerMediaEvent', msg }, '*') }
+    : typeof acquireVsCodeApi === 'function' ? acquireVsCodeApi() : { postMessage: () => {} };
   const initial = ${initialJson};
 
   const svg = (b) => '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + b + '</svg>';
@@ -598,10 +618,25 @@ function renderFullscreenHtml(cspSource: string, payload: {
     };
   }
 
-  function closeViewer() {
+  // Avoid flashing a loading label for cached files. For a slow conversion,
+  // present the viewer promptly so the user can navigate or cancel.
+  let presentationTimer;
+  function present() {
+    if (!presentationTimer) return;
+    clearTimeout(presentationTimer);
+    presentationTimer = undefined;
+    vscode.postMessage({ type: 'present' });
+  }
+
+  function closeViewer(openPath) {
     const playback = currentPlaybackSnapshot();
-    if (activeVideo) { try { activeVideo.pause(); } catch {} }
-    vscode.postMessage({ type: 'close', playback });
+    clearTimeout(presentationTimer);
+    presentationTimer = undefined;
+    clearMedia();
+    items = [];
+    initialPlayback = {};
+    if (typeof openPath === 'string') vscode.postMessage({ type: 'openFile', path: openPath, playback });
+    else vscode.postMessage({ type: 'close', playback });
   }
 
   function applyImageTransform() {
@@ -671,8 +706,14 @@ function renderFullscreenHtml(cspSource: string, payload: {
     btnBg.hidden = item.kind !== 'image' || item.ext !== 'svg';
   }
 
-  function renderCurrent(useInitialPlayback = false) {
-    if (activeVideo) { try { activeVideo.pause(); } catch {} activeVideo = null; }
+  function clearMedia() {
+    if (activeVideo) {
+      const old = activeVideo;
+      activeVideo = null;
+      old.pause();
+      old.removeAttribute('src');
+      old.load();
+    }
     activeImage = null;
     zoomLabelBtn = null;
     imgScale = 1; imgTx = 0; imgTy = 0;
@@ -680,7 +721,14 @@ function renderFullscreenHtml(cspSource: string, payload: {
     stage.replaceChildren();
     controls.replaceChildren();
     controls.classList.remove('is-video');
+    flash.classList.remove('is-visible');
+    root.classList.remove('is-idle');
+    clearTimeout(idleTimer);
+    hudHover = false;
+  }
 
+  function renderCurrent(useInitialPlayback = false) {
+    clearMedia();
     const item = items[index];
     if (!item) {
       const err = document.createElement('div');
@@ -690,19 +738,19 @@ function renderFullscreenHtml(cspSource: string, payload: {
       updateMeta({ name: 'Media', kind: 'image' });
       return;
     }
-    if (!item.uri && item.path) {
+    if (!item.uri && item.path && !item.error) {
       const loading = document.createElement('div');
       loading.className = 'fs-error';
       loading.textContent = 'Loading ' + (item.name || 'media') + '…';
       stage.append(loading);
       updateMeta(item);
-      vscode.postMessage({ type: 'resolveItem', index });
+      vscode.postMessage({ type: 'resolveItem', index, useInitialPlayback });
       return;
     }
     if (!item.uri) {
       const err = document.createElement('div');
       err.className = 'fs-error';
-      err.textContent = 'Media unavailable';
+      err.textContent = item.error || 'Media unavailable';
       stage.append(err);
       updateMeta(item);
       return;
@@ -714,8 +762,19 @@ function renderFullscreenHtml(cspSource: string, payload: {
     } else {
       renderImage(item);
     }
+    const media = activeVideo || activeImage;
+    media.addEventListener(activeVideo ? 'loadeddata' : 'load', () => {
+      if (media === activeImage || media === activeVideo) present();
+    }, { once: true });
+    media.addEventListener('error', () => {
+      if (media !== activeImage && media !== activeVideo) return;
+      item.uri = '';
+      item.error = 'Could not load ' + (item.name || 'media');
+      renderCurrent();
+      present();
+    }, { once: true });
     bumpHud();
-    root.focus({ preventScroll: true });
+    if (!embedded) root.focus({ preventScroll: true });
   }
 
   function renderVideo(item, handoff) {
@@ -913,6 +972,7 @@ function renderFullscreenHtml(cspSource: string, payload: {
     video.addEventListener('ended', syncPlay);
     video.addEventListener('timeupdate', syncTime);
     video.addEventListener('loadedmetadata', () => {
+      if (activeVideo !== video) return;
       updateMeta(item);
       if (typeof handoff.currentTime === 'number' && handoff.currentTime > 0 && Number.isFinite(video.duration)) {
         video.currentTime = Math.min(video.duration, handoff.currentTime);
@@ -960,6 +1020,7 @@ function renderFullscreenHtml(cspSource: string, payload: {
     exitSmall.addEventListener('click', closeViewer);
 
     img.addEventListener('load', () => {
+      if (activeImage !== img) return;
       updateMeta(item);
       if (item.ext !== 'svg' && /^(?:png|webp|gif|apng|ico|avif)$/i.test(item.ext || '')) {
         void detectImageTransparency(img, item.uri).then((transparent) => {
@@ -1014,7 +1075,7 @@ function renderFullscreenHtml(cspSource: string, payload: {
   btnBg.addEventListener('click', cycleImageBackdrop);
   btnOpen.addEventListener('click', () => {
     const cur = items[index];
-    if (cur?.path) vscode.postMessage({ type: 'openFile', path: cur.path });
+    if (cur?.path) closeViewer(cur.path);
   });
   btnDownload.addEventListener('click', () => {
     const cur = items[index];
@@ -1026,7 +1087,7 @@ function renderFullscreenHtml(cspSource: string, payload: {
     const key = event.key;
     if (key === 'Escape' || key === 'f' || key === 'F') {
       event.preventDefault();
-      closeViewer();
+      if (!event.repeat) closeViewer();
       return;
     }
     if (key === '[' || (event.shiftKey && key === 'ArrowLeft')) {
@@ -1056,22 +1117,29 @@ function renderFullscreenHtml(cspSource: string, payload: {
     }
   });
 
-  window.addEventListener('message', (event) => {
+  (native || window).addEventListener('message', (event) => {
+    if (embedded && event.source !== parent) return;
     const msg = event.data;
     if (!msg || typeof msg !== 'object') return;
     if (msg.type === 'update') {
+      session = msg.session || 0;
       items = Array.isArray(msg.items) ? msg.items : items;
       index = Math.max(0, Math.min(items.length - 1, Number(msg.index) || 0));
       initialPlayback = msg.playback || {};
+      clearTimeout(presentationTimer);
+      if (native) presentationTimer = setTimeout(present, 120);
       renderCurrent(true);
+    } else if (msg.type === 'close') {
+      closeViewer();
     } else if (msg.type === 'itemResolved' && typeof msg.index === 'number' && msg.item) {
+      if (!items[msg.index] || items[msg.index].uri || (native && msg.session !== session)) return;
       items[msg.index] = msg.item;
-      if (msg.index === index) renderCurrent(false);
+      if (msg.index === index) renderCurrent(Boolean(msg.useInitialPlayback));
     }
   });
 
-  window.addEventListener('focus', () => root.focus({ preventScroll: true }));
-  renderCurrent(true);
+  if (!embedded) window.addEventListener('focus', () => root.focus({ preventScroll: true }));
+  if (items.length) renderCurrent(true);
   vscode.postMessage({ type: 'mounted' });
 })();
 </script>
@@ -1081,10 +1149,18 @@ function renderFullscreenHtml(cspSource: string, payload: {
 
 function createMediaFullscreenManager(vscodeApi: any, options: MediaFullscreenManagerOptions = {}) {
   const log = (...args: any[]) => { try { options.logger?.('[media-fullscreen]', ...args); } catch {} };
+  const native = options.nativeWindow;
+  let generation = 0;
+  let nativeActive = false;
+  let current: MediaFullscreenOpenRequest | null = null;
   let activePanel: any = null;
   let closingPlayback: MediaFullscreenPlayback | null = null;
 
-  async function prepareEntries(rawItems: MediaFullscreenInputItem[], eagerIndex: number): Promise<{ entries: PreparedEntry[]; index: number }> {
+  async function prepareEntries(
+    rawItems: MediaFullscreenInputItem[],
+    eagerIndex: number,
+    resolveFileFn = options.resolveFile,
+  ): Promise<{ entries: PreparedEntry[]; index: number }> {
     const out: PreparedEntry[] = [];
     let resolvedIndex = -1;
     const safeItems = Array.isArray(rawItems) ? rawItems : [];
@@ -1094,8 +1170,8 @@ function createMediaFullscreenManager(vscodeApi: any, options: MediaFullscreenMa
       let resolvedPath = '';
       if (typeof raw.path === 'string' && raw.path.trim()) {
         try {
-          const found = options.resolveFile
-            ? await options.resolveFile(raw.path.trim(), Array.isArray(raw.fallbackPaths) ? raw.fallbackPaths : undefined)
+          const found = resolveFileFn
+            ? await resolveFileFn(raw.path.trim(), Array.isArray(raw.fallbackPaths) ? raw.fallbackPaths : undefined)
             : (fs.existsSync(raw.path.trim()) ? raw.path.trim() : null);
           if (found) resolvedPath = await fs.promises.realpath(found).catch(() => found);
         } catch {}
@@ -1213,11 +1289,78 @@ function createMediaFullscreenManager(vscodeApi: any, options: MediaFullscreenMa
     });
   }
 
+  // Show the window without probing, transcoding, or walking the whole transcript.
+  // Resolve only the requested item. A late reply cannot reopen a closed window.
+  async function openNative(request: MediaFullscreenOpenRequest, session: number): Promise<boolean> {
+    if (!native || !await native.warm()) return false;
+    if (session !== generation) return true;
+    const items = request.items.map((item) => ({
+      kind: item.kind || mediaKindForPath(item.path || '') || 'image',
+      name: item.name || path.basename(item.path || ''),
+      path: item.path || '',
+      uri: !item.path && /^data:(image|video)\//i.test(item.uri || '') ? item.uri : '',
+      ext: path.extname(item.path || item.name || '').slice(1).toLowerCase(),
+      fps: item.fps,
+    }));
+    const resolved = new Map<number, Promise<ResolvedFullscreenItem | null>>();
+    const resolve = (index: number) => {
+      if (!resolved.has(index)) {
+        resolved.set(index, prepareEntries([request.items[index]], 0, request.resolveFile || options.resolveFile).then(({ entries }) => {
+          const entry = entries[0];
+          if (!entry) return null;
+          const [item] = resolveForWebview(null, entries);
+          if (entry.servePath) item.uri = pathToFileURL(entry.servePath).href;
+          return item;
+        }));
+      }
+      return resolved.get(index)!;
+    };
+    let presented = false;
+    const finish = (playback: MediaFullscreenPlayback | null, failed = false) => {
+      nativeActive = false;
+      current = null;
+      generation++;
+      native.listen(null);
+      if (failed && !presented && request.onFallback) request.onFallback();
+      else (request.onClosed || options.onClosed)?.(playback);
+    };
+    native.listen(async (msg) => {
+      if (session !== generation) return;
+      if (msg.type === 'closed') { finish(null, true); return; }
+      if (msg.session !== session) return;
+      if (msg.type === 'present') {
+        presented = true;
+      } else if (msg.type === 'close' || msg.type === 'openFile') {
+        finish(msg.playback || null);
+        if (msg.type === 'openFile' && msg.path) await options.openFile?.(msg.path);
+      } else if (msg.type === 'download') {
+        await options.downloadFile?.({ path: msg.path, name: msg.name, uri: msg.uri });
+      } else if (msg.type === 'resolveItem' && Number.isInteger(msg.index) && items[msg.index]) {
+        const item = await resolve(msg.index).catch(() => null);
+        if (session !== generation) return;
+        native.send({ type: 'itemResolved', session, index: msg.index, useInitialPlayback: msg.useInitialPlayback,
+          item: item || { ...items[msg.index], error: 'Media unavailable' } });
+      }
+    });
+    nativeActive = native.send({ type: 'update', session, items, index: request.index, playback: request.playback });
+    if (!nativeActive) native.listen(null);
+    return nativeActive;
+  }
+
   async function open(request: MediaFullscreenOpenRequest): Promise<boolean> {
+    if (!request?.items?.length) return false;
+    current?.onClosed?.(null);
+    current = request;
+    const session = ++generation;
+    if (native && await openNative(request, session)) return true;
+    if (session !== generation) return true;
+    current = null;
+    if (request.onFallback) { request.onFallback(); return true; }
+    // Explorer commands can be invoked with no chat to host the viewer.
     if (!vscodeApi?.window?.createWebviewPanel) return false;
     const rawItems = Array.isArray(request?.items) ? request.items : [];
     const requestedIndex = Math.max(0, Math.min(Math.max(0, rawItems.length - 1), Number(request?.index) || 0));
-    const prepared = await prepareEntries(rawItems, requestedIndex);
+    const prepared = await prepareEntries(rawItems, requestedIndex, request.resolveFile || options.resolveFile);
     const entries = prepared.entries;
     if (!entries.length) return false;
     const clampedIndex = Math.max(0, Math.min(entries.length - 1, prepared.index));
@@ -1313,7 +1456,7 @@ function createMediaFullscreenManager(vscodeApi: any, options: MediaFullscreenMa
       if (activePanel === panel) activePanel = null;
       const pb = closingPlayback;
       closingPlayback = null;
-      try { options.onClosed?.(pb); } catch {}
+      try { (request.onClosed || options.onClosed)?.(pb); } catch {}
     });
 
     // Detach into a dedicated Auxiliary Window, switch to compact chrome (zero titlebar/tabs/status bar),
@@ -1377,7 +1520,22 @@ function createMediaFullscreenManager(vscodeApi: any, options: MediaFullscreenMa
     return open({ items: siblings, index: idx });
   }
 
+  function cancel(owner: object, requestId?: string) {
+    if (current?.owner !== owner || (requestId && current.requestId !== requestId)) return;
+    generation++;
+    current = null;
+    if (nativeActive) {
+      nativeActive = false;
+      native?.send({ type: 'close' });
+      native?.listen(null);
+    }
+  }
+
   function dispose() {
+    generation++;
+    current = null;
+    native?.dispose();
+    nativeActive = false;
     if (activePanel) {
       const p = activePanel;
       activePanel = null;
@@ -1385,10 +1543,12 @@ function createMediaFullscreenManager(vscodeApi: any, options: MediaFullscreenMa
     }
   }
 
-  return { open, openFileWithSiblings, dispose, isOpen: () => Boolean(activePanel) };
+  return { open, warm: () => native?.warm(), hasNative: () => Boolean(native), cancel, openFileWithSiblings, dispose, isOpen: () => nativeActive || Boolean(activePanel) };
 }
 
 module.exports = {
+  createNativeMediaWindow: (logger: (...args: any[]) => void) => createMediaWindow(
+    () => renderFullscreenHtml('file:', { items: [], index: 0, playback: {} }), logger),
   VIDEO_EXTS,
   IMAGE_EXTS,
   mediaKindForPath,

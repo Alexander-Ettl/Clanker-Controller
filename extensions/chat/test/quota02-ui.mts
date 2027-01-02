@@ -198,8 +198,7 @@ try {
   assert.equal(childOrder[0], 'meta', 'meta stats cluster must come first');
   assert.equal(childOrder[1], 'Copy', 'Copy button follows meta cluster');
   assert.equal(childOrder[2], 'Answer this message', 'Reply button follows Copy');
-  assert.equal(childOrder[3], 'React to this reply', 'React button follows Reply');
-  assert.match(String(childOrder[4]), /^Undo this turn:/, 'Undo button stays at the end');
+  assert.match(String(childOrder[3]), /^Undo this turn:/, 'Undo follows Reply; reactions are in the right-click menu');
 
   const longTitle = (await longActions.getAttribute('title')) || '';
   assert.match(longTitle, /Elapsed: 2m 14s/);

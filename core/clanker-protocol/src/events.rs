@@ -272,6 +272,9 @@ pub struct TurnBaseEntry {
     pub root: String,
     #[serde(rename = "ref")]
     pub git_ref: String,
+    /// The same moment with new files included, when there was uncommitted work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]

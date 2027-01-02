@@ -850,6 +850,7 @@ const agyTurnUsage = lazyFn(getApiCostMod, 'agyTurnUsage');
 const getLimitNoticeMod = lazyMod(() => require('./webview-src/scripts/limit-notice.ts'));
 const isLimitNotice = lazyFn(getLimitNoticeMod, 'isLimitNotice');
 const resetsInMs = lazyFn(getLimitNoticeMod, 'resetsInMs');
+const resetsAtMs = lazyFn(getLimitNoticeMod, 'resetsAtMs');
 const getCapabilitiesHintMod = lazyMod(() => require('./lib/capabilities-hint.ts'));
 const getPromptInjectionsMod = lazyMod(() => require('./lib/prompt-injections.ts'));
 const capabilitiesHint = lazyFn(getCapabilitiesHintMod, 'capabilitiesHint');
@@ -968,6 +969,7 @@ const offerProjectsSection = lazyFn(getWorkspaceSyncMod, 'offerProjectsSection')
 const createProjectFilesView = lazyFn(lazyMod(() => require('./lib/project-files-view.ts')), 'createProjectFilesView');
 const getFileLinksMod = lazyMod(() => require('./lib/file-links.ts'));
 const resolveFileRef = lazyFn(getFileLinksMod, 'resolveFileRef');
+const remoteImage = lazyFn(lazyMod(() => require('./lib/remote-files.ts')), 'remoteImage');
 const getActiveEditorFileMod = lazyMod(() => require('./lib/active-editor-file.ts'));
 const createActiveEditorTracker = lazyFn(getActiveEditorFileMod, 'createActiveEditorTracker');
 const getTelegramBridgeMod = lazyMod(() => require('./lib/telegram-bridge.ts'));
@@ -1026,6 +1028,7 @@ const planUndo = lazyFn(getTurnUndoMod, 'planUndo');
 const applyUndo = lazyFn(getTurnUndoMod, 'applyUndo');
 const fileCount = lazyFn(getTurnUndoMod, 'fileCount');
 const fileList = lazyFn(getTurnUndoMod, 'fileList');
+const sharedFolder = lazyProxy(() => require('./lib/shared-folder.ts'));
 const turnDiff = lazyProxy(() => require('./lib/turn-diff.ts'));
 const getLoopCommandMod = lazyMod(() => require('./lib/loop-command.ts'));
 const getClaude3dBridgeMod = lazyMod(() => require('./lib/claude-3d-bridge.ts'));
@@ -1350,7 +1353,12 @@ class SchedulerWatchdog {
     this.engine.on('event', (event) => void this.handleEvent(event));
   }
   enabledAgents() { return providers.ids().filter((agent) => this.isAgentEnabled(agent)); }
-  taskEnabled(task) { return task?.model === 'auto' ? this.enabledAgents().length > 0 : this.isAgentEnabled(task?.model); }
+  isRemoteChatTask(task) {
+    if (!task?.chatId) return false;
+    const place = this.getChatMeta(task.chatId)?.place;
+    return Boolean(place && !place.cloud);
+  }
+  taskEnabled(task) { return this.isRemoteChatTask(task) || (task?.model === 'auto' ? this.enabledAgents().length > 0 : this.isAgentEnabled(task?.model)); }
   start() { if (!this.timer) { this.timer = setInterval(() => void this.tick(), WATCHDOG_POLL_MS); void this.tick(); } }
   stop() {
     if (this.timer) clearInterval(this.timer);
@@ -1411,6 +1419,11 @@ class SchedulerWatchdog {
         // Signed out (or otherwise unusable) models keep their prompts pending: the gate tells you and sends them once it works again.
         let next = null;
         for (const task of due) {
+          if (this.isRemoteChatTask(task)) {
+            if (task.dispatchTrigger === 'quota-reset' && !Number.isFinite(Date.parse(task.notBefore || ''))) continue;
+            next = task;
+            break;
+          }
           if (task.model === 'auto' && !autoAgents.length) continue;
           if (!quotaAvailable(quotas, task, task.model === 'auto' ? autoAgents : enabled)) continue;
           if (task.model !== 'auto' && await this.authGate?.check(task.model)) continue;
@@ -1436,7 +1449,7 @@ class SchedulerWatchdog {
   }
   /** A usage reset that comes early (you reset it by hand, or the provider did) frees the prompts waiting for the old reset time. */
   async releaseObservedResets() {
-    const waiting = (await this.queue.getQueue()).filter((task) => task.status === 'pending' && task.dispatchTrigger === 'quota-reset' && Date.parse(task.notBefore) > Date.now() && this.taskEnabled(task));
+    const waiting = (await this.queue.getQueue()).filter((task) => task.status === 'pending' && task.dispatchTrigger === 'quota-reset' && Date.parse(task.notBefore) > Date.now() && !this.isRemoteChatTask(task) && this.taskEnabled(task));
     if (!waiting.length) return;
     if (waiting.some((task) => task.model === 'claude' || task.model === 'auto')) await refreshClaudeUsage(this.workspaceDir, WAITING_PROBE_AFTER_MS);
     const quotas = await readQuotas();
@@ -1481,7 +1494,7 @@ class SchedulerWatchdog {
    * queue in order and draining immediately) instead of leaving them scheduled.
    */
   async releaseOnAccountSwitch(agent, preReadQuotas: AnyRecord | null = null) {
-    const waiting = (await this.queue.getQueue()).filter((task) => task.status === 'pending' && task.dispatchTrigger === 'quota-reset' && this.taskEnabled(task)
+    const waiting = (await this.queue.getQueue()).filter((task) => task.status === 'pending' && task.dispatchTrigger === 'quota-reset' && !this.isRemoteChatTask(task) && this.taskEnabled(task)
       && (task.model === agent || (task.model === 'auto' && (!task.resetAgent || task.resetAgent === agent))));
     const pending = this.pendingAccountSwitchRelease?.get(agent) || null;
     if (!waiting.length) {
@@ -2345,7 +2358,20 @@ async function planTurn(run, message, deps) {
     } catch { /* best effort */ }
   }
   const sourceChatNote = sourceChatRef ? getQueueClipboardMod().formatSourceChatContext(sourceChatRef, run.chat.id) : '';
-  const combinedPrefix = [message.promptPrefix, sourceChatNote, pendingReplyReactions.text, skillNotes, knowledgeNote, uiBlocksNote, adaptiveSteeringNote, targetedUiHint, freeformUiNote].filter(Boolean).join('\n\n');
+  // Changes of another chat in the same folder: the agent must not take them for leftovers, and the user hears it once.
+  let folderNote = '';
+  if (!slashAgent && !codexCommand && !message.restartRecovery && !message.questionAnswer && !piSnapshot.pureAgentDefaults) {
+    const running = new Set<string>([...(deps.chatWindowManager?.runs?.values?.() || [])].filter((other) => other.turn).map((other) => other.chat.id));
+    const foreign = await sharedFolder.foreignChanges({ dir: deps.workspaceDir, chats: deps.chatStore?.list?.() || [], chat: run.chat, running }).catch(() => null);
+    if (foreign) {
+      folderNote = sharedFolder.agentNote(foreign);
+      if (!run.chat.worktreeHintShown) {
+        run.chat.worktreeHintShown = true;
+        run.post({ type: 'notice', text: sharedFolder.userNote(foreign) });
+      }
+    }
+  }
+  const combinedPrefix = [message.promptPrefix, folderNote, sourceChatNote, pendingReplyReactions.text, skillNotes, knowledgeNote, uiBlocksNote, adaptiveSteeringNote, targetedUiHint, freeformUiNote].filter(Boolean).join('\n\n');
   if (!slashAgent && (combinedPrefix || message.promptSuffix || systemPrompt || modelPrompt)) promptText = [combinedPrefix, appendInstructions(promptText, { systemPrompt, modelPrompt, verify: message.promptSuffix })].filter(Boolean).join('\n\n');
   // Memory across turns and agents: the agent resumes its own session in this
   // chat (it remembers its turns), and is briefed on the turns it missed while
@@ -2465,6 +2491,8 @@ class ChatRun {
   activeToolName?: string | null;
   activeCtlToken?: string | null;
   movingPlace?: boolean;
+  declare scheduleCodeStage?: () => void;
+  declare cancelCodeStage?: () => void;
   activeCtlTokenSource?: 'clankerd' | 'local' | null;
   activeCtlTokenClient?: AnyRecord | null;
   earlierLocalCtlTokens?: string[];
@@ -2508,6 +2536,8 @@ class ChatRun {
   turnDiffSummary?: AnyRecord | null;
   turnRepoTrusted?: boolean;
   turnUndo?: AnyRecord | null;
+  /** A command of this turn can throw away work that is not committed. */
+  turnDiscards?: boolean;
   runningPostTurnCheck: boolean;
   previewTracker: any;
   cadLiveTracker: any;
@@ -2640,7 +2670,7 @@ class ChatRun {
     this.streamEngine.on('event', (event) => this.handleStreamEvent(event));
     this.streamEngine.on('turn_bases', ({ bases, startedAt }: AnyRecord = {}) => {
       if (bases?.size && this.activeAssistantMessage && !this.activeAssistantMessage.compact) {
-        this.turnUndo = { bases: [...bases], startedAt: Number.isFinite(startedAt) ? startedAt : this.streamEngine.turnStartedAt };
+        this.turnUndo = { bases: this.undoBases(bases), startedAt: Number.isFinite(startedAt) ? startedAt : this.streamEngine.turnStartedAt };
       }
     });
     this.ensureCtlEnv();
@@ -3090,6 +3120,8 @@ class ChatRun {
     if (contextEstimate) this.post(usageEventOf(contextEstimate));
     this.streamEngine.models = this.deps.getModels();
     this.streamEngine.permissionMode = this.deps.getPermissionMode?.() || 'ask';
+    this.turnDiscards = false;
+    this.streamEngine.turnKept = null;
     this.streamEngine.turnBases = null; // set again by start(), unless the turn goes to a process that is already running
     // The name `claude --resume` lists the session under in a terminal (Codex gets the same name over thread/name/set).
     this.streamEngine.sessionName = codexThreadTitle(this.chat, this.deps.projects?.get(this.chat.projectId));
@@ -3113,7 +3145,7 @@ class ChatRun {
     if (!reply.compact) this.deps.routing?.router.recordDestination?.(agent);
     // What "Undo turn" goes back to: the repos as this turn found them.
     const bases = this.streamEngine.turnBases;
-    this.turnUndo = bases?.size && !reply.compact ? { bases: [...bases], startedAt: this.streamEngine.turnStartedAt } : null;
+    this.turnUndo = bases?.size && !reply.compact ? { bases: this.undoBases(bases), startedAt: this.streamEngine.turnStartedAt } : null;
     this.deps.notifyHistory();
   }
 
@@ -3237,10 +3269,13 @@ class ChatRun {
     this.deps.chatWindowManager?.ctlServer?.revokeTurnToken(token);
   }
 
+  /** [repo, snapshot, full copy] of every folder of the turn. There is a full copy where there was uncommitted work. */
+  undoBases(bases) { return [...bases].map(([root, ref]) => { const kept = this.streamEngine.turnKept?.get(root); return kept ? [root, ref, kept] : [root, ref]; }); }
+
   /** Turn end: notes on the reply which files the turn changed (nothing is kept when none), and tells the window. */
   recordUndo(reply) {
     const undo = this.turnUndo || (this.streamEngine.turnBases?.size && reply && !reply.compact
-      ? { bases: [...this.streamEngine.turnBases], startedAt: this.streamEngine.turnStartedAt }
+      ? { bases: this.undoBases(this.streamEngine.turnBases), startedAt: this.streamEngine.turnStartedAt }
       : null);
     this.turnUndo = null;
     if (!undo || !reply || reply.compact) return 0;
@@ -3248,6 +3283,10 @@ class ChatRun {
     const count = summary.count;
     this.turnDiffSummary = count ? turnDiff.publicSummary(summary) : null; // posted with the undo offer
     if (count) reply.undo = { ...undo, count };
+    if (count && this.turnDiscards) {
+      const lost = sharedFolder.lostFiles(planUndo(undo.bases, undo.startedAt));
+      if (lost.length) this.post({ type: 'notice', text: sharedFolder.lostNote(lost) });
+    }
     if (this.chat.worktree) for (const host of this.hosts) host.pushWorktreeState(); // the chip's uncommitted-file count
     return count;
   }
@@ -4324,8 +4363,8 @@ class ChatRun {
       const quota = quotaFor(await readQuotas(), modelId, agent);
       const resetsAt = /weekly/i.test(noticeText) ? quota?.secondary?.resetsAt : quota?.resetsAt;
       // agy names its own reset ("Resets in 4h43m1s"); the rail's Gemini pool is not the one Claude and GPT run on through agy.
-      const named = resetsInMs(noticeText);
-      const notBefore = savedReset || (named !== null ? new Date(Date.now() + named).toISOString() : typeof resetsAt === 'number' && resetsAt * 1000 > Date.now() ? new Date(resetsAt * 1000).toISOString() : undefined);
+      const namedAt = resetsAtMs(noticeText);
+      const notBefore = savedReset || (namedAt !== null && namedAt > Date.now() ? new Date(namedAt).toISOString() : typeof resetsAt === 'number' && resetsAt * 1000 > Date.now() ? new Date(resetsAt * 1000).toISOString() : undefined);
       const front = []; // "continue", the prompt that never ran, then what was queued in the chat: all ahead of what was scheduled for this chat earlier
       let continueFailed = false;
       if (continueTask) {
@@ -5641,6 +5680,7 @@ class ChatRun {
   handleStreamEvent(event) {
     if (this.enforceCommandRules(event)) return;
     if (event.type === 'turn_complete') this.turnGuard = null;
+    if (sharedFolder.discards(event.type === 'subagent_event' ? event.event?.command : event.command)) this.turnDiscards = true;
     if (event.type === 'codexWriterWait' || (event.type === 'notice' && event.kind === 'codex_writer_wait' && event.agent === 'codex')) {
       this.codexWriterWait = event.wait || null;
       this.post({ type: 'codexWriterWait', chatId: this.chat.id, wait: this.codexWriterWait });
@@ -7050,6 +7090,102 @@ let RemoteChatRunClass: typeof ChatRun | null = null;
 /** The run of a chat on another computer (lib/remote-chat-run.ts), given what it needs from here. */
 function remoteChatRun(): typeof ChatRun {
   return RemoteChatRunClass ||= require('./lib/remote-chat-run.ts').makeRemoteChatRun(ChatRun, {
+    workspaceTrusted: () => vscode.workspace.isTrusted,
+    autoContinueOnLimit: (run) => Boolean(run.deps.schedulerQueue) && vscode.workspace.getConfiguration('aiChatPanel').get('autoContinueOnLimit', true),
+    isFromOthers: (chat) => lastIsFromOthers(chat),
+    chatModelFor,
+    worktreeOf: (run, result) => gitTree.withRepoLock(run.deps.workspaceDir, () => chatWorktree.worktreeOfWork({
+      repoRoot: run.deps.workspaceDir, title: run.chat.title || deriveFallbackTitle(run.chat.messages) || 'chat', chatId: run.chat.id, commit: result.commit, head: result.head || result.commit,
+    })),
+    resolveMerge: async (run, resultCommit) => {
+      if (run.deps.resolveMergeOverride) return run.deps.resolveMergeOverride(run, resultCommit);
+      const { buildMergePrompt, parseMergeReplacements, resolveRemoteMerge } = require('./lib/remote-merge.ts');
+      const enabled = run.deps.cliAccounts?.enabledAgents?.() || [];
+      if (!enabled.length) throw new Error('No local model is signed in to resolve conflicts automatically.');
+      const active = modelOption(run.chat.modelId || '');
+      const candidate = (active && enabled.includes(active.agent)) ? active
+        : favoriteAgents(enabled).map((agent) => defaultModel(agent)).find(Boolean) || null;
+      if (!candidate) throw new Error('No local model is signed in to resolve conflicts automatically.');
+      const verifyCommand = vscode.workspace.isTrusted
+        ? String(vscode.workspace.getConfiguration('aiChatPanel').get('verifyCommand', '') || '').trim()
+        : '';
+      const busy = (text: string) => run.post({ type: 'placeBusy', chatId: run.chat.id, text });
+      try {
+        return await resolveRemoteMerge({
+          remoteNodes: run.deps.remoteNodes,
+          codeParams: run.codeParams(),
+          resultCommit,
+          onStatus: busy,
+          resolveHunks: async (hunks, { dir, previousError }) => {
+            const prompt = buildMergePrompt(hunks, previousError);
+            const engine = makeStreamEngine({
+              cwd: dir || run.deps.workspaceDir,
+              attachmentsDir: null,
+              sessionDir: run.deps.sessionDir || null,
+              chatId: `${run.chat.id}::merge`,
+              models: run.deps.getModels?.() || {},
+              permissionMode: 'ask',
+              interactive: false,
+              promptReactions: false,
+              isolatedSidecar: true,
+            });
+            try {
+              const text = await new Promise<string>((resolve, reject) => {
+                let out = '';
+                let settled = false;
+                const finish = (err?: Error) => {
+                  if (settled) return;
+                  settled = true;
+                  clearTimeout(timer);
+                  if (err) reject(err);
+                  else resolve(out);
+                };
+                const timer = setTimeout(() => {
+                  try { engine.interrupt?.(); } catch {}
+                  finish(new Error('Conflict resolver timed out.'));
+                }, 120_000);
+                engine.on('event', (ev: AnyRecord) => {
+                  if (settled) return;
+                  if (ev.type === 'delta' && typeof ev.text === 'string') out += ev.text;
+                  else if (ev.type === 'upstream_error' && ev.detail) finish(new Error(String(ev.detail)));
+                  else if (ev.type === 'turn_complete') {
+                    if (ev.error) finish(new Error(String(ev.error?.message || ev.error)));
+                    else finish();
+                  }
+                });
+                try {
+                  engine.start({
+                    agent: candidate.agent,
+                    model: candidate.model,
+                    ...(candidate.effort ? { effort: candidate.effort } : {}),
+                    prompt,
+                    planMode: true,
+                    permissionMode: 'ask',
+                    interactive: false,
+                    attachments: [],
+                  });
+                } catch (err) {
+                  finish(err instanceof Error ? err : new Error(String(err || 'Could not start conflict resolver.')));
+                }
+              });
+              return parseMergeReplacements(text, hunks.length);
+            } finally {
+              try { engine.dispose?.(); } catch {}
+            }
+          },
+          verify: verifyCommand ? async (dir) => {
+            await new Promise<void>((resolve, reject) => {
+              require('node:child_process').exec(verifyCommand, { cwd: dir, timeout: 120_000, maxBuffer: 4 * 1024 * 1024 }, (err: Error | null, _out: string, stderr: string) => {
+                if (err) reject(new Error(`Verification command failed: ${String(stderr || err.message).trim().split('\n')[0]}`));
+                else resolve();
+              });
+            });
+          } : undefined,
+        });
+      } finally {
+        busy('');
+      }
+    },
     modelOption, defaultModel, promptAllowed, permissionFor: (run, option) => permissionFor(run.deps.getModelSettings?.(), option, run.deps.getPermissionMode?.() || 'fullAccess'),
     favoriteAgents: () => favoriteAgents(null),
     attachments: (run, list) => safeAttachmentPaths(run.deps, list),
@@ -7104,6 +7240,7 @@ class ChatWindowHost {
   investigationBridge: any;
   settingsPane?: LauncherViewProvider;
   motionExport?: { handleWebviewMessage: (message: unknown) => boolean; dispose: () => void };
+  private mediaNonce = '';
   _baseResourceRoots: import('vscode').Uri[];
   _blenderRenders?: Map<string, any>;
   _lastActiveFileKey?: string;
@@ -7221,6 +7358,7 @@ class ChatWindowHost {
     this.typingRequest?.abort();
     this.cancelBlenderRender?.();
     this.motionExport?.dispose();
+    this.deps.mediaFullscreenManager?.cancel?.(this);
     this.atlas?.close();
     if (this.secureDecryptCache) secureTransferHost.clearDecryptCache(this.secureDecryptCache);
     void this.deps.chatWindowManager?.launcherDeps?.stopMicTest?.({ view: this.settingsPane?.view, reason: 'closed' });
@@ -7382,8 +7520,9 @@ class ChatWindowHost {
           if (!allow()) return '';
           return routing.router.callTier(tier, { ...payload, allow }, false, null, true);
         };
-        void typingAssist.complete(text, target, prefs, signal, remote)
-          .then(completion => { if (completion) post({ target, completions: [...new Set([...local, completion])].slice(0, 3) }); }).catch(() => {});
+        // Ghost text and Tab use slot zero. Three instant matches must not crowd out the phrase.
+        void typingAssist.complete(text, target, prefs, signal, remote, local[0])
+          .then(completion => { if (completion) post({ target, completions: [...new Set([completion, ...local])].slice(0, 3) }); }).catch(() => {});
       }
     } else post({ completions: [] });
     const warned = (this._typingAssistWarned ||= new Set());
@@ -7680,6 +7819,8 @@ class ChatWindowHost {
         const chat = message.dropId ? { ...this.chat } : this.chat;
         chat.draft = message.text;
         chat.draftUpdatedAt = Date.now();
+        if (message.userInput === true && message.text.trim()) this.run?.scheduleCodeStage?.();
+        else if (!message.text) this.run?.cancelCodeStage?.();
         if (message.userInput === true && message.text.length) chat.textEntered = true;
         if (!this.run?.chat?.place) {
           this.deps.liveWorkspaceSync?.pushDraft?.(chat.id, chat.draft, { immediate: Boolean(message.dropId) });
@@ -7903,6 +8044,7 @@ class ChatWindowHost {
         break;
       }
       case 'typingInstall': {
+        await typingPreferenceWrite;
         const model = typingPrefs().model;
         if (typingAssist && model !== 'off') await typingAssist.model.install(model);
         this.postTypingPrefs();
@@ -8578,13 +8720,40 @@ class ChatWindowHost {
         });
         break;
       }
+      case 'warmMediaFullscreen':
+        void this.deps.mediaFullscreenManager?.warm();
+        break;
+      case 'cancelMediaFullscreen':
+        this.deps.mediaFullscreenManager?.cancel(this, message.requestId);
+        break;
       case 'openMediaFullscreen': {
         const items = Array.isArray(message.items) ? message.items : [];
         if (!items.length) break;
+        const webview = this.panel?.webview;
+        if (!webview) break;
+        const requestId = message.requestId;
+        const run = this.run;
+        const wsDir = run?.deps?.workspaceDir || this.deps.workspaceDir;
+        const useInlineFallback = Boolean(
+          this.deps.mediaFullscreenManager?.hasNative?.()
+          || (vscode.env.uiKind != null && vscode.env.uiKind !== vscode.UIKind?.Desktop),
+        );
         const opened = await this.deps.mediaFullscreenManager?.open({
           items,
           index: Number(message.index) || 0,
           playback: message.playback && typeof message.playback === 'object' ? message.playback : undefined,
+          owner: this, requestId,
+          resolveFile: async (ref: string, fallbackPaths?: string[]) => (
+            await remoteImage(run, ref)
+            || await resolveFileRef(ref, wsDir, { fallbackRefs: fallbackPaths })
+          ),
+          onClosed: (playback: unknown) => void webview.postMessage({ type: 'mediaFullscreenClosed', requestId, playback }),
+          ...(useInlineFallback ? {
+            onFallback: () => {
+              const html = getMediaFullscreenMod().renderFullscreenHtml(webview.cspSource, { items: [], index: 0, playback: {} }, this.mediaNonce);
+              void webview.postMessage({ type: 'mediaFullscreenInline', requestId, html });
+            },
+          } : {}),
         });
         if (!opened) void vscode.window.showWarningMessage('Could not open media in fullscreen.');
         break;
@@ -9179,9 +9348,10 @@ class ChatWindowHost {
     const resetsAt = task.resetWindow === '7d' ? quota?.secondary?.resetsAt : quota?.resetsAt; // the week's reset, or the 5-hour window's
     const lastReply = run?.chat?.messages?.findLast(item => item.role === 'assistant');
     const sameSource = lastReply && lastReply.agent === task.model && (task.model !== 'gemini' || !lastReply.modelLabel || !task.modelId || modelOption(task.modelId)?.label === lastReply.modelLabel);
-    const named = sameSource && isLimitNotice(lastReply.text) ? resetsInMs(lastReply.text) : null; // the limit notice's own reset time wins
-    const namedAt = named === null ? 0 : (Date.parse(lastReply.at) || Date.now()) + named;
-    if (namedAt > Date.now()) return new Date(namedAt).toISOString();
+    const namedAt = sameSource && isLimitNotice(lastReply.text) ? resetsAtMs(lastReply.text, Date.parse(lastReply.at) || Date.now()) : null; // the limit notice's own reset time wins
+    if (namedAt !== null && namedAt > Date.now()) return new Date(namedAt).toISOString();
+    // Another computer has its own accounts and reset clocks; never substitute this computer's quota reading.
+    if (run?.chat?.place && !run.chat.place.cloud) return null;
     if (typeof resetsAt === 'number' && resetsAt * 1000 > Date.now()) return new Date(resetsAt * 1000).toISOString();
     return null;
   }
@@ -9517,6 +9687,11 @@ class ChatWindowHost {
     const previous = this.run;
     if (previous !== run && this.atlas) { this.atlas.close(); this.atlas = null; this.panel.webview.postMessage({ type: 'atlasComposer', feature: 'disconnected' }); }
     this.deps = { ...this.deps, ...run.deps };
+    if (previous && previous !== run) {
+      // A replaced run (including same-chat place switches) will no longer deliver cleanup to this window.
+      this.panel.webview.postMessage({ type: 'placeBusy', chatId: previous.chat.id, text: '' });
+      this.panel.webview.postMessage({ type: 'startWaiting', chatId: previous.chat.id, stage: null });
+    }
     previous?.hosts.delete(this);
     run.focus(this);
     this.run = run;
@@ -11162,7 +11337,7 @@ class ChatWindowHost {
     const last = messages[messages.findLastIndex((entry) => entry.role === 'assistant' && !entry.compact)];
     if (!last?.undo || last.undone) return notice('There is no turn left to compare.');
     const entry = turnDiff.summarizeTurn(last.undo.bases, last.undo.startedAt, this.deps.workspaceDir).files[Number(index)];
-    const snapshot = last.undo.bases.find(([root]) => root === entry?.root)?.[1];
+    const snapshot = entry?.snapshot;
     if (!entry || !snapshot) return notice('That file is no longer part of the turn.');
     const label = `/${entry.path}`;
     const before = vscode.Uri.from({ scheme: turnDiff.SCHEME, path: label, query: turnDiff.snapshotQuery(entry.root, snapshot, entry.file) });
@@ -11178,7 +11353,7 @@ class ChatWindowHost {
     if (!last?.undo || last.undone) return;
     const summary = turnDiff.summarizeTurn(last.undo.bases, last.undo.startedAt, this.deps.workspaceDir);
     const entry = summary.files[Number(index)];
-    const snapshot = last.undo.bases.find(([root]) => root === entry?.root)?.[1];
+    const snapshot = entry?.snapshot;
     if (!entry || !snapshot) return;
     const hunks = entry.status === 'M' ? turnDiff.fileHunks(entry.root, snapshot, entry.file) : [];
     this.panel.webview.postMessage({
@@ -11202,7 +11377,7 @@ class ChatWindowHost {
     if (!last?.undo || last.undone) return notice('There is no turn left to revert.');
     const summary = turnDiff.summarizeTurn(last.undo.bases, last.undo.startedAt, this.deps.workspaceDir);
     const entry = summary.files[Number(fileIndex)];
-    const snapshot = last.undo.bases.find(([root]) => root === entry?.root)?.[1];
+    const snapshot = entry?.snapshot;
     if (!entry || !snapshot) return notice('That file is no longer part of the turn.');
     const res = turnDiff.revertFileHunk(entry.root, snapshot, entry.file, hunkIndex);
     if (!res.ok) return notice(`Could not revert hunk: ${res.error}`);
@@ -11835,7 +12010,7 @@ class ChatWindowHost {
   async openFile(file, line, { edit = false, fallbackPaths = null, withinRootOnly = false } = {}) {
     if (typeof file !== 'string' || !file) return;
     // Relative references resolve against this chat's project, searching its folders when the root alone misses.
-    const resolved = await resolveFileRef(file, this.deps.workspaceDir, { fallbackRefs: fallbackPaths, withinRootOnly: Boolean(withinRootOnly) });
+    const resolved = await remoteImage(this.run, file) || await resolveFileRef(file, this.deps.workspaceDir, { fallbackRefs: fallbackPaths, withinRootOnly: Boolean(withinRootOnly) });
     if (!resolved) {
       const project = this.deps.projects?.get(this.chat?.projectId)?.name;
       vscode.window.showWarningMessage(`File not found${project ? ` in ${project}` : ''}: ${file}`);
@@ -12103,7 +12278,7 @@ class ChatWindowHost {
     });
     try {
       const resolved = typeof file === 'string' && file
-        ? await resolveFileRef(file, this.deps.workspaceDir, { fallbackRefs: fallbackPaths, withinRootOnly: Boolean(withinRootOnly) })
+        ? await remoteImage(this.run, file) || await resolveFileRef(file, this.deps.workspaceDir, { fallbackRefs: fallbackPaths, withinRootOnly: Boolean(withinRootOnly) })
         : null;
       if (!resolved) return reply({ error: 'File not found' });
       if (this.deps.workspaceDir) {
@@ -13669,7 +13844,7 @@ class ChatWindowHost {
     const katexUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'vendor', 'katex', 'katex.min.js'));
     const katexCssUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'vendor', 'katex', 'katex.min.css'));
     const shikiUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'vendor', 'shiki', 'shiki.bundle.js'));
-    const nonce = getNonce();
+    const nonce = this.mediaNonce = getNonce();
     // Only the chat in the secondary sidebar carries the launcher rail (recent chats, usage, buttons) down its right edge.
     const rail = Boolean(this.panel.sidebar);
     const startupBundleName = rail ? 'startup-rail.bundle.js' : 'startup-chat.bundle.js';
@@ -15534,7 +15709,7 @@ class ChatWindowManager {
    * Moves a chat to another computer, or back here (`nodeId` null). The conversation comes along. The code follows with the
    * next message, or is brought here when the chat comes back.
    */
-  async setChatPlace(chatId: string, nodeId: string | null, { withoutChanges = false, marks = false }: { withoutChanges?: boolean; marks?: boolean } = {}) {
+  async setChatPlace(chatId: string, nodeId: string | null, { withoutChanges = false, marks = false, here = false, worktree = false }: { withoutChanges?: boolean; marks?: boolean; here?: boolean; worktree?: boolean } = {}) {
     const run = this.runFor(chatId);
     if (!run) throw new Error('This chat is no longer available.');
     const { CLOUD, cloudOf, pickPrivateCloudHub, placeKey } = require('./lib/cloud-place.ts');
@@ -15573,7 +15748,7 @@ class ChatWindowManager {
     if (targetNodeId && !node) throw new Error('This computer is no longer in the list.');
     const to = cloud ? 'Cloud' : node?.label || os.hostname();
     const from = run.chat.place?.label || 'the other computer';
-    const left = run.chat.place ? await run.leave({ withoutChanges, marks, to }) : run.queue;
+    const left = run.chat.place ? await run.leave({ withoutChanges, marks, here, worktree, to }) : run.queue;
     // Here a message runs with the rights of this computer. One that somebody else wrote waits until it was read.
     // One with files from a phone waits as well: they stay over there.
     const waiting = left.map(({ hubKey: _told, hubAttachments, ...turn }) => {
@@ -15589,6 +15764,11 @@ class ChatWindowManager {
     if (run.chat.place?.borrowedTitle && !run.chat.messages.length) delete run.chat.title;
     if (node) run.chat.place = { nodeId: node.id, label: cloud ? 'Cloud' : node.label, ...(cloud ? { cloud: true } : {}), opened: false, since: Date.now() };
     else delete run.chat.place;
+    const separate = worktree ? (run as AnyRecord).homeWorktree?.worktree : null;
+    if (separate) {
+      run.chat.worktree = separate;
+      run.chat.sessions = {}; // an agent's session belongs to its folder; the next one is briefed with this chat
+    }
     delete run.chat.suggestions;
     run.queue = waiting;
     run.chat.turnQueue = run.queueState();
@@ -15600,6 +15780,10 @@ class ChatWindowManager {
     this.runs.delete(chatId);
     const next = this.runFor(chatId);
     for (const host of hosts) host.attach(next);
+    if (separate) {
+      for (const host of hosts) host.postProject?.();
+      next.post({ type: 'notice', text: `The work from ${from} is in its own folder on ${separate.branch}:\n${separate.path}\nThis chat goes on there. The project folder was not changed. /worktree diff shows the work; merge the branch in Git when you are happy.` });
+    }
     if (without.length) next.post({ type: 'notice', text: `Files sent from a phone stayed on ${from}. ${without.length === 1 ? 'The waiting message that needs them is' : 'The waiting messages that need them are'} paused: add the files here, or send ${without.length === 1 ? 'it' : 'them'} without.` });
     if (cloud && next.chat.modelId && next.chat.modelId !== 'auto' && !cloudOf(modelOption(next.chat.modelId)?.agent)) {
       next.chat.modelId = 'auto';
@@ -19946,6 +20130,8 @@ function activate(context: import('vscode').ExtensionContext) {
     },
   });
   const mediaFullscreenManager = createMediaFullscreenManager(vscode, {
+    nativeWindow: process.platform === 'win32' && !vscode.env.remoteName && vscode.env.uiKind != null && vscode.env.uiKind === vscode.UIKind?.Desktop
+      ? getMediaFullscreenMod().createNativeMediaWindow(log) : undefined,
     extensionUri: context.extensionUri,
     sessionDir: SESSION_DIR,
     resolveFile: (ref, fallbackPaths) => resolveFileRef(
@@ -21194,7 +21380,8 @@ function activate(context: import('vscode').ExtensionContext) {
       if (!event.affectsConfiguration('aiChatPanel.typingAssist')) return;
       for (const host of chatWindowManager.hosts) host.typingRequest?.abort();
       const model = typingAssist?.model;
-      if (model && (model.starting || model.server) && model.server?.modelId !== typingPrefs().model) model.stop();
+      const prefs = typingPrefs();
+      if (model && (model.starting || model.server) && (!typingSuggestionsEnabled(prefs) || model.server?.modelId !== prefs.model)) model.stop();
       refreshTyping();
     }));
   context.subscriptions.push({ dispose: () => { localDecision?.stop(); localStt?.stop(); } });

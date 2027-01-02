@@ -4,6 +4,49 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { mask, predictionTarget } = require('../webview-src/scripts/prose-mask.ts');
 const { preferences, suggestionsEnabled, predictions, spellTargets, suggestFromVocabulary, TypingAssist } = require('../lib/typing-assist.ts');
+const { LOCAL_TYPING_MODELS, pickLlamaReleaseAsset } = require('../lib/local-decision.ts');
+
+test('typing catalog matches the settings schema and pins the Base downloads', () => {
+  const schema = require('../package.json').contributes.configuration.properties['aiChatPanel.typingAssist'];
+  assert.deepEqual(schema.properties.model.enum, ['off', ...LOCAL_TYPING_MODELS.map(m => m.id)]);
+  for (const model of LOCAL_TYPING_MODELS) {
+    assert.equal(preferences({ model: model.id }).model, model.id);
+    assert.match(model.file, /base.*q4_k_m\.gguf$/i);
+    assert.match(model.sha256, /^[a-f0-9]{64}$/);
+    assert.match(model.revision, /^[a-f0-9]{40}$/);
+    assert.ok(model.ramGb * 1024 > model.sizeMb);
+  }
+  const assets = ['cpu', 'vulkan'].map(kind => ({ name: `llama-b13810-bin-win-${kind}-x64.zip`, browser_download_url: 'test' }));
+  assert.equal(pickLlamaReleaseAsset(assets, 'win32', 'x64', true), assets[1]);
+  assert.equal(pickLlamaReleaseAsset(assets.slice(0, 1), 'win32', 'x64', true), assets[0]);
+  assert.equal(pickLlamaReleaseAsset(assets, 'win32', 'x64'), assets[0]);
+});
+
+test('larger models respect load headroom and continue project words without unrelated example prompts', async t => {
+  const typing = new TypingAssist(), signal = new AbortController().signal;
+  const prefs = preferences({ model: 'qwen3.5-9b' });
+  let free = 4;
+  t.mock.method(typing, 'availableMemory', () => free * 1024 ** 3);
+  t.mock.method(typing.model, 'isModelInstalled', () => true);
+  const complete = t.mock.method(typing.model, 'complete', async () => ' to the left.');
+  const draft = 'Move the comp';
+  const suggest = () => typing.complete(draft, predictionTarget(draft, draft.length), prefs, signal, null, 'composer');
+  assert.equal(await suggest(), '');
+  assert.equal(complete.mock.calls.length, 0);
+  free = 9;
+  assert.equal(await suggest(), 'composer to the left.');
+  assert.equal(complete.mock.calls[0].arguments[0], 'Move the composer');
+  assert.equal(complete.mock.calls[0].arguments[1].modelId, 'qwen3.5-9b');
+  complete.mock.mockImplementationOnce(async () => '.json in the root');
+  assert.equal(await suggest(), 'composer');
+  complete.mock.mockImplementationOnce(async () => ' to the left and change the background.');
+  assert.equal(await suggest(), 'composer to the left');
+  typing.model.server = { modelId: prefs.model };
+  free = 4;
+  assert.equal(await suggest(), 'composer to the left.');
+  free = 0.5;
+  assert.equal(await suggest(), '');
+});
 
 test('spelling offsets survive Markdown, paths, commands, mentions, identifiers and mixed German prose', () => {
   const draft = '😄 Schreipfehler in `foobar` @main.js /explain https://ex.test/x C:\\repo\\src.js camelCase snake_case gepusht Clankerr typo';
@@ -37,9 +80,9 @@ test('project vocabulary completes words and recent prompts supply the next word
   assert.equal(suggestionsEnabled(paused), false);
 });
 
-test('both local models require a word boundary and drop numbers and echoed phrases', async t => {
-  t.mock.method(require('node:os'), 'freemem', () => 4 * 1024 ** 3);
+test('the original Qwen3 models require a word boundary and drop numbers and echoed phrases', async t => {
   const typing = new TypingAssist(), signal = new AbortController().signal;
+  t.mock.method(typing, 'availableMemory', () => 4 * 1024 ** 3);
   t.mock.method(typing.model, 'isModelInstalled', () => true);
   let output;
   const drafts = ['Please group the projects ', 'Bitte gruppiere die Projekte '];
@@ -60,6 +103,12 @@ test('both local models require a word boundary and drop numbers and echoed phra
     output = 'oser';
     assert.equal(await suggest('Please fix the comp'), 'composer');
   }
+});
+
+test('availableMemoryBytes reads MemAvailable on Linux instead of MemFree', () => {
+  const { availableMemoryBytes } = require('../lib/typing-assist.ts');
+  const bytes = availableMemoryBytes('linux', () => 'MemTotal:       32768000 kB\nMemFree:          512000 kB\nMemAvailable:   16384000 kB\n');
+  assert.equal(bytes, 16384000 * 1024);
 });
 
 test('draft completion keeps private project aliases and credentials out of cloud completion', async () => {

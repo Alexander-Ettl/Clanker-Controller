@@ -2,7 +2,7 @@
     "name": "ai-chat-panel",
     "displayName": "Clanker Controller",
     "description": "One chat for Claude Code, Codex, Gemini, GitHub Copilot, Grok and any ACP agent in VS Code and Antigravity IDE. Usage-aware scheduling, parallel worktrees, Routines, undo, CAD and GitHub Stage, and voice.",
-    "version": "0.7.5",
+    "version": "0.7.6",
     "publisher": "local",
     "license": "MPL-2.0",
     "repository": {
@@ -951,7 +951,7 @@
                         "spelling": { "type": "boolean" },
                         "suggestions": { "type": "boolean" },
                         "prediction": { "type": "string", "enum": ["off", "pills", "ghost", "both"] },
-                        "model": { "type": "string", "enum": ["off", "qwen3-0.6b", "qwen3-1.7b"] },
+                        "model": { "type": "string", "enum": ["off", "qwen3-0.6b", "qwen3-1.7b", "qwen3.5-2b", "qwen3.5-4b", "qwen3.5-9b"] },
                         "fallback": { "type": "string", "enum": ["off", "groq", "cloudflare-chat"] },
                         "grammar": { "type": "boolean" },
                         "grammarLanguage": { "type": "string", "enum": ["auto", "en-US", "de-DE"] }

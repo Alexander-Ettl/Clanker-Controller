@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 use crate::autostart::autostart;
 use crate::code_sync::{
     self, SyncParams, METHOD_CODE_ATTACH, METHOD_CODE_GET, METHOD_CODE_KNOWN, METHOD_CODE_PREPARE,
-    METHOD_CODE_PUT, METHOD_CODE_RESULT,
+    METHOD_CODE_PUT, METHOD_CODE_RESULT, METHOD_CODE_STAGE,
 };
 use crate::hub::Hub;
 use crate::hub_care;
@@ -33,6 +33,7 @@ use crate::node_info::{hub_info, ToolCache};
 use crate::node_setup;
 use crate::nodes::{NodeBroker, NodeRecord};
 use crate::personal::{self, METHOD_HUB_PERSONAL};
+use crate::project_files;
 use crate::shelf_sync::{
     self, LiveSyncParams, SettingsSyncParams, ShelfParams, UsageSyncParams, VaultSyncParams,
     WipParams, WorkspaceSyncParams,
@@ -46,9 +47,11 @@ pub const METHOD_NODES_CHECK: &str = "clanker/nodes.check";
 pub const METHOD_NODES_INSTALL: &str = "clanker/nodes.install";
 pub const METHOD_HUB_CLOUD: &str = "clanker/hub.cloud";
 pub const METHOD_NODES_SEND_CODE: &str = "clanker/nodes.sendCode";
+pub const METHOD_NODES_STAGE_CODE: &str = "clanker/nodes.stageCode";
 pub const METHOD_NODES_FETCH_CODE: &str = "clanker/nodes.fetchCode";
 pub const METHOD_NODES_DIFF_CODE: &str = "clanker/nodes.diffCode";
 pub const METHOD_NODES_APPLY_CODE: &str = "clanker/nodes.applyCode";
+pub const METHOD_NODES_MERGE_CODE: &str = "clanker/nodes.mergeCode";
 pub const METHOD_NODES_UNDO_CODE: &str = "clanker/nodes.undoCode";
 pub const METHOD_NODES_PROJECTS: &str = "clanker/nodes.projects";
 pub const METHOD_NODES_PERSONAL: &str = "clanker/nodes.personal";
@@ -136,6 +139,11 @@ struct SendFileParams {
     node_id: String,
     chat_id: String,
     path: String,
+    #[serde(default)]
+    dir: String,
+    #[serde(default)]
+    project: String,
+    origin: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -267,8 +275,11 @@ impl RemoteServices {
                 || matches!(
                     method,
                     METHOD_NODES_SEND_CODE
+                        | METHOD_NODES_MERGE_CODE
+                        | METHOD_NODES_STAGE_CODE
                         | METHOD_NODES_FETCH_CODE
                         | METHOD_NODES_SEND_FILE
+                        | project_files::SEND
                         | METHOD_NODES_INSTALL
                         | METHOD_NODES_PERSONAL
                         | METHOD_NODES_SHELF
@@ -383,6 +394,7 @@ impl RemoteServices {
             METHOD_HUB_DECIDE => chats.decide(parse(params)?),
             METHOD_CODE_KNOWN => to_value(&code.known(parse(params)?)?),
             METHOD_CODE_PUT => code.put(parse(params)?),
+            METHOD_CODE_STAGE => to_value(&code.stage(parse(params)?)?),
             METHOD_CODE_PREPARE => {
                 let p: PrepareParams = parse(params)?;
                 // Files must not change under an agent that is working on them, and none may start meanwhile.
@@ -390,6 +402,9 @@ impl RemoteServices {
                 to_value(&code.prepare(p)?)
             }
             METHOD_CODE_RESULT => to_value(&code.result(parse(params)?)?),
+            project_files::READ => project_files::read(code, parse(params)?),
+            project_files::REQUEST => chats.request_file(params),
+            project_files::ANSWER => chats.file_answer(params),
             METHOD_CODE_GET => code.get(parse(params)?),
             METHOD_CODE_DIFF => code.diff(parse(params)?),
             METHOD_CODE_ATTACH => code.attach(parse(params)?),
@@ -500,17 +515,30 @@ impl RemoteServices {
                 shelf_sync::handle_workspace(&p, |work| broker.with_link(&p.node_id, work))
             }
             METHOD_NODES_PROJECTS => Ok(code_sync::project_keys(&parse(params)?)),
-            METHOD_NODES_SEND_CODE => {
+            METHOD_NODES_SEND_CODE | METHOD_NODES_STAGE_CODE => {
                 let p: SyncParams = parse(params)?;
-                broker.with_link(&p.node_id, |link| code_sync::send(link, &p))
+                broker.with_link(&p.node_id, |link| {
+                    code_sync::send(link, &p, method == METHOD_NODES_STAGE_CODE)
+                })
             }
             METHOD_NODES_FETCH_CODE => {
                 let p: SyncParams = parse(params)?;
                 broker.with_link(&p.node_id, |link| code_sync::fetch(link, &p))
             }
-            METHOD_NODES_SEND_FILE => {
+            METHOD_NODES_SEND_FILE | project_files::SEND => {
                 let p: SendFileParams = parse(params)?;
-                let path = std::path::Path::new(&p.path);
+                let source;
+                let path = if method == project_files::SEND {
+                    source = project_files::source(
+                        Path::new(&p.dir),
+                        &p.project,
+                        p.origin.as_deref(),
+                        &p.path,
+                    )?;
+                    source.as_path()
+                } else {
+                    Path::new(&p.path)
+                };
                 let name = path
                     .file_name()
                     .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
@@ -524,6 +552,7 @@ impl RemoteServices {
             }
             METHOD_NODES_DIFF_CODE => code_sync::diff(&parse(params)?),
             METHOD_NODES_APPLY_CODE => code_sync::apply(&parse(params)?),
+            METHOD_NODES_MERGE_CODE => code_sync::merge(parse(params)?),
             METHOD_NODES_UNDO_CODE => code_sync::undo(&parse(params)?),
             _ => Err(unknown(method)),
         }

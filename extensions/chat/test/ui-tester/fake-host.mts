@@ -2,6 +2,7 @@
 // lib/investigation-bridge.ts. Shared by investigations-ui.mjs and the interface tester. Runs inside the page (addInitScript),
 // so it must stay self-contained.
 export function installFakeHost() {
+  if (window !== window.top) return;
   window.sent = [];
   const now = Date.now();
   const limits = { intervalMinutes: 0, maxRuns: 4, maxRunMinutes: 8, maxTokensPerRun: 250000, reservePercent: 50, hourlyTokens: 1000000, fixesPerCycle: 3, fixMinutes: 12 };

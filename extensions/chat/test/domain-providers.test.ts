@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { StreamEngine } = require('../lib/stream-engine.ts');
-const { isLimitNotice, resetsInMs, limitActive } = require('../webview-src/scripts/limit-notice.ts');
+const { isLimitNotice, resetsInMs, resetsAtMs, limitActive } = require('../webview-src/scripts/limit-notice.ts');
 
 const QUOTA = 'RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4h43m1s.';
 
@@ -91,6 +91,14 @@ test('a limit notice that names its reset decides by itself whether it is still 
   assert.equal(resetsInMs('Resets in 4h43m1s.'), (4 * 3600 + 43 * 60 + 1) * 1000);
   assert.equal(resetsInMs('resets in 2d 3h'), (51 * 3600) * 1000);
   assert.equal(resetsInMs("You've hit your session limit · resets 2:10pm"), null);
+  const codexNotice = 'Codex error: You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 6:13 PM.';
+  assert.equal(isLimitNotice(codexNotice), true);
+  const refMorning = new Date(2026, 11, 31, 13, 57, 0, 0).getTime();
+  assert.equal(resetsAtMs(codexNotice, refMorning), new Date(2026, 11, 31, 18, 14, 0, 0).getTime());
+  assert.equal(resetsAtMs('try again at 1:57 AM.', refMorning), new Date(2027, 0, 1, 1, 58, 0, 0).getTime());
+  assert.equal(resetsAtMs('resets Jan 2 at 3:00pm (UTC)', Date.UTC(2026, 11, 31, 13, 57, 0)), Date.UTC(2027, 0, 2, 15, 1, 0));
+  assert.equal(limitActive(codexNotice, refMorning, new Date(2026, 11, 31, 15, 0, 0).getTime()), true);
+  assert.equal(limitActive(codexNotice, refMorning, new Date(2026, 11, 31, 18, 15, 0).getTime()), false);
   const sent = new Date(Date.now() - 5 * 3600e3).toISOString();
   assert.equal(limitActive(`Gemini error: ${QUOTA}`, new Date().toISOString()), true);
   assert.equal(limitActive(`Gemini error: ${QUOTA}`, sent), false, 'the reset has passed since: no button on an old notice');

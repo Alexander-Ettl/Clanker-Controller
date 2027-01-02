@@ -256,6 +256,30 @@ const suites: Record<string, () => Promise<void>> = {
     await page.locator('[data-action="motion"]').click();
     assert.deepEqual(await page.evaluate(() => (window as any).vp.motionDoc().tracks.map((x: any) => x.type)), ['clip']);
     exporter.dispose(); await page.close();
+
+    // A print already has a timeline. Export directly from the card without opening the Motion tools first.
+    const card = await open(435, 268);
+    files['tower.gcode'] = Buffer.from(require('./cad-gcode-samples.ts').tower({ layers: 30 }));
+    await card.load('tower.gcode', null, true);
+    await card.motion('export').click();
+    const drawer = card.page.locator('.cad-tool-drawer');
+    assert.ok(await drawer.evaluate((el: HTMLElement) => el.scrollHeight <= el.clientHeight + 1), 'the compact print export options fit without scrolling');
+    await card.page.screenshot({ path: path.join(shots, 'cad-motion-compact-export.png') });
+    await card.page.evaluate(() => (window as any).vp.presetMotion('program', { duration: 0.1 }));
+    await card.pill('720').click();
+    const go = drawer.locator('[data-action="motion-export"]');
+    const video = path.join(tmp, 'print.mp4');
+    card.saveTo(video);
+    await go.click();
+    await drawer.getByText('Saved print.mp4').waitFor();
+    assert.equal(fs.readFileSync(video).toString('ascii', 4, 8), 'ftyp');
+    await card.pill('PNGs').click();
+    const frames = path.join(tmp, 'print-frames');
+    card.saveTo(frames);
+    await go.click();
+    await drawer.getByText('Saved print-frames').waitFor();
+    assert.deepEqual(fs.readdirSync(frames).sort(), ['frame-00001.png', 'frame-00002.png', 'frame-00003.png', 'frame-00004.png']);
+    card.exporter.dispose(); await card.page.close();
   },
 
   // A card two abreast in the chat (366 px): the profile button once hung below the picture's edge.
@@ -273,7 +297,17 @@ const suites: Record<string, () => Promise<void>> = {
       const { page, load, motion } = await open(width, height);
       await load(compact ? 'beam.glb' : 'case.stl', null, compact);
       await page.locator('[data-action="motion"]').click();
-      if (compact) await page.locator('.cad-tool-drawer .cad-drawer-mini').first().click();
+      if (compact) {
+        await page.locator('.cad-tool-drawer .cad-drawer-mini').first().click();
+        await motion('export').click();
+        const exp = await page.evaluate(() => {
+          const box = (q: string) => { const r = document.querySelector(q)!.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom }; };
+          return { stage: box('.cad-stage'), drawer: box('.cad-tool-drawer'), bar: box('.cad-timeline'), go: box('[data-action="motion-export"]') };
+        });
+        assert.ok(exp.drawer.t >= exp.stage.t && exp.drawer.b <= exp.bar.t + 1 && exp.drawer.r <= exp.stage.r + 1, `${width}: compact export drawer fits inside stage above timeline ${JSON.stringify(exp)}`);
+        assert.ok(exp.go.t >= exp.drawer.t && exp.go.b <= exp.drawer.b + 1, `${width}: Export button stays visible inside compact drawer ${JSON.stringify(exp)}`);
+        await page.locator('.cad-tool-drawer .cad-drawer-mini').first().click();
+      }
       // The canvases follow the drawer on the next drawn frame; a picture that stays stretched is a layout bug.
       await page.waitForFunction(() => [...document.querySelectorAll('.cad-canvas,.cad-overlay')].every((c: any) => Math.abs((c.clientWidth / c.clientHeight) / (c.width / c.height) - 1) < 0.03), null, { timeout: 15000 }).catch(() => assert.fail(`${width}: the picture stays stretched`));
       const layout = await page.evaluate(() => {

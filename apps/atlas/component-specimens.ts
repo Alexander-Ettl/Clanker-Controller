@@ -190,7 +190,7 @@ export const COMPONENT_GROUPS: ComponentGroup[] = [
   ] },
   { id: 'controls', title: 'Controls and settings', items: [
     item('Kilo 1', 'button-primary', 'Primary action', 'An account row offers sign-in as its next action.', 'settings', '[data-role="providers"] .cs-btn.is-primary',
-      ['primary button', 'cta', 'sign in button', 'accent button', 'filled button', 'settings button'], { width: 640, contextFocus: true }),
+      ['primary button', 'cta', 'sign in button', 'accent button', 'filled button', 'settings button'], { width: 640, contextFocus: true, click: '[data-inspect="gemini"]' }),
     item('Kilo 2', 'button-secondary', 'Secondary action', 'Account setup is available without overriding the main action.', 'settings', '[data-role="connectAllClis"]',
       ['secondary button', 'outline button', 'connect cli', 'default button', 'settings action'], { width: 640, contextFocus: true }),
     item('Kilo 3', 'button-quiet', 'Quiet action', 'The user can recheck provider connections.', 'settings', '[data-role="checkCliConnections"]',

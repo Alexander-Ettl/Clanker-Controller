@@ -128,12 +128,8 @@ try {
       return { videoSrc: v.src, duration: v.duration, imgSrc: img.src };
     });
     assert.ok(v1State.duration >= 0.8 && v1State.duration <= 1.3, `v1 duration ~1s, got ${v1State.duration}`);
-    assert.ok(host.documentPreviewWatches?.has(mp4Path), 'video file is watched for live overwrites');
+    assert.ok(!host.documentPreviewWatches?.has(mp4Path), 'a video that is being rendered does not reload its card all the time');
     assert.ok(host.documentPreviewWatches?.has(csvPath), 'CSV table file is watched for live overwrites');
-
-    // Disable the watcher on mp4Path before overwriting to prove a new message mention STILL sees v2 immediately (before any poll fires!).
-    unwatchFile(mp4Path, host.documentPreviewWatches.get(mp4Path));
-    host.documentPreviewWatches.delete(mp4Path);
 
     // Overwrite all three files in-place with v2!
     makeMp4(mp4Path, '#148f77', 2);
@@ -146,9 +142,11 @@ try {
     await emit({ type: 'turn_complete', agent: 'gemini' });
 
     await page.waitForFunction((oldSrc) => {
-      const cards = [...document.querySelectorAll('.chat-media-card[data-media-kind="video"] video')] as HTMLVideoElement[];
-      return cards.length === 2
-        && cards.every((v) => v.src && v.src !== oldSrc && v.readyState >= 1 && v.duration > 1.7);
+      // Only the newest card holds a loaded video; the one before it goes back to its poster.
+      const cards = [...document.querySelectorAll('.chat-media-card[data-media-kind="video"]')];
+      const v = cards[1]?.querySelector('video');
+      return cards.length === 2 && !cards[0].querySelector('video[src]')
+        && Boolean(v && v.src && v.src !== oldSrc && v.readyState >= 1 && v.duration > 1.7);
     }, v1State.videoSrc, { timeout: 10000 }).catch(async (err) => {
       const diag = await page.evaluate(() => ({
         cards: [...document.querySelectorAll('.chat-media-card[data-media-kind="video"]')].map((c: any) => ({

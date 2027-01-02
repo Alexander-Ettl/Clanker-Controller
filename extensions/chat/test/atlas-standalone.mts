@@ -14,7 +14,8 @@ try {
   const context = await browser.newContext({ viewport: { width: 1600, height: 1000 }, reducedMotion: 'reduce' });
   const faults: string[] = [];
   context.on('weberror', (e) => faults.push(String(e.error())));
-  context.on('response', (r) => { if (r.status() >= 400) faults.push(`${r.status()} ${r.url()}`); });
+  // The films are optional local files outside git; the page works without them.
+  context.on('response', (r) => { if (r.status() >= 400 && !r.url().endsWith('/standalone/films/films.json')) faults.push(`${r.status()} ${r.url()}`); });
   context.on('request', (r) => { if (!r.url().startsWith(origin) && !/^(about|data|blob):/.test(r.url())) faults.push(`outside request ${r.url()}`); });
 
   // Every page of every version (v1 and v2), both themes, a few tabs at a time.

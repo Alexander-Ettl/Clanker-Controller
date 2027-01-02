@@ -86,26 +86,41 @@ async function openElsewhere(host: any, nodeId: string | null, tools: Tools): Pr
   if (missing) host.run.post({ type: 'notice', text: `“${missing}” is not among your projects here. You can go on in this chat; the changes stay on the other computer.` });
 }
 
-async function setPlace(host: any, nodeId: string | null, tools: Tools): Promise<void> {
+const APART = { separate: 'Use a separate folder', here: 'Merge into this folder' };
+const apartText = (where: string): string => `This folder is on another branch than the work ${where}. A separate folder takes the work as it is, on its own branch, and this chat goes on there. Nothing changes here. Merge into this folder: conflicts are resolved first.`;
+
+async function setPlace(host: any, nodeId: string | null, tools: Tools, first: Json = {}): Promise<void> {
   const run = host.run;
   const chatId = run.chat.id;
   const label = run.label || '';
   const manager = host.deps.chatWindowManager;
-  const busy = (text: string) => run.post({ type: 'placeBusy', chatId, text });
+  const busy = (text: string) => {
+    // setChatPlace swaps the run for this chat and detaches hosts from the old one; post to the live run so the clear reaches the webview.
+    const current = (host.run?.chat?.id === chatId ? host.run : null) || manager.runs?.get?.(chatId) || run;
+    current.post({ type: 'placeBusy', chatId, text });
+    if (current !== run && run.hosts?.size) run.post({ type: 'placeBusy', chatId, text });
+  };
   const move = async (options: Json = {}) => {
     busy(run.chat.place ? `Bringing the work from ${label} here…` : 'Moving the chat…');
     try { await manager.setChatPlace(chatId, nodeId, options); } finally { busy(''); }
   };
-  try { await move(); } catch (error) {
+  const attempt = async (options: Json): Promise<void> => { try { await move(options); } catch (error) {
     if (codeOf(error) === 'CLOUD_KEEPS') {
       const without = 'Move without them';
       if (await tools.ask(textOf(error), 'Get them first with “Get changes” above the message field. Without them the chat moves with the words only; the changes stay in Codex’s cloud.', without) === without) await move({ withoutChanges: true });
       return;
     }
+    if (codeOf(error) === 'CONFLICTS' && (error as { apart?: boolean }).apart) {
+      const without = 'Move without the changes';
+      const choice = await tools.ask(textOf(error), `${apartText(run.where)} Move without the changes: they stay ${run.where}.`, APART.separate, APART.here, without);
+      if (choice) await attempt(choice === APART.separate ? { worktree: true } : choice === APART.here ? { here: true } : { withoutChanges: true });
+      return;
+    }
     if (codeOf(error) === 'CONFLICTS') {
       const both = 'Bring both versions';
       const without = 'Move without the changes';
-      const choice = await tools.ask(textOf(error), `Bring both versions: the files get conflict marks, so you or the agent can choose. Move without the changes: they stay ${run.where}.`, both, without);
+      const why = (error as { autoMergeError?: string })?.autoMergeError ? `Automatic merge could not finish: ${(error as { autoMergeError?: string }).autoMergeError}\n\n` : '';
+      const choice = await tools.ask(textOf(error), `${why}Bring both versions: the files get conflict marks, so you or the agent can choose. Move without the changes: they stay ${run.where}.`, both, without);
       if (choice) await move(choice === both ? { marks: true } : { withoutChanges: true });
       return;
     }
@@ -117,16 +132,24 @@ async function setPlace(host: any, nodeId: string | null, tools: Tools): Promise
     if (!run.chat.place || !isUnreachable(error) && !/^NODE_/.test(codeOf(error))) throw error;
     const without = 'Move anyway';
     if (await tools.ask(`${label} cannot be reached.`, `What the agent changed there since the last time cannot be brought here now. It stays on ${label}, and a turn that runs there goes on.`, without) === without) await move({ withoutChanges: true });
-  }
+  } };
+  await attempt(first);
 }
 
-async function apply(run: any, tools: Tools): Promise<void> {
-  const label = run.label;
+async function apply(host: any, tools: Tools): Promise<void> {
+  const { run } = host;
   let done = await run.applyResult();
+  if (!done.applied && done.apart) {
+    const choice = await tools.ask(`${done.conflicts.length === 1 ? 'One file was' : `${done.conflicts.length} files were`} changed both here and ${run.where}.`, `${names(done.conflicts)}\n\n${apartText(run.where)}`, APART.separate, APART.here);
+    if (choice === APART.separate) await setPlace(host, null, tools, { worktree: true });
+    if (choice !== APART.here) return;
+    done = await run.applyResult({ here: true });
+  }
   if (!done.applied && done.conflicts?.length) {
     const both = 'Bring both versions';
-    if (await tools.ask(`${done.conflicts.length === 1 ? 'One file was' : `${done.conflicts.length} files were`} changed both here and ${run.where}.`, `${names(done.conflicts)}\n\nBring both versions: these files get conflict marks, so you or the agent can choose. You can undo it.`, both) !== both) return;
-    done = await run.applyResult({ marks: true });
+    const why = done.autoMergeError ? `Automatic merge could not finish: ${done.autoMergeError}\n\n` : '';
+    if (await tools.ask(`${done.conflicts.length === 1 ? 'One file was' : `${done.conflicts.length} files were`} changed both here and ${run.where}.`, `${names(done.conflicts)}\n\n${why}Bring both versions: these files get conflict marks, so you or the agent can choose. You can undo it.`, both) !== both) return;
+    done = await run.applyResult({ marks: true, autoMerge: false });
   }
   if (done.message) run.post({ type: 'notice', text: done.message });
   else if (!done.applied) run.post({ type: 'notice', text: `Nothing was changed here: ${names(done.conflicts || [])} would be overwritten.` });
@@ -235,7 +258,7 @@ async function handlePlaceMessage(host: any, message: Json, tools: Tools): Promi
     else if (message.action === 'settings') tools.openSettings();
     else if (run.chat.place) {
       if (message.action === 'retry') await run.link.retryNow();
-      else if (message.action === 'apply') await apply(run, tools);
+      else if (message.action === 'apply') await apply(host, tools);
       else if (message.action === 'undo') await undo(run);
       else if (message.action === 'show') await show(run, tools);
       else if (message.action === 'cloudFetch') await run.askCloud('fetch', 'codex');
@@ -245,7 +268,8 @@ async function handlePlaceMessage(host: any, message: Json, tools: Tools): Promi
       else if (message.action === 'guests') await guests(run, tools);
     }
   } catch (error) {
-    if (message.action !== 'retry') run.post({ type: 'notice', text: textOf(error) }); // a failed retry shows in the strip
+    const target = host.run?.chat?.id === run.chat.id ? host.run : run;
+    if (message.action !== 'retry') target.post({ type: 'notice', text: textOf(error) }); // a failed retry shows in the strip
   } finally {
     if (host.run?.placeMessage) host.panel.webview.postMessage(host.run.placeMessage());
   }

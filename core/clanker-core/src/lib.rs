@@ -30,7 +30,7 @@ pub mod search;
 pub mod usage_history;
 pub mod workspace_fingerprint;
 
-pub use clanker_stream::common::text::is_limit_notice;
+pub use clanker_stream::common::text::{is_limit_notice, parse_limit_reset, LimitReset};
 pub use clanker_stream::{
     DriverAction, DriverError, DriverFinish, DriverTurnRequest, ProviderDriver,
 };

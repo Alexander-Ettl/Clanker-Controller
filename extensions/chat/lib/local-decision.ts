@@ -59,6 +59,7 @@ interface FindInPathOptions {
 interface ReleaseAsset {
   name?: string;
   browser_download_url?: string;
+  digest?: string;
 }
 
 interface ReleaseEntry {
@@ -106,6 +107,7 @@ interface RunningServerInfo {
   port: number;
   modelId: string;
   hasVision: boolean;
+  completedPrompt?: boolean;
 }
 
 interface EnsureServerResult {
@@ -243,11 +245,25 @@ const LOCAL_DECISION_MODELS: readonly LocalModelSpec[] = Object.freeze([
 ]);
 
 const LOCAL_TYPING_MODELS: readonly LocalModelSpec[] = Object.freeze([
-  { id: 'qwen3-0.6b', label: 'Qwen3 0.6B Base', repo: 'ss-lab/Qwen3-0.6B-Base-GGUF', file: 'Qwen3-0.6B-Base-Q4_K_M.gguf', sizeMb: 379,
+  { id: 'qwen3-0.6b', label: 'Qwen3 0.6B Base', repo: 'ss-lab/Qwen3-0.6B-Base-GGUF', file: 'Qwen3-0.6B-Base-Q4_K_M.gguf', sizeMb: 379, ramGb: 1,
     revision: '7c8cf480b5034b433a853862ef7ac314d971228b', sha256: 'cf1f5c4553bfad44e6b8e0f6ed87d2a1d9ddfa16002f814615597db7cdce612a' },
-  { id: 'qwen3-1.7b', label: 'Qwen3 1.7B Base', repo: 'Antigma/Qwen3-1.7B-Base-GGUF', file: 'qwen3-1.7b-base-q4_k_m.gguf', sizeMb: 1057,
+  { id: 'qwen3-1.7b', label: 'Qwen3 1.7B Base', repo: 'Antigma/Qwen3-1.7B-Base-GGUF', file: 'qwen3-1.7b-base-q4_k_m.gguf', sizeMb: 1057, ramGb: 2,
     revision: '01239806583233fab6810e44a49245608714dd5a', sha256: '97a4219d3e85be6c7912825393612737b9ec8236e5de02f93132d9c4a4ac9aa9' },
-].map((model): LocalModelSpec => Object.freeze({ ...model, license: 'Apache-2.0', vision: false, serverArgs: ['-c', '2048', '-np', '1', '-ngl', '0'] })));
+  // Raw /completion needs pretrained weights. Chat-tuned variants can answer the draft.
+  { id: 'qwen3.5-2b', label: 'Qwen3.5 2B Base', repo: 'mradermacher/Qwen3.5-2B-Base-GGUF', file: 'Qwen3.5-2B-Base.Q4_K_M.gguf', sizeMb: 1215, ramGb: 3,
+    revision: '85875686059c8887714b9cfbe4f091efc5484a2d', sha256: '1c42c644e4018f02ddf736e08426aa4597ba76f9de2aa649ef4cd669231743d3' },
+  { id: 'qwen3.5-4b', label: 'Qwen3.5 4B Base', repo: 'mradermacher/Qwen3.5-4B-Base-GGUF', file: 'Qwen3.5-4B-Base.Q4_K_M.gguf', sizeMb: 2583, ramGb: 5,
+    revision: '4fb54fe7d3a51951fddba9fab026259f83d577fc', sha256: '1be1aecf1a4df0bffa3d48e53df111714a6632b9d835115af996d7b95185eb29' },
+  { id: 'qwen3.5-9b', label: 'Qwen3.5 9B Base', repo: 'mradermacher/Qwen3.5-9B-Base-GGUF', file: 'Qwen3.5-9B-Base.Q4_K_M.gguf', sizeMb: 5368, ramGb: 8,
+    revision: 'a750a7d23db1f1f0915476039b5fc71ce85d85eb', sha256: '4171d5fec62a373744ca4f01ec9e2378c092a65f480c039e9c679d910351fda2' },
+].map((model): LocalModelSpec => {
+  const gpu = model.id.startsWith('qwen3.5-');
+  return Object.freeze({
+    ...model, license: 'Apache-2.0', vision: false,
+    description: gpu ? 'Uses GPU acceleration when available.' : 'Runs on the CPU.',
+    serverArgs: ['-c', '2048', '-np', '1', '-ngl', gpu ? 'auto' : '0'],
+  });
+}));
 
 function modelById(id?: string): LocalModelSpec {
   return LOCAL_DECISION_MODELS.find((entry) => entry.id === id)
@@ -301,13 +317,14 @@ function walkFiles(dir: string): string[] {
   return out;
 }
 
-function pickLlamaReleaseAsset(assets: ReleaseAsset[] | undefined, platform: NodeJS.Platform = process.platform, arch: string = process.arch): ReleaseAsset | null {
+function pickLlamaReleaseAsset(assets: ReleaseAsset[] | undefined, platform: NodeJS.Platform = process.platform, arch: string = process.arch, preferVulkan = false): ReleaseAsset | null {
   const list = Array.isArray(assets) ? assets : [];
   let patterns: RegExp[] = [];
   if (platform === 'win32') {
     patterns = arch === 'arm64'
       ? [/^llama-[^/]+-bin-win-cpu-arm64\.zip$/i, /^llama-[^/]+-bin-win-cpu-x64\.zip$/i]
       : [/^llama-[^/]+-bin-win-cpu-x64\.zip$/i];
+    if (preferVulkan && arch === 'x64') patterns.unshift(/^llama-[^/]+-bin-win-vulkan-x64\.zip$/i);
   } else if (platform === 'darwin') {
     patterns = arch === 'arm64'
       ? [/^llama-[^/]+-bin-macos-arm64\.tar\.gz$/i, /^llama-[^/]+-bin-macos-arm64\.zip$/i]
@@ -316,6 +333,9 @@ function pickLlamaReleaseAsset(assets: ReleaseAsset[] | undefined, platform: Nod
     patterns = arch === 'arm64'
       ? [/^llama-[^/]+-bin-ubuntu-arm64\.tar\.gz$/i, /^llama-[^/]+-bin-ubuntu-arm64\.zip$/i]
       : [/^llama-[^/]+-bin-ubuntu-x64\.tar\.gz$/i, /^llama-[^/]+-bin-ubuntu-x64\.zip$/i];
+    if (preferVulkan && arch === 'x64') {
+      patterns.unshift(/^llama-[^/]+-bin-ubuntu-vulkan-x64\.(?:tar\.gz|zip)$/i);
+    }
   }
   for (const pattern of patterns) {
     const found = list.find((asset) => pattern.test(asset?.name || '') && asset?.browser_download_url);
@@ -436,6 +456,7 @@ class LocalDecisionManager {
   arch: string;
   rootDir: string;
   binDir: string;
+  preferVulkan: boolean;
   modelsDir: string;
   fetchImpl: typeof fetch;
   spawnImpl: typeof spawn;
@@ -472,7 +493,14 @@ class LocalDecisionManager {
     this.platform = platform;
     this.arch = arch;
     this.rootDir = rootDir ? path.resolve(rootDir) : resolveLocalDecisionDir({ env, platform });
-    this.binDir = path.join(this.rootDir, 'bin');
+    // Keep GPU libraries separate from the shared CPU runtime used by routing.
+    const hasVulkan = platform === 'win32'
+      ? Boolean(env.SystemRoot && fs.existsSync(path.join(env.SystemRoot, 'System32', 'vulkan-1.dll')))
+      : platform === 'linux'
+        ? ['/usr/lib/x86_64-linux-gnu/libvulkan.so.1', '/usr/lib64/libvulkan.so.1', '/usr/lib/libvulkan.so.1'].some((p) => fs.existsSync(p))
+        : false;
+    this.preferVulkan = role === 'typing' && arch === 'x64' && hasVulkan;
+    this.binDir = path.join(this.rootDir, this.preferVulkan ? 'bin-typing' : 'bin');
     this.modelsDir = path.join(this.rootDir, 'models');
     this.fetchImpl = fetchImpl;
     this.spawnImpl = spawnImpl;
@@ -507,7 +535,7 @@ class LocalDecisionManager {
     return model.mmproj ? path.join(this.modelsDir, model.mmproj) : '';
   }
 
-  findRuntime(): RuntimeInfo | null {
+  findRuntime(modelId = this.defaultModel): RuntimeInfo | null {
     if (this.env.CLANKER_LLAMA_SERVER && fs.existsSync(this.env.CLANKER_LLAMA_SERVER)) {
       return { path: this.env.CLANKER_LLAMA_SERVER, source: 'env' };
     }
@@ -515,6 +543,10 @@ class LocalDecisionManager {
     for (const name of names) {
       const managed = path.join(this.binDir, name);
       if (fs.existsSync(managed)) return { path: managed, source: 'managed' };
+      if (this.preferVulkan && modelId.startsWith('qwen3-')) {
+        const existing = path.join(this.rootDir, 'bin', name);
+        if (fs.existsSync(existing)) return { path: existing, source: 'managed' };
+      }
     }
     const fromPath = findInPath(names, { env: this.env, platform: this.platform });
     if (fromPath) return { path: fromPath, source: 'path' };
@@ -545,7 +577,7 @@ class LocalDecisionManager {
     } catch {
       return false;
     }
-    return Boolean(this.findRuntime() && this.isModelInstalled(selectedModelId));
+    return Boolean(this.findRuntime(selectedModelId) && this.isModelInstalled(selectedModelId));
   }
 
   snapshot(selectedModelId: string = this.defaultModel): LocalDecisionSnapshot {
@@ -556,8 +588,8 @@ class LocalDecisionManager {
     } catch (error) {
       urlError = error instanceof Error ? error.message : String(error);
     }
-    const runtime = this.findRuntime();
     const selected = this.modelById(selectedModelId).id;
+    const runtime = this.findRuntime(selected);
     const models: ModelSnapshotEntry[] = this.models.map((entry) => {
       let bytes = 0;
       let mmprojBytes = 0;
@@ -690,18 +722,19 @@ class LocalDecisionManager {
     if (!releaseRes.ok) throw new Error(`Could not query llama.cpp releases (HTTP ${releaseRes.status}).`);
     const releases = (await releaseRes.json()) as ReleaseEntry | ReleaseEntry[];
     const list = Array.isArray(releases) ? releases : [releases];
-    const asset = list.map((rel) => pickLlamaReleaseAsset(rel?.assets, this.platform, this.arch)).find(Boolean);
+    const asset = list.map((rel) => pickLlamaReleaseAsset(rel?.assets, this.platform, this.arch, this.preferVulkan)).find(Boolean);
     if (!asset || !asset.name || !asset.browser_download_url) {
       throw new Error(`No prebuilt llama.cpp archive found for ${this.platform}/${this.arch}. Install llama-server on PATH and try again.`);
     }
 
     const isZip = /\.zip$/i.test(asset.name);
-    const archivePath = path.join(this.rootDir, isZip ? 'llama-runtime.zip' : 'llama-runtime.tar.gz');
-    const stageDir = path.join(this.rootDir, 'runtime-stage');
+    const archivePath = path.join(this.rootDir, this.role + (isZip ? '-runtime.zip' : '-runtime.tar.gz'));
+    const stageDir = path.join(this.rootDir, this.role + '-runtime-stage');
     fs.rmSync(stageDir, { recursive: true, force: true });
     try {
       await this.downloadFile(asset.browser_download_url, archivePath, {
         label: asset.name,
+        sha256: asset.digest?.startsWith('sha256:') ? asset.digest.slice(7) : undefined,
         onProgress: ({ percent, downloadedMb, totalMb }) => {
           const detail = totalMb ? `${downloadedMb} / ${totalMb} MB` : `${downloadedMb} MB`;
           this.emitProgress({ stage: 'runtime', percent, message: `Downloading llama.cpp runtime (${detail})…` });
@@ -738,7 +771,7 @@ class LocalDecisionManager {
 
     const job = (async (): Promise<InstallResult> => {
       try {
-        if (!this.findRuntime()) await this.installRuntime();
+        if (!this.findRuntime(model.id)) await this.installRuntime();
         if (!this.isModelInstalled(model.id)) {
           const url = model.revision ? `https://huggingface.co/${model.repo}/resolve/${model.revision}/${model.file}?download=true`
             : hfFileUrl(model.repo, model.file);
@@ -836,7 +869,7 @@ class LocalDecisionManager {
       }
     }
 
-    const runtime = this.findRuntime();
+    const runtime = this.findRuntime(model.id);
     if (!runtime) {
       throw new Error('Local decision runtime (llama-server) is not installed. Open Settings > Auto-Routing and click Install & download.');
     }
@@ -939,7 +972,10 @@ class LocalDecisionManager {
     signal?.throwIfAborted();
     const { baseUrl } = await this.ensureServer(modelId);
     signal?.throwIfAborted();
-    const timeout = AbortSignal.timeout(2500);
+    // On the first GPU request Vulkan may still be compiling shaders. A new
+    // keystroke always aborts the old request, including during warmup.
+    const server = this.server;
+    const timeout = AbortSignal.timeout(!server?.completedPrompt && modelId.startsWith('qwen3.5-') ? 20000 : 2500);
     const response = await this.fetchImpl(`${baseUrl}/completion`, {
       method: 'POST', redirect: 'error',
       headers: { 'Content-Type': 'application/json' },
@@ -949,6 +985,7 @@ class LocalDecisionManager {
     this.touchIdleTimer();
     if (!response.ok) throw new Error(`Typing model returned HTTP ${response.status}.`);
     const parsed = (await response.json()) as { content?: string };
+    if (server) server.completedPrompt = true;
     return parsed.content || '';
   }
 

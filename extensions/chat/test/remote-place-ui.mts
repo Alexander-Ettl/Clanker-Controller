@@ -149,6 +149,15 @@ async function scene(theme: 'dark' | 'light', width: number, sidebar: boolean) {
   await send({ type: 'placeBusy', chatId: 'chat-1', text: 'Moving the chat…' });
   assert.match(await strip.innerText(), /Moving the chat/);
   await send({ type: 'placeBusy', chatId: 'chat-1', text: '' });
+  // Same-chat reload (e.g. moving a chat between a remote host and this computer) clears stale placeBusy and startWaiting.
+  await send({ type: 'placeBusy', chatId: 'chat-1', text: 'Bringing the work from Home server here…' });
+  await send({ type: 'startWaiting', chatId: 'chat-1', source: 'turn', stage: 'remote', label: 'Connecting to Home server…', since: Date.now() - 5000 });
+  assert.match(await strip.innerText(), /Bringing the work from Home server here/);
+  assert.equal(await page.locator('#transcript .msg-pending').isVisible(), true);
+  await send({ type: 'chatLoaded', chat: { id: 'chat-1', title: 'Header links', messages: [{ role: 'user', text: 'Fix the header links' }] } });
+  await page.clock.runFor(200);
+  assert.equal(await strip.isVisible(), false, 'same-chat chatLoaded clears stale placeBusy');
+  assert.equal(await page.locator('#transcript .msg-pending').isVisible(), false, 'same-chat chatLoaded clears stale startWaiting');
   await send({ type: 'chatPlace', chatId: 'chat-1', place: { ...place, result: { commit: 'a'.repeat(40), count: 2, files, applied: false }, suggestions: [{ id: 's1', text: 'Could the menu also close with Escape?', from: 'Kim' }] } });
   await strip.waitFor({ state: 'visible' });
   assert.match(await strip.innerText(), /2 files changed on Home server\.\s*\+58\s*−4/);

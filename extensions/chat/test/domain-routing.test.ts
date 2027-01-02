@@ -172,12 +172,14 @@ test('resolveLocalDecisionDir picks non-synced cache folders per platform and su
 test('pickLlamaReleaseAsset selects matching prebuilt archive per OS and architecture', () => {
   const assets = [
     { name: 'llama-b12992-bin-ubuntu-x64.tar.gz', browser_download_url: 'https://example.invalid/ubuntu-x64.tar.gz' },
+    { name: 'llama-b12992-bin-ubuntu-vulkan-x64.tar.gz', browser_download_url: 'https://example.invalid/ubuntu-vulkan-x64.tar.gz' },
     { name: 'llama-b12992-bin-ubuntu-arm64.tar.gz', browser_download_url: 'https://example.invalid/ubuntu-arm64.tar.gz' },
     { name: 'llama-b12992-bin-macos-arm64.tar.gz', browser_download_url: 'https://example.invalid/macos-arm64.tar.gz' },
     { name: 'llama-b12992-bin-win-cpu-x64.zip', browser_download_url: 'https://example.invalid/win-x64.zip' },
     { name: 'llama-b12992-bin-win-cpu-arm64.zip', browser_download_url: 'https://example.invalid/win-arm64.zip' },
   ];
   assert.equal(pickLlamaReleaseAsset(assets, 'linux', 'x64').name, 'llama-b12992-bin-ubuntu-x64.tar.gz');
+  assert.equal(pickLlamaReleaseAsset(assets, 'linux', 'x64', true).name, 'llama-b12992-bin-ubuntu-vulkan-x64.tar.gz');
   assert.equal(pickLlamaReleaseAsset(assets, 'linux', 'arm64').name, 'llama-b12992-bin-ubuntu-arm64.tar.gz');
   assert.equal(pickLlamaReleaseAsset(assets, 'darwin', 'arm64').name, 'llama-b12992-bin-macos-arm64.tar.gz');
   assert.equal(pickLlamaReleaseAsset(assets, 'win32', 'x64').name, 'llama-b12992-bin-win-cpu-x64.zip');
@@ -201,6 +203,7 @@ test('normalizeSystemOneImages converts Cloudflare image objects to data URLs', 
 
 test('install downloads llama-server runtime, GGUF weights and vision projector, and removeModel preserves shared mmproj', async () => {
   const dir = mkTempDir();
+  let symlinkSupported = true;
   const stages = [];
   const downloads = [];
   const fetchImpl = async (url) => {
@@ -229,7 +232,14 @@ test('install downloads llama-server runtime, GGUF weights and vision projector,
       fs.mkdirSync(extracted, { recursive: true });
       fs.writeFileSync(path.join(extracted, 'llama-server'), '#!/bin/sh\n');
       fs.writeFileSync(path.join(extracted, 'libllama.so.0'), 'so');
-      fs.symlinkSync('libllama.so.0', path.join(extracted, 'libllama.so'));
+      try {
+        fs.symlinkSync('libllama.so.0', path.join(extracted, 'libllama.so'));
+      } catch (error) {
+        if (process.platform !== 'win32' || error.code !== 'EPERM') throw error;
+        // Windows without Developer Mode needs a privileged token to create symlinks.
+        symlinkSupported = false;
+        fs.copyFileSync(path.join(extracted, 'libllama.so.0'), path.join(extracted, 'libllama.so'));
+      }
       child.emit('close', 0);
     });
     return child;
@@ -251,7 +261,9 @@ test('install downloads llama-server runtime, GGUF weights and vision projector,
     assert.equal(mgr.isReady('h2o-lightning-4b'), true);
     assert.equal(mgr.hasVisionProjector('h2o-lightning-4b'), true);
     assert.ok(fs.existsSync(path.join(dir, 'bin', 'llama-server')));
-    assert.ok(fs.lstatSync(path.join(dir, 'bin', 'libllama.so')).isSymbolicLink());
+    const library = path.join(dir, 'bin', 'libllama.so');
+    assert.equal(fs.lstatSync(library).isSymbolicLink(), symlinkSupported);
+    assert.equal(fs.readFileSync(library, 'utf8'), 'so');
     assert.ok(stages.includes('runtime') && stages.includes('model') && stages.includes('vision'));
 
     // Installing Q8 shares the same mmproj-lightning-f16.gguf (not re-downloaded).

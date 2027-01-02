@@ -524,7 +524,10 @@
       choices([['animate', 'Animate'], ['camera', 'Camera'], ['export', 'Export']], tab, (id: string) => { tab = id; host.rebuild(); }, 'Motion');
       ({ animate: buildAnimate, camera: buildCamera, export: buildExport } as Record<string, () => void>)[tab]();
       if (message) { const note = el('div', 'cad-drawer-hint', message); note.setAttribute('role', 'status'); drawer.append(note); }
-      if (reveal && message && tab === 'export') row(1, pill('Show in folder', 'Open the folder with the exported file', reveal));
+      if (message && tab === 'export') {
+        if (reveal) row(1, pill('Show in folder', 'Open the folder with the exported file', reveal)).classList.add('cad-film-reveal');
+        drawer.scrollTop = drawer.scrollHeight;
+      }
       syncBar();
     }
 
@@ -793,7 +796,8 @@
         return;
       }
       const scene = host.scene(), pick = (key: keyof typeof film) => (id: string) => { (film as any)[key] = typeof film[key] === 'number' ? Number(id) : id; message = ''; host.rebuild(); };
-      choices(FORMATS.filter(([id]) => id !== 'glb' || scene.triParts.length).map(([id, label, title]) => [id, label, title]), film.format, pick('format'), 'Format');
+      const formats = FORMATS.filter(([id]) => id !== 'glb' || scene.triParts.length);
+      choices(formats, film.format, pick('format'), 'Format', formats.length);
       if (film.format === 'glb') {
         const lost = [M().trackOf(m.doc, 'section') && 'the moving cut', m.doc.tracks.some((t: any) => t.type === 'load') && 'arrows, ghost and changing colours'].filter(Boolean);
         hint(`${scene.rig ? 'Skeleton and every clip' : scene.fea ? 'Deformation as a morph target, peak field as colours' : 'Every body as a moving node'}${M().trackOf(m.doc, 'camera') ? ', with the camera path' : ''}.${lost.length ? ` GLB cannot carry ${lost.join(' or ')}.` : ''}`);
@@ -807,7 +811,7 @@
       }
       const go = pill(film.format === 'glb' ? 'Export GLB' : 'Export', 'Choose a file and export', () => { void (film.format === 'glb' ? deliver('glb', async (sink) => { await sink.frame(glb().buffer as ArrayBuffer); }, 1) : exportFilm()); });
       go.classList.add('is-primary'); go.dataset.action = 'motion-export';
-      row(1, go);
+      row(1, go).classList.add('cad-film-export');
     }
 
     /** Points of the camera path, drawn while the user looks at it from outside. */

@@ -226,6 +226,7 @@ try {
   await send(baseConnections);
   await page.waitForTimeout(120);
 
+  await page.locator('[data-inspect="grok"]').click();
   const settingsGrokCard = page.locator('.cs-provider[data-agent="grok"]', { has: page.locator('.cs-accounts') });
   await settingsGrokCard.scrollIntoViewIfNeeded();
   const settingsPath = await settingsGrokCard.locator('.cs-icon svg path').first().getAttribute('d');

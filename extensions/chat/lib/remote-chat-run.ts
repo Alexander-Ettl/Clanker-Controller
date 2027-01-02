@@ -11,6 +11,7 @@ const fs = require('node:fs') as typeof import('node:fs');
 const { EventEmitter } = require('node:events') as typeof import('node:events');
 const { mergeMessages, showSnapshot, messagesForHub, planQueue, queueFromHub, queueKey, turnMatchesPlace } = require('./remote-chat.ts');
 const { recordSideExchange, updateSideExchange } = require('./turn-record.ts');
+const { isLimitNotice, resetsAtMs } = require('../webview-src/scripts/limit-notice.ts');
 
 const { CLOUDS, cloudOf, placeKey, leftBehind, cloudNotices } = require('./cloud-place.ts');
 
@@ -18,6 +19,13 @@ type Json = Record<string, any>;
 
 /** What the class takes from the extension, so that it can be tested without VS Code. */
 interface Helpers {
+  workspaceTrusted(): boolean;
+  autoContinueOnLimit?(run: any): boolean;
+  isFromOthers?(chat: Json): boolean;
+  chatModelFor?(chat: Json, agent: string): Json | null;
+  resolveMerge?(run: any, resultCommit: string, conflicts: string[]): Promise<Json>;
+  /** A worktree that holds a fetched result as uncommitted work. */
+  worktreeOf(run: any, result: Json): Promise<Json>;
   modelOption(id: string): Json | null;
   defaultModel(agent: string): Json | null;
   favoriteAgents(): string[];
@@ -105,6 +113,9 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
     problem = '';
     /** What the last look at the folder found that a cloud does not see. */
     seenCode: Json | null = null;
+    stageTimer: ReturnType<typeof setTimeout> | null = null;
+    staging: Promise<void> | null = null;
+    nextStageAt = 0;
     handing = false;
     /** The chat is moving away: what the hub says from now on is not for this list. */
     leaving = false;
@@ -135,7 +146,12 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
         onOnline: () => this.connected(),
         onOffline: (error: Error) => this.disconnected(error),
         onEvent: (event: Json, turnId: string | null) => this.eventFromThere(event, turnId),
-        onChanged: (change: Json) => { if (change.state === 'waiting' || change.rev === undefined || change.rev !== this.rev) void this.pull(); },
+        onChanged: (change: Json) => {
+          if (change.fileRequest) {
+            if (h.workspaceTrusted()) void require('./remote-files.ts').answerProjectFile(this, change)
+              .catch((error: unknown) => h.log.warn('remote', textOf(error)));
+          } else if (change.state === 'waiting' || change.rev === undefined || change.rev !== this.rev) void this.pull();
+        },
       };
       this.link.watch(this.chat.id, this.watching);
     }
@@ -224,6 +240,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
     }
 
     disconnected(error: Error) {
+      this.cancelCodeStage();
       this.calmAgain();
       this.online = false;
       this.listening = false;
@@ -232,6 +249,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
     }
 
     unwatch() {
+      this.cancelCodeStage();
       if (this.watching) this.link.unwatch(this.chat.id, this.watching);
       this.watching = null;
       this.calmAgain();
@@ -325,6 +343,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
         this.chat.apiCostUsd = (this.chat.apiCostUsd || 0) + cost.usd;
       }
       this.settle(reply, { interrupted: Boolean(event.interrupted) });
+      if (!event.interrupted && isLimitNotice(reply.text)) void this.maybeScheduleRemoteContinue(reply);
       this.postEvent({ ...event, chatCostUsd: this.chat.apiCostUsd });
       for (const observer of [...(this.routineObservers || [])]) { try { observer(event, this); } catch { /* theirs to handle */ } }
       this.deps.onTelegramEvent?.(this, event);
@@ -422,6 +441,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
         if (saved && !saved.inProgress) {
           // It ended while the line was down.
           this.settle(saved, { interrupted: saved.interrupted });
+          if (!saved.interrupted && isLimitNotice(saved.text)) void this.maybeScheduleRemoteContinue(saved);
           this.post({ type: 'turn_complete', agent: saved.agent, chatId: this.chat.id });
           if (this.place.code) void this.lookAtResult();
           changed = true;
@@ -546,6 +566,88 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       }));
     }
 
+    hubSupportsAutoContinue(): boolean {
+      return this.link?.client?.welcome?.hub?.autoContinue === true;
+    }
+
+    /**
+     * Fallback for older remote hubs that do not schedule limit-reset "continue" natively.
+     * Newer hubs advertise `welcome.hub.autoContinue` and schedule directly in the hub queue
+     * so continuation survives laptop sleep too.
+     */
+    async maybeScheduleRemoteContinue(reply: Json) {
+      if (this.disposed || this.cloud || this.hubSupportsAutoContinue()) return;
+      if (!h.autoContinueOnLimit?.(this) || h.isFromOthers?.(this.chat)) return;
+      const scheduler = this.deps.schedulerQueue;
+      const agent = String(reply?.agent || '');
+      if (!scheduler || !agent) return;
+      const resetAt = resetsAtMs(reply.text, Date.parse(reply.at) || Date.now());
+      if (!resetAt || resetAt <= Date.now()) return;
+      const alreadyQueued = this.queue.some((turn: Json) => /^\s*continue\s*[.!]?\s*$/i.test(String(turn.text || '')));
+      if (alreadyQueued) return;
+      const existing = (await scheduler.getQueue()).find((item: Json) =>
+        item.chatId === this.chat.id && item.model === agent && item.dispatchTrigger === 'quota-reset'
+        && item.status === 'pending' && /^\s*continue\s*[.!]?\s*$/i.test(String(item.prompt || '')));
+      if (existing) return;
+      const notBefore = new Date(resetAt).toISOString();
+      const modelId = reply.modelId || h.chatModelFor?.(this.chat, agent)?.id;
+      const pinnedTurns = this.queue.filter((turn: Json) => turn.queued && !turn.fromOthers && h.modelOption(turn.modelId)?.agent === agent);
+      this.schedulingReset++;
+      this.startVersion++;
+      try {
+        if (pinnedTurns.length) {
+          this.queue = this.queue.filter((turn: Json) => !pinnedTurns.includes(turn));
+          if (!this.queue.length && this.queuePaused) this.queuePaused = false;
+          this.queueChanged();
+        }
+        const front: string[] = [];
+        const cont = await scheduler.enqueue({
+          model: agent,
+          ...(modelId ? { modelId } : {}),
+          prompt: 'continue',
+          chatId: this.chat.id,
+          projectId: this.chat.projectId,
+          workspaceDir: this.deps.workspaceDir,
+          dispatchTrigger: 'quota-reset',
+          fromLimit: true,
+          notBefore,
+        });
+        front.push(cont.id);
+        for (const turn of pinnedTurns) {
+          try {
+            const task = await scheduler.enqueue({
+              model: agent,
+              modelId: h.modelOption(turn.modelId)?.agent === agent ? turn.modelId : modelId,
+              prompt: turn.text,
+              promptTitle: turn.promptTitle,
+              chatId: this.chat.id,
+              projectId: this.chat.projectId,
+              workspaceDir: this.deps.workspaceDir,
+              dispatchTrigger: 'quota-reset',
+              fromLimit: true,
+              notBefore,
+            }, h.attachments(this, turn.attachments));
+            front.push(task.id);
+            this.queueOrder = this.queueOrder.map((key: string) => key === `turn:${turn.id}` ? `scheduled:${task.id}` : key);
+          } catch {
+            this.queue.push(turn);
+          }
+        }
+        if (front.length && scheduler.getQueue && scheduler.reorder) {
+          const mine = (await scheduler.getQueue()).filter((item: Json) => item.status === 'pending' && item.chatId === this.chat.id && !front.includes(item.id));
+          await scheduler.reorder([...front, ...mine.map((item: Json) => item.id)]);
+        }
+        this.queueOrder = [...front.map((id) => `scheduled:${id}`), ...this.queueOrder.filter((key: string) => !front.includes(key.slice(key.indexOf(':') + 1)))];
+        this.queueChanged();
+        this.deps.notifySchedulerQueue?.();
+        this.post({ type: 'notice', text: `Continue is scheduled for when ${h.agentName(agent) || agent} resets ${this.where}.` });
+      } catch (error) {
+        h.log.warn('remote', `Could not schedule remote continue: ${textOf(error)}`);
+      } finally {
+        this.schedulingReset = Math.max(0, this.schedulingReset - 1);
+      }
+    }
+
     async paramsFor(message: Json, option: Json, uploaded?: string[]): Promise<Json> {
       return {
         chatId: this.chat.id, id: message.id, text: message.text,
@@ -555,17 +657,48 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
         ...(!this.cloud || ['codex', 'gemini'].includes(option.agent) ? { model: option.model, ...(option.effort ? { effort: option.effort } : {}) } : {}),
         permissionMode: h.permissionFor(this, option),
         planMode: Boolean(message.planMode),
+        ...(!this.cloud && h.autoContinueOnLimit?.(this) ? { autoContinue: true } : {}),
+        ...(Number.isFinite(message.notBefore) ? { notBefore: message.notBefore } : {}),
+        ...(message.fromLimit ? { fromLimit: true } : {}),
         ...writtenBy(message),
         ...(this.place.cwd ? { cwd: this.place.cwd } : {}),
         attachments: [...uploaded ?? await this.uploads(h.attachments(this, message.attachments)), ...(message.hubAttachments || [])],
       };
     }
 
+    cancelCodeStage() {
+      if (this.stageTimer) clearTimeout(this.stageTimer);
+      this.stageTimer = null;
+    }
+
+    /** Preload project objects only. Draft text and attachments wait for Send. */
+    scheduleCodeStage() {
+      const project = this.deps.projects?.get?.(this.chat.projectId);
+      if (project?.private || project?.isPrivate) return;
+      const eligible = () => this.online && this.watching && !this.disposed && !this.cloud
+        && this.place.opened && this.place.code === true && this.deps.workspaceDir
+        && !this.turn && !this.starting && !this.staging && !this.pushing && !this.queue.length
+        && !this.leaving && !this.preparing && !this.movingPlace && !this.handing
+        && !this.chat.private && !this.chat.isPrivate && h.workspaceTrusted();
+      if (this.stageTimer || Date.now() < this.nextStageAt || !eligible()) return;
+      const { chatId, nodeId, dir } = this.codeParams();
+      this.stageTimer = setTimeout(() => {
+        this.stageTimer = null;
+        if (!eligible() || this.chat.id !== chatId || this.place.nodeId !== nodeId || this.deps.workspaceDir !== dir) return;
+        this.nextStageAt = Date.now() + 15000;
+        this.staging = this.deps.remoteNodes.call('clanker/nodes.stageCode', { chatId, nodeId, dir })
+          .then(() => {}, () => { /* An older or disconnected daemon can still send normally. */ })
+          .finally(() => { this.staging = null; });
+      }, 600);
+    }
+
     /** Sends the folder as it is now, uncommitted work included. Later edits here are merged into the work over there. */
     async sendCode() {
+      this.cancelCodeStage();
+      if (this.staging) await this.staging;
       let done: Json;
       try {
-        done = await this.deps.remoteNodes.call('clanker/nodes.sendCode', { nodeId: this.place.nodeId, dir: this.deps.workspaceDir, chatId: this.chat.id, name: this.deps.projects?.get(this.chat.projectId)?.name || '' });
+        done = await this.deps.remoteNodes.call('clanker/nodes.sendCode', { ...this.codeParams(), name: this.deps.projects?.get(this.chat.projectId)?.name || '' });
       } catch (error) {
         if (codeOf(error) === 'CHAT_RUNNING') return; // started from another device; files do not change under a working agent
         if (codeOf(error) !== 'NO_REPO') throw error;
@@ -762,8 +895,10 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
     }
 
     stop() {
+      const wasStarting = this.starting;
       this.startVersion++;
       this.starting = false;
+      if (wasStarting) this.post({ type: 'startWaiting', chatId: this.chat.id, stage: null });
       if (this.queue.length) this.pauseQueue(true);
       if (!this.turn) return;
       if (!this.online) { this.post({ type: 'notice', text: `${capital(this.label)} cannot be reached, so the turn there keeps running. Stop it again when the connection is back.` }); return; }
@@ -939,11 +1074,13 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       const got = await this.deps.remoteNodes.call('clanker/nodes.fetchCode', this.codeParams());
       const files = (got.changes || []).map((change: Json) => ({ path: change.path, status: change.status, added: change.added, removed: change.removed }));
       const same = this.place.applied?.commit === got.result;
-      this.chat.place = { ...this.place, result: files.length ? { commit: got.result, count: files.length, files: files.slice(0, 200), at: Date.now(), applied: same } : null };
+      this.chat.place = { ...this.place, result: files.length ? { commit: got.result, count: files.length, files: files.slice(0, 200), at: Date.now(), applied: same, ...(got.apart ? { apart: true, head: got.head } : {}) } : null };
       this.save();
       this.postPlace();
       return { result: this.place.result, skipped: (got.skipped || []).map((item: Json) => item.path || item) as string[] };
     }
+
+    skippedText(skipped: string[]): string { return `Not brought here from ${this.label}, because they are secret, very large or their own repository: ${skipped.slice(0, 6).join(', ')}${skipped.length > 6 ? ` and ${skipped.length - 6} more` : ''}.`; }
 
     /** The same, when nobody asked for it. */
     async lookAtResult() {
@@ -953,20 +1090,47 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       }
     }
 
-    /** `marks`: files that were changed on both sides are written too, with both versions marked in them. */
-    async applyResult({ marks = false }: Json = {}): Promise<Json> {
+    /**
+     * `marks`: files that were changed on both sides are written too, with both versions marked in them.
+     * When this folder is on another line of work than the changes, conflicts are no surprise: nothing is merged by itself,
+     * and the answer says `apart`, until `here` says that it has to be this folder.
+     */
+    async applyResult({ marks = false, autoMerge = true, here = false }: Json = {}): Promise<Json> {
       const freshMarked = marks && this.place.result && Date.now() - (this.place.result.at || 0) < 5_000;
       const { result, skipped } = freshMarked ? { result: this.place.result, skipped: [] as string[] } : await this.fetchResult();
-      if (skipped.length) this.post({ type: 'notice', text: `Not brought here from ${this.label}, because they are secret, very large or their own repository: ${skipped.slice(0, 6).join(', ')}${skipped.length > 6 ? ` and ${skipped.length - 6} more` : ''}.` });
+      if (skipped.length) this.post({ type: 'notice', text: this.skippedText(skipped) });
       if (!result) return { applied: false, conflicts: [], message: `There are no changes ${this.where} to bring here.` };
-      if (result.applied) return { applied: true, conflicts: [] };
-      const done = await this.deps.remoteNodes.call('clanker/nodes.applyCode', { ...this.codeParams(), ...(marks ? { marks } : {}) });
+      let done = await this.deps.remoteNodes.call('clanker/nodes.applyCode', { ...this.codeParams(), ...(marks ? { marks } : {}) });
+      if (!done.applied && done.conflicts?.length && !marks && !here && result.apart && !this.chat.worktree) done = { ...done, apart: true };
+      else if (!done.applied && done.conflicts?.length && !marks && autoMerge && h.resolveMerge && result.commit) {
+        try {
+          const merged = await h.resolveMerge(this, result.commit, done.conflicts);
+          if (merged?.applied) {
+            const count = done.conflicts.length;
+            done = {
+              ...merged,
+              autoMerged: true,
+              message: `Automatically resolved ${count === 1 ? '1 conflicting file' : `${count} conflicting files`} from ${this.label}. Use Undo to revert.`,
+            };
+          }
+        } catch (error) {
+          done = { ...done, autoMergeError: textOf(error) };
+        }
+      }
       if (done.applied) {
         this.chat.place = { ...this.place, applied: { commit: result.commit, count: result.count, at: Date.now(), ...(done.undo ? {} : { same: true }) }, result: { ...result, applied: true } };
         this.save();
       }
       this.postPlace();
       return done;
+    }
+
+    /** The work in its own folder on its own branch, as uncommitted changes on the commit it was done on. This one stays as it is. */
+    async separateFolder() {
+      const { result, skipped } = await this.fetchResult();
+      if (!result) throw new Error(`There are no changes ${this.where} to bring here.`);
+      if (this.homeWorktree?.commit !== result.commit) this.homeWorktree = { commit: result.commit, worktree: await h.worktreeOf(this, result) };
+      if (skipped.length) this.post({ type: 'notice', text: this.skippedText(skipped) });
     }
 
     async undoApplied(): Promise<Json> {
@@ -1028,7 +1192,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
      * Nothing may start over there any more, and the work done there comes here. The waiting messages are only paused:
      * when something is in the way, the chat stays where it is and they go on. True when they have to go on should the move fail.
      */
-    async takeHome({ withoutChanges = false, marks = false }: Json = {}): Promise<boolean> {
+    async takeHome({ withoutChanges = false, marks = false, here = false, worktree = false }: Json = {}): Promise<boolean> {
       if (withoutChanges) return false;
       await this.link.ready();
       await this.pull();
@@ -1047,8 +1211,8 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
         const task = this.task('codex');
         if (task?.since && task.fetched !== task.since) throw Object.assign(new Error('Codex keeps its latest changes in its cloud.'), { code: 'CLOUD_KEEPS' });
         if (!this.place.code) { this.preparing = false; return waiting; }
-        const done = await this.applyResult({ marks }).catch((error: Error) => { throw Object.assign(new Error(`The changes ${this.where} could not be brought here: ${textOf(error)}`), { code: 'NOT_BROUGHT' }); });
-        if (!done.applied && done.conflicts?.length) throw Object.assign(new Error(`${done.conflicts.length === 1 ? 'One file was' : `${done.conflicts.length} files were`} changed both here and ${this.where}: ${done.conflicts.slice(0, 5).join(', ')}.`), { code: 'CONFLICTS', conflicts: done.conflicts });
+        const done: Json = await (worktree ? this.separateFolder().then(() => ({ applied: true })) : this.applyResult({ marks, here })).catch((error: Error) => { throw Object.assign(new Error(`The changes ${this.where} could not be brought here: ${textOf(error)}`), { code: 'NOT_BROUGHT' }); });
+        if (!done.applied && done.conflicts?.length) throw Object.assign(new Error(`${done.conflicts.length === 1 ? 'One file was' : `${done.conflicts.length} files were`} changed both here and ${this.where}: ${done.conflicts.slice(0, 5).join(', ')}.`), { code: 'CONFLICTS', conflicts: done.conflicts, ...(done.apart ? { apart: true } : {}), ...(done.autoMergeError ? { autoMergeError: done.autoMergeError } : {}) });
       } catch (error) {
         this.preparing = false;
         if (waiting) await this.pull(); // it sees the mark and lets the queue go on, now or with the next connection

@@ -14,7 +14,9 @@ pub use env::{
     prepare_cli_env, repair_git_config_env, resolve_shim, resolve_shim_with_node,
     resolve_spawn_command, GitConfigRepairResult, ResolvedShim, ResolvedSpawnCommand,
 };
-pub use git_snapshot::{git_root, git_snapshot, repo_snapshots, CodexFileChange, TurnDiffTracker};
+pub use git_snapshot::{
+    git_root, git_snapshot, keep_folders, repo_snapshots, CodexFileChange, TurnDiffTracker,
+};
 pub use kill::{
     descendant_pids, kill_tree_pid, spawn_managed, ManagedChild, SpawnOptions,
     DEFAULT_SIGKILL_DELAY,
@@ -407,6 +409,10 @@ mod tests {
             !entries[0].git_ref.is_empty(),
             "snapshot ref must be non-empty"
         );
+
+        let mut bases = entries;
+        keep_folders(&mut bases);
+        assert!(bases[0].kept.is_some(), "uncommitted work has a full copy");
 
         // Now the agent edits the file during the turn: diff must be against `user-unstaged`, NOT `line2`!
         fs::write(&tracked, "line1\nagent-edit-1\n").unwrap();

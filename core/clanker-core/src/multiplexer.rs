@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 
 use crate::drivers::DriverRegistry;
 use crate::process::{
-    current_cli_env, headless_env, repo_snapshots, spawn_managed, ParentDeathGuard,
+    current_cli_env, headless_env, keep_folders, repo_snapshots, spawn_managed, ParentDeathGuard,
     ProcessRegistry, SpawnOptions,
 };
 
@@ -455,7 +455,8 @@ impl<W: Write> Multiplexer<W> {
         }
 
         if cmd.attempt.unwrap_or(0) == 0 && !cmd.cwd.trim().is_empty() {
-            let bases = repo_snapshots(Path::new(&cmd.cwd));
+            let mut bases = repo_snapshots(Path::new(&cmd.cwd));
+            keep_folders(&mut bases);
             if !bases.is_empty() {
                 self.write_envelope(&Envelope::event(
                     chat_id.clone(),

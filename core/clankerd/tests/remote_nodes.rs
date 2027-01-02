@@ -273,6 +273,105 @@ fn a_machine_is_set_up_connected_and_described() {
 }
 
 #[test]
+fn repeat_sends_reuse_objects_without_changing_the_merge_base_or_draft_worktree() {
+    let world = World::new();
+    let mut client = world.local();
+    let node = world.installed(&mut client);
+    let repo = world.repo();
+    let here = json!({"nodeId":node,"dir":repo,"chatId":"sync"});
+    let send = "clanker/nodes.sendCode";
+    let stage = "clanker/nodes.stageCode";
+    let scratch = repo.join("tmp/take");
+    std::fs::create_dir_all(&scratch).unwrap();
+    std::fs::write(scratch.join("picture.mp4"), b"scratch").unwrap();
+    std::fs::write(scratch.join("foley.f32"), b"scratch").unwrap();
+    std::fs::write(scratch.join("script.ts"), b"source").unwrap();
+    std::fs::write(scratch.join("kept.png"), b"staged").unwrap();
+    git(&repo, &["add", "tmp/take/kept.png"]);
+    let index = git(&repo, &["write-tree"]);
+    // A non-compressible untracked file must only cross the connection once.
+    let mut x = 17u32;
+    let data: Vec<u8> = (0..256 * 1024)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x as u8
+        })
+        .collect();
+    std::fs::write(repo.join("asset.png"), &data).unwrap();
+    assert_eq!(ok(&mut client, stage, here.clone())["staged"], false);
+    let first = ok(&mut client, send, here.clone());
+    assert!(first["bytes"].as_u64().unwrap() > 250_000);
+    let there = PathBuf::from(first["place"]["dir"].as_str().unwrap());
+    assert!(!there.join("tmp/take/picture.mp4").exists());
+    assert!(!there.join("tmp/take/foley.f32").exists());
+    assert!(there.join("tmp/take/kept.png").exists());
+    assert!(there.join("tmp/take/script.ts").exists());
+    std::fs::write(scratch.join("picture.mp4"), b"changed").unwrap();
+    let repeated = ok(&mut client, send, here.clone());
+    assert_eq!(repeated["bytes"], 0);
+    assert_eq!(repeated["place"]["base"], first["place"]["base"]);
+    std::fs::write(repo.join("app/b.txt"), b"preloaded").unwrap();
+    let staged = ok(&mut client, stage, here.clone());
+    assert_eq!(staged["staged"], true);
+    assert!(
+        (1..10000).contains(&staged["bytes"].as_u64().unwrap()),
+        "{staged}"
+    );
+    assert_eq!(std::fs::read(there.join("app/b.txt")).unwrap(), b"b\n");
+    assert_eq!(
+        git(&repo, &["rev-parse", "refs/clanker/sync/base"]),
+        first["place"]["base"]
+    );
+    let applied = ok(&mut client, send, here.clone());
+    assert_eq!(applied["bytes"], 0);
+    assert_eq!(
+        std::fs::read(there.join("app/b.txt")).unwrap(),
+        b"preloaded"
+    );
+
+    std::fs::write(repo.join("app/b.txt"), b"draft").unwrap();
+    ok(&mut client, stage, here.clone());
+    std::fs::write(repo.join("app/b.txt"), b"saved just before sending").unwrap();
+    std::fs::remove_file(scratch.join("script.ts")).unwrap();
+    let fresh = ok(&mut client, send, here.clone());
+    assert!(
+        (1..10000).contains(&fresh["bytes"].as_u64().unwrap()),
+        "{fresh}"
+    );
+    assert_eq!(
+        std::fs::read(there.join("app/b.txt")).unwrap(),
+        b"saved just before sending"
+    );
+    assert!(!there.join("tmp/take/script.ts").exists());
+    assert_eq!(std::fs::read(there.join("asset.png")).unwrap(), data);
+    std::fs::write(there.join("a.txt"), b"server").unwrap();
+    std::fs::write(repo.join("a.txt"), b"editor").unwrap();
+    let conflict = ok(&mut client, send, here.clone());
+    assert_eq!(conflict["conflicts"], json!(["a.txt"]));
+    let retry = ok(&mut client, send, here.clone());
+    assert_eq!(retry["bytes"], 0);
+    assert_eq!(retry["conflicts"], conflict["conflicts"]);
+    assert_eq!(retry["place"]["base"], fresh["place"]["base"]);
+    assert_eq!(std::fs::read(there.join("a.txt")).unwrap(), b"server");
+    // Incremental fetch: a second turn modifying a tiny file must NOT re-download the 256 KB uncommitted asset.
+    let fetch = "clanker/nodes.fetchCode";
+    let first_fetch = ok(&mut client, fetch, here.clone());
+    assert!(
+        first_fetch["bytes"].as_u64().unwrap() < 10_000,
+        "{first_fetch}"
+    );
+    std::fs::write(there.join("a.txt"), b"server v2").unwrap();
+    let second_fetch = ok(&mut client, fetch, here);
+    assert!(
+        (1..10_000).contains(&second_fetch["bytes"].as_u64().unwrap()),
+        "{second_fetch}"
+    );
+    assert_eq!(git(&repo, &["write-tree"]), index);
+}
+
+#[test]
 fn code_goes_there_an_agent_works_and_the_result_comes_back() {
     let world = World::new();
     let mut client = world.local();

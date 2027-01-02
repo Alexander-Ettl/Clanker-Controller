@@ -212,6 +212,14 @@ try {
   await page.waitForTimeout(100);
   assert.equal(await page.evaluate(() => (window as any).vp.state.selectedParts.size), 1);
 
+  // Keep the export drawer open while moving the same viewport from the inline card to the full viewer.
+  await asmBtn.click();
+  await page.locator('.cad-clear-btn').click();
+  await page.locator('.cad-hud [data-action="motion"]').click();
+  await page.locator('.cad-timeline [data-motion="export"]').click();
+  const exportButton = page.locator('[data-action="motion-export"]');
+  await exportButton.click({ trial: true });
+
   // 2. Enlarge to full viewer (compact = false): full tools appear, including reworked Orbit icon!
   await page.setViewportSize({ width: 820, height: 540 });
   await page.evaluate(() => {
@@ -227,6 +235,8 @@ try {
   });
   assert.ok(fullMetrics.count >= 8, `Enlarged viewer must restore full toolbar: ${JSON.stringify(fullMetrics)}`);
   assert.ok(fullMetrics.keys.includes('orbit') && fullMetrics.keys.includes('brush') && fullMetrics.keys.includes('markup'), JSON.stringify(fullMetrics));
+  await exportButton.click({ trial: true });
+  await page.locator('.cad-timeline [data-motion="close"]').click();
 
   // Tight crop of the enlarged top toolbar showing the reworked Orbit icon (selected state).
   const hudBox = await page.locator('.cad-hud > .cad-hud-group:last-child').boundingBox();

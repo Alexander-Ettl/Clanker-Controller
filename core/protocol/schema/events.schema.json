@@ -702,7 +702,8 @@
             "required": ["root", "ref"],
             "properties": {
               "root": { "type": "string" },
-              "ref": { "type": "string" }
+              "ref": { "type": "string" },
+              "kept": { "type": "string", "description": "Commit with the same moment, new files included. Only when there was uncommitted work." }
             }
           }
         },

@@ -62,7 +62,7 @@ try {
         await send({ type: 'detailLevel', level });
         await page.waitForFunction(t => document.body.dataset.detailLevel === String(t), level);
         await page.clock.runFor(130);
-        assert.ok(await solo.locator('.ia-single-model').isVisible(), 'full solo identity');
+        assert.ok(await solo.locator('.ia-col-model').isVisible(), 'full solo identity');
         assert.ok(await council.locator('.ia-swarm-body').isVisible(), 'reviewers retained');
         assert.ok(await council.locator('.ia-col-model').first().isVisible(), 'model visible');
         if (level < 3) {

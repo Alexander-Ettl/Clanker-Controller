@@ -114,7 +114,7 @@ export function preloadSettings(): void {
   preloadAsset('chatFind', 'script');
   if (window.initChatSettings) return;
   preloadAsset('settingsCss', 'style');
-  for (const key of ['apiValue', 'modelPrompts', 'voiceHotkey', 'settings']) preloadAsset(key, 'script');
+  preloadAsset('settings', 'script');
 }
 
 function activeScriptNonce(): string {
@@ -276,7 +276,12 @@ export async function ensureCadViewer(): Promise<Record<string, unknown> | null>
 
 export const ensureOfficeParsers = () => ensureBundle(() => window.officeParsers, ['officeParsers']);
 export const ensureGithubView = () => ensureBundle(() => window.ClankerGithubView, ['githubView'], ['githubViewCss']);
-export const ensureSettings = () => ensureBundle(() => window.initChatSettings, ['apiValue', 'modelPrompts', 'voiceHotkey', 'settings'], ['settingsCss', 'placeMenuCss'], { awaitStyles: false });
+export async function ensureSettings() {
+  const init = await ensureBundle(() => window.initChatSettings, ['settings'], ['settingsCss', 'placeMenuCss'], { awaitStyles: false });
+  // A truncated script can fire load without registering the entry point.
+  if (!init) loadedScripts.delete('settings');
+  return init;
+}
 export const ensureKatex = () => ensureBundle(() => window.katex, ['katex'], ['katexCss']);
 export const ensureFeedback = () => ensureBundle(() => window.initFeedback, ['feedback'], ['settingsCss', 'feedbackCss']);
 export const ensureGitTree = () => ensureBundle(() => window.initGitTree, ['gitTree'], ['gitTreeCss']);

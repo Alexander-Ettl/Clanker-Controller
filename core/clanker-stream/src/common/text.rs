@@ -87,6 +87,129 @@ pub fn is_limit_notice(raw: &str) -> bool {
     !last_line.is_empty() && last_line.chars().count() <= 400 && re.is_match(last_line)
 }
 
+/// Parsed reset hint from a provider usage-limit notice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LimitReset {
+    /// Relative duration from when the notice was emitted (e.g. `Resets in 4h43m1s`).
+    InMs(u64),
+    /// Wall-clock reset time (e.g. `try again at 6:13 PM`, `resets 3pm`, `resets Jan 2 at 3pm`).
+    WallClock {
+        /// 1..=12 when a month name was present.
+        month: Option<u8>,
+        /// 1..=31 when a day-of-month was present.
+        day: Option<u8>,
+        /// 0..=23
+        hour: u8,
+        /// 0..=59
+        minute: u8,
+        utc: bool,
+    },
+}
+
+/// Extracts a relative or wall-clock reset hint from a provider limit notice, matching `limit-notice.ts`.
+pub fn parse_limit_reset(raw: &str) -> Option<LimitReset> {
+    static REL_RESETS_RE: OnceLock<Regex> = OnceLock::new();
+    static REL_TRY_RE: OnceLock<Regex> = OnceLock::new();
+    static WALL_RE: OnceLock<Regex> = OnceLock::new();
+
+    let rel_resets = REL_RESETS_RE.get_or_init(|| {
+        Regex::new(r"(?i)\bresets? in\s+(?:(\d+)d\s*)?(?:(\d+)h\s*)?(?:(\d+)m\s*)?(?:(\d+)s)?")
+            .unwrap()
+    });
+    if let Some(c) = rel_resets.captures(raw) {
+        if c.get(1).is_some() || c.get(2).is_some() || c.get(3).is_some() || c.get(4).is_some() {
+            let d: u64 = c.get(1).and_then(|m| m.as_str().parse().ok()).unwrap_or(0);
+            let h: u64 = c.get(2).and_then(|m| m.as_str().parse().ok()).unwrap_or(0);
+            let m: u64 = c.get(3).and_then(|m| m.as_str().parse().ok()).unwrap_or(0);
+            let s: u64 = c.get(4).and_then(|m| m.as_str().parse().ok()).unwrap_or(0);
+            let ms = ((d * 24 + h) * 60 + m)
+                .saturating_mul(60_000)
+                .saturating_add(s.saturating_mul(1_000));
+            return Some(LimitReset::InMs(ms));
+        }
+    }
+
+    let rel_try = REL_TRY_RE.get_or_init(|| {
+        Regex::new(r"(?i)\btry again in\s+(?:(\d+)\s*(?:days?|d)\s*)?(?:(\d+)\s*(?:hours?|hrs?|h)\s*)?(?:(\d+)\s*(?:minutes?|mins?|m)\s*)?(?:(\d+)\s*(?:seconds?|secs?|s))?")
+            .unwrap()
+    });
+    if let Some(c) = rel_try.captures(raw) {
+        if c.get(1).is_some() || c.get(2).is_some() || c.get(3).is_some() || c.get(4).is_some() {
+            let d: u64 = c.get(1).and_then(|m| m.as_str().parse().ok()).unwrap_or(0);
+            let h: u64 = c.get(2).and_then(|m| m.as_str().parse().ok()).unwrap_or(0);
+            let m: u64 = c.get(3).and_then(|m| m.as_str().parse().ok()).unwrap_or(0);
+            let s: u64 = c.get(4).and_then(|m| m.as_str().parse().ok()).unwrap_or(0);
+            let ms = ((d * 24 + h) * 60 + m)
+                .saturating_mul(60_000)
+                .saturating_add(s.saturating_mul(1_000));
+            return Some(LimitReset::InMs(ms));
+        }
+    }
+
+    let wall = WALL_RE.get_or_init(|| {
+        Regex::new(r"(?i)\b(?:try again|resets?)\s+(?:at\s+|on\s+)?(?:(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:\s*,?\s*(?:at\s+)?)?)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?:\s*\((UTC|GMT)\))?")
+            .unwrap()
+    });
+    let c = wall.captures(raw)?;
+    let ampm = c.get(5).map(|m| m.as_str());
+    let min_match = c.get(4).map(|m| m.as_str());
+    if ampm.is_none() && min_match.is_none() {
+        return None;
+    }
+    let mut hour: u8 = c.get(3)?.as_str().parse().ok()?;
+    let minute: u8 = min_match.map_or(Some(0), |s| s.parse().ok())?;
+    if minute > 59 {
+        return None;
+    }
+    if let Some(meridiem) = ampm {
+        if !(1..=12).contains(&hour) {
+            return None;
+        }
+        let pm = meridiem.eq_ignore_ascii_case("pm");
+        hour = match (hour, pm) {
+            (12, false) => 0,
+            (12, true) => 12,
+            (h, true) => h + 12,
+            (h, false) => h,
+        };
+    } else if hour > 23 {
+        return None;
+    }
+    let (month, day) = match (c.get(1), c.get(2)) {
+        (Some(mon), Some(d)) => {
+            let month = match mon.as_str().to_ascii_lowercase().as_str() {
+                "jan" => 1,
+                "feb" => 2,
+                "mar" => 3,
+                "apr" => 4,
+                "may" => 5,
+                "jun" => 6,
+                "jul" => 7,
+                "aug" => 8,
+                "sep" => 9,
+                "oct" => 10,
+                "nov" => 11,
+                "dec" => 12,
+                _ => return None,
+            };
+            let day: u8 = d.as_str().parse().ok()?;
+            if !(1..=31).contains(&day) {
+                return None;
+            }
+            (Some(month), Some(day))
+        }
+        _ => (None, None),
+    };
+    let utc = c.get(6).is_some();
+    Some(LimitReset::WallClock {
+        month,
+        day,
+        hour,
+        minute,
+        utc,
+    })
+}
+
 /// Extracts `agy` quota exhaustion notice (`RESOURCE_EXHAUSTED: ...`), matching `agyLimit` in JS.
 pub fn agy_limit(text: &str) -> Option<String> {
     static RE: OnceLock<Regex> = OnceLock::new();

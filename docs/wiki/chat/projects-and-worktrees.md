@@ -24,6 +24,8 @@ Use `/worktree new` to bind a managed worktree and branch to the chat, then use 
 
 The tests use temporary Git repositories. Together with the [editor handoff](../scheduling/editor-handoff.md), they cover the worktree path through scheduling and re-entry without live provider calls.
 
+**Two chats in one folder.** When another chat of the project worked in the same folder since this chat's last turn and its changes are not committed, the agent is told which files those are and not to discard them. You see a notice once per chat. Chats in their own worktree or on another computer do not count. [Check](../../../extensions/chat/lib/shared-folder.ts#L42-L56) · [Assertions](../../../extensions/chat/test/shared-folder.test.ts#L13-L42)
+
 Creation warns about uncommitted changes and refuses repositories with submodules. Removal refuses arbitrary unmanaged folders, and the status path can prune a record whose worktree was removed outside Clanker. [Creation restrictions](../../../extensions/chat/test/chat-worktree.test.ts#L76-L85) · [Unsafe and missing-folder removal assertions](../../../extensions/chat/test/chat-worktree.test.ts#L134-L151)
 
 ## Knowledge bases

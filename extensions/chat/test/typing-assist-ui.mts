@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { chromium } from 'playwright';
 import { openChat } from './ui-tester/boot.mts';
 
 const out = path.resolve(process.argv[2] || 'out/ui-review/typing-assist');
+const { LOCAL_TYPING_MODELS } = createRequire(import.meta.url)('../lib/local-decision.ts');
 await fs.mkdir(out, { recursive: true });
 const browser = await chromium.launch();
 try {
@@ -160,6 +162,23 @@ try {
       const style = page.locator('[data-role="typingPrediction"]');
       await style.selectOption('ghost');
       assert(await page.evaluate(() => window.sent.some(msg => msg.type === 'typingPreference' && msg.key === 'prediction' && msg.value === 'ghost')));
+      const picker = page.locator('[data-role="typingModel"]');
+      const modelPrefs = (model, ready = false) => send({
+        type: 'typingPrefs', prefs: { suggestions: true, prediction: 'ghost', model, fallback: 'off' },
+        local: { models: LOCAL_TYPING_MODELS, ready },
+      });
+      await modelPrefs('off');
+      assert.deepEqual(await picker.locator('option').evaluateAll(opts => opts.map(o => o.value)), ['off', ...LOCAL_TYPING_MODELS.map(m => m.id)]);
+      await picker.selectOption('qwen3.5-9b');
+      assert(await page.evaluate(() => window.sent.some(msg => msg.type === 'typingPreference' && msg.key === 'model' && msg.value === 'qwen3.5-9b')));
+      await modelPrefs('qwen3.5-9b');
+      assert.match(await page.locator('[data-role="typingModelHint"]').innerText(), /8 GB/);
+      await page.locator('[data-role="typingInstall"]').click();
+      assert(await page.evaluate(() => window.sent.some(msg => msg.type === 'typingInstall')));
+      await modelPrefs('qwen3.5-4b', true);
+      assert.equal(await picker.inputValue(), 'qwen3.5-4b');
+      assert.equal(await page.locator('[data-role="typingInstall"]').isVisible(), false);
+      await page.locator('.cs-phrase-row').screenshot({ path: path.join(out, 'phrase-model.png'), animations: 'disabled' });
       // Toggling master switch off keeps configured style/model/fallback intact
       await send({ type: 'typingPrefs', prefs: { spelling: false, suggestions: false, prediction: 'both', model: 'qwen3-0.6b', fallback: 'groq', grammar: false, grammarLanguage: 'auto' } });
       assert.equal(await toggle.getAttribute('aria-checked'), 'false');

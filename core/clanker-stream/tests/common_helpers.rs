@@ -137,7 +137,56 @@ fn text_vt_strip_limit_notice_and_usage_helpers_match_js() {
     assert!(is_limit_notice(
         "Partial reply.\nYou've hit your 5-hour limit · resets 11:40am"
     ));
+    assert!(is_limit_notice(
+        "Codex error: You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 6:13 PM."
+    ));
     assert!(!is_limit_notice("We discussed rate limits in detail."));
+    assert_eq!(
+        clanker_stream::common::text::parse_limit_reset(
+            "Codex error: You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 6:13 PM."
+        ),
+        Some(clanker_stream::common::text::LimitReset::WallClock {
+            month: None,
+            day: None,
+            hour: 18,
+            minute: 13,
+            utc: false,
+        })
+    );
+    assert_eq!(
+        clanker_stream::common::text::parse_limit_reset("try again at 1:57 AM."),
+        Some(clanker_stream::common::text::LimitReset::WallClock {
+            month: None,
+            day: None,
+            hour: 1,
+            minute: 57,
+            utc: false,
+        })
+    );
+    assert_eq!(
+        clanker_stream::common::text::parse_limit_reset(
+            "You've hit your weekly limit · resets Jan 2 at 3:15pm (UTC)"
+        ),
+        Some(clanker_stream::common::text::LimitReset::WallClock {
+            month: Some(1),
+            day: Some(2),
+            hour: 15,
+            minute: 15,
+            utc: true,
+        })
+    );
+    assert_eq!(
+        clanker_stream::common::text::parse_limit_reset(
+            "Individual quota reached. Resets in 4h43m1s."
+        ),
+        Some(clanker_stream::common::text::LimitReset::InMs(
+            (4 * 3600 + 43 * 60 + 1) * 1000
+        ))
+    );
+    assert_eq!(
+        clanker_stream::common::text::parse_limit_reset("Quota resets 5 times"),
+        None
+    );
     assert_eq!(
         agy_limit("E0401 errorreport.go:1] Individual quota reached. Resets in 10m."),
         Some("RESOURCE_EXHAUSTED: Individual quota reached. Resets in 10m.".into())

@@ -8,6 +8,9 @@ use clankerd::config::{parse_args_with_shared_env, take_shared_from_env, Action,
 use clankerd::hub_home::HubHome;
 use clankerd::{transport, AUTH_METHOD};
 
+#[cfg(windows)]
+mod media_viewer;
+
 /// Returns `true` when invoked as a multi-call `clanker-core` binary via `argv[0]`.
 fn invoked_as_core(argv0: Option<&str>) -> bool {
     let Some(raw) = argv0 else {
@@ -240,6 +243,30 @@ fn main() -> ExitCode {
     let mut raw_args = std::env::args();
     let argv0 = raw_args.next();
     let args: Vec<String> = raw_args.collect();
+    #[cfg(windows)]
+    if let [command, page] = args.as_slice() {
+        if command == "media-viewer" {
+            return match media_viewer::run(page) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("clankerd media-viewer: {err}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+    }
+    if args.first().map(String::as_str) == Some("pull-file") {
+        return match clankerd::project_files::pull(&args[1..]) {
+            Ok(reply) => {
+                println!("{reply}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if args.first().map(String::as_str) == Some("history") {
         return ExitCode::from(clanker_core::history::run_cli(&args[1..]) as u8);
     }

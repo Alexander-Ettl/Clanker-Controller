@@ -56,6 +56,7 @@ pub mod node_info;
 pub mod node_setup;
 pub mod nodes;
 pub mod personal;
+pub mod project_files;
 pub mod remote;
 pub mod remote_gateway;
 pub mod routine_orchestrator;

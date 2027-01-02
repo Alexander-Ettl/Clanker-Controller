@@ -239,11 +239,11 @@ try {
 
   // The start screen: who needs a person, what is worked on and what ended, with one chat in each state.
   await wide.setViewportSize({ width: 1440, height: 900 });
-  await wide.getByRole('link', { name: os.hostname() }).click();
+  await wide.locator('h1 a').click();
   await wide.locator('.need').getByText('A guest suggested a message.').waitFor();
   await wide.locator('.need .row-head').click();
   await wide.locator('.idea').getByRole('button', { name: 'Dismiss' }).click();
-  await wide.getByRole('link', { name: os.hostname() }).click();
+  await wide.locator('h1 a').click();
   await wide.locator('.overview').getByText('Nothing is running.').waitFor();
   const send = (chatId: string, text: string, more: any = {}): Promise<any> => call('clanker/hub.send', { chatId, id: `${chatId}-${text.length}`, text, agent: 'claude', model: 'sonnet', modelLabel: 'Claude Sonnet 5.5', permissionMode: 'ask', ...more });
   await send('chat-5', 'Copy the files from the old server');

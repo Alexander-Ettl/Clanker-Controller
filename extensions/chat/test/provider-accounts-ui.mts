@@ -42,13 +42,24 @@ try {
     },
   };
   await send(connections);
+  // Settings mounts lazily. Inactive providers are attached but hidden.
+  await page.locator('.cs-provider[data-agent="codex"] .cs-accounts').waitFor({ state: 'attached' });
 
   assert.equal(await page.locator('.cs-provider[data-agent="claude"] .cs-accounts').count(), 0, 'Claude stays single-account');
   assert.equal(await page.locator('.cs-provider[data-agent="codex"] .cs-accounts').count(), 1);
   assert.equal(await page.locator('.cs-provider[data-agent="gemini"] .cs-accounts').count(), 1);
   assert.equal(await page.locator('.cs-provider[data-agent="copilot"] .cs-accounts').count(), 1);
 
-  await page.locator('[data-role="providers"]').screenshot({ path: path.join(outDir, 'providers-desktop.png') });
+  const inspect = async (agent) => {
+    const button = page.locator(`[data-inspect="${agent}"]`);
+    await button.click();
+    assert.equal(await button.getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(await page.locator('[data-role="providers"] .cs-provider:visible').evaluateAll(cards => cards.map(c => c.dataset.agent)), [agent]);
+  };
+  await inspect('codex');
+  await send(connections);
+  assert.equal(await page.locator('[data-inspect="codex"]').getAttribute('aria-pressed'), 'true');
+  await page.locator('.cs-inspector').screenshot({ path: path.join(outDir, 'providers-desktop.png') });
 
   await page.locator('.cs-provider[data-agent="codex"] .cs-accounts button', { hasText: 'Personal' }).click();
   assert.deepEqual(
@@ -56,6 +67,7 @@ try {
     { type: 'providerAccount', agent: 'codex', op: 'use', id: 'default' },
   );
 
+  await inspect('copilot');
   await page.locator('.cs-provider[data-agent="copilot"] .cs-accounts button', { hasText: '+ Add account' }).click();
   await page.locator('.cs-provider[data-agent="copilot"] .cs-account-form input').fill('Enterprise');
   await page.locator('.cs-provider[data-agent="copilot"] .cs-account-form button[type="submit"]').click();
@@ -64,6 +76,10 @@ try {
     { type: 'providerAccount', agent: 'copilot', op: 'add', label: 'Enterprise' },
   );
 
+  const search = page.getByRole('combobox', { name: 'Search settings' });
+  await search.fill('Antigravity');
+  await search.press('Enter');
+  await page.locator('[data-inspect="gemini"][aria-pressed="true"]').waitFor();
   const gemini = page.locator('.cs-provider[data-agent="gemini"] .cs-accounts');
   assert.match(await gemini.locator('button', { hasText: 'Work' }).getAttribute('title'), /^Signed in as work@gmail\.com\n/);
   assert.match(await gemini.locator('button', { hasText: 'Studio' }).getAttribute('title'), /Same account as Default/);
@@ -155,6 +171,7 @@ try {
   await page.keyboard.press('Escape');
   assert.equal(await pop.count(), 0);
 
+  await inspect('copilot');
   const copilot = page.locator('.cs-provider[data-agent="copilot"] .cs-accounts');
   assert.equal(await copilot.locator('button', { hasText: 'Remove' }).count(), 0, 'the only account cannot be removed');
   await copilot.locator('button', { hasText: 'Personal' }).click({ button: 'right' });
@@ -165,7 +182,8 @@ try {
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   const dims = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth }));
   assert.equal(dims.sw <= dims.iw, true, `narrow viewport overflowed: ${JSON.stringify(dims)}`);
-  await page.locator('[data-role="providers"]').screenshot({ path: path.join(outDir, 'providers-narrow.png') });
+  await inspect('gemini');
+  await page.locator('.cs-inspector').screenshot({ path: path.join(outDir, 'providers-narrow.png') });
 
   assert.deepEqual(problems, []);
   console.log('Provider accounts UI: Codex, Antigravity, Copilot account strips and Claude single-account guard passed.');

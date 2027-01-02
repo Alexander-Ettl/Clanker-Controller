@@ -25,6 +25,7 @@ echo '{"type":"system","subtype":"init","session_id":"session-1","model":"sonnet
 echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Grüße 🚀 first. "}]}}'
 echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tool-1","name":"Bash","input":{"command":"make thing"}}]}}'
 case "$input" in *please-wait*) while [ ! -e "$HOME/go" ]; do sleep 0.05; done; rm -f "$HOME/go" ;; esac
+case "$input" in *hit-limit-soon*) echo '{"type":"assistant","message":{"content":[{"type":"text","text":"You’ve hit your usage limit. Resets in 1s"}]}}'; echo '{"type":"result","subtype":"success","is_error":false,"session_id":"session-1","result":""}'; exit 0 ;; esac
 case "$input" in *hit-limit*) echo '{"type":"assistant","message":{"content":[{"type":"text","text":"You'"'"'ve hit your usage limit · resets 3pm"}]}}'; echo '{"type":"result","subtype":"success","is_error":false,"session_id":"session-1","result":""}'; exit 0 ;; esac
 echo "made by the agent" > agent.txt
 echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tool-1","content":"thing made"}]}}'

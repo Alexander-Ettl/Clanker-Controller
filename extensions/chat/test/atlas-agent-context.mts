@@ -35,7 +35,7 @@ try {
   assert.equal(await page.locator('[data-page="context"]').getAttribute('aria-selected'), 'true');
   assert.equal(await page.locator('#contextKpis .ctx-kpi').count(), 5);
   assert.equal(await page.locator('#ctxSecPrompts tbody tr').count(), 7);
-  assert.equal(await page.locator('#ctxSecMcp tbody tr').count(), 10);
+  assert.equal(await page.locator('#ctxSecMcp tbody tr').count(), 11);
   assert.ok((await page.locator('#ctxSecSkills tbody tr').count()) >= 12);
   assert.equal(await page.locator('#ctxSecPlan .ctx-plan-card').count(), 5);
 
@@ -84,7 +84,7 @@ try {
 
   assert.deepEqual(errors, [], `Unexpected browser errors: ${errors.join('; ')}`);
   assert.deepEqual([...new Set(network)], [], 'No external network requests allowed');
-  console.log('Atlas Agent Context & Skills page passed (7 injections, 10 MCP tools, 12 skill files, dark/light/mobile).');
+  console.log('Atlas Agent Context & Skills page passed (7 injections, 11 MCP tools, 12 skill files, dark/light/mobile).');
 } finally {
   await browser?.close();
   server?.close();
