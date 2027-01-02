@@ -102,7 +102,7 @@ try {
     await send({ type: 'subagent_event', id: 'one', agent: 'claude', event: { type: 'tool_start', toolId: 'o', name: 'Grep', command: 'row-gap' } });
     await page.clock.runFor(1100);
     const single = page.locator('#transcript .ia-single');
-    assert.match(await single.locator('.ia-status-pill').innerText(), /Searching\s*row-gap/);
+    assert.match(await single.locator('.ia-col-meta').innerText(), /Searching\s*row-gap/);
     await single.screenshot({ path: path.join(output, `single-${theme}.png`), animations: 'disabled' });
     assert.deepEqual(problems, []);
     await page.close();

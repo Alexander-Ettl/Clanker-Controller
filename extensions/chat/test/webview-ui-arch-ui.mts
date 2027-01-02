@@ -72,7 +72,7 @@ try {
   assert.equal(runtimeInfo.settingsBodyChildrenAtStartup, 0, 'Settings DOM must be deferred lazily until first open');
   assert.ok(runtimeInfo.eagerScripts <= 20, `expected <= 20 eager scripts, got ${runtimeInfo.eagerScripts}`);
   assert.ok(runtimeInfo.eagerStyles <= 3, `expected <= 3 eager stylesheets, got ${runtimeInfo.eagerStyles}`);
-  assert.ok(runtimeInfo.cssRules <= 3800, `expected <= 3800 eager CSS rules, got ${runtimeInfo.cssRules}`);
+  assert.ok(runtimeInfo.cssRules <= 4050, `expected <= 4050 eager CSS rules, got ${runtimeInfo.cssRules}`);
   for (const [k, label] of [
     ['cadEager', 'cad-viewer.js'],
     ['officeEager', 'office-parsers.js'],

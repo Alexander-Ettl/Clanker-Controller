@@ -5919,17 +5919,20 @@
     let by = floorH - 28;
     let drawDim = true;
     if (compact) {
-      // In a chat card the top-right corner is open, so dimensions + profile pill anchor there on the same top baseline as Assembly.
+      // Dimensions + profile pill share the top-right corner. In a chat card the actions pill is there, so --cad-corner moves them a row down.
       const stageEl = overlay.parentElement;
-      const cadTop = stageEl ? (parseFloat(getComputedStyle(stageEl).getPropertyValue('--cad-top')) || 0) : 0;
+      const style = stageEl ? getComputedStyle(stageEl) : null;
+      const cadTop = parseFloat(style?.getPropertyValue('--cad-top') || '') || 0;
+      const corner = parseFloat(style?.getPropertyValue('--cad-corner') || '') || 0;
       const profileEl = stageEl?.querySelector('.cad-profile:not([hidden])');
       const profileW = profileEl ? (profileEl.querySelector('.cad-profile-pill')?.offsetWidth || 28) : 0;
       const rightEdge = profileW > 0 ? (cssW - 10 - profileW - 6) : (cssW - 10);
       bh = 28;
       bx = rightEdge - bw;
-      by = 10 + cadTop;
+      by = 10 + cadTop + corner;
       const leftGroup = stageEl?.querySelector('.cad-hud-left');
-      if (leftGroup && stageEl) {
+      if (corner) drawDim = !stageEl?.querySelector('.cad-tool-drawer:not([hidden])');
+      else if (leftGroup && stageEl) {
         const leftRight = leftGroup.getBoundingClientRect().right - stageEl.getBoundingClientRect().left;
         if (leftRight > 0 && bx < leftRight + 8) drawDim = false;
       }

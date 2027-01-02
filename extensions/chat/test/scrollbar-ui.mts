@@ -24,7 +24,7 @@ const browser = await chromium.launch({ channel: process.platform === 'win32' ? 
 /** What the bar takes up, and its painted pixels at the start of the bar, on the thumb and at the empty end. */
 async function bar(page: any, selector: string, axis: 'x' | 'y') {
   const el = page.locator(selector).first();
-  await el.scrollIntoViewIfNeeded();
+  await el.evaluate((n: HTMLElement) => n.scrollIntoView({ block: 'center' })); // the composer covers the lower end of the chat
   await page.mouse.move(0, 0);
   const m = await el.evaluate((n: HTMLElement, axis: string) => {
     const r = n.getBoundingClientRect(), s = getComputedStyle(n);
@@ -71,6 +71,9 @@ async function chat(light: boolean) {
   await send({ type: 'delta', model: 'codex', text: `Renders compared.\n\n\`\`\`sh\necho ${wide}\n\`\`\`\n\n${'A line of text to make the chat scroll.\n\n'.repeat(12)}` });
   await send({ type: 'turn_complete', durationMs: 900 });
   await page.waitForFunction(() => document.querySelectorAll('.viewed-images-tile.is-loaded img').length === 3, null, { timeout: 8000 });
+  // A finished turn folds its steps, and the images in them.
+  await page.getByText('3 steps').click();
+  await page.getByText('Viewed 3 images').click();
   const bars = { vertical: await bar(page, '.transcript', 'y'), images: await bar(page, '.viewed-images-strip', 'x'), code: await bar(page, '.transcript pre:has(code), .transcript pre code', 'x') };
   await page.evaluate(() => { document.querySelector('.transcript')!.scrollTop = 0; });
   await page.waitForTimeout(80);

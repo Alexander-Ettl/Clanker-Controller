@@ -408,7 +408,7 @@ try {
     assert.equal(qStyles.bg, 'rgba(0, 0, 0, 0)', `${theme}: transparent typographic quote without background box`);
     assert.equal(qStyles.shadow, 'none', `${theme}: no glass drop shadow on markdown blockquote`);
     assert.equal(qStyles.radius, '0px');
-    assert.equal(qStyles.pad, '1px 0px 1px 13px');
+    assert.equal(qStyles.pad, '1px 32px 1px 13px');
     assert.equal(qStyles.railWidth, '2px');
     assert.equal(qStyles.pMargin, '0px');
     const codeQuote = page.locator('.msg-assistant blockquote.is-code-quote').first();

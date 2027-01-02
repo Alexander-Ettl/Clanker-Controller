@@ -58,17 +58,30 @@ try {
   assert.equal(await chat.locator('.msg-user').count(), 10, 'radio story has 10 user turns');
   await page.screenshot({ path: path.join(outDir, 'radio-story-full.png') });
 
+  // Only two 3D views run at a time. A card beyond that, or one that gave up its place, loads with its button.
+  const live = async (card) => {
+    const canvas = card.locator('.cad-canvas'), load = card.getByRole('button', { name: 'Load 3D view' });
+    await canvas.or(load).first().waitFor({ timeout: 8000 });
+    if (await load.isVisible()) {
+      const box = await card.boundingBox();
+      assert.ok(box.height >= 30 && await card.locator('.chat-media-name').isVisible(), `a waiting card shows its name and button, not a line (${box.height}px)`);
+      if (process.env.SHOT) await card.screenshot({ path: process.env.SHOT });
+      await load.click();
+    }
+    await canvas.waitFor({ timeout: 8000 });
+  };
+
   // 1. Scroll through the PCB DXF (turn 3), enclosure OBJ (turn 5) and STL + STEP (turn 6) so real lazy hydration runs.
   await chat.locator('.msg-assistant', { hasText: 'takt-r1-pcb.dxf' }).scrollIntoViewIfNeeded();
-  await chat.locator('.chat-media-card[data-path*="takt-r1-pcb.dxf"] .cad-canvas').waitFor({ timeout: 8000 });
+  await live(chat.locator('.chat-media-card[data-path*="takt-r1-pcb.dxf"]'));
   await chat.locator('.msg-assistant', { hasText: 'takt-r1-enclosure.obj' }).scrollIntoViewIfNeeded();
-  await chat.locator('.chat-media-card[data-path*="takt-r1-enclosure.obj"] .cad-canvas').waitFor({ timeout: 8000 });
+  await live(chat.locator('.chat-media-card[data-path*="takt-r1-enclosure.obj"]'));
   const turn6 = chat.locator('.msg-assistant', { hasText: 'takt-r1-enclosure-rev2.step' }).first();
   await turn6.scrollIntoViewIfNeeded();
-  await turn6.locator('.chat-media-card[data-path*="takt-r1-housing-print.stl"] .cad-canvas').waitFor({ timeout: 8000 });
-  await turn6.locator('.chat-media-card[data-path*="takt-r1-enclosure-rev2.step"] .cad-canvas').waitFor({ timeout: 8000 });
+  await live(turn6.locator('.chat-media-card[data-path*="takt-r1-housing-print.stl"]'));
+  await live(turn6.locator('.chat-media-card[data-path*="takt-r1-enclosure-rev2.step"]'));
   await page.waitForTimeout(250);
-  assert.ok(await chat.locator('.cad-viewport .cad-canvas').count() >= 4, 'the chat renders at least 4 real CAD viewports (DXF + OBJ + STL + STEP)');
+  assert.equal(await chat.locator('.cad-viewport .cad-canvas').count(), 2, 'the last two 3D views stay live');
 
   // The STL and STEP canvases must have drawn geometry, not an empty or error state.
   for (const [label, loc] of [
@@ -91,8 +104,15 @@ try {
 
   // The OBJ assembly lists its parts and lets you pick one; the viewport orbits with the mouse.
   const objVp = chat.locator('.chat-media-card[data-path*="takt-r1-enclosure.obj"] .cad-viewport');
+  await live(chat.locator('.chat-media-card[data-path*="takt-r1-enclosure.obj"]'));
   await objVp.evaluate((el) => el.scrollIntoView({ block: 'center' }));
   await page.waitForTimeout(180);
+  const pill = await objVp.locator('.cad-profile-pill').boundingBox();
+  const actions = await chat.locator('.chat-media-card[data-path*="takt-r1-enclosure.obj"] .chat-media-head .media-actions').boundingBox();
+  assert.ok(pill && actions && pill.y >= actions.y + actions.height, 'the actions pill does not cover the viewer button');
+  await objVp.locator('.cad-profile-pill').click({ timeout: 4000 });
+  await objVp.locator('.cad-profile-menu').waitFor({ timeout: 4000 });
+  await objVp.locator('.cad-profile-pill').click();
   await objVp.locator('.cad-assembly-btn').click();
   await objVp.locator('.cad-part-chip', { hasText: 'Tuning_Knob' }).waitFor({ state: 'visible', timeout: 6000 });
   assert.equal((await objVp.locator('.cad-part-chip .cad-part-name').allTextContents()).length, 5, 'the OBJ lists its 5 parts');
@@ -125,6 +145,8 @@ try {
   // Switch to Consultant brief right inside the Screens sidebar.
   await page.locator('#screenList button[data-id="consultant"]').click();
   await page.locator('#screenTitle', { hasText: 'Consultant brief' }).waitFor();
+  // The frame keeps the ten radio turns until the next story has loaded.
+  await chat.locator('.msg-user').nth(6).waitFor({ state: 'detached', timeout: 6000 });
   await chat.locator('.msg-user').nth(5).waitFor({ timeout: 6000 });
   assert.equal(await chat.locator('.msg-user').count(), 6, 'consultant story has 6 user turns');
   await page.waitForTimeout(250);

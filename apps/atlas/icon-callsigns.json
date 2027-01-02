@@ -37,7 +37,7 @@
   "Cloud": ["Chat & conversation / Plus","Sliders"],
   "Clover": ["Chat & conversation / Queue","Calendar mode","Close","Combine","Copy","Down","Interrupt","Model","Pause","Pause before"],
   "Cobra": ["Chat & conversation / Queue","Play","Remove","Reset mode","Schedule","Search","Select","Send","Sparkle","Split"],
-  "Cocoa": ["Chat & conversation / Queue","Steer","Timer mode","Unschedule","Up"],
+  "Cocoa": ["Chat & conversation / Queue","Steer","Timer mode","Unschedule","Up","Cut","Link","Paste"],
   "Comet": ["Chat & conversation / Tool","Agent","Delete","Git","Handback","Image","Lsp","Memory","Message","Mode"],
   "Copper": ["Chat & conversation / Tool","Monitor","Move","Other","Plan","Plug","Question","Read","Remote","Schedule"],
   "Coral": ["Chat & conversation / Tool","Search","Shell","Skill","Stop","Task","Think","Todo","Web","Worktree"],

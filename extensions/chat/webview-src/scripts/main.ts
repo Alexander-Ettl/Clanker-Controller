@@ -12561,7 +12561,7 @@
     const pasteBtn = queueStrip.querySelector<HTMLButtonElement>('.queue-paste-btn');
     if (!pasteBtn) return;
     const count = queueClipboard?.count || 0;
-    pasteBtn.hidden = count <= 0;
+    if (pasteBtn.hidden !== (count <= 0)) pasteBtn.hidden = count <= 0; // the same value written again still counts as a change of the page
     if (count > 0) {
       const fromDiff = Boolean(queueClipboard.sourceChatId && queueClipboard.sourceChatId !== currentChatId);
       const label = count === 1 ? 'Paste' : `Paste ${count}`;

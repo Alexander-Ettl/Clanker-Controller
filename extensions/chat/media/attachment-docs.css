@@ -1005,7 +1005,7 @@ body .markup-editor .markup-stage.is-live-extending { box-shadow: none; }
 .cad-profile-item[aria-checked="true"] { background: color-mix(in srgb, var(--accent) 20%, transparent); }
 .cad-profile-pill:focus-visible, .cad-profile-item:focus-visible, .cad-bom-row:focus-visible, .cad-drawer-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .cad-viewport.is-compact .cad-profile {
-  top: calc(10px + var(--cad-top, 0px));
+  top: calc(10px + var(--cad-top, 0px) + var(--cad-corner, 0px));
   right: 10px;
   bottom: auto;
   flex-direction: column-reverse;
@@ -1239,7 +1239,7 @@ body .markup-editor .markup-stage.is-live-extending { box-shadow: none; }
 @container (max-width: 270px) { .cad-tl-speed { display: none; } }
 .cad-stage.is-flying .cad-canvas { cursor: move; }
 .cad-stage.has-timeline .cad-profile { bottom: calc(36px + var(--cad-tl, 0px)); }
-.cad-viewport.is-compact .cad-stage.has-timeline .cad-profile { top: calc(10px + var(--cad-top, 0px)); bottom: auto; }
+.cad-viewport.is-compact .cad-stage.has-timeline .cad-profile { top: calc(10px + var(--cad-top, 0px) + var(--cad-corner, 0px)); bottom: auto; }
 .cad-stage.has-timeline :is(.cad-note-badge, .cad-sel-actions, .cad-blender-bar) { bottom: calc(10px + var(--cad-tl, 0px)); }
 .cad-drawer-pills.is-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .cad-tool-drawer:is([data-panel="motion"], [data-panel="program"]) input[type="range"] { flex-basis: 0; }
@@ -1539,7 +1539,11 @@ button.preview-review-pin:focus-visible::before { box-shadow: 0 0 0 1px rgb(24 1
   }
   .cad-viewport .cad-stage.has-timeline > .cad-tool-drawer { max-height: 150px; margin-bottom: calc(6px + var(--cad-tl, 0px)); }
   .cad-stage.has-timeline:has(.cad-tool-drawer:not([hidden])) .cad-profile { bottom: 8px; }
-  .cad-viewport.is-compact .cad-stage.has-timeline:has(.cad-tool-drawer:not([hidden])) .cad-profile { top: calc(10px + var(--cad-top, 0px)); bottom: auto; }
+  .cad-viewport.is-compact .cad-stage.has-timeline:has(.cad-tool-drawer:not([hidden])) .cad-profile { top: calc(10px + var(--cad-top, 0px) + var(--cad-corner, 0px)); bottom: auto; }
+}
+/* In a chat card the drawer starts below the actions pill, which would cover its Done button. */
+@container (max-width: 380px) {
+  .chat-media-card.is-cad .cad-viewport .cad-stage > .cad-tool-drawer { margin-top: 48px; max-height: calc(100% - 102px); }
 }
 /* The whole toolbar stays reachable in a narrow panel. */
 @container (max-width: 400px) {
