@@ -270,6 +270,20 @@ impl TempIndex {
     fn path(&self) -> String {
         self.0.to_string_lossy().into_owned()
     }
+
+    /// Copies the index with its time. Git reads a file again when it is not older than the index. With the
+    /// time of the copy it would miss an edit of the same size made right after the index was written.
+    fn copy_from(&self, real: &Path) -> Result<()> {
+        let copy = || {
+            let written = fs::metadata(real)?.modified()?;
+            fs::copy(real, &self.0)?;
+            fs::File::options()
+                .write(true)
+                .open(&self.0)?
+                .set_modified(written)
+        };
+        copy().map_err(|e: std::io::Error| CodeError(format!("cannot copy the index: {e}")))
+    }
 }
 
 impl Drop for TempIndex {
@@ -701,8 +715,7 @@ fn snapshot_inner(
 
         let index = TempIndex(temp_file("index"));
         if real.is_file() {
-            fs::copy(&real, &index.0)
-                .map_err(|e| CodeError(format!("cannot copy the index: {e}")))?;
+            index.copy_from(&real)?;
         }
         let index_path = index.path();
         let env = [("GIT_INDEX_FILE", index_path.as_str())];
@@ -857,7 +870,7 @@ fn snapshot_inner(
     // Fallback for unborn repositories with no commits yet.
     let index = TempIndex(temp_file("index"));
     if real.is_file() {
-        fs::copy(&real, &index.0).map_err(|e| CodeError(format!("cannot copy the index: {e}")))?;
+        index.copy_from(&real)?;
     }
     let index_path = index.path();
     let env = [("GIT_INDEX_FILE", index_path.as_str())];

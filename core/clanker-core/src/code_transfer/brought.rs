@@ -346,6 +346,37 @@ mod tests {
     }
 
     #[test]
+    fn an_edit_of_the_same_size_in_the_same_second_is_seen() {
+        let repo = Repo::new();
+        // Git compares whole seconds here, so the index and the edit have to share one.
+        let now = || {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+        };
+        let started = loop {
+            while now().subsec_millis() > 200 {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let second = now().as_secs();
+            repo.write("a.txt", "one\ntwo\nthree\nfour\nsix.\n");
+            git(&repo.0, &["add", "a.txt"]).unwrap();
+            repo.write("a.txt", "one\ntwo\nthree\nfour\nmine\n");
+            if now().as_secs() == second {
+                break second;
+            }
+        };
+        while now().as_secs() == started {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let here = snapshot_in_root(&repo.0, "test").unwrap();
+        assert_eq!(
+            git(&repo.0, &["show", &format!("{}:a.txt", here.commit)]).unwrap(),
+            "one\ntwo\nthree\nfour\nmine"
+        );
+    }
+
+    #[test]
     fn conflict_marks_are_written_once() {
         let repo = Repo::new();
         repo.write("a.txt", "one\nmine\nthree\nfour\nfive\n");
