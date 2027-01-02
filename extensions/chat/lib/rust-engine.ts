@@ -179,6 +179,8 @@ interface StreamEngineLike extends EventEmitterType {
   live: unknown;
   hasBackgroundAgents: boolean;
   turnBases: Map<string, string> | null;
+  /** Full copies of the same folders, for those with uncommitted work. */
+  turnKept?: Map<string, string> | null;
   turnStartedAt?: number;
   start(opts: StartTurnOptions): unknown;
   respondToApproval(actionId: string, approved: boolean, opts?: { always?: boolean }): boolean;
@@ -1088,6 +1090,8 @@ class RustStreamEngine extends EventEmitter {
   chatId: string;
   chatEnv: Record<string, string>;
   turnBases: Map<string, string> | null;
+  /** Full copies of the same folders, for those with uncommitted work. */
+  turnKept?: Map<string, string> | null;
   turnStartedAt: number;
   lastWarmAt: number;
   bridgeAgents: BridgeAgentsLike;
@@ -1210,6 +1214,7 @@ class RustStreamEngine extends EventEmitter {
     this.chatEnv = chatId ? { CLANKER_CHAT_ID: chatId } : {};
 
     this.turnBases = null;
+    this.turnKept = null;
     this.turnStartedAt = 0;
     this.lastWarmAt = 0;
 
@@ -1659,6 +1664,7 @@ class RustStreamEngine extends EventEmitter {
     if (!attempt && !live) {
       this.turnStartedAt = Date.now();
       this.turnBases = quickRepoSnapshots(this.cwd);
+      this.turnKept = null;
     }
 
     const spec = this._acpAgents?.[agent];
@@ -1914,6 +1920,7 @@ class RustStreamEngine extends EventEmitter {
     if (!attempt && !live) {
       this.turnStartedAt = Date.now();
       this.turnBases = null;
+      this.turnKept = null;
     }
 
     const effModel = model || this.models[agent] || defaultModel(agent)?.model || null;
@@ -2608,6 +2615,7 @@ class RustStreamEngine extends EventEmitter {
     if (event.type === 'turn_bases') {
       if (Array.isArray(event.bases) && event.bases.length > 0) {
         this.turnBases = new Map(event.bases.map((b: { root: string; ref: string }) => [b.root, b.ref]));
+        this.turnKept = new Map(event.bases.filter((b: { kept?: string }) => b.kept).map((b: { root: string; kept: string }) => [b.root, b.kept]));
       }
       if (Number.isFinite(event.startedAt)) {
         this.turnStartedAt = event.startedAt;

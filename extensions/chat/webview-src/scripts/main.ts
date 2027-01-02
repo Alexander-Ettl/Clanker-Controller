@@ -31793,6 +31793,7 @@
         settleFindLoad(false);
         isChatSwitching = true;
         Object.values(startWaits).forEach(clearStartWait);
+        if (placeBusy) { placeBusy = ''; renderChatPlace(); }
         chatLoadingQueueCount = message.queueCount === null ? null : Math.max(0, Number(message.queueCount) || 0);
         pendingAssistantBodies.clear();
         resetVoiceCorrections(); lastVoiceDraft = null; voiceSource = '';
@@ -31822,6 +31823,11 @@
         deferCodeHighlighting();
         isChatSwitching = false;
         document.body.classList.remove('cui-widget-expanded-open');
+        if (message.type === 'chatLoaded') {
+          Object.values(startWaits).forEach(clearStartWait);
+          if (placeBusy) { placeBusy = ''; renderChatPlace(); }
+          refreshStartWait();
+        }
         if (message.chat?.id !== currentChatId) {
           const cleanOutgoingDraft = composerTextWithoutLiveHover(promptInput.value);
           const hadDraft = Boolean(cleanOutgoingDraft || attachments.length || replyQuotes.length || selectedSkills.length || mentioned.size || liveVoiceSession);
@@ -31830,8 +31836,6 @@
           liveInterimSpan = null;
           composerEl.classList.remove('is-voice-hovering');
           previewCache.clear();
-          Object.values(startWaits).forEach(clearStartWait);
-          refreshStartWait();
           resetVoiceCorrections(); lastVoiceDraft = null; voiceSource = ''; dismissedVoiceTerms.clear();
           if (editingQueue) finishQueueEdit();
           if (currentChatId) chatDrafts.set(currentChatId, { text: cleanOutgoingDraft, files: attachments.slice(), mentions: mentionStore.serialize(), skills: selectedSkills.slice(), quotes: replyQuotes.slice() });

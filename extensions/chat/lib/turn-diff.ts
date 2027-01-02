@@ -38,8 +38,8 @@ function countLines(full) {
 
 /**
  * The turn's changed files. `bases`: [[repoRoot, snapshotHash], ...] as the engine took them; `base`: the folder the
- * paths are shown relative to. Returns { files: [{ path, status: 'M'|'A'|'D', add, del, root, file }], count, add, del, missing }.
- * `root` and `file` stay on the host; the webview only gets the index and the shown path.
+ * paths are shown relative to. Returns { files: [{ path, status: 'M'|'A'|'D', add, del, root, snapshot, file }], count, add, del, missing }.
+ * `root`, `snapshot` and `file` stay on the host; the webview only gets the index and the shown path.
  */
 function summarizeTurn(bases, startedAt, base) {
   const files = [];
@@ -52,11 +52,17 @@ function summarizeTurn(bases, startedAt, base) {
       counts = parseNumstat(git(['diff', '--numstat', '--no-renames', '-z', plan.snapshot], plan.root));
       status = new Map(git(['diff', '--name-status', '--no-renames', '-z', plan.snapshot], plan.root).split('\0').filter(Boolean).reduce((pairs, part, i, all) => (i % 2 === 0 ? [...pairs, [all[i + 1], part[0]]] : pairs), []));
     } catch { /* an unreadable repo contributes only its created files */ }
-    for (const file of plan.restore) files.push({ root: plan.root, file, status: status.get(file) === 'D' ? 'D' : 'M', ...(counts.get(file) || { add: 0, del: 0 }) });
+    for (const file of plan.restore) files.push({ root: plan.root, snapshot: plan.snapshot, file, status: status.get(file) === 'D' ? 'D' : 'M', ...(counts.get(file) || { add: 0, del: 0 }) });
     for (const file of plan.remove) {
       // `remove` holds created files, which are not in the snapshot: staged ones (A in the diff) and untracked ones.
       const staged = counts.get(file);
-      files.push({ root: plan.root, file, status: 'A', ...(staged || { add: countLines(path.join(plan.root, file)), del: 0 }) });
+      files.push({ root: plan.root, snapshot: plan.snapshot, file, status: 'A', ...(staged || { add: countLines(path.join(plan.root, file)), del: 0 }) });
+    }
+    // New files from before the turn that it deleted: only the full copy has them.
+    if (plan.revive.length) {
+      let gone = new Map();
+      try { gone = parseNumstat(git(['diff', '--numstat', '--no-renames', '-z', plan.snapshot, plan.kept], plan.root)); } catch { /* listed without counts */ }
+      for (const file of plan.revive) files.push({ root: plan.root, snapshot: plan.kept, file, status: 'D', add: 0, del: gone.get(file)?.add ?? null });
     }
   }
   const rel = (entry) => path.relative(base || entry.root, path.join(entry.root, entry.file)).split(path.sep).join('/');

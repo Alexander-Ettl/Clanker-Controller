@@ -155,6 +155,15 @@ async function createWorktreeAsync({ repoRoot, title, chatId, base = 'HEAD', bra
   return { path: target, branch, base, baseCommit, repoRoot: repo, managed: true, linked, warnings };
 }
 
+/** Work that arrived as a commit, in a worktree of its own: uncommitted, on the commit it was done on (`head`). */
+async function worktreeOfWork({ repoRoot, title, chatId, commit, head, env = process.env }: Record<string, any>) {
+  const main = (await listAllWorktreesAsync(repoRoot, env))[0]?.path || repoRoot;
+  const made = await createWorktreeAsync({ repoRoot: main, title, chatId, base: commit, env });
+  await gitAsync(made.path, ['reset', '-q', '--mixed', head], { env });
+  const { warnings: _about, ...worktree } = made; // what is uncommitted in the project folder does not matter here
+  return { ...worktree, base: head, baseCommit: head, createdAt: new Date().toISOString() };
+}
+
 function ignoreLinks(repo, names, env = process.env) {
   try {
     const common = repoCommonDir(repo, env);
@@ -372,6 +381,7 @@ module.exports = {
   isUnder,
   createWorktree,
   createWorktreeAsync,
+  worktreeOfWork,
   worktreeStatus,
   worktreeStatusAsync,
   changesAgainstBase,

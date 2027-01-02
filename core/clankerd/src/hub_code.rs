@@ -638,11 +638,16 @@ impl HubCode {
     pub(crate) fn keep_result(&self, place: &Place) -> Result<code::Snapshot, RpcError> {
         let guard = self.project_lock(&place.project);
         let _guard = lock(&guard);
-        let snap =
-            code::snapshot_in_root(Path::new(&place.dir), "Clanker: result").map_err(code_err)?;
         let name = format!("refs/clanker/{}/result", place.chat_id);
         let repo = self.repo(&place.project);
-        if code::resolve_ref(&repo, &name).ok().as_deref() != Some(snap.commit.as_str()) {
+        let previous = code::resolve_ref(&repo, &name).ok();
+        let snap = code::snapshot_again(
+            Path::new(&place.dir),
+            "Clanker: result",
+            previous.as_deref(),
+        )
+        .map_err(code_err)?;
+        if previous.as_deref() != Some(snap.commit.as_str()) {
             code::import_bundle(&repo, None, &snap.commit, &name).map_err(code_err)?;
         }
         Ok(snap)

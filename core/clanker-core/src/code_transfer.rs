@@ -19,7 +19,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::process::env::current_cli_env;
 
+mod brought;
+mod kept;
 mod verified;
+pub use brought::{note_brought, start_of, still_marked, Start};
+pub use kept::keep_folder;
 pub use verified::MergePreview;
 
 /// Generous: the first transfer of a large repository packs its whole history.
@@ -482,6 +486,12 @@ pub fn snapshot_in_root(root: &Path, message: &str) -> Result<Snapshot> {
     snapshot_inner(root, message, None, SnapshotScope::Local)
 }
 
+/// Like [`snapshot_in_root`]. When nothing changed since the snapshot `previous` it is that one, so that
+/// the same content keeps the same id.
+pub fn snapshot_again(root: &Path, message: &str, previous: Option<&str>) -> Result<Snapshot> {
+    snapshot_since(root, message, previous, SnapshotScope::Local)
+}
+
 /// For sending to another computer: like [`snapshot_in_root`], but changes that are not committed yet stay here when
 /// the file looks like a secret, also when Git knows the file already. Its committed content goes along. Fails
 /// immediately on an unborn repository without writing objects.
@@ -533,6 +543,15 @@ pub fn temporary_media(path: &str) -> bool {
 /// Recheck the actual files even after a background upload. Reuse an identical
 /// snapshot only when its sole parent is still HEAD, including across restarts.
 pub fn remote_snapshot(root: &Path, message: &str, previous: Option<&str>) -> Result<Snapshot> {
+    snapshot_since(root, message, previous, SnapshotScope::RemoteChat)
+}
+
+fn snapshot_since(
+    root: &Path,
+    message: &str,
+    previous: Option<&str>,
+    scope: SnapshotScope,
+) -> Result<Snapshot> {
     let prior = previous
         .filter(|id| is_commit_id(id))
         .and_then(|id| git(root, &["show", "-s", "--format=%T %P", id]).ok());
@@ -540,7 +559,7 @@ pub fn remote_snapshot(root: &Path, message: &str, previous: Option<&str>) -> Re
         let (tree, parent) = meta.split_once(' ')?;
         Some((Some(parent), tree, id))
     });
-    snapshot_inner(root, message, reuse, SnapshotScope::RemoteChat)
+    snapshot_inner(root, message, reuse, scope)
 }
 
 /// Captures the working tree in `root`. When `reuse_if_same` is `Some((head, tree, commit))` and the
@@ -1153,8 +1172,28 @@ pub fn forget_chat(repo: &Path, chat_id: &str, branch: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether anything still needs this repository. Copies from before a turn are no reason to keep it.
 pub fn has_refs(repo: &Path) -> bool {
-    git(repo, &["for-each-ref", "--count=1"]).is_ok_and(|refs| !refs.trim().is_empty())
+    git(repo, &["for-each-ref", "--format=%(refname)"]).is_ok_and(|refs| {
+        refs.lines()
+            .any(|name| !name.starts_with("refs/clanker/kept/"))
+    })
+}
+
+/// The commit a transferred state stands on: the state itself when there was nothing uncommitted.
+pub fn stands_on(repo: &Path, commit: &str) -> Option<String> {
+    let message = commit_message(repo, commit).ok()?;
+    if message.trim() == "Clanker: result" {
+        first_parent(repo, commit)
+    } else {
+        Some(commit.to_owned())
+    }
+}
+
+/// Whether `commit` and what is checked out here are two lines of work: neither one continues the other.
+pub fn is_apart(root: &Path, commit: &str) -> bool {
+    let within = |old: &str, new: &str| git_ok(root, &["merge-base", "--is-ancestor", old, new]);
+    head_commit(root).is_some_and(|head| !within(commit, &head) && !within(&head, commit))
 }
 
 /// Puts the objects of a repository together and drops those nothing refers to. Newer ones than a day stay: an agent

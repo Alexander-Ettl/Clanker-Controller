@@ -1028,6 +1028,7 @@ const planUndo = lazyFn(getTurnUndoMod, 'planUndo');
 const applyUndo = lazyFn(getTurnUndoMod, 'applyUndo');
 const fileCount = lazyFn(getTurnUndoMod, 'fileCount');
 const fileList = lazyFn(getTurnUndoMod, 'fileList');
+const sharedFolder = lazyProxy(() => require('./lib/shared-folder.ts'));
 const turnDiff = lazyProxy(() => require('./lib/turn-diff.ts'));
 const getLoopCommandMod = lazyMod(() => require('./lib/loop-command.ts'));
 const getClaude3dBridgeMod = lazyMod(() => require('./lib/claude-3d-bridge.ts'));
@@ -2357,7 +2358,20 @@ async function planTurn(run, message, deps) {
     } catch { /* best effort */ }
   }
   const sourceChatNote = sourceChatRef ? getQueueClipboardMod().formatSourceChatContext(sourceChatRef, run.chat.id) : '';
-  const combinedPrefix = [message.promptPrefix, sourceChatNote, pendingReplyReactions.text, skillNotes, knowledgeNote, uiBlocksNote, adaptiveSteeringNote, targetedUiHint, freeformUiNote].filter(Boolean).join('\n\n');
+  // Changes of another chat in the same folder: the agent must not take them for leftovers, and the user hears it once.
+  let folderNote = '';
+  if (!slashAgent && !codexCommand && !message.restartRecovery && !message.questionAnswer && !piSnapshot.pureAgentDefaults) {
+    const running = new Set<string>([...(deps.chatWindowManager?.runs?.values?.() || [])].filter((other) => other.turn).map((other) => other.chat.id));
+    const foreign = await sharedFolder.foreignChanges({ dir: deps.workspaceDir, chats: deps.chatStore?.list?.() || [], chat: run.chat, running }).catch(() => null);
+    if (foreign) {
+      folderNote = sharedFolder.agentNote(foreign);
+      if (!run.chat.worktreeHintShown) {
+        run.chat.worktreeHintShown = true;
+        run.post({ type: 'notice', text: sharedFolder.userNote(foreign) });
+      }
+    }
+  }
+  const combinedPrefix = [message.promptPrefix, folderNote, sourceChatNote, pendingReplyReactions.text, skillNotes, knowledgeNote, uiBlocksNote, adaptiveSteeringNote, targetedUiHint, freeformUiNote].filter(Boolean).join('\n\n');
   if (!slashAgent && (combinedPrefix || message.promptSuffix || systemPrompt || modelPrompt)) promptText = [combinedPrefix, appendInstructions(promptText, { systemPrompt, modelPrompt, verify: message.promptSuffix })].filter(Boolean).join('\n\n');
   // Memory across turns and agents: the agent resumes its own session in this
   // chat (it remembers its turns), and is briefed on the turns it missed while
@@ -2522,6 +2536,8 @@ class ChatRun {
   turnDiffSummary?: AnyRecord | null;
   turnRepoTrusted?: boolean;
   turnUndo?: AnyRecord | null;
+  /** A command of this turn can throw away work that is not committed. */
+  turnDiscards?: boolean;
   runningPostTurnCheck: boolean;
   previewTracker: any;
   cadLiveTracker: any;
@@ -2654,7 +2670,7 @@ class ChatRun {
     this.streamEngine.on('event', (event) => this.handleStreamEvent(event));
     this.streamEngine.on('turn_bases', ({ bases, startedAt }: AnyRecord = {}) => {
       if (bases?.size && this.activeAssistantMessage && !this.activeAssistantMessage.compact) {
-        this.turnUndo = { bases: [...bases], startedAt: Number.isFinite(startedAt) ? startedAt : this.streamEngine.turnStartedAt };
+        this.turnUndo = { bases: this.undoBases(bases), startedAt: Number.isFinite(startedAt) ? startedAt : this.streamEngine.turnStartedAt };
       }
     });
     this.ensureCtlEnv();
@@ -3104,6 +3120,8 @@ class ChatRun {
     if (contextEstimate) this.post(usageEventOf(contextEstimate));
     this.streamEngine.models = this.deps.getModels();
     this.streamEngine.permissionMode = this.deps.getPermissionMode?.() || 'ask';
+    this.turnDiscards = false;
+    this.streamEngine.turnKept = null;
     this.streamEngine.turnBases = null; // set again by start(), unless the turn goes to a process that is already running
     // The name `claude --resume` lists the session under in a terminal (Codex gets the same name over thread/name/set).
     this.streamEngine.sessionName = codexThreadTitle(this.chat, this.deps.projects?.get(this.chat.projectId));
@@ -3127,7 +3145,7 @@ class ChatRun {
     if (!reply.compact) this.deps.routing?.router.recordDestination?.(agent);
     // What "Undo turn" goes back to: the repos as this turn found them.
     const bases = this.streamEngine.turnBases;
-    this.turnUndo = bases?.size && !reply.compact ? { bases: [...bases], startedAt: this.streamEngine.turnStartedAt } : null;
+    this.turnUndo = bases?.size && !reply.compact ? { bases: this.undoBases(bases), startedAt: this.streamEngine.turnStartedAt } : null;
     this.deps.notifyHistory();
   }
 
@@ -3251,10 +3269,13 @@ class ChatRun {
     this.deps.chatWindowManager?.ctlServer?.revokeTurnToken(token);
   }
 
+  /** [repo, snapshot, full copy] of every folder of the turn. There is a full copy where there was uncommitted work. */
+  undoBases(bases) { return [...bases].map(([root, ref]) => { const kept = this.streamEngine.turnKept?.get(root); return kept ? [root, ref, kept] : [root, ref]; }); }
+
   /** Turn end: notes on the reply which files the turn changed (nothing is kept when none), and tells the window. */
   recordUndo(reply) {
     const undo = this.turnUndo || (this.streamEngine.turnBases?.size && reply && !reply.compact
-      ? { bases: [...this.streamEngine.turnBases], startedAt: this.streamEngine.turnStartedAt }
+      ? { bases: this.undoBases(this.streamEngine.turnBases), startedAt: this.streamEngine.turnStartedAt }
       : null);
     this.turnUndo = null;
     if (!undo || !reply || reply.compact) return 0;
@@ -3262,6 +3283,10 @@ class ChatRun {
     const count = summary.count;
     this.turnDiffSummary = count ? turnDiff.publicSummary(summary) : null; // posted with the undo offer
     if (count) reply.undo = { ...undo, count };
+    if (count && this.turnDiscards) {
+      const lost = sharedFolder.lostFiles(planUndo(undo.bases, undo.startedAt));
+      if (lost.length) this.post({ type: 'notice', text: sharedFolder.lostNote(lost) });
+    }
     if (this.chat.worktree) for (const host of this.hosts) host.pushWorktreeState(); // the chip's uncommitted-file count
     return count;
   }
@@ -5655,6 +5680,7 @@ class ChatRun {
   handleStreamEvent(event) {
     if (this.enforceCommandRules(event)) return;
     if (event.type === 'turn_complete') this.turnGuard = null;
+    if (sharedFolder.discards(event.type === 'subagent_event' ? event.event?.command : event.command)) this.turnDiscards = true;
     if (event.type === 'codexWriterWait' || (event.type === 'notice' && event.kind === 'codex_writer_wait' && event.agent === 'codex')) {
       this.codexWriterWait = event.wait || null;
       this.post({ type: 'codexWriterWait', chatId: this.chat.id, wait: this.codexWriterWait });
@@ -7068,6 +7094,9 @@ function remoteChatRun(): typeof ChatRun {
     autoContinueOnLimit: (run) => Boolean(run.deps.schedulerQueue) && vscode.workspace.getConfiguration('aiChatPanel').get('autoContinueOnLimit', true),
     isFromOthers: (chat) => lastIsFromOthers(chat),
     chatModelFor,
+    worktreeOf: (run, result) => gitTree.withRepoLock(run.deps.workspaceDir, () => chatWorktree.worktreeOfWork({
+      repoRoot: run.deps.workspaceDir, title: run.chat.title || deriveFallbackTitle(run.chat.messages) || 'chat', chatId: run.chat.id, commit: result.commit, head: result.head || result.commit,
+    })),
     resolveMerge: async (run, resultCommit) => {
       if (run.deps.resolveMergeOverride) return run.deps.resolveMergeOverride(run, resultCommit);
       const { buildMergePrompt, parseMergeReplacements, resolveRemoteMerge } = require('./lib/remote-merge.ts');
@@ -9658,6 +9687,11 @@ class ChatWindowHost {
     const previous = this.run;
     if (previous !== run && this.atlas) { this.atlas.close(); this.atlas = null; this.panel.webview.postMessage({ type: 'atlasComposer', feature: 'disconnected' }); }
     this.deps = { ...this.deps, ...run.deps };
+    if (previous && previous !== run) {
+      // A replaced run (including same-chat place switches) will no longer deliver cleanup to this window.
+      this.panel.webview.postMessage({ type: 'placeBusy', chatId: previous.chat.id, text: '' });
+      this.panel.webview.postMessage({ type: 'startWaiting', chatId: previous.chat.id, stage: null });
+    }
     previous?.hosts.delete(this);
     run.focus(this);
     this.run = run;
@@ -11303,7 +11337,7 @@ class ChatWindowHost {
     const last = messages[messages.findLastIndex((entry) => entry.role === 'assistant' && !entry.compact)];
     if (!last?.undo || last.undone) return notice('There is no turn left to compare.');
     const entry = turnDiff.summarizeTurn(last.undo.bases, last.undo.startedAt, this.deps.workspaceDir).files[Number(index)];
-    const snapshot = last.undo.bases.find(([root]) => root === entry?.root)?.[1];
+    const snapshot = entry?.snapshot;
     if (!entry || !snapshot) return notice('That file is no longer part of the turn.');
     const label = `/${entry.path}`;
     const before = vscode.Uri.from({ scheme: turnDiff.SCHEME, path: label, query: turnDiff.snapshotQuery(entry.root, snapshot, entry.file) });
@@ -11319,7 +11353,7 @@ class ChatWindowHost {
     if (!last?.undo || last.undone) return;
     const summary = turnDiff.summarizeTurn(last.undo.bases, last.undo.startedAt, this.deps.workspaceDir);
     const entry = summary.files[Number(index)];
-    const snapshot = last.undo.bases.find(([root]) => root === entry?.root)?.[1];
+    const snapshot = entry?.snapshot;
     if (!entry || !snapshot) return;
     const hunks = entry.status === 'M' ? turnDiff.fileHunks(entry.root, snapshot, entry.file) : [];
     this.panel.webview.postMessage({
@@ -11343,7 +11377,7 @@ class ChatWindowHost {
     if (!last?.undo || last.undone) return notice('There is no turn left to revert.');
     const summary = turnDiff.summarizeTurn(last.undo.bases, last.undo.startedAt, this.deps.workspaceDir);
     const entry = summary.files[Number(fileIndex)];
-    const snapshot = last.undo.bases.find(([root]) => root === entry?.root)?.[1];
+    const snapshot = entry?.snapshot;
     if (!entry || !snapshot) return notice('That file is no longer part of the turn.');
     const res = turnDiff.revertFileHunk(entry.root, snapshot, entry.file, hunkIndex);
     if (!res.ok) return notice(`Could not revert hunk: ${res.error}`);
@@ -15675,7 +15709,7 @@ class ChatWindowManager {
    * Moves a chat to another computer, or back here (`nodeId` null). The conversation comes along. The code follows with the
    * next message, or is brought here when the chat comes back.
    */
-  async setChatPlace(chatId: string, nodeId: string | null, { withoutChanges = false, marks = false }: { withoutChanges?: boolean; marks?: boolean } = {}) {
+  async setChatPlace(chatId: string, nodeId: string | null, { withoutChanges = false, marks = false, here = false, worktree = false }: { withoutChanges?: boolean; marks?: boolean; here?: boolean; worktree?: boolean } = {}) {
     const run = this.runFor(chatId);
     if (!run) throw new Error('This chat is no longer available.');
     const { CLOUD, cloudOf, pickPrivateCloudHub, placeKey } = require('./lib/cloud-place.ts');
@@ -15714,7 +15748,7 @@ class ChatWindowManager {
     if (targetNodeId && !node) throw new Error('This computer is no longer in the list.');
     const to = cloud ? 'Cloud' : node?.label || os.hostname();
     const from = run.chat.place?.label || 'the other computer';
-    const left = run.chat.place ? await run.leave({ withoutChanges, marks, to }) : run.queue;
+    const left = run.chat.place ? await run.leave({ withoutChanges, marks, here, worktree, to }) : run.queue;
     // Here a message runs with the rights of this computer. One that somebody else wrote waits until it was read.
     // One with files from a phone waits as well: they stay over there.
     const waiting = left.map(({ hubKey: _told, hubAttachments, ...turn }) => {
@@ -15730,6 +15764,11 @@ class ChatWindowManager {
     if (run.chat.place?.borrowedTitle && !run.chat.messages.length) delete run.chat.title;
     if (node) run.chat.place = { nodeId: node.id, label: cloud ? 'Cloud' : node.label, ...(cloud ? { cloud: true } : {}), opened: false, since: Date.now() };
     else delete run.chat.place;
+    const separate = worktree ? (run as AnyRecord).homeWorktree?.worktree : null;
+    if (separate) {
+      run.chat.worktree = separate;
+      run.chat.sessions = {}; // an agent's session belongs to its folder; the next one is briefed with this chat
+    }
     delete run.chat.suggestions;
     run.queue = waiting;
     run.chat.turnQueue = run.queueState();
@@ -15741,6 +15780,10 @@ class ChatWindowManager {
     this.runs.delete(chatId);
     const next = this.runFor(chatId);
     for (const host of hosts) host.attach(next);
+    if (separate) {
+      for (const host of hosts) host.postProject?.();
+      next.post({ type: 'notice', text: `The work from ${from} is in its own folder on ${separate.branch}:\n${separate.path}\nThis chat goes on there. The project folder was not changed. /worktree diff shows the work; merge the branch in Git when you are happy.` });
+    }
     if (without.length) next.post({ type: 'notice', text: `Files sent from a phone stayed on ${from}. ${without.length === 1 ? 'The waiting message that needs them is' : 'The waiting messages that need them are'} paused: add the files here, or send ${without.length === 1 ? 'it' : 'them'} without.` });
     if (cloud && next.chat.modelId && next.chat.modelId !== 'auto' && !cloudOf(modelOption(next.chat.modelId)?.agent)) {
       next.chat.modelId = 'auto';

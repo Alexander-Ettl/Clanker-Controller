@@ -838,6 +838,92 @@ scene('the buttons above the composer: both versions, undo, look, and leaving a 
   assert.equal(mine(), 'my own words\n');
   assert.deepEqual(notices(), []);
   assert.equal(posts.findLast((message) => message.type === 'chatPlace').place, null);
+  assert.equal(posts.findLast((message) => message.type === 'placeBusy')?.text, '', 'moving home clears placeBusy on the newly attached run');
+});
+
+scene('the same changes come here once, and later ones build on them', async (t) => {
+  const { repo, run, window, idle } = await chatOnServer(t);
+  const file = path.join(repo, 'agent.txt');
+  const marks = () => (fs.readFileSync(file, 'utf8').match(/^<<<<<<< /gm) || []).length;
+  await run.startTurn({ text: 'make the thing', modelId: claude() }, { origin: window });
+  await idle();
+  const there = path.join(run.chat.place.cwd, 'agent.txt');
+  const again = async () => {
+    const { commit } = (await run.fetchResult()).result;
+    await new Promise((resolve) => setTimeout(resolve, 1100)); // commit ids change with the second
+    assert.equal((await run.fetchResult()).result.commit, commit, 'the same content keeps its id');
+  };
+  await again();
+  assert.equal((await run.applyResult({ autoMerge: false })).applied, true);
+
+  // Nobody edited anything here, so what the agent changes next is no conflict.
+  fs.writeFileSync(there, 'made by the agent, improved\n');
+  assert.equal((await run.applyResult({ autoMerge: false })).applied, true);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'made by the agent, improved\n');
+
+  // Both versions, and then home with the same result: the marks are not doubled, and Undo stays.
+  fs.writeFileSync(file, 'my own words\n');
+  fs.writeFileSync(there, 'the agent once more\n');
+  await run.fetchResult(); // the answer to a question is about the result it was asked for
+  assert.equal((await run.applyResult({ marks: true, autoMerge: false })).applied, true);
+  assert.equal(marks(), 1);
+  assert.equal(await run.takeHome(), false);
+  assert.equal(marks(), 1);
+  assert.equal(run.chat.place.applied.same, undefined, 'Undo is still offered');
+
+  // Something newer does not go on top of open marks.
+  fs.writeFileSync(there, 'and again\n');
+  await run.fetchResult();
+  await assert.rejects(run.applyResult({ marks: true, autoMerge: false }), /agent\.txt still has conflict marks/);
+  assert.equal(marks(), 1);
+  assert.equal((await run.undoApplied()).applied, true);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'my own words\n');
+  assert.equal((await run.applyResult({ marks: true, autoMerge: false })).applied, true);
+  assert.equal(marks(), 1);
+});
+
+scene('work from another branch comes into a folder of its own', async (t) => {
+  const { execFileSync } = require('node:child_process');
+  const { repo, manager, run, window, notices, idle } = await chatOnServer(t);
+  const git = (dir, ...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+  const worktrees = path.join(path.dirname(repo), 'worktrees');
+  process.env.CLANKER_WORKTREES = worktrees;
+  t.after(() => { delete process.env.CLANKER_WORKTREES; });
+  await run.startTurn({ text: 'make the thing', modelId: claude() }, { origin: window });
+  await idle();
+  const began = git(repo, 'rev-parse', 'HEAD');
+  assert.equal((await run.fetchResult()).result.apart, undefined, 'the same commit');
+
+  // Here the folder goes on to another line of work, which has the same file.
+  const tree = git(repo, 'rev-parse', 'HEAD^{tree}');
+  git(repo, 'checkout', '-q', '-b', 'other', git(repo, '-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit-tree', tree, '-m', 'another line'));
+  fs.writeFileSync(path.join(repo, 'agent.txt'), 'my own words\n');
+  const { result } = await run.fetchResult();
+  assert.deepEqual([result.apart, result.head], [true, began]);
+  let merges = 0;
+  run.deps.resolveMergeOverride = async () => { merges++; throw new Error('no'); };
+  const tried = await run.applyResult();
+  assert.deepEqual([tried.applied, tried.apart, tried.conflicts, merges], [false, true, ['agent.txt'], 0]);
+  await assert.rejects(manager.setChatPlace(run.chat.id, null), { code: 'CONFLICTS', apart: true });
+  assert.ok((await run.applyResult({ here: true })).autoMergeError);
+  assert.equal(merges, 1, 'this folder was chosen, so the merge is tried');
+
+  const chatId = run.chat.id;
+  const { ProjectRegistry } = require('../lib/projects.ts');
+  const projects = new ProjectRegistry(path.join(path.dirname(repo), 'session'));
+  run.chat.projectId = projects.add('App', repo).id;
+  manager.deps.projects = projects;
+  const next = await manager.setChatPlace(chatId, null, { worktree: true });
+  const { worktree, place } = next.chat;
+  assert.equal(place, undefined);
+  assert.ok(worktree.path.startsWith(worktrees), worktree.path);
+  assert.equal(next.deps.workspaceDir, worktree.path);
+  assert.equal(git(worktree.path, 'rev-parse', 'HEAD'), began);
+  assert.equal(git(worktree.path, 'status', '--porcelain'), '?? agent.txt');
+  assert.equal(fs.readFileSync(path.join(worktree.path, 'agent.txt'), 'utf8').includes('made by the agent'), true);
+  assert.equal(fs.readFileSync(path.join(repo, 'agent.txt'), 'utf8'), 'my own words\n', 'this folder stays as it was');
+  assert.equal(git(repo, 'rev-parse', '--abbrev-ref', 'HEAD'), 'other');
+  assert.match(notices().at(-1), /is in its own folder on clanker\//);
 });
 
 scene('a guest reads one chat, suggests a message, and only the owner sends it', async (t) => {

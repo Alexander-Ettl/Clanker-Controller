@@ -65,6 +65,9 @@ impl SyncParams {
     fn undo_ref(&self) -> String {
         format!("refs/clanker/{}/undo", self.chat_id)
     }
+    fn brought_ref(&self) -> String {
+        format!("refs/clanker/{}/brought", self.chat_id)
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -397,9 +400,12 @@ pub fn fetch(link: &mut NodeLink, params: &SyncParams) -> Result<Value, RpcError
     {
         code::import_bundle(&root, None, &info.place.base, &params.base_ref()).map_err(code_err)?;
     }
+    let head = code::stands_on(&root, &info.commit);
     Ok(json!({
         "base": info.place.base,
         "result": info.commit,
+        "apart": head.as_deref().is_some_and(|head| code::is_apart(&root, head)),
+        "head": head,
         "branch": info.place.branch,
         "changes": info.changes,
         "skipped": info.skipped,
@@ -447,14 +453,49 @@ fn stored(root: &Path, params: &SyncParams) -> Result<(String, String), RpcError
     Ok((read(&params.base_ref())?, read(&params.result_ref())?))
 }
 
+/// The files are in the folder by now, so a note that cannot be written is no error. Without it the next
+/// result is compared with the state the chat was sent from.
+fn note(
+    root: &Path,
+    params: &SyncParams,
+    [base, start, result]: [&str; 3],
+    done: &code::ApplyOutcome,
+) {
+    let name = params.brought_ref();
+    if done.applied && code::note_brought(root, base, start, result, done, &name).is_err() {
+        let _ = code::delete_ref(root, &name);
+    }
+}
+
 pub fn apply(params: &SyncParams) -> Result<Value, RpcError> {
     let root = code::repo_root(&params.check()?).map_err(code_err)?;
     let (base, result) = stored(&root, params)?;
     let undo = params.undo_ref();
-    to_value(
-        &code::apply_result_in_root(&root, &base, &result, &undo, params.marks)
-            .map_err(code_err)?,
-    )
+    let start =
+        match code::start_of(&root, &base, &result, &params.brought_ref()).map_err(code_err)? {
+            code::Start::Here => {
+                return to_value(&code::ApplyOutcome {
+                    applied: true,
+                    changed: Vec::new(),
+                    conflicts: Vec::new(),
+                    undo: code::resolve_ref(&root, &undo).ok(),
+                })
+            }
+            code::Start::From(start) => start,
+        };
+    let bring =
+        |marks| code::apply_result_in_root(&root, &start, &result, &undo, marks).map_err(code_err);
+    let mut done = bring(false)?;
+    if params.marks && !done.applied {
+        if let Some(path) = code::still_marked(&root, &done.conflicts) {
+            return Err(code_err(format!(
+                "{path} still has conflict marks from an earlier Bring here. Resolve them or undo that first."
+            )));
+        }
+        done = bring(true)?;
+    }
+    note(&root, params, [&base, &start, &result], &done);
+    to_value(&done)
 }
 
 pub fn undo(params: &SyncParams) -> Result<Value, RpcError> {
@@ -464,6 +505,7 @@ pub fn undo(params: &SyncParams) -> Result<Value, RpcError> {
     let done = code::undo_apply_in_root(&root, &applied).map_err(code_err)?;
     if done.applied {
         let _ = code::delete_ref(&root, &params.undo_ref());
+        let _ = code::delete_ref(&root, &params.brought_ref());
     }
     to_value(&done)
 }
@@ -496,6 +538,7 @@ struct Pending {
     root: PathBuf,
     chat: String,
     base: String,
+    start: String,
     result: String,
     started: std::time::Instant,
 }
@@ -524,7 +567,13 @@ pub fn merge(request: MergeRequest) -> Result<Value, RpcError> {
             .map_err(code_err)?
             .expose()
             .to_owned();
-        let preview = code::MergePreview::new(&root, &base, &result).map_err(code_err)?;
+        let start = match code::start_of(&root, &base, &result, &params.brought_ref())
+            .map_err(code_err)?
+        {
+            code::Start::Here => return Err(code_err("These changes are in your folder already.")),
+            code::Start::From(start) => start,
+        };
+        let preview = code::MergePreview::new(&root, &start, &result).map_err(code_err)?;
         let mut info = preview.describe().map_err(code_err)?;
         info["ticket"] = json!(ticket);
         crate::hub::lock(&PLANS).insert(
@@ -534,6 +583,7 @@ pub fn merge(request: MergeRequest) -> Result<Value, RpcError> {
                 root,
                 chat: params.chat_id.clone(),
                 base,
+                start,
                 result,
                 started: std::time::Instant::now(),
             },
@@ -559,17 +609,21 @@ pub fn merge(request: MergeRequest) -> Result<Value, RpcError> {
             Ok(json!({}))
         }
         "apply" => {
-            if stored(&root, params)? != (pending.base, pending.result) {
+            let Pending {
+                preview,
+                base,
+                start,
+                result,
+                ..
+            } = pending;
+            if stored(&root, params)? != (base.clone(), result.clone()) {
                 return Err(code_err(
                     "The remote result changed during verification. Try Bring here again.",
                 ));
             }
-            to_value(
-                &pending
-                    .preview
-                    .apply(&params.undo_ref())
-                    .map_err(code_err)?,
-            )
+            let done = preview.apply(&params.undo_ref()).map_err(code_err)?;
+            note(&root, params, [&base, &start, &result], &done);
+            to_value(&done)
         }
         _ => Err(code_err("Unknown merge operation.")),
     }

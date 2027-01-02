@@ -1092,6 +1092,7 @@ class ChatStore {
       ...(chat.gitCommit ? { gitCommit: chat.gitCommit } : {}),
       ...(chat.worktree?.branch ? { worktreeBranch: chat.worktree.branch } : {}),
       ...(chat.worktree?.path ? { worktreePath: chat.worktree.path } : {}),
+      ...(chat.place ? { elsewhere: true } : {}),
     };
     const files = [...fileSet].reverse();
     const cached: CachedSummary = { stamp: stampVal, summary, files };

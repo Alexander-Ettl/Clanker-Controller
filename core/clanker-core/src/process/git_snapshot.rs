@@ -143,11 +143,26 @@ pub fn repo_snapshots(cwd: &Path) -> Vec<TurnBaseEntry> {
         .map(|root| {
             let git_ref = map.remove(&root).unwrap_or_default();
             TurnBaseEntry {
+                kept: None,
                 root: root.to_string_lossy().into_owned(),
                 git_ref,
             }
         })
         .collect()
+}
+
+/// Keeps a full copy of each folder with uncommitted work, new files included, so that a turn cannot lose it.
+/// A folder that cannot be copied runs its turn all the same.
+pub fn keep_folders(bases: &mut [TurnBaseEntry]) {
+    std::thread::scope(|scope| {
+        for base in bases {
+            scope.spawn(|| {
+                base.kept = crate::code_transfer::keep_folder(Path::new(&base.root))
+                    .ok()
+                    .flatten();
+            });
+        }
+    });
 }
 
 /// One file change entry reported by Codex (`exec` or `app-server`).

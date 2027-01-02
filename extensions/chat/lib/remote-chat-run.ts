@@ -24,6 +24,8 @@ interface Helpers {
   isFromOthers?(chat: Json): boolean;
   chatModelFor?(chat: Json, agent: string): Json | null;
   resolveMerge?(run: any, resultCommit: string, conflicts: string[]): Promise<Json>;
+  /** A worktree that holds a fetched result as uncommitted work. */
+  worktreeOf(run: any, result: Json): Promise<Json>;
   modelOption(id: string): Json | null;
   defaultModel(agent: string): Json | null;
   favoriteAgents(): string[];
@@ -893,8 +895,10 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
     }
 
     stop() {
+      const wasStarting = this.starting;
       this.startVersion++;
       this.starting = false;
+      if (wasStarting) this.post({ type: 'startWaiting', chatId: this.chat.id, stage: null });
       if (this.queue.length) this.pauseQueue(true);
       if (!this.turn) return;
       if (!this.online) { this.post({ type: 'notice', text: `${capital(this.label)} cannot be reached, so the turn there keeps running. Stop it again when the connection is back.` }); return; }
@@ -1070,11 +1074,13 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       const got = await this.deps.remoteNodes.call('clanker/nodes.fetchCode', this.codeParams());
       const files = (got.changes || []).map((change: Json) => ({ path: change.path, status: change.status, added: change.added, removed: change.removed }));
       const same = this.place.applied?.commit === got.result;
-      this.chat.place = { ...this.place, result: files.length ? { commit: got.result, count: files.length, files: files.slice(0, 200), at: Date.now(), applied: same } : null };
+      this.chat.place = { ...this.place, result: files.length ? { commit: got.result, count: files.length, files: files.slice(0, 200), at: Date.now(), applied: same, ...(got.apart ? { apart: true, head: got.head } : {}) } : null };
       this.save();
       this.postPlace();
       return { result: this.place.result, skipped: (got.skipped || []).map((item: Json) => item.path || item) as string[] };
     }
+
+    skippedText(skipped: string[]): string { return `Not brought here from ${this.label}, because they are secret, very large or their own repository: ${skipped.slice(0, 6).join(', ')}${skipped.length > 6 ? ` and ${skipped.length - 6} more` : ''}.`; }
 
     /** The same, when nobody asked for it. */
     async lookAtResult() {
@@ -1084,15 +1090,19 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       }
     }
 
-    /** `marks`: files that were changed on both sides are written too, with both versions marked in them. */
-    async applyResult({ marks = false, autoMerge = true }: Json = {}): Promise<Json> {
+    /**
+     * `marks`: files that were changed on both sides are written too, with both versions marked in them.
+     * When this folder is on another line of work than the changes, conflicts are no surprise: nothing is merged by itself,
+     * and the answer says `apart`, until `here` says that it has to be this folder.
+     */
+    async applyResult({ marks = false, autoMerge = true, here = false }: Json = {}): Promise<Json> {
       const freshMarked = marks && this.place.result && Date.now() - (this.place.result.at || 0) < 5_000;
       const { result, skipped } = freshMarked ? { result: this.place.result, skipped: [] as string[] } : await this.fetchResult();
-      if (skipped.length) this.post({ type: 'notice', text: `Not brought here from ${this.label}, because they are secret, very large or their own repository: ${skipped.slice(0, 6).join(', ')}${skipped.length > 6 ? ` and ${skipped.length - 6} more` : ''}.` });
+      if (skipped.length) this.post({ type: 'notice', text: this.skippedText(skipped) });
       if (!result) return { applied: false, conflicts: [], message: `There are no changes ${this.where} to bring here.` };
-      if (result.applied) return { applied: true, conflicts: [] };
       let done = await this.deps.remoteNodes.call('clanker/nodes.applyCode', { ...this.codeParams(), ...(marks ? { marks } : {}) });
-      if (!done.applied && done.conflicts?.length && !marks && autoMerge && h.resolveMerge && result.commit) {
+      if (!done.applied && done.conflicts?.length && !marks && !here && result.apart && !this.chat.worktree) done = { ...done, apart: true };
+      else if (!done.applied && done.conflicts?.length && !marks && autoMerge && h.resolveMerge && result.commit) {
         try {
           const merged = await h.resolveMerge(this, result.commit, done.conflicts);
           if (merged?.applied) {
@@ -1113,6 +1123,14 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       }
       this.postPlace();
       return done;
+    }
+
+    /** The work in its own folder on its own branch, as uncommitted changes on the commit it was done on. This one stays as it is. */
+    async separateFolder() {
+      const { result, skipped } = await this.fetchResult();
+      if (!result) throw new Error(`There are no changes ${this.where} to bring here.`);
+      if (this.homeWorktree?.commit !== result.commit) this.homeWorktree = { commit: result.commit, worktree: await h.worktreeOf(this, result) };
+      if (skipped.length) this.post({ type: 'notice', text: this.skippedText(skipped) });
     }
 
     async undoApplied(): Promise<Json> {
@@ -1174,7 +1192,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
      * Nothing may start over there any more, and the work done there comes here. The waiting messages are only paused:
      * when something is in the way, the chat stays where it is and they go on. True when they have to go on should the move fail.
      */
-    async takeHome({ withoutChanges = false, marks = false }: Json = {}): Promise<boolean> {
+    async takeHome({ withoutChanges = false, marks = false, here = false, worktree = false }: Json = {}): Promise<boolean> {
       if (withoutChanges) return false;
       await this.link.ready();
       await this.pull();
@@ -1193,8 +1211,8 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
         const task = this.task('codex');
         if (task?.since && task.fetched !== task.since) throw Object.assign(new Error('Codex keeps its latest changes in its cloud.'), { code: 'CLOUD_KEEPS' });
         if (!this.place.code) { this.preparing = false; return waiting; }
-        const done = await this.applyResult({ marks }).catch((error: Error) => { throw Object.assign(new Error(`The changes ${this.where} could not be brought here: ${textOf(error)}`), { code: 'NOT_BROUGHT' }); });
-        if (!done.applied && done.conflicts?.length) throw Object.assign(new Error(`${done.conflicts.length === 1 ? 'One file was' : `${done.conflicts.length} files were`} changed both here and ${this.where}: ${done.conflicts.slice(0, 5).join(', ')}.`), { code: 'CONFLICTS', conflicts: done.conflicts, ...(done.autoMergeError ? { autoMergeError: done.autoMergeError } : {}) });
+        const done: Json = await (worktree ? this.separateFolder().then(() => ({ applied: true })) : this.applyResult({ marks, here })).catch((error: Error) => { throw Object.assign(new Error(`The changes ${this.where} could not be brought here: ${textOf(error)}`), { code: 'NOT_BROUGHT' }); });
+        if (!done.applied && done.conflicts?.length) throw Object.assign(new Error(`${done.conflicts.length === 1 ? 'One file was' : `${done.conflicts.length} files were`} changed both here and ${this.where}: ${done.conflicts.slice(0, 5).join(', ')}.`), { code: 'CONFLICTS', conflicts: done.conflicts, ...(done.apart ? { apart: true } : {}), ...(done.autoMergeError ? { autoMergeError: done.autoMergeError } : {}) });
       } catch (error) {
         this.preparing = false;
         if (waiting) await this.pull(); // it sees the mark and lets the queue go on, now or with the next connection
